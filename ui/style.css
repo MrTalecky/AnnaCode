@@ -1612,3 +1612,19 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .file-document .assistant-markdown { line-height: 1.65; }
 .source-block { align-self: start; background: var(--surface); }
 .source-block [data-slot=code-block-content] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.workbench[data-changes-open]:has(#workspace-changes[data-reading]) { --changes-width: min(var(--chosen-panel, max(540px, 52vw)), 75vw); }
+.workspace-dock:has([data-reading]) > .preview-stack,
+#workspace-changes[data-reading] > :not(.document-tabs, .document-reader) { display: none; }
+.document-reader { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.document-tabs { display: flex; align-items: center; gap: 5px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.document-tabs button,.document-actions button { color: inherit; background: transparent; border: 0; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+.document-tabs button[aria-pressed=true],.document-actions button:hover { background: var(--surface-muted); }
+.document-tabs button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.document-path { color: var(--text-secondary); overflow-wrap: anywhere; padding: 12px 20px 4px; font-size: var(--text-sm); }
+.document-actions { display: flex; justify-content: flex-end; gap: 5px; padding: 2px 15px 10px; border-bottom: 1px solid var(--border); }
+.document-page { margin: auto; max-width: 78ch; padding: clamp(18px,3vw,44px); line-height: 1.65; overflow-wrap: anywhere; }
+.document-page details { font-size: var(--text-sm); color: var(--text-secondary); margin-bottom: 16px; }
+.document-page textarea { width: 100%; min-height: 55vh; background: var(--surface); color: inherit; }
+.document-page :is(h1,h2,h3) { line-height: 1.25; margin-block: 1.35em .65em; }
+.document-page :is(pre,table) { max-width: 100%; overflow: auto; }

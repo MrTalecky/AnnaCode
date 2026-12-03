@@ -1529,6 +1529,7 @@ fn main() {
             project_console::resize_console,
             project_console::close_console,
             attachments::browse_project,
+            attachments::save_project_document,
             attachments::pick_attachments,
             attachments::list_project_attachments,
             attachments::attach_project_file,

@@ -712,3 +712,50 @@ pub(super) async fn browse_project(app: tauri::AppHandle, session_id: String, pr
         }
     }).await.map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub(super) fn save_project_document(state: tauri::State<'_, AppState>, session_id: String, project: PathBuf, path: PathBuf, original: String, text: String) -> Result<(), String> {
+    let store = state.store.lock().expect("sessions");
+    let root = project_workspace(&store, &session_id, &project)?;
+    store.sessions[&session_id].ensure_unarchived()?;
+    save_document(root, &path, &original, &text)
+}
+
+fn save_document(root: &Path, path: &Path, original: &str, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let file = project_file(root, path)?;
+    if !matches!(file.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(), "md" | "markdown" | "mdown" | "txt") {
+        return Err("Only text documents can be edited here.".into());
+    }
+    if text.len() > 256 * 1024 || original.len() > 256 * 1024 || text.contains('\0') {
+        return Err("Document exceeds text preview limits.".into());
+    }
+    let metadata = fs::metadata(&file).map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.permissions().readonly() { return Err("File is not writable.".into()); }
+    let mut temp = tempfile::NamedTempFile::new_in(file.parent().ok_or("Missing folder")?).map_err(|e| e.to_string())?;
+    temp.as_file().set_permissions(metadata.permissions()).map_err(|e| e.to_string())?;
+    temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    let mut current = Vec::new();
+    File::open(&file).map_err(|e| e.to_string())?.take(256 * 1024 + 1).read_to_end(&mut current).map_err(|e| e.to_string())?;
+    if current != original.as_bytes() { return Err("File changed on disk. Your edits are still open.".into()); }
+    temp.persist(file).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod document_tests {
+    use super::*;
+    #[test]
+    fn save_reopens_in_worktree_and_preserves_external_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let name = Path::new("report.md");
+        let file = root.join(name);
+        fs::write(&file, "# Original").unwrap();
+        save_document(&root, name, "# Original", "# Edited").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "# Edited");
+        fs::write(&file, "# External").unwrap();
+        assert!(save_document(&root, name, "# Edited", "# Retry").is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "# External");
+    }
+}

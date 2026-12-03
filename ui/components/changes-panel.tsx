@@ -1,5 +1,5 @@
 import { CodeBlock, CodeBlockContent, CodeBlockLine, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
-import { ProjectFiles, ProjectTerminal } from './project-tools';
+import { ProjectFiles, ProjectTerminal, Source } from './project-tools';
 import { GitCompareArrows, MessageSquarePlus, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { applyWorktreeReview, readDiffSource, readWorktreeReview, type DiffSource, type WorktreeDiff, type WorktreeReview } from '../desktop';
@@ -16,19 +16,28 @@ export function ChangesPanel({ panes, project, consoleAvailable, sessionId, sele
   discussion?: DiffDiscussion;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
+  const [path, setPath] = useState('');
+  const [reading, setReading] = useState(false);
   const [tab, setTab] = useState("changes");
   useEffect(() => { setTab("changes"); }, [selection]);
   const [terminalSession, setTerminalSession] = useState<string>();
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
 
-  return <aside id="workspace-changes" className="changes-panel tab-reveal" aria-label="Changes"
+  return <aside id="workspace-changes" data-reading={reading || undefined} className="changes-panel tab-reveal" aria-label="Changes"
     onKeyDown={event => {
-      if (event.key === 'Escape' && !(event.target instanceof Element && event.target.closest('.terminal-pane')) && !event.defaultPrevented) {
+      if (event.key === 'Escape' && !reading && !(event.target instanceof Element && event.target.closest('.terminal-pane')) && !event.defaultPrevented) {
         event.stopPropagation();
         onClose();
       }
     }}>
+    {path && <nav className="document-tabs" aria-label="Workspace views">
+      <button aria-pressed={!reading} onClick={() => setReading(false)}>Workspace</button>
+      <button aria-pressed={reading} title={path} onClick={() => setReading(true)}>{path.split('/').at(-1)}</button>
+      <button aria-label="Close document" onClick={() => { setReading(false); setPath(''); }}><X size={15}/></button>
+    </nav>}
+    {reading && <section className="document-reader" aria-label={path}><div className="document-path">{path}</div>
+      <Source key={path} location={{sessionId, project, path}} editable={consoleAvailable}/></section>}
     <header className="changes-heading">
       <GitCompareArrows size={16} aria-hidden="true" />
       <h2>{panes ? 'Workspace' : 'Changes'}</h2>
@@ -39,7 +48,7 @@ export function ChangesPanel({ panes, project, consoleAvailable, sessionId, sele
     {!panes && <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
       <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>}
     {consoleAvailable && (panes ? panes.includes("terminal") : terminalSession === sessionId) && <div className="terminal-pane" hidden={!panes && tab !== "terminal"}><ProjectTerminal key={sessionId} sessionId={sessionId}/></div>}
-    {(panes ? panes.includes("files") : tab === "files") && <ProjectFiles key={sessionId + project} sessionId={sessionId} project={project}/>}
+    {(panes ? panes.includes("files") : tab === "files") && <ProjectFiles select={next => {setPath(next); setReading(true);}} key={sessionId + project} sessionId={sessionId} project={project}/>}
     {(panes ? panes.includes("git") : tab === "changes") && <section className="project-git">
     {choices.length > 0 && <label className="changes-source">
       Compare

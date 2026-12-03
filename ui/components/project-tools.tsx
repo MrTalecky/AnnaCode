@@ -2,10 +2,9 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { HighlightedCode } from './highlighted-code';
 import { ChevronRight, FileText, Folder } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { MarkdownReply } from './markdown-reply';
+import { DocumentReader } from './project-document';
 
 type Node = { kind: 'folder'; entries: [string, boolean][] } | { kind: 'file'; text: string };
 
@@ -45,21 +44,17 @@ function Directory({ location, select }: { location: Location; select: (path: st
   })}</ul>;
 }
 
-function Source({ location }: { location: Location }) {
+export function Source({ location, editable }: { location: Location; editable: boolean }) {
   const { node, error } = useProjectNode(location);
   if (error) return <p role="alert">{error}</p>;
   if (node?.kind !== 'file') return <span role="status">Loading…</span>;
-  if (/\.(md|markdown|mdown)$/i.test(location.path)) return <article className="file-document" aria-label={location.path}><MarkdownReply text={node.text}/></article>;
-  return <HighlightedCode text={node.text} title={location.path} language={location.path.split('.').pop()}/>;
-
+  return <DocumentReader location={location} text={node.text} editable={editable}/>;
 }
 
-export function ProjectFiles({ sessionId, project }: { sessionId: string; project: string }) {
-  const [path, select] = useState('');
-  return <div className="changes-content project-files">
-    <section className="project-tree" aria-label="Project files"><Directory location={{ sessionId, project, path: '' }} select={select}/></section>
-    {path && <Source key={path} location={{ sessionId, project, path }}/>}
-  </div>;
+export function ProjectFiles({ sessionId, project, select }: { sessionId: string; project: string; select: (path: string) => void }) {
+  return <div className="changes-content project-files"><section className="project-tree" aria-label="Project files">
+    <Directory location={{ sessionId, project, path: '' }} select={select}/>
+  </section></div>;
 }
 
 export function ProjectTerminal({ sessionId }: { sessionId: string }) {

@@ -37,7 +37,10 @@ try {
           if(command==='list_artifacts')return {files:[],errors:[]};
           if(command==='list_plugins')return [];
           if(command==='generate_title')return 'Artifact verification';
-          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',text:'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',text:'const result = 42;'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false]] : [['src',true]]};
+          if(command==='save_project_document'){window.documentText=args.text;return;}
+          if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',text:'{"price":42}'};
+          if(command==='browse_project' && args.path==='src/report.md')return {kind:'file',text:'---\nname: sample\n---\n# Report\n\n| A | B |\n|---|---|\n| 1 | 2 |'};
+          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',text:'const result = 42;'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false]] : [['src',true]]};
           if(command==='start_console') { window.shellStarts=(window.shellStarts||0)+1; return; }
           if(command==='close_console') { window.shellCloses=(window.shellCloses||0)+1; return; }
           if(command==='resize_console') return;
@@ -54,15 +57,28 @@ try {
       await panel.getByRole('button',{name:'src',exact:true}).click();
       await panel.getByRole('button',{name:'main.ts',exact:true}).click();
       await panel.locator('[data-slot=code-block]').getByText('42',{exact:true}).waitFor();
-      const tree = await panel.locator('.project-tree').boundingBox();
-      const file = await panel.locator('[data-slot=code-block]').boundingBox();
-      assert.ok(file.x >= tree.x + tree.width - 1 && Math.abs(file.y-tree.y)<2);
-      await panel.getByRole('button',{name:'README.md',exact:true}).click();
-      await panel.getByRole('heading',{name:'Welcome'}).waitFor();
+      const workspace=panel.getByRole('button',{name:'Workspace',exact:true});
+      assert.equal(await panel.locator('.project-tree').isVisible(),false);
+      await workspace.click();
       await toggle('Terminal');
       await panel.locator('.xterm-screen').waitFor();
+      await panel.getByRole('button',{name:'README.md',exact:true}).click();
+      await panel.getByRole('heading',{name:'Welcome'}).waitFor();
+      await panel.getByRole('button',{name:'Edit',exact:true}).click();
+      await panel.locator('[contenteditable=true]').fill('Edited document');
+      await panel.getByRole('button',{name:'Save',exact:true}).click();
+      assert.match(await page.evaluate(()=>window.documentText),/Edited document/);
+      await workspace.click();
+      await panel.getByRole('button',{name:'report.md',exact:true}).click();
+      await panel.getByRole('heading',{name:'Report'}).waitFor();
+      await panel.getByRole('table').waitFor();
+      assert.equal(await panel.locator('.terminal-pane').isVisible(),false);
+      await workspace.click();
+      await panel.getByRole('button',{name:'data.json',exact:true}).click();
+      await panel.getByText('price',{exact:false}).first().waitFor();
+      await workspace.click();
       await toggle('Git changes');
-      assert.equal(await panel.getByRole('heading',{name:'Welcome'}).isVisible(),true);
+
       assert.equal(await panel.locator('.project-git').isVisible(),true);
       assert.equal(await page.evaluate(()=>window.shellStarts),1);
       await toggle('Git changes');
