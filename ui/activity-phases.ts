@@ -51,6 +51,7 @@ const browserScenario = { icon: 'browser', live: 'Checking in the browser…', d
 const other = { icon: 'tool', live: 'Using tools…', done: 'Used tools' } satisfies Action;
 
 const toolActions = new Map<string, Action>([
+  ['show_translation', { ...other, live: 'Translating…', done: 'Translated a passage' }],
   ['show_chart', { ...other, live: 'Drawing a chart…', done: 'Drew a chart' }],
   ['show_diagram', { ...other, live: 'Drawing a diagram…', done: 'Drew a diagram' }],
   ['read_file', read], ['read_artifact', read], ['read_skill', read], ['read_docx', read],

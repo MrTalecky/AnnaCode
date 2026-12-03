@@ -25,6 +25,7 @@ mod independent_review;
 mod subagent;
 mod tool_result;
 mod transport;
+mod translation;
 mod visual_guidance;
 mod weather;
 mod usage;
@@ -724,6 +725,8 @@ pub async fn run_session(
     let cards_available = !extensions.chat_only && !input.plan && host.chat_cards_available();
     if cards_available {
         tools.extend(chat_cards::tools());
+        system.push_str("\n\n");
+        system.push_str(include_str!("../prompts/translation.md"));
     }
     let images_configured = routing_enabled && cards_available && !extensions.web_search_disabled;
     if images_configured {
@@ -1511,7 +1514,7 @@ pub async fn run_session(
         let single_cited_delivery = reply.calls.len() == 1 && citation_instruction.is_some();
         let mut cited_delivery = None;
         let mut terminal_card_batch = reply.calls.iter().all(|call| chat_cards::is_visual(&call.name))
-            || (reply.calls.len() == 1 && matches!(reply.calls[0].name.as_str(), message_drafts::TOOL | "show_instructions"));
+            || (reply.calls.len() == 1 && matches!(reply.calls[0].name.as_str(), message_drafts::TOOL | "show_instructions" | translation::TOOL));
         let unsent_schemas = deferred.hidden();
         let mut calls = reply.calls.clone().into_iter().peekable();
         messages.push(Message::Assistant(reply));
@@ -1749,7 +1752,8 @@ pub async fn run_session(
                         card_only,
                         russian: russian_reply,
                     };
-                    chat_cards::show(&call, host, policy)
+                    let (latest, _) = latest_user_message(&messages);
+                    chat_cards::show(&call, host, policy, latest)
                         .map(|(result, complete)| {
                             visual_complete = complete;
                             if chat_cards::is_visual(&call.name) {
@@ -3132,6 +3136,41 @@ mod tests {
             Event::ChatCard { card: ChatCard::Drafts(_), .. }
         )).count(), 1);
         assert!(events.iter().all(|event| !matches!(event, Event::Text { .. })));
+    }
+
+    #[tokio::test]
+    async fn translation_retries_invalid_pronunciation_and_delivers_one_card() {
+        let tool_reply = |id: &str, name: &str, args: serde_json::Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: args.to_string() }],
+            ..Reply::default()
+        };
+        let mut card = json!({
+            "source_language":"English","target_language":"Japanese","target_lang":"ja",
+            "source_text":"See you tomorrow.","translation":"また明日。","complete":true
+        });
+        let missing_pronunciation = tool_reply("invalid", translation::TOOL, card.clone());
+        card["pronunciation"] = json!("Mata ashita.");
+        let provider = ScriptedProvider::new([
+            tool_reply("load", deferred_tools::LOAD, json!({"names":[translation::TOOL]})),
+            missing_pronunciation,
+            tool_reply("translated", translation::TOOL, card),
+        ]);
+        let host = VisualHost::default();
+        run_session(&provider, None, &[], TurnInput {
+            id: "translation".into(), prompt: "How do you say «See you tomorrow» in Japanese?".into(), plan: false,
+        }, &host, CancellationToken::new(), Extensions {
+            defer_builtin_tools: true, ..Default::default()
+        }).await.unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(!requests[0].1.contains(&translation::TOOL));
+        assert!(requests[1].1.contains(&translation::TOOL));
+        let events = host.0.lock().unwrap();
+        assert!(events.iter().any(|event| matches!(event, Event::ToolFinished { id, status: ToolStatus::Failed, .. } if id == "invalid")));
+        assert_eq!(events.iter().filter(|event| matches!(event, Event::ChatCard { card: ChatCard::Translation(_), .. })).count(), 1);
+        assert!(events.iter().any(|event| matches!(event, Event::ChatCard { card, .. } if serde_json::to_value(card).unwrap()["source_text"] == "See you tomorrow")));
+        assert!(!events.iter().any(|event| matches!(event, Event::Text { .. })));
     }
 
     #[tokio::test]

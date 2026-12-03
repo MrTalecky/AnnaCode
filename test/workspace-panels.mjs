@@ -35,6 +35,8 @@ try {
         if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
           id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',worktree:'/tmp/worktree',prompt:'',preset:'custom',
           connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished',complete:true},
+            {id:'translated',kind:'chat-card',card:{kind:'translation',source_language:'English',target_language:'Japanese',source_lang:'en',target_lang:'ja',
+              source_text:'Thank you for the invitation.',translation:'お招きありがとうございます。',pronunciation:'Omaneki arigatō gozaimasu.',note:'A polite reply.'}},
             {id:'coffee-question',kind:'user',text:'Chart the price of coffee'},
             {id:'coffee-trace',kind:'trace',startedAt:1,duration:1500,outcome:'complete',steps:[
               {id:'reason',kind:'reasoning',at:0,text:'Compare prices'},
@@ -44,6 +46,7 @@ try {
         }]}));
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
+          if(command==='copy_text'){window.copied=args.text;return;}
           if(command==='session_catalog')return {projects:[],deleted:[],questions:{},worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return {files:[],errors:[]};
           if(command==='list_plugins')return [];
@@ -111,6 +114,19 @@ try {
         await page.getByRole('button',{name:'Workspace panels'}).click();
         await page.getByRole('menuitemcheckbox',{name,exact:true}).click();
       }
+      const translation=page.getByRole('article',{name:'English → Japanese'});
+      await translation.getByText('Omaneki arigatō gozaimasu.').waitFor();
+      assert.equal(await translation.getByText('お招きありがとうございます。').getAttribute('lang'),'ja');
+      await translation.getByRole('button',{name:'Copy original'}).click();
+      assert.equal(await page.evaluate(()=>window.copied),'Thank you for the invitation.');
+      await translation.getByRole('button',{name:'Copy translation'}).click();
+      assert.equal(await page.evaluate(()=>window.copied),'お招きありがとうございます。');
+      await translation.getByRole('button',{name:'Edit and translate again'}).click();
+      const translationDraft = page.getByRole('textbox',{name:'Task',exact:true});
+      assert.match(await translationDraft.inputValue(),/Japanese \(ja\):\nThank you for the invitation\./);
+      await translationDraft.fill('');
+      await page.reload();
+      await translation.getByText('A polite reply.').waitFor();
       const chart=page.getByRole('slider',{name:'Builds, explore by day'});
       await chart.press('Home');
       assert.match(await chart.getAttribute('aria-valuetext'),/Mon: 2/);

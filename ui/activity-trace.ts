@@ -127,6 +127,7 @@ export const toolNames: Record<string, string> = {
   current_weather: 'Get weather',
   load_tools: 'Load tool schemas',
   submit_cited_answer: 'Deliver cited answer',
+  show_translation: 'Translate passage',
   show_chart: 'Show chart',
   show_diagram: 'Show diagram',
   show_visual: 'Show interactive visual',

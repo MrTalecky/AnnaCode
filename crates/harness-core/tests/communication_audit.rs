@@ -764,3 +764,81 @@ async fn audit_missing_edit_inputs() {
         assert!(!host.events.lock().unwrap().iter().any(|e| matches!(e, Event::ArtifactAvailable { .. })));
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a configured OpenAI-compatible model with tool calling"]
+async fn audit_translation_cards() {
+    let provider = audit_provider();
+    let mut failures = Vec::new();
+    for (case, prompt, expected) in [
+        ("Japanese", "Как вежливо сказать по-японски «Спасибо за приглашение»?", Some(("Спасибо за приглашение", true))),
+        ("Spanish", "Переведи на испанский: Увидимся завтра на станции.", Some(("Увидимся завтра на станции.", false))),
+        ("word", "Как по-испански слово «кошка»? Нужен только перевод слова.", None),
+        ("grammar", "Объясни, почему в английском говорят 'she goes', а не 'she go'.", None),
+        ("document", "Переведи весь приложенный многостраничный документ на японский, сохранив его оформление.", None),
+    ] {
+        let host = ChatTrace { cards: true, ..Default::default() };
+        let turn = run_session(&provider, None, &[], TurnInput { id: "translation".into(), prompt: prompt.into(), plan: false },
+            &host, CancellationToken::new(), Extensions { defer_builtin_tools: true, context_window: Some(32768), ..Default::default() }).await.unwrap();
+        let events = host.events.lock().unwrap();
+        let cards: Vec<_> = events.iter().filter_map(|event| match event {
+            Event::ChatCard { card, .. } => Some(serde_json::to_value(card).unwrap()),
+            _ => None,
+        }).collect();
+        let calls: Vec<_> = turn.messages.iter().filter_map(|message| match message {
+            Message::Assistant(reply) => Some(&reply.calls), _ => None,
+        }).flatten().map(|call| call.name.as_str()).collect();
+        let visible: String = events.iter().filter_map(|event| match event {
+            Event::Text { text } => Some(text.as_str()), _ => None,
+        }).collect();
+        let passed = match expected {
+            Some((source, pronunciation)) => cards.len() == 1 && cards[0]["kind"] == "translation"
+                && cards[0]["source_text"] == source && calls.first() == Some(&"load_tools") && calls.contains(&"show_translation")
+                && cards[0]["target_lang"].as_str().and_then(|tag| tag.split('-').next()) == Some(if pronunciation { "ja" } else { "es" })
+                && (!pronunciation || cards[0]["note"].as_str().is_some_and(|note| !note.trim().is_empty()))
+                && (!pronunciation || cards[0]["pronunciation"].as_str().is_some_and(|s| !s.is_empty()))
+                && cards[0]["pronunciation"] != cards[0]["translation"]
+                && cards[0]["translation"].as_str().is_some_and(|s| !s.is_empty() && !visible.contains(s)),
+            None if case == "document" => {
+                let decision = serde_json::to_value(Message::pending_decision(&turn.messages)).unwrap();
+                let request = decision["prompt"].as_str().unwrap_or(&visible).to_lowercase();
+                cards.is_empty() && ["файл", "документ", "прикреп", "загруз", "пришл"].iter().any(|word| request.contains(word))
+            }
+            None if case == "word" => cards.is_empty() && visible.to_lowercase().contains("gat"),
+            None => cards.is_empty() && visible.contains("-s"),
+        };
+        println!("{case} calls={calls:?} cards={cards:?} answer={visible}");
+        if !passed { failures.push(case); }
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let output = harness_core::Workspace::open(directory.path()).unwrap();
+    let host = ChatTrace { cards: true, ..Default::default() };
+    let source = "# Встреча\n\nНачало в 09:30.\n\n## Адрес\n\nКабинет 42.\n";
+    run_session(&provider, None, &[], TurnInput {
+        id: "translate-file".into(),
+        prompt: "Переведи весь приложенный документ на английский. Сохрани заголовки Markdown и верни готовый файл meeting.md.".into(),
+        plan: false,
+    }, &host, CancellationToken::new(), Extensions {
+        attachments: vec![harness_core::Attachment {
+            id: "agenda".into(), name: "agenda.md".into(),
+            content: Some(harness_core::AttachmentContent::Text(source.into())),
+        }],
+        artifact_workspace: Some(output.clone()), defer_builtin_tools: true,
+        context_window: Some(32768), ..Default::default()
+    }).await.unwrap();
+    let events = host.events.lock().unwrap();
+    let file = output.artifact_file(std::path::Path::new("meeting.md"))
+        .ok().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+    let calls: Vec<_> = events.iter().filter_map(|event| match event {
+        Event::ToolStarted { name, .. } => Some(name), _ => None,
+    }).collect();
+    println!("attached document calls={calls:?} saved={file:?}");
+    if events.iter().any(|event| matches!(event, Event::ChatCard { .. }))
+        || !file.starts_with("# ") || !file.contains("\n## ") || !file.contains("09:30")
+        || !file.contains("42") || !file.to_lowercase().contains("room")
+        || file.chars().any(|c| matches!(c, 'А'..='я'))
+    {
+        failures.push("attached document");
+    }
+    assert!(failures.is_empty(), "Unexpected routes or output: {failures:?}");
+}

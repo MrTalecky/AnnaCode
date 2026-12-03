@@ -105,7 +105,18 @@ export type DraftCard = {
 
 export type VisualCard = ChartCard | DiagramCard | InteractiveCard;
 export type InstructionCard = { kind: 'instructions'; title: string; steps: { action: string; detail: string }[] };
-export type ChatCard = InstructionCard | VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
+export type TranslationCard = {
+  kind: 'translation';
+  source_language: string;
+  target_language: string;
+  source_lang?: string | null;
+  target_lang: string;
+  source_text: string;
+  translation: string;
+  pronunciation?: string;
+  note?: string;
+};
+export type ChatCard = TranslationCard | InstructionCard | VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
 
 export function chartData(card: ChartCard): [string[], (string | number)[][]] {
   if (card.labels) {
@@ -147,6 +158,11 @@ function cardBodyMarkdown(card: ChatCard) {
     ].join('\n'));
     return [card.intro, ...groups].filter(Boolean).join('\n\n');
   }
+  if (card.kind === 'translation') return [
+    '### ' + escape(card.source_language), escape(card.source_text),
+    '### ' + escape(card.target_language), escape(card.translation),
+    card.pronunciation && escape(card.pronunciation), card.note && escape(card.note),
+  ].filter(Boolean).join('\n\n');
   if (card.kind === 'instructions') return [escape(card.title), ...card.steps.map((s, i) => (i + 1) + '. ' + escape(s.action) + ' — ' + escape(s.detail))].join('\n');
   if (card.kind === 'drafts') {
     return [`## ${escape(card.title)}`, ...card.variants.map(variant =>

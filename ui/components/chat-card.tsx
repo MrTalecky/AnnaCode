@@ -1,12 +1,29 @@
 import { useId } from 'react';
-import { ArrowUpRight, CloudSun, MapPin } from 'lucide-react';
-import { weatherData, weatherPlace, type ChatCard, type DraftCard, type ItineraryCard, type VisualCaption, type WeatherCard } from '../chat-cards';
+import { ArrowUpRight, CloudSun, MapPin, Pencil } from 'lucide-react';
+import { weatherData, weatherPlace, type ChatCard, type DraftCard, type ItineraryCard, type TranslationCard, type VisualCaption, type WeatherCard } from '../chat-cards';
 import type { Artifact } from '../desktop';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 import { VisualCardView } from './visual-card';
 import { CardDataTable } from './card-data-table';
 import { ImageGallery } from './image-gallery';
+import { Button } from './arc/button/button';
 import { CopyAction } from './reply-actions';
+
+function Translation({ card, onRevise }: { card: TranslationCard; onRevise?: (text: string) => void }) {
+  return <article className="message agent chat-card" data-card="translation" aria-label={card.source_language + ' → ' + card.target_language}>
+    <div className="translation-pair">
+      <section><header><h3>{card.source_language}</h3><div>{onRevise && <Button variant="ghost" size="sm" type="button" aria-label="Edit and translate again" title="Edit and translate again"
+          onClick={() => onRevise(`Translate into ${card.target_language} (${card.target_lang}):\n${card.source_text}`)}><Pencil size={14}/></Button>}<CopyAction label="Copy original" getText={() => card.source_text}/></div></header>
+        <p dir="auto" lang={card.source_lang ?? undefined}>{card.source_text}</p>
+      </section>
+      <section><header><h3>{card.target_language}</h3><CopyAction label="Copy translation" getText={() => card.translation}/></header>
+        <p dir="auto" lang={card.target_lang}>{card.translation}</p>
+        {card.pronunciation && <p className="chat-card-meta" dir="ltr" aria-label="Pronunciation">{card.pronunciation}</p>}
+      </section>
+    </div>
+    {card.note && <p className="translation-note" dir="auto">{card.note}</p>}
+  </article>;
+}
 
 function Itinerary({ card, titleId }: { card: ItineraryCard; titleId: string }) {
   return <>
@@ -74,6 +91,7 @@ export function ChatCardView({ card, caption, onFollowUp, onSave }: {
   onSave?: (title: string, html: string) => Promise<Artifact>;
 }) {
   const titleId = useId();
+  if (card.kind === 'translation') return <Translation card={card} onRevise={onFollowUp}/>;
   if (card.kind === 'images') return <ImageGallery card={card} />;
   return <>
     {caption?.lead_in && <p className="message agent visual-caption">{caption.lead_in}</p>}

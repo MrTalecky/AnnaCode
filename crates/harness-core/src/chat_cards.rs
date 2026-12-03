@@ -18,6 +18,7 @@ pub enum ChatCard {
     Chart(Chart),
     Diagram(diagram::Diagram),
     Instructions(Instructions),
+    Translation(crate::translation::Translation),
     Drafts(crate::message_drafts::Drafts),
     Interactive(InteractiveVisual),
     Images(crate::image_search::ImageGallery),
@@ -144,7 +145,7 @@ struct Instruction {
     detail: String,
 }
 
-pub(crate) fn tools() -> [ToolSpec; 5] {
+pub(crate) fn tools() -> [ToolSpec; 6] {
     let caption = json!({"type":"object","properties":{
         "lead_in":{"type":"string","maxLength":280,"description":"Optional sentence shown directly before this visual. Explain what to look for when the title and context do not suffice."},
         "takeaway":{"type":"string","maxLength":360,"description":"Optional new insight or implication shown directly after the visual. Omit if it would repeat labels, steps or data."},
@@ -190,6 +191,7 @@ pub(crate) fn tools() -> [ToolSpec; 5] {
                 },"required":["name","values"],"additionalProperties":false}}
             },"required":["title","style","series","caption"],"additionalProperties":false}),
         },
+        crate::translation::spec(),
         ToolSpec {
             name: "show_instructions",
             description: "Show 3–8 genuine ordered actions. Start each heading with a verb and explain exactly how to perform it. For one or two actions use plain text. Never pad the list or repeat the rendered steps.",
@@ -212,7 +214,7 @@ pub(crate) fn tools() -> [ToolSpec; 5] {
 }
 
 pub(crate) fn handles(name: &str) -> bool {
-    is_visual(name) || matches!(name, ITINERARY | "show_instructions")
+    is_visual(name) || matches!(name, ITINERARY | "show_instructions" | crate::translation::TOOL)
 }
 
 pub(crate) fn is_visual(name: &str) -> bool {
@@ -225,7 +227,7 @@ pub(crate) struct CaptionPolicy {
     pub russian: bool,
 }
 
-pub(crate) fn show(call: &ToolCall, host: &impl Host, policy: CaptionPolicy) -> Result<(String, bool), String> {
+pub(crate) fn show(call: &ToolCall, host: &impl Host, policy: CaptionPolicy, prompt: &str) -> Result<(String, bool), String> {
     let (card, mut caption) = match call.name.as_str() {
         name @ (CHART | DIAGRAM | VISUAL) => {
             let mut fields: serde_json::Map<String, serde_json::Value> =
@@ -249,6 +251,12 @@ pub(crate) fn show(call: &ToolCall, host: &impl Host, policy: CaptionPolicy) -> 
                 _ => ChatCard::Interactive(interactive(arguments)?),
             };
             (card, caption)
+        }
+        crate::translation::TOOL => {
+            let card = crate::translation::parse(&call.arguments, prompt)?;
+            let complete = card.complete;
+            host.emit(Event::ChatCard { card: ChatCard::Translation(card), caption: None });
+            return Ok(("The original, translation and any usage note are visible. Continue only with other requested work.".into(), complete));
         }
         "show_instructions" => {
             let mut fields: serde_json::Value = serde_json::from_str(&call.arguments).map_err(|_| "Expected instruction fields.")?;
@@ -399,7 +407,7 @@ fn itinerary(arguments: &str) -> Result<Itinerary, String> {
     Ok(itinerary)
 }
 
-fn line(text: &str, max: usize) -> bool {
+pub(crate) fn line(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= max && !text.chars().any(char::is_control)
 }
 
