@@ -34,7 +34,7 @@ try {
         const key = 'agent-harness/workbench/v1';
         if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
           id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',worktree:'/tmp/worktree',prompt:'',preset:'custom',
-          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[],
+          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished',complete:true}],
         }]}));
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
@@ -49,7 +49,7 @@ try {
           }
           if(command==='detached_workspace')return JSON.parse(localStorage.getItem('test/dock-session'));
           if(command==='dock_workspace'){localStorage.setItem('test/dock-return',String(Date.now()));return;}
-          if(command==='worktree_diff')return {workspace:'/tmp/example', status:'',patch:''};
+          if(command==='worktree_diff')return {workspace:'/tmp/worktree', base:'123abcd',status:' M src/main.ts',patch:'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -8 +8,2 @@\n-const old = 1;\n+const value = 2;\n+return value;\n'};
           if(command==='live_browser_surface'){
             if(args.surface) window.browserFrame=args.surface.frame;
             return null;
@@ -104,6 +104,9 @@ try {
         await page.getByRole('button',{name:'Workspace panels'}).click();
         await page.getByRole('menuitemcheckbox',{name,exact:true}).click();
       }
+      const chart=page.getByRole('slider',{name:'Builds, explore by day'});
+      await chart.press('Home');
+      assert.match(await chart.getAttribute('aria-valuetext'),/Mon: 2/);
       const project=page.getByRole('region',{name:'Code project example'});
       const projectToggle=project.getByRole('button',{name:'example',exact:true});
       await projectToggle.waitFor();
@@ -184,7 +187,11 @@ try {
       await reader.getByText('price',{exact:false}).first().waitFor();
       assert.equal(await reader.locator('.project-json-viewer').evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
       const mainTask=page.getByRole('textbox',{name:'Task'});
-      await page.getByRole('button',{name:'Side chat',exact:true}).click();
+      const thinking=page.locator('.finished-activity').first();
+      await thinking.locator('summary').click();
+      assert.equal(await thinking.getAttribute('open'),'');
+      await thinking.locator('summary').click();
+      await page.getByRole('button',{name:'Ask in side chat'}).first().click();
       const side=page.getByRole('region',{name:'Code side chat'});
       await side.getByRole('textbox',{name:'Side question'}).fill('What did we decide in the side pane?');
       await side.getByRole('button',{name:'Send side question'}).click();
@@ -218,6 +225,10 @@ try {
 
       assert.equal(await panel.locator('.project-git').isVisible(),true);
       assert.equal(await page.evaluate(()=>window.shellStarts),1);
+      await panel.getByText('7 unchanged lines').waitFor();
+      await panel.getByRole('button',{name:'Comment on src/main.ts:9',exact:true}).click();
+      await panel.getByRole('textbox',{name:'Line comment'}).press('Escape');
+      assert.equal(await panel.locator('.split-diff-row .hljs-keyword').first().textContent(),'const');
       const divider=panel.getByRole('separator',{name:'Resize git and terminal'});
       const rect=await divider.boundingBox();
       const terminal=panel.locator('.terminal-pane');
@@ -310,6 +321,7 @@ try {
       const newChat=page.getByRole('button',{name:'New session',exact:true});
       await newChat.click();
       const saved=async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));return page.evaluate(()=>JSON.parse(localStorage.getItem('agent-harness/workbench/v1')));};
+      assert.equal(await page.getByRole('button',{name:'Side chat',exact:true}).count(),0);
       const first=await saved();
       assert.notEqual(first.active,chatId);
       await newChat.click();

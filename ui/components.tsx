@@ -406,9 +406,9 @@ function HistorySourceDetails({ source }: { source?: HistorySource }) {
   </div>;
 }
 
-export function ActivityEntry({ entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual }: {
+export function ActivityEntry({ entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual }: {
   entry: Entry; pending?: boolean; status?: string; onReview?: (id: string) => void;
-  replyActions?: boolean; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
+  replyActions?: boolean; onSideQuestion?: () => void; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
   onScenarioSaved?: (source: string) => void;
   onHistoryLink?: (anchor: HistoryAnchor) => boolean;
   historySource?: HistorySource;
@@ -483,7 +483,7 @@ export function ActivityEntry({ entry, pending = false, status, onReview, onPrev
     </ul>}
     {entry.kind === 'agent' ? <>
       <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
-      {replyActions && <ReplyActions text={entry.text} onRepeat={onRepeat} />}
+      {replyActions && <ReplyActions onSideQuestion={onSideQuestion} text={entry.text} onRepeat={onRepeat} />}
     </> : entry.text && <>
       <p>{entry.text}</p>
       {entry.text.trim() && <div className="reply-actions message-actions" role="group" aria-label="Message actions">

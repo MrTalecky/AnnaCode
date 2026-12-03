@@ -1,12 +1,12 @@
-import { CodeBlock, CodeBlockContent, CodeBlockLine, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
-import type { SourceDiscussion } from './highlighted-code';
+import { CodeBlock, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
+import { highlightDiffLine, type SourceDiscussion } from './highlighted-code';
 import { ProjectEditorMenu } from './project-editor-menu';
 import { WorkspaceDock } from './workspace-dock';
 import { ProjectFiles, ProjectTerminal, Source } from './project-tools';
-import { GitCompareArrows, MessageSquarePlus, PanelRightClose, PictureInPicture2, RefreshCw, X } from 'lucide-react';
+import { GitCompareArrows, PanelRightClose, PictureInPicture2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { applyWorktreeReview, readDiffSource, readWorktreeReview, type DiffSource, type WorktreeDiff, type WorktreeReview } from '../desktop';
-import { diffLocation, reviewRows, type DiffComment, type DiffLineAnchor } from '../diff-review';
+import { diffLocation, splitDiffRows, type DiffComment, type DiffLineAnchor } from '../diff-review';
 import type { LiveChat } from '../sessions';
 import { Button } from './arc/button/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
@@ -114,32 +114,42 @@ type DiffDiscussion = {
   onSend: (comment: DiffComment) => Promise<void>;
 };
 
-function ReviewPatch({ diff, onAdd }: { diff: WorktreeDiff; onAdd: DiffDiscussion['onAdd'] }) {
-  const rows = useMemo(() => reviewRows(diff), [diff]);
+function ReviewPatch({ diff, onAdd }: { diff: WorktreeDiff; onAdd?: DiffDiscussion['onAdd'] }) {
+  const rows = useMemo(() => splitDiffRows(diff), [diff]);
   const [editing, setEditing] = useState<{ index: number; anchor: DiffLineAnchor }>();
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { input.current?.focus(); }, [editing]);
 
   return <div className="patch review-patch" aria-label="Git diff">
-    {rows.map(({ raw, oldLine, newLine, kind, anchor }, index) => {
-      const current = editing?.index === index && anchor && diffLocation(editing.anchor) === diffLocation(anchor)
-        && editing.anchor.workspace === anchor.workspace && editing.anchor.base === anchor.base && editing.anchor.text === anchor.text;
+    {rows.map((row, index) => {
+      if ('label' in row) return <div className="split-diff-label" key={index}>{row.label}</div>;
+      const anchor = editing?.index === index ? editing.anchor : undefined;
+      const current = anchor && [row.left, row.right].some(cell =>
+        cell?.anchor && diffLocation(cell.anchor) === diffLocation(anchor) && cell.anchor.text === anchor.text &&
+        cell.anchor.workspace === anchor.workspace && cell.anchor.base === anchor.base);
       return <div key={index}>
-        <div className={`review-patch-row ${kind ?? ''}`}>
-          {anchor ? <button type="button" className="review-line-add" title={`Comment on ${diffLocation(anchor)}`}
-            aria-label={`Comment on ${diffLocation(anchor)}`} aria-expanded={!!current}
-            onClick={() => { setEditing({ index, anchor }); setDraft(''); }}>
-            <MessageSquarePlus size={14} aria-hidden="true" />
-          </button> : <span />}
-          <span className="review-line-number" aria-hidden="true">{oldLine}</span>
-          <span className="review-line-number" aria-hidden="true">{newLine}</span>
-          <code>{raw || ' '}</code>
+        <div className="split-diff-row">
+          {(['left', 'right'] as const).map(side => {
+            const cell = row[side];
+            if (!cell) return <div key={side} className="split-diff-empty"/>;
+            const number = side === 'left' ? cell.oldLine : cell.newLine;
+            const text = cell.raw.slice(1);
+            const html = highlightDiffLine(text, row.path);
+            const target = cell.anchor;
+            return <div key={side} className={'split-diff-cell ' + (cell.kind ?? '')}>
+              {onAdd && target && (side === 'right' || cell.kind === 'removed') ?
+                <button type="button" title={'Comment on ' + diffLocation(target)} aria-label={'Comment on ' + diffLocation(target)}
+                  onClick={() => { setEditing({ index, anchor: target }); setDraft(''); }}>{number}</button> :
+                <span className="split-diff-number">{number}</span>}
+              {html ? <code dangerouslySetInnerHTML={{ __html: html }}/> : <code>{text}</code>}
+            </div>;
+          })}
         </div>
         {current && <form className="review-note-form" onSubmit={event => {
           event.preventDefault();
           if (!draft.trim()) return;
-          onAdd(anchor, draft.trim());
+          onAdd?.(anchor, draft.trim());
           setEditing(undefined);
           setDraft('');
         }}>
@@ -302,10 +312,7 @@ function DiffTabs({ patch, files, renderPatch }: { patch: string; files: ReactNo
     </TabsList>
     <TabsContent value="patch">
       {patch ? <CodeBlock className="source-block"><CodeBlockHeader><CodeBlockTitle>Git diff</CodeBlockTitle><CodeBlockCopyButton value={patch}/></CodeBlockHeader>
-        {renderPatch ?? <CodeBlockContent aria-label="Git diff">{patch.trimEnd().split('\n').map((line, index) =>
-          <CodeBlockLine key={index} variant={line.startsWith('+') && !line.startsWith('+++') ? 'added'
-            : line.startsWith('-') && !line.startsWith('---') ? 'removed' : 'default'}>{line}</CodeBlockLine>
-        )}</CodeBlockContent>}
+        {renderPatch ?? <ReviewPatch diff={{ patch, status: '', workspace: '', base: null }}/>}
       </CodeBlock> : <p className="subtle">No tracked diff. Check Files for untracked changes.</p>}
     </TabsContent>
     <TabsContent value="files">{files}</TabsContent>

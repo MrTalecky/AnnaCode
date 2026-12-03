@@ -98,3 +98,41 @@ export function reviewMessage(comments: DiffComment[]) {
     ].join('\n')),
   ].join('\n\n');
 }
+
+export type SplitDiffRow = { label: string } | { left?: DiffRow; right?: DiffRow; path: string };
+
+export function splitDiffRows(diff: WorktreeDiff): SplitDiffRow[] {
+  const output: SplitDiffRow[] = [];
+  let path = '';
+  let nextOld = 1;
+  let removed: DiffRow[] = [];
+  let added: DiffRow[] = [];
+  const flush = () => {
+    for (let i = 0; i < Math.max(removed.length, added.length); i++)
+      output.push({ path, left: removed[i], right: added[i] });
+    removed = [];
+    added = [];
+  };
+  for (const row of reviewRows(diff)) {
+    if (row.oldLine !== undefined) nextOld = row.oldLine + 1;
+    if (row.kind === 'removed') { removed.push(row); continue; }
+    if (row.kind === 'added') { added.push(row); continue; }
+    flush();
+    if (row.newLine !== undefined) {
+      output.push({ path, left: row, right: row });
+    } else if (row.raw.startsWith('diff --git ')) {
+      nextOld = 1;
+      path = '';
+      output.push({ label: row.raw.slice(11) });
+    } else if (row.raw.startsWith('--- ') || row.raw.startsWith('+++ ')) {
+      path = patchPath(row.raw.slice(4), row.raw.startsWith('+++') ? 'b/' : 'a/') ?? path;
+    } else if (row.raw.startsWith('@@ ')) {
+      const first = Number(row.raw.match(/^@@ -(\d+)/)?.[1]);
+      if (first > nextOld) output.push({ label: (first - nextOld) + ' unchanged lines' });
+    } else if (!row.raw.startsWith('index ')) {
+      output.push({ label: row.raw });
+    }
+  }
+  flush();
+  return output;
+}

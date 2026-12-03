@@ -5,6 +5,12 @@ import { CodeBlock, CodeBlockContent, CodeBlockLine, CodeBlockHeader, CodeBlockT
 
 const aliases: Record<string, string> = { tsx: 'typescript', jsx: 'javascript', mjs: 'javascript', jsonc: 'json', sh: 'bash', zsh: 'bash', yml: 'yaml' };
 
+export function highlightDiffLine(text: string, path: string) {
+  const extension = path.split('.').pop()?.toLowerCase() ?? '';
+  const language = aliases[extension] ?? extension;
+  return hljs.getLanguage(language) ? hljs.highlight(text, { language }).value : undefined;
+}
+
 export type SourceDiscussion = { add: (line: number, text: string, note: string) => void };
 
 function highlightedLines(text: string, grammar: string) {

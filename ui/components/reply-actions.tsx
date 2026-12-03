@@ -1,4 +1,4 @@
-import { Check, Copy, RotateCw } from 'lucide-react';
+import { Check, Copy, MessageSquare, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './arc/button/button';
 
@@ -21,9 +21,10 @@ export function CopyAction({ label, getText }: { label: string; getText: () => s
   </>;
 }
 
-export function ReplyActions({ text, onRepeat }: { text: string; onRepeat?: () => void }) {
+export function ReplyActions({ text, onSideQuestion, onRepeat }: { text: string; onSideQuestion?: () => void; onRepeat?: () => void }) {
   return <div className="reply-actions" role="group" aria-label="Response actions">
     <CopyAction label="Copy response" getText={() => text} />
+    {onSideQuestion && <Button size="sm" variant="ghost" type="button" title="Ask in side chat" aria-label="Ask in side chat" onClick={onSideQuestion}><MessageSquare size={14}/></Button>}
     {onRepeat && <Button size="sm" variant="ghost" type="button" title="Repeat as a new request" aria-label="Repeat request" onClick={onRepeat}>
       <RotateCw size={14} aria-hidden="true" />
     </Button>}

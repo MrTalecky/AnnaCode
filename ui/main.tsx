@@ -1,6 +1,8 @@
+import { TurnEntries } from './components/turn-entries';
 import { PanelDivider } from './components/panel-divider';
 import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { SideChat, emptySideThread, type SideThread } from './components/side-chat';
@@ -311,7 +313,7 @@ function App() {
     try { localStorage.setItem(projectActivityKey, JSON.stringify(projectActivity)); } catch { /* Optional preference. */ }
   }, [projectActivity]);
 
-  const canSideChat = !incognito && view === 'session' && chat.mode === 'code';
+  const canSideChat = !incognito && view === 'session' && chat.mode === 'code' && chat.entries.some(entry => entry.kind === 'user');
   const sideChatOpen = canSideChat && sideOpen === chat.id;
   function toggleSideChat() { setSideOpen(value => value === chat.id ? undefined : chat.id); }
   function updateSideThread(chatId: string, change: (thread: SideThread) => SideThread) {
@@ -478,9 +480,18 @@ function App() {
     void closeIncognito(closed).catch(error => setPrivateError(String(error)));
   }
 
+  function animatePanels(change: () => void) {
+    if (reduceMotion || !document.startViewTransition || !CSS.supports('selector(:active-view-transition-type(workspace-panels))')) {
+      change();
+      return;
+    }
+    const transition = document.startViewTransition({ update: () => flushSync(change), types: ['workspace-panels'] });
+    void transition.ready.catch(() => undefined);
+  }
+
   function toggleSidebar() {
     const hidden = !sidebarHidden;
-    setSidebarHidden(hidden);
+    animatePanels(() => setSidebarHidden(hidden));
     try { localStorage.setItem(sidebarKey, String(hidden)); } catch { /* Optional preference. */ }
   }
 
@@ -873,6 +884,13 @@ function App() {
   }
 
   function sendDraft(text: string) {
+    const sideCommand = text.trim().match(/^\/(?:btw|side)(?:\s+([\s\S]+))?$/u);
+    if (sideCommand && canSideChat && !chat.attachments?.length) {
+      if (sideCommand[1]) updateSideThread(chat.id, current => ({ ...current, draft: sideCommand[1] }));
+      setSideOpen(chat.id);
+      updateChat(chat.id, { prompt: '' });
+      return;
+    }
     const files = incognito ? undefined : chat.attachments;
     if (creating.current.has(chat.id) || loadingCatalog || picking || (!text.trim() && (question || !files?.length)) || !chat.connection.model.trim()) return;
     const output = !incognito && !question && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) ? chat.output : undefined;
@@ -1426,7 +1444,7 @@ function App() {
   const showRightPanel = (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
   const sidePane = sideChatOpen ? <SideChat key={chat.id} thread={sideThreads[chat.id] ?? emptySideThread}
     onDraft={draft => updateSideThread(chat.id, current => ({ ...current, draft }))}
-    onAsk={() => void askSideQuestion()} onClose={() => setSideOpen(undefined)}/> : null;
+    onAsk={() => void askSideQuestion()} onClose={() => animatePanels(() => setSideOpen(undefined))}/> : null;
   async function detachDock() {
     if (!changesOpen || !chat.folder || !changes || dockTransfer.current) return;
     const file = localStorage.getItem('annacode/open-file/' + chat.id) ?? '';
@@ -1502,7 +1520,7 @@ function App() {
       </header> : <>
       <WorkspaceToolbar chat={chat} data={chatMenu} view={view} sidebarHidden={sidebarHidden} canBack={canBack} canForward={canForward}
         busy={state.running || picking} canExport={canExport} exporting={exporting} changesOpen={changesOpen} devPreviewOpen={devPreviewOpen} attention={attention}
-        panes={changesOpen ? changes?.panes : []} onPane={toggleProjectPane}
+        panes={changesOpen ? changes?.panes : []} onPane={pane => animatePanels(() => toggleProjectPane(pane))}
         onWorktree={() => void isolateCodeSession(chat)}
         browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
         sideChatOpen={sideChatOpen} onSideChat={canSideChat ? toggleSideChat : undefined}
@@ -1548,7 +1566,7 @@ function App() {
           }}>
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
-                {chat.entries.map(entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
+                <TurnEntries entries={chat.entries} replies={replies} render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
                   selected={entry.id === browserPage?.id} onOpen={() => {
                     if (closedPageTabs.has(entry.id)) setClosedPageTabs(previous => {
                       const next = new Set(previous);
@@ -1559,7 +1577,10 @@ function App() {
                   }} />
                   : entry.kind === 'artifact' ? <ArtifactCard compact key={entry.id} file={entry.file} onPreview={previewFile}
                   selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
-                  replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(replies.get(entry.id)!) : undefined} onReview={chat.folder && !incognito ? openChanges : undefined}
+                  onSideQuestion={canSideChat && entry.kind === 'agent' ? () => {
+                    updateSideThread(chat.id, current => ({ ...current, draft: current.draft || '> ' + entry.text.slice(0, 800).replaceAll('\n', '\n> ') + '\n\n' }));
+                    setSideOpen(chat.id);
+                  } : undefined} replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(replies.get(entry.id)!) : undefined} onReview={chat.folder && !incognito ? openChanges : undefined}
                   onPreview={incognito ? undefined : previewFile} onHistoryLink={incognito ? undefined : openHistoryMessage}
                   historySource={historySource?.chat_id === chat.id && historySource.message_id === entry.id ? historySource : undefined}
                   onVisualFollowUp={chat.archived ? undefined : text => {
@@ -1583,7 +1604,7 @@ function App() {
                     entries: current.entries.map(item => item.kind === 'trace' && item.id === entry.id
                       ? { ...item, steps: item.steps.map(step => step.kind === 'browser-scenario' && step.source === source
                         ? { ...step, saved: true } : step) } : item),
-                  }))} />)}
+                  }))} />} />
                 {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived && !state.running} />}
               </div>
             ) : (
@@ -1686,7 +1707,7 @@ function App() {
           })),
           onSend: comment => sendDiffComment(chat, comment),
         } : undefined}
-        onSelect={openChanges} onClose={closeChanges} onRefresh={() => void refreshDiff(chat.id)} />}
+        onSelect={openChanges} onClose={() => animatePanels(closeChanges)} onRefresh={() => void refreshDiff(chat.id)} />}
       </div>}
       <ApprovalDialog permission={view === 'session' && !chatAction ? state.permission : null} onDecide={decision} />
       {chatAction && actionChat && (chatAction.action === 'new-group'
