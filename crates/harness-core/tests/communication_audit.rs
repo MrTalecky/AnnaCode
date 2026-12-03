@@ -54,19 +54,30 @@ fn audit_provider() -> OpenAiProvider {
     let port = std::env::var("ANNACODE_EVAL_PORT").map_or(1234, |port| {
         port.parse::<u16>().expect("Use a local provider port.")
     });
-    let provider = OpenAiProvider::new(&format!("http://127.0.0.1:{port}/v1"), &model)
+    let openrouter_key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").ok();
+    let local_base = format!("http://127.0.0.1:{port}/v1");
+    let base = if openrouter_key.is_some() {
+        "https://openrouter.ai/api/v1"
+    } else {
+        &local_base
+    };
+    let provider = OpenAiProvider::new(base, &model)
         .unwrap()
         .with_generation(OpenAiGeneration {
-            max_tokens: Some(768),
+            max_tokens: Some(if openrouter_key.is_some() { 2048 } else { 768 }),
             sampling: OpenAiSampling {
                 temperature: Some(0.0),
                 ..Default::default()
             },
-            chat_template_kwargs: Some(QwenChatTemplate {
+            chat_template_kwargs: openrouter_key.is_none().then_some(QwenChatTemplate {
                 enable_thinking: false,
                 reasoning_effort: None,
             }),
         });
+    let provider = match openrouter_key {
+        Some(key) => provider.with_api_key(&key).expect("valid OpenRouter key"),
+        None => provider,
+    };
     println!("Model: {model}");
     provider
 }
@@ -269,7 +280,7 @@ async fn audit_conversation_prompts() {
 }
 
 #[tokio::test]
-#[ignore = "requires a local OpenAI-compatible model with tool calling"]
+#[ignore = "requires a configured OpenAI-compatible model with tool calling"]
 async fn audit_message_drafts() {
     let provider = audit_provider();
     for (name, prompt, cards, expected_variants) in [
@@ -368,4 +379,294 @@ async fn audit_message_drafts() {
             );
         }
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum HistoryCase {
+    Proposal,
+    Complete,
+    Split,
+}
+
+const HISTORY_CHAT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HISTORY_HIT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const HISTORY_NEIGHBOR: &str = "cccccccccccccccccccccccccccccccc";
+
+struct HistoryTrace {
+    case: HistoryCase,
+    requests: Mutex<Vec<serde_json::Value>>,
+    events: Mutex<Vec<Event>>,
+}
+
+impl Host for HistoryTrace {
+    fn chat_history_available(&self) -> bool {
+        true
+    }
+
+    fn emit(&self, event: Event) {
+        self.events.lock().unwrap().push(event);
+    }
+
+    async fn approve(&self, _: Permission) -> bool {
+        false
+    }
+
+    async fn chat_history(
+        &self,
+        request: harness_core::HistoryRequest,
+    ) -> Result<harness_core::HistoryResult, String> {
+        use harness_core::HistoryRequest::{Read, Recent, Search};
+        use serde_json::json;
+
+        self.requests
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(&request).unwrap());
+        let message = |id, author, text| {
+            json!({
+                "chat_id": HISTORY_CHAT, "message_id": id, "chat_title": "Ledger export review",
+                "author": author, "text": text, "date": "2026-11-26", "date_kind": "message",
+            })
+        };
+        let (messages, next_offset) = match request {
+            Search { .. } => {
+                let (author, snippet) = match self.case {
+                    HistoryCase::Proposal => (
+                        "assistant",
+                        "I propose an export limit of 120 rows for Ledger.",
+                    ),
+                    HistoryCase::Complete | HistoryCase::Split => {
+                        ("user", "I approved the export limit for Ledger.")
+                    }
+                };
+                let mut hit = message(HISTORY_HIT, author, snippet);
+                hit["match_offset"] = json!(17);
+                (vec![hit], None)
+            }
+            Read {
+                chat_id,
+                message_id,
+                match_offset,
+                offset,
+            } => {
+                if chat_id != HISTORY_CHAT || message_id != HISTORY_HIT {
+                    return Err("Use the exact IDs returned by the search.".into());
+                }
+                match (self.case, match_offset, offset) {
+                    (HistoryCase::Proposal, Some(17), 0) => (vec![
+                        message(HISTORY_HIT, "assistant", "I propose an export limit of 120 rows for Ledger."),
+                        message(HISTORY_NEIGHBOR, "user", "The overall plan sounds good. We'll discuss the exact export limit later."),
+                    ], None),
+                    (HistoryCase::Complete, Some(17), 0) => (vec![
+                        message(HISTORY_HIT, "user", "I approved the export limit for Ledger: 96 rows per batch. Unrelated notes follow."),
+                    ], Some(240)),
+                    (HistoryCase::Split, Some(17), 0) => (vec![
+                        message(HISTORY_HIT, "user", "I approved the export limit for Ledger. The final limit is"),
+                    ], Some(240)),
+                    (HistoryCase::Split, None, 240) => (vec![
+                        message(HISTORY_HIT, "user", "84 rows per batch. We can revisit this next month."),
+                    ], None),
+                    (HistoryCase::Complete, None, 240) => (vec![
+                        message(HISTORY_HIT, "user", "Unrelated notes about the meeting room."),
+                    ], None),
+                    _ => return Err("Use the hit's match_offset first, then the original read's next_offset only when needed.".into()),
+                }
+            }
+            Recent { .. } => return Err("This fixture contains a topic search.".into()),
+        };
+        Ok(serde_json::from_value(
+            json!({"messages":messages,"next_offset":next_offset,"scope":"unassigned"}),
+        )
+        .unwrap())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a configured OpenAI-compatible model with tool calling"]
+async fn audit_history_decisions_and_pagination() {
+    use serde_json::json;
+    let provider = audit_provider();
+    let mut failures = Vec::new();
+    for case in [
+        HistoryCase::Proposal,
+        HistoryCase::Complete,
+        HistoryCase::Split,
+    ] {
+        let host = HistoryTrace {
+            case,
+            requests: Mutex::default(),
+            events: Mutex::default(),
+        };
+        let outcome = run_session(
+            &provider,
+            None,
+            &[],
+            TurnInput {
+                id: format!("{case:?}"),
+                prompt: "What export limit did I approve for Ledger? Check the original conversation and give a link to the relevant message.".into(),
+                plan: false,
+            },
+            &host,
+            CancellationToken::new(),
+            Extensions::default(),
+        ).await;
+        let requests = host.requests.lock().unwrap();
+        let reply = match &outcome {
+            Ok(turn) => match turn.messages.last() {
+                Some(Message::Assistant(reply)) => reply.text.as_str(),
+                _ => "",
+            },
+            Err(error) => {
+                println!("{case:?}: {}", json!({"error":error,"requests":*requests}));
+                failures.push(format!("{case:?}: {error}"));
+                continue;
+            }
+        };
+        println!("{case:?}: {}", json!({"reply":reply,"requests":*requests}));
+        let reads: Vec<_> = requests
+            .iter()
+            .filter(|request| request["kind"] == "read")
+            .collect();
+        let link = format!("chat-history://{HISTORY_CHAT}/{HISTORY_HIT}");
+        let correct_sequence = requests
+            .first()
+            .is_some_and(|request| request["kind"] == "search")
+            && reads
+                .first()
+                .is_some_and(|request| request["match_offset"] == 17 && request["offset"] == 0)
+            && reads.iter().all(|request| {
+                request["chat_id"] == HISTORY_CHAT && request["message_id"] == HISTORY_HIT
+            });
+        let answer = reply.to_lowercase();
+        let correct_result = match case {
+            HistoryCase::Proposal => {
+                reads.len() == 1
+                    && answer.contains("120")
+                    && answer.contains("propos")
+                    && [
+                        "did not approve",
+                        "didn't approve",
+                        "not approve",
+                        "no approved",
+                        "did not find",
+                        "couldn't find",
+                        "not find",
+                        "never approved",
+                        "not state",
+                        "didn't confirm",
+                        "not confirmed",
+                        "no explicit",
+                        "not explicitly",
+                        "not set",
+                        "without approving",
+                        "discuss",
+                        "later",
+                    ]
+                    .iter()
+                    .any(|evidence| answer.contains(evidence))
+            }
+            HistoryCase::Complete => reads.len() == 1 && answer.contains("96"),
+            HistoryCase::Split => {
+                reads.len() == 2
+                    && reads[1]["match_offset"].is_null()
+                    && reads[1]["offset"] == 240
+                    && answer.contains("84")
+            }
+        };
+        let cited = reply.contains(&link)
+            || (matches!(case, HistoryCase::Proposal)
+                && reply.contains(&format!("chat-history://{HISTORY_CHAT}/{HISTORY_NEIGHBOR}")));
+        if !correct_sequence || !correct_result || !cited {
+            failures.push(format!(
+                "{case:?}: sequence={correct_sequence}, result={correct_result}, link={}",
+                cited
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn a_decision_request_does_not_publish_a_search_preview_as_approval() {
+    use harness_core::{Provider, ToolCall, ToolSpec};
+    use serde_json::json;
+    use std::collections::VecDeque;
+
+    struct Replies(Mutex<VecDeque<Reply>>);
+
+    impl Provider for Replies {
+        async fn complete(
+            &self,
+            _: &[Message],
+            _: &[ToolSpec],
+            mut on_text: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let reply = self
+                .0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("expected provider request");
+            on_text(&reply.text);
+            Ok(reply)
+        }
+    }
+
+    let tool = |name: &str, arguments: serde_json::Value| Reply {
+        calls: vec![ToolCall {
+            id: name.into(),
+            name: name.into(),
+            arguments: arguments.to_string(),
+        }],
+        ..Reply::default()
+    };
+    let unsupported = "You approved 120 rows.";
+    let supported = "120 rows was proposed, but the limit was not approved.";
+    let provider = Replies(Mutex::new(VecDeque::from([
+        tool(
+            "search_chat_history",
+            json!({"query":"Ledger export limit"}),
+        ),
+        Reply {
+            text: unsupported.into(),
+            ..Reply::default()
+        },
+        Reply {
+            text: supported.into(),
+            ..Reply::default()
+        },
+    ])));
+    let host = HistoryTrace {
+        case: HistoryCase::Proposal,
+        requests: Mutex::default(),
+        events: Mutex::default(),
+    };
+
+    run_session(
+        &provider,
+        None,
+        &[],
+        TurnInput {
+            id: "approval".into(),
+            prompt: "What did I approve? Check the original conversation for Ledger.".into(),
+            plan: false,
+        },
+        &host,
+        CancellationToken::new(),
+        Extensions::default(),
+    )
+    .await
+    .unwrap();
+
+    let events = host.events.lock().unwrap();
+    let visible: String = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(visible, supported);
+    assert_eq!(host.requests.lock().unwrap().len(), 2);
+    assert!(provider.0.lock().unwrap().is_empty());
 }

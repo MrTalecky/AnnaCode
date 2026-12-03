@@ -7,6 +7,84 @@ pub(crate) const SEARCH: &str = "search_chat_history";
 pub(crate) const READ: &str = "read_chat_history";
 pub(crate) const RECENT: &str = "list_recent_chats";
 
+pub(crate) fn requires_original(prompt: &str) -> bool {
+    let prompt = prompt.to_lowercase();
+    [
+        "check the original conversation",
+        "verify the original",
+        "what did i approve",
+        "what did we decide",
+        "did i approve",
+        "проверь исходный чат",
+        "проверь исходное сообщение",
+        "что мы решили",
+        "что я утвердил",
+        "я утвердил ли",
+    ]
+    .iter()
+    .any(|phrase| prompt.contains(phrase))
+}
+
+pub(crate) fn has_messages(result: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(result)
+        .ok()
+        .and_then(|value| {
+            value["matches"]
+                .as_array()
+                .map(|matches| !matches.is_empty())
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn read_only_hit(result: &str, id: &str) -> Option<ToolCall> {
+    let value: serde_json::Value = serde_json::from_str(result).ok()?;
+    let [hit] = value["matches"].as_array()?.as_slice() else {
+        return None;
+    };
+    let message = &hit["message"];
+    let chat_id = message["chat_id"].as_str().filter(|id| valid_id(id))?;
+    let message_id = message["message_id"].as_str().filter(|id| valid_id(id))?;
+    Some(ToolCall {
+        id: format!("history-read-{id}"),
+        name: READ.into(),
+        arguments: json!({"chat_id":chat_id,"message_id":message_id,"match_offset":message["match_offset"]}).to_string(),
+    })
+}
+
+pub(crate) fn reports_cut_off_detail(text: &str) -> bool {
+    let text = text.to_lowercase();
+    [
+        "value is cut off",
+        "detail is cut off",
+        "number is cut off",
+        "limit is cut off",
+        "value was cut off",
+        "value is truncated",
+        "число обрывается",
+        "значение обрывается",
+        "значение обрезано",
+        "нужная деталь обрывается",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase))
+}
+
+pub(crate) fn continue_read(call: &ToolCall, result: &str) -> Option<ToolCall> {
+    let result: serde_json::Value = serde_json::from_str(result).ok()?;
+    let next = result["next_offset"].as_u64()?;
+    let original: serde_json::Value = serde_json::from_str(&call.arguments).ok()?;
+    if next <= original["offset"].as_u64().unwrap_or(0) {
+        return None;
+    }
+    let chat_id = original["chat_id"].as_str().filter(|id| valid_id(id))?;
+    let message_id = original["message_id"].as_str().filter(|id| valid_id(id))?;
+    Some(ToolCall {
+        id: format!("history-page-{}", call.id),
+        name: READ.into(),
+        arguments: json!({"chat_id":chat_id,"message_id":message_id,"offset":next}).to_string(),
+    })
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryRequest {
@@ -100,7 +178,7 @@ pub(crate) fn tools() -> [ToolSpec; 3] {
     [
         ToolSpec {
             name: SEARCH,
-            description: "Find previous messages by topic. If the user refers to their last chat or a time window, call list_recent_chats first to identify the chat even when the topic is known. Search within that chat_id. Read the original when a hit does not settle the question.",
+            description: "Start here for a named topic or project unless the user refers to their last chat or a time window. If they do, identify the chat using list_recent_chats first and search within that chat_id. Search matches are excerpts. Read the original to verify an approved decision or recover a missing detail.",
             schema: json!({"type":"object","properties":{
                 "query":{"type":"string","maxLength":200,"description":"Topic terms or a phrase from the discussion. Use an empty query only with a date filter."},
                 "chat_id":{"type":"string","description":"Optional chat ID or complete chat-history link. This only narrows the existing access scope."},
@@ -112,7 +190,7 @@ pub(crate) fn tools() -> [ToolSpec; 3] {
         },
         ToolSpec {
             name: RECENT,
-            description: "Use first for the user's last chat, yesterday or another time window, even if a topic is named. For the last chat, set limit to 1. Returns chat IDs and message anchors. Then search within that chat or read its anchor.",
+            description: "Use only for an explicitly time-based request such as the user's last chat, yesterday or a date range. For a known topic with no time reference, use search_chat_history instead. Use limit 1 for the last chat.",
             schema: json!({"type":"object","properties":{
                 "period":{"type":"string","enum":["today","yesterday","last_week","last_seven_days"],"description":"Local time window. last_week is the previous Monday through Sunday. Use period or explicit dates."},
                 "after":{"type":"string","description":"Inclusive local date YYYY-MM-DD. Omit period when using dates."},
@@ -123,12 +201,12 @@ pub(crate) fn tools() -> [ToolSpec; 3] {
         },
         ToolSpec {
             name: READ,
-            description: "Read a specific original message and its neighbors. Pass match_offset from search to open a long message near the match, for example to verify whether a proposal was accepted.",
+            description: "Read an original message and its neighbors. Verify decisions against an explicit user message. Use the hit's exact chat ID, message ID and match_offset on the first read.",
             schema: json!({"type":"object","properties":{
                 "chat_id":{"type":"string","description":"Exact chat ID returned with the message."},
                 "message_id":{"type":"string","description":"Exact message ID returned by history search."},
                 "match_offset":{"type":"integer","minimum":0,"description":"Use the search hit's match_offset on the first read to include nearby messages."},
-                "offset":{"type":"integer","minimum":0,"description":"On subsequent reads, use next_offset from the previous read only if the relevant passage continues. Omit match_offset when continuing."}
+                "offset":{"type":"integer","minimum":0,"description":"Continue the same message only if a detail needed for the answer was cut off. Copy next_offset from that read into offset and omit match_offset."}
             },
                 "required":["chat_id","message_id"],"additionalProperties":false}),
         },
@@ -340,7 +418,14 @@ mod tests {
         assert_eq!(result["chats"][0]["chat"]["last_activity_date"], "2026-11-26");
         assert_eq!(result["chats"][0]["link"], format!("chat-history://{}/{}", "a".repeat(32), "b".repeat(32)));
         assert_eq!(result["next_offset"], 1);
-        let invalid = ToolCall { arguments: r#"{"period":"yesterday","after":"2026-11-01"}"#.into(), ..call };
-        assert!(execute(&invalid, &LocalHistory, &CancellationToken::new()).await.is_err());
+        let invalid = ToolCall {
+            arguments: r#"{"period":"yesterday","after":"2026-11-01"}"#.into(),
+            ..call
+        };
+        assert!(
+            execute(&invalid, &LocalHistory, &CancellationToken::new())
+                .await
+                .is_err()
+        );
     }
 }

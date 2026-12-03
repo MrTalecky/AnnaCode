@@ -572,6 +572,11 @@ pub async fn run_session(
     let mut missing_output_retry_for = None;
     let mut draft_retry_for = None;
     let mut draft_shown_for = None;
+    let mut history_pending_for = None;
+    let mut history_read_fallback = None;
+    let mut history_retry_for = None;
+    let mut history_continuation = None;
+    let mut history_auto_paged_for = None;
     let mut current_input = input.id.clone();
     let mut user_message_ids = vec![(history.len(), current_input.clone())];
     let chat_output = extensions
@@ -727,7 +732,8 @@ pub async fn run_session(
     let history_available = !extensions.chat_only && host.chat_history_available();
     if history_available {
         tools.extend(chat_history::tools());
-        system.push_str("\nFor prior work missing from this chat, use history before answering. For “в моём последнем чате” or “in my last chat”, call list_recent_chats with limit 1 before any topic search. For a known topic, search_chat_history with distinctive words and the chat_id when known. Verify decisions in the original with read_chat_history and match_offset. An incomplete excerpt is a reason to read, not to assume a decision was absent. Cite the chat and message, and attribute decisions to explicit user evidence. Read another page only for a cut-off detail. Ask what they mean only if the reference gives neither topic nor time. Skip lookups for self-contained questions or when asked to stop. Settings → Privacy controls history access.");
+        system.push_str("\n\n");
+        system.push_str(include_str!("../prompts/history-use.md"));
     } else if extensions.history_reference_off {
         system.push_str("\nSearch and reference past chats is off in Settings → Privacy. If asked about an earlier chat, say where this setting is and use any evidence in the current conversation. Saved chats remain in local history.");
     }
@@ -838,6 +844,9 @@ pub async fn run_session(
         let evidence_instruction = routes.evidence_instruction();
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
+        let verify_history = history_available && chat_history::requires_original(latest_user);
+        let history_pending = history_pending_for.as_ref() == Some(&current_input);
+
         review_requested |= independent_review::requested(latest_user);
         let review_required = communication.independent_review() || review_requested;
         let attachments_in_history = communication::refers_to_attachment(latest_user).then(|| {
@@ -936,11 +945,30 @@ pub async fn run_session(
         } else {
             tools.retain(|tool| tool.name != web_evidence::SUBMIT);
         }
-        let brief_evaluation = matches!(answer_guidance, Some(communication::AnswerGuidance::BriefEvaluation(_)));
-        let withhold_draft = review_required || brief_evaluation || ask_first || check_citations || needs_lookup || pending_delivery.is_some() || waiting_for_output || hold_image_draft || hold_visual || card_only || draft_card_available || mcp_discovery.is_some();
+        let brief_evaluation = matches!(
+            answer_guidance,
+            Some(communication::AnswerGuidance::BriefEvaluation(_))
+        );
+        let withhold_draft = review_required
+            || brief_evaluation
+            || ask_first
+            || check_citations
+            || needs_lookup
+            || pending_delivery.is_some()
+            || waiting_for_output
+            || hold_image_draft
+            || hold_visual
+            || card_only
+            || draft_card_available
+            || verify_history
+            || mcp_discovery.is_some();
         let guides: Vec<_> = deferred.guides(latest_user).collect();
         if let Message::System(system) = &mut messages[0] {
             system.truncate(base_system_length);
+            if history_pending {
+                system.push_str("\nThe search returned previews. Read the relevant original using read_chat_history now. Use its IDs and match_offset. Answer only after reading the original.");
+            }
+
             for guide in guides {
                 system.push_str("\n\n");
                 system.push_str(guide.instructions);
@@ -1082,6 +1110,11 @@ pub async fn run_session(
         let retry_tools;
         let request_tools = if ask_first && let Some(question) = tools.iter().find(|tool| tool.name == decision::ASK_USER) {
             std::slice::from_ref(question)
+        } else if history_pending
+            && history_retry_for.as_ref() == Some(&current_input)
+            && let Some(reader) = tools.iter().find(|tool| tool.name == chat_history::READ)
+        {
+            std::slice::from_ref(reader)
         } else if waiting_for_output && missing_output_retry_for.as_ref() == Some(&current_input)
             && pending_delivery.is_none()
         {
@@ -1223,6 +1256,41 @@ pub async fn run_session(
                 question_retry_for = Some(current_input.clone());
                 continue;
             }
+        }
+        if history_pending && reply.calls.is_empty() {
+            if let Some(call) = history_read_fallback.take()
+                && remaining > 0
+            {
+                reply = Reply {
+                    calls: vec![call],
+                    ..Reply::default()
+                };
+            } else if history_retry_for.as_ref() != Some(&current_input) && remaining > 0 {
+                history_retry_for = Some(current_input.clone());
+                continue;
+            } else {
+                return Err(if russian_reply {
+                    "Не удалось прочитать исходное сообщение и подтвердить решение."
+                } else {
+                    "The original message could not be read to verify the decision."
+                }
+                .into());
+            }
+        }
+        if verify_history
+            && reply.calls.is_empty()
+            && remaining > 0
+            && history_auto_paged_for.as_ref() != Some(&current_input)
+            && chat_history::reports_cut_off_detail(&reply.text)
+            && let Some((id, _)) = &history_continuation
+            && id == &current_input
+            && let Some((_, call)) = history_continuation.take()
+        {
+            history_auto_paged_for = Some(current_input.clone());
+            reply = Reply {
+                calls: vec![call],
+                ..Reply::default()
+            };
         }
         if draft_card_required && reply.calls.is_empty()
             && draft_retry_for.as_ref() != Some(&current_input) && remaining > 0
@@ -1596,7 +1664,37 @@ pub async fn run_session(
                 chat_history::SEARCH | chat_history::READ | chat_history::RECENT
             ) {
                 if history_available {
-                    chat_history::execute(&call, host, &cancel).await
+                    let result = chat_history::execute(&call, host, &cancel).await;
+                    if verify_history
+                        && result
+                            .as_ref()
+                            .is_ok_and(|text| chat_history::has_messages(text))
+                    {
+                        match call.name.as_str() {
+                            chat_history::SEARCH => {
+                                if history_pending_for.as_ref() != Some(&current_input) {
+                                    history_retry_for = None;
+                                }
+                                history_pending_for = Some(current_input.clone());
+                                history_continuation = None;
+                                history_read_fallback = result
+                                    .as_ref()
+                                    .ok()
+                                    .and_then(|text| chat_history::read_only_hit(text, &call.id));
+                            }
+                            chat_history::READ => {
+                                history_pending_for = None;
+                                history_read_fallback = None;
+                                history_continuation = result
+                                    .as_ref()
+                                    .ok()
+                                    .and_then(|text| chat_history::continue_read(&call, text))
+                                    .map(|next| (current_input.clone(), next));
+                            }
+                            _ => {}
+                        }
+                    }
+                    result
                 } else {
                     Err(ToolFailure::new(
                         ToolStatus::Unavailable,
