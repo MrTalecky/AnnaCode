@@ -1,6 +1,6 @@
 # AnnaCode
 
-Desktop workspace for a coding agent with interchangeable model providers. The [macOS 1.0 roadmap](MACOS-V1-ROADMAP.md) tracks feature parity, model behavior and release checks. [PRD](PRD-V1.md) · [Prompt audit](PROMPT-AUDIT.md)
+Desktop workspace for a coding agent with interchangeable model providers. The [macOS 1.0 roadmap](MACOS-V1-ROADMAP.md) tracks feature parity, model behavior and release checks. [PRD](PRD-V1.md) · [Prompt audit](PROMPT-AUDIT.md) · [Contributing](CONTRIBUTING.md)
 
 ## Run on macOS
 
