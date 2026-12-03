@@ -230,6 +230,12 @@ impl ResultRoutes {
             .iter()
             .find(|skill| skill.id == request.id)
             .ok_or_else(|| ToolFailure::new(ToolStatus::Unavailable, "Unknown skill."))?;
+        if request.for_proposal {
+            if !extensions.allow_skill_proposals || request.route_id.is_some() {
+                return Err("Reading source instructions for a skill draft requires proposal support and no route_id.".into());
+            }
+            return Ok(json!({"source_id":skill.id,"description":skill.description,"instructions":skill.instructions,"purpose":"reference for a personal skill proposal","next":"Use propose_skills to show the requested draft. Pass this source_id and a distinct personal name."}).to_string());
+        }
         if skill.workflow.formats().is_empty() {
             return Ok(skill.instructions.clone());
         }
@@ -420,7 +426,7 @@ mod tests {
 
     #[test]
     fn staged_skill_is_bound_to_its_route_and_prepared_headings() {
-        let extensions = Extensions {
+        let mut extensions = Extensions {
             skills: vec![Skill {
                 id: "local:report".into(),
                 description: "Fill a report".into(),
@@ -459,6 +465,12 @@ mod tests {
         let mut routes = ResultRoutes::default();
         let (receipt, _) = routes.select("first", &route, &extensions, None).unwrap();
         assert!(receipt.contains("after_outline"));
+        let reference = call(skill_workflow::READ, json!({"id":"local:report","for_proposal":true}));
+        assert!(routes.skill_call("first", &reference, &extensions).is_err());
+        extensions.allow_skill_proposals = true;
+        let mixed = call(skill_workflow::READ, json!({"id":"local:report","for_proposal":true,"route_id":"result-1"}));
+        assert!(routes.skill_call("first", &mixed, &extensions).is_err());
+        assert!(routes.skill_call("first", &reference, &extensions).unwrap().contains("EDITOR INSTRUCTIONS"));
         assert!(routes.skill_call("first", &read, &extensions).is_err());
         assert!(
             routes

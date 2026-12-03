@@ -41,14 +41,18 @@ impl SkillWorkflow {
     }
 }
 
-pub(crate) fn read_spec() -> ToolSpec {
+pub(crate) fn read_spec(allow_proposals: bool) -> ToolSpec {
+    let mut schema = json!({"type":"object","properties":{
+        "id":{"type":"string"},
+        "route_id":{"type":"string","description":"The active route from route_result for a staged skill."}
+    },"required":["id"],"additionalProperties":false});
+    if allow_proposals {
+        schema["properties"]["for_proposal"] = json!({"type":"boolean","description":"Set true to read the original instructions as reference for a personal skill draft. Omit route_id. This does not prepare an editor."});
+    }
     ToolSpec {
         name: READ,
-        description: "Load an enabled skill by exact ID. Read research skills when relevant. For a staged editor skill, first complete the preparation step named by the result route, then pass that route_id here.",
-        schema: json!({"type":"object","properties":{
-            "id":{"type":"string"},
-            "route_id":{"type":"string","description":"The active route from route_result for a staged skill."}
-        },"required":["id"],"additionalProperties":false}),
+        description: "Read an enabled skill by exact ID. When using staged skills to create a file, first complete the preparation from the result route and pass its route_id.",
+        schema,
     }
 }
 
@@ -77,6 +81,8 @@ pub(crate) fn outline_spec() -> ToolSpec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReadRequest {
+    #[serde(default)]
+    pub(crate) for_proposal: bool,
     pub(crate) id: String,
     pub(crate) route_id: Option<String>,
 }

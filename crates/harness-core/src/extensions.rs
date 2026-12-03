@@ -107,10 +107,10 @@ impl Extensions {
         }
         let staged_available = result_routing && !self.chat_only && !plan;
         let skills: Vec<_> = self.skills.iter().filter(|skill| {
-            staged_available || skill.workflow.formats().is_empty()
+            staged_available || self.allow_skill_proposals || skill.workflow.formats().is_empty()
         }).collect();
         if !self.chat_only && !skills.is_empty() {
-            tools.push(crate::skill_workflow::read_spec());
+            tools.push(crate::skill_workflow::read_spec(self.allow_skill_proposals));
             system.push_str("\nUse read_skill when a skill matches the task. Available skills:\n");
             for skill in &skills {
                 let owner = if self.personal_skill_revisions.contains_key(&skill.id) { ", personal" } else { "" };

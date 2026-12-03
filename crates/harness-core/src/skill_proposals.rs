@@ -15,6 +15,8 @@ pub struct SkillProposal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_revision: Option<String>,
 }
 
@@ -26,6 +28,11 @@ pub struct SkillProposals {
 
 impl SkillProposal {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(source) = &self.source_id {
+            if self.target.is_some() || source.rsplit(':').next() == Some(&self.name) {
+                return Err("A variation is a new personal skill. Give it a distinct name and omit target.".into());
+            }
+        }
         if self.name.len() > 64
             || !self.name.split('-').all(|part| {
                 !part.is_empty()
@@ -138,7 +145,7 @@ pub(crate) fn spec() -> ToolSpec {
         description: "Show up to three complete skill drafts for the user to review and save. No disk writes. For updates read the current personal skill and provide its target ID. For imported or built-in skills use a new name.",
         schema: json!({"type":"object","additionalProperties":false,"required":["proposals"],"properties":{
             "proposals":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["name","description","instructions"],
-            "properties":{"name":{"type":"string","maxLength":64,"pattern":"^[a-z0-9]+(-[a-z0-9]+)*$","description":"Unique ASCII slug using lowercase a-z, digits and single hyphens; transliterate if needed."},"description":{"type":"string","maxLength":1024,"description":"When to apply this skill."},"instructions":{"type":"string","description":"Complete reusable Markdown instructions. Use placeholders for changing inputs, including in examples. Leave this task’s identifiers and data out unless the user wants them as permanent defaults. The harness supplies frontmatter."},"target":{"type":"string","description":"Exact registered personal skill ID for an update. Omit for a new skill."}}}}
+            "properties":{"name":{"type":"string","maxLength":64,"pattern":"^[a-z0-9]+(-[a-z0-9]+)*$","description":"Unique ASCII slug using lowercase a-z, digits and single hyphens; transliterate if needed."},"description":{"type":"string","maxLength":1024,"description":"When to apply this skill."},"instructions":{"type":"string","description":"Complete reusable Markdown instructions. Use placeholders for changing inputs, including in examples. Leave this task’s identifiers and data out unless the user wants them as permanent defaults. The harness supplies frontmatter."},"source_id":{"type":"string","description":"Required for a personal variation: the exact ID of the original read in a prior response. Give the new skill a different name and omit target."},"target":{"type":"string","description":"Exact registered personal skill ID for an update. Omit for a new skill."}}}}
         }}),
     }
 }
@@ -147,6 +154,7 @@ pub(crate) fn show(
     arguments: &str,
     extensions: &Extensions,
     read: &HashSet<String>,
+    sources: &HashSet<String>,
     history: &[Message],
     host: &impl Host,
 ) -> Result<String, String> {
@@ -154,9 +162,24 @@ pub(crate) fn show(
     if !(1..=3).contains(&batch.proposals.len()) {
         return Err("Include one to three proposals.".into());
     }
+    if let [draft] = batch.proposals.as_mut_slice()
+        && draft.source_id.is_none() && draft.target.is_none() && sources.len() == 1
+    {
+        draft.source_id = sources.iter().next().cloned();
+    }
+    if !sources.is_empty()
+        && !batch.proposals.iter().any(|draft| draft.source_id.as_ref().is_some_and(|id| sources.contains(id)))
+    {
+        return Err("For a variation, specify which inspected source_id this draft adapts.".into());
+    }
     let mut names = HashSet::new();
     for draft in &mut batch.proposals {
         draft.validate()?;
+        if let Some(source) = &draft.source_id {
+            if !read.contains(source) || !extensions.skills.iter().any(|skill| &skill.id == source) {
+                return Err("Read the registered source_id with read_skill before drafting its variation.".into());
+            }
+        }
         if draft.base_revision.is_some() || !names.insert(draft.name.clone()) {
             return Err("Use distinct names and leave revision tracking to the harness.".into());
         }
@@ -260,6 +283,28 @@ mod tests {
     }
 
     #[test]
+    fn a_personal_variation_requires_an_identifiable_registered_source() {
+        let host = Cards::default();
+        let id = "builtin:report";
+        let extensions = Extensions {
+            skills: vec![crate::Skill {
+                id: id.into(),
+                description: "Review a report".into(),
+                instructions: "Check totals".into(),
+                workflow: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let read = HashSet::from([id.to_owned()]);
+        let args = json!({"proposals":[{"name":"my-report","description":"Review my report","instructions":"Check totals and dates."}]}).to_string();
+        let ambiguous = HashSet::from([id.to_owned(), "plugin:other".into()]);
+        assert!(show(&args, &extensions, &read, &ambiguous, &[], &host).is_err());
+        assert!(show(&args, &extensions, &HashSet::new(), &read, &[], &host).is_err());
+        show(&args, &extensions, &read, &read, &[], &host).unwrap();
+        assert!(matches!(&host.0.lock().unwrap()[..], [Event::ChatCard {card: ChatCard::SkillProposals(batch), ..}] if batch.proposals[0].source_id.as_deref() == Some(id) && batch.proposals[0].target.is_none()));
+    }
+
+    #[test]
     fn validates_whole_batch_and_only_emits_new_reviewable_cards() {
         let host = Cards::default();
         let mut extensions = Extensions::default();
@@ -267,23 +312,23 @@ mod tests {
         let draft = json!({"name":"release-brief","description":"When preparing a release","instructions":"List the shipped changes."});
         let args = |items: Vec<serde_json::Value>| json!({"proposals":items}).to_string();
         for invalid in [vec![], vec![draft.clone(); 4], vec![draft.clone(); 2]] {
-            assert!(show(&args(invalid), &extensions, &read, &[], &host).is_err());
+            assert!(show(&args(invalid), &extensions, &read, &HashSet::new(), &[], &host).is_err());
         }
         let mut update = draft.clone();
         update["target"] = json!("personal:release-brief");
         extensions
             .personal_skill_revisions
             .insert("personal:release-brief".into(), "revision".into());
-        assert!(show(&args(vec![update.clone()]), &extensions, &read, &[], &host).is_err());
+        assert!(show(&args(vec![update.clone()]), &extensions, &read, &HashSet::new(), &[], &host).is_err());
         assert!(host.0.lock().unwrap().is_empty());
         read.insert("personal:release-brief".into());
         let args = args(vec![update]);
-        let receipt = show(&args, &extensions, &read, &[], &host).unwrap();
+        let receipt = show(&args, &extensions, &read, &HashSet::new(), &[], &host).unwrap();
         let history = [Message::Tool {
             id: "proposal-1".into(),
             result: receipt,
         }];
-        assert!(show(&args, &extensions, &read, &history, &host).is_err());
+        assert!(show(&args, &extensions, &read, &HashSet::new(), &history, &host).is_err());
         let cards = host.0.lock().unwrap();
         assert!(
             matches!(&cards[..], [Event::ChatCard {card:ChatCard::SkillProposals(batch), ..}] if batch.proposals[0].base_revision.as_deref() == Some("revision"))

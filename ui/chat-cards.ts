@@ -128,7 +128,7 @@ export type QuizProgress = {
   mode: PracticeMode; question: number; answers: number[]; flashcard: number; flipped: boolean;
 };
 export type SkillProposal = {
-  name: string; description: string; instructions: string; target?: string; base_revision?: string;
+  name: string; description: string; instructions: string; target?: string; source_id?: string; base_revision?: string;
 };
 export type SkillProposalCard = { kind: 'skill_proposals'; proposals: SkillProposal[] };
 export function skillMarkdown(draft: SkillProposal) {

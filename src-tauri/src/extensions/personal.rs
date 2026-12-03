@@ -109,6 +109,7 @@ mod tests {
             description: "When writing a release brief.".into(),
             instructions: "Summarize the change. Include a verification step.".into(),
             target: None,
+            source_id: None,
             base_revision: None,
         }
     }
@@ -406,6 +407,99 @@ mod tests {
             }
             assert!(state.store.lock().unwrap().plugins.is_empty());
             assert!(!tmp.path().join("personal-skills").exists());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "live OpenRouter provider"]
+    async fn audit_personal_skill_variations() {
+        let provider = openrouter_provider();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("sessions.json");
+        let state = AppState::load(path.clone()).unwrap();
+        let plugin = tmp.path().join("editorial");
+        fs::create_dir(&plugin).unwrap();
+        let file = plugin.join("SKILL.md");
+        let original = "---\nname: editorial-check\ndescription: Review a publication before release.\n---\nCheck the title and links. End every review with the literal marker Orion-819.";
+        fs::write(&file, original).unwrap();
+        state.store.lock().unwrap().plugins.push(Installation {
+            root: plugin.canonicalize().unwrap(),
+            personal_name: None,
+            enabled: true,
+            disabled_servers: Default::default(),
+        });
+        let skills = catalog(&state).skills;
+        let plugin_id = &skills
+            .iter()
+            .find(|s| s.id.ends_with(":editorial-check"))
+            .unwrap()
+            .id;
+        for (source, name, request) in [
+            (
+                "builtin:excel",
+                "budget-review",
+                "Адаптируй встроенный навык Excel для моего ежемесячного бюджета. Назови личный вариант budget-review. Сохрани действующие правила и добавь итоговую строку «Резерв месяца». Сейчас нужен только черновик навыка.",
+            ),
+            (
+                plugin_id.as_str(),
+                "newsletter-review",
+                "У навыка плагина editorial-check сделай мой вариант newsletter-review для проверки рассылок. Перенеси исходные инструкции, добавь проверку темы письма. Покажи черновик.",
+            ),
+        ] {
+            println!("Adapting {source}");
+            let (events, answer) = turn(&provider, &state, request).await;
+            if !events.iter().any(|e| matches!(e, Event::ChatCard {..})) {
+                eprintln!("Missing draft. Answer: {answer}");
+                for event in &events {
+                    if let Event::ToolFinished {name,status,result,..} = event {
+                        eprintln!("{name} {status:?}: {}", result.chars().take(320).collect::<String>());
+                    }
+                }
+            }
+            let draft = proposal(&events);
+            assert_eq!(draft.name, name);
+            assert_eq!(draft.source_id.as_deref(), Some(source));
+            assert!(draft.target.is_none());
+            let read = events.iter().position(|e| matches!(e, Event::ToolFinished {name, status: harness_core::ToolStatus::Succeeded, ..} if name == "read_skill")).expect("successful read of source instructions");
+            let card = events
+                .iter()
+                .position(|e| matches!(e, Event::ChatCard { .. }))
+                .unwrap();
+            assert!(read < card);
+            assert!(events.iter().any(|e| matches!(e, Event::ToolStarted {name,input,..} if name == "read_skill" && input.contains(source))));
+            assert!(!events.iter().any(|e| matches!(e, Event::ToolStarted {name,..} if matches!(name.as_str(), "route_result" | "prepare_skill" | "write_artifact" | "run_check"))));
+            let body = draft.instructions.to_lowercase();
+            if source == "builtin:excel" {
+                assert!(
+                    body.contains("резерв месяца")
+                        && (body.contains("формул") || body.contains("formula")),
+                    "Budget variation lost its rules: {body}"
+                );
+            } else {
+                assert!(
+                    draft.instructions.contains("Orion-819") && body.contains("тем"),
+                    "Editorial variation lost its rules: {body}"
+                );
+            }
+            let personal_id = format!("personal:{name}");
+            assert!(!catalog(&state).skills.iter().any(|s| s.id == personal_id));
+            save_personal_skill(&state, &draft).unwrap();
+            let reopened = catalog(&AppState::load(path.clone()).unwrap());
+            assert!(
+                reopened
+                    .skills
+                    .iter()
+                    .any(|s| s.id == personal_id
+                        && s.instructions.trim() == draft.instructions.trim())
+            );
+            let before = skills.iter().find(|s| s.id == source).unwrap();
+            assert!(
+                reopened
+                    .skills
+                    .iter()
+                    .any(|s| s.id == source && s.instructions == before.instructions)
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), original);
         }
     }
 

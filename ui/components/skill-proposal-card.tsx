@@ -20,6 +20,7 @@ export function SkillProposalView({ draft, saved, onSave }: {
   return <article className="message agent chat-card skill-proposal" aria-labelledby={title}>
     <header><h3 id={title}>{draft.name}</h3><CopyAction label="Copy SKILL.md" getText={() => skillMarkdown(draft)}/></header>
     <p>{draft.description}</p>
+    {draft.source_id && <p>Based on <code>{draft.source_id}</code></p>}
     <details><summary>Review SKILL.md</summary><pre>{skillMarkdown(draft)}</pre></details>
     {saved ? <p role="status">Saved to personal skills</p> : onSave &&
       <Button type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : draft.target ? 'Save updated skill' : 'Save skill'}</Button>}

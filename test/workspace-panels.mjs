@@ -36,7 +36,7 @@ try {
           id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',worktree:'/tmp/worktree',prompt:'',preset:'custom',
           connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished',complete:true},
             {id:'skill-drafts',kind:'chat-card',card:{kind:'skill_proposals',proposals:[
-              {name:'release-brief',description:'When writing a release brief.',instructions:'Summarize the change. Include verification.'},
+              {name:'release-brief',source_id:'builtin:release',description:'When writing a release brief.',instructions:'Summarize the change. Include verification.'},
               {name:'meeting-notes',description:'When recording a meeting.',instructions:'List decisions and owners.',target:'personal:meeting-notes',base_revision:'old-version'}
             ]}},
             {id:'practice',kind:'chat-card',card:{kind:'quiz',title:'Orbit practice',mode:'flashcards',questions:[
@@ -130,6 +130,7 @@ try {
         await page.getByRole('menuitemcheckbox',{name,exact:true}).click();
       }
       const draft = page.getByRole('article',{name:'release-brief',exact:true});
+      await draft.getByText('builtin:release',{exact:true}).waitFor();
       await draft.getByText('Review SKILL.md').click();
       assert.match(await draft.locator('pre').innerText(),/description: "When writing a release brief.".*Summarize the change/s);
       assert.equal(await page.evaluate(()=>window.skillSaves),undefined);

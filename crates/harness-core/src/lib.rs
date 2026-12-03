@@ -721,18 +721,19 @@ pub async fn run_session(
         ));
     }
     let routing_enabled = extensions.source_routing && !extensions.chat_only && !input.plan;
+    let cards_available = !extensions.chat_only && !input.plan && host.chat_cards_available();
+    extensions.allow_skill_proposals &= cards_available;
     extensions.configure(&mut system, &mut tools, input.plan, result_routing)?;
     if routing_enabled {
         routing::RouteRuntime::configure(&mut system, &mut tools, &extensions);
     }
-    let cards_available = !extensions.chat_only && !input.plan && host.chat_cards_available();
     if cards_available {
         tools.extend(chat_cards::tools());
         system.push_str("\n\n");
         system.push_str(include_str!("../prompts/translation.md"));
         system.push_str(include_str!("../prompts/quiz.md"));
     }
-    let can_propose_skills = cards_available && extensions.allow_skill_proposals;
+    let can_propose_skills = extensions.allow_skill_proposals;
     if can_propose_skills {
         tools.push(skill_proposals::spec());
         system.push_str(include_str!("../prompts/skill-proposals.md"));
@@ -808,6 +809,8 @@ pub async fn run_session(
     let mut skill_rechecked_for = None;
     let mut pending_skill_answer: Option<(String, Reply)> = None;
     let mut read_skills = std::collections::HashSet::new();
+    let mut read_input = current_input.clone();
+    let mut proposal_sources = std::collections::HashSet::new();
     let mut extension_runtime = extensions::ExtensionRuntime::default();
     let mut routes = routing::RouteRuntime::new(&extensions, preview_workspace.is_some());
     let mut result_routes = result_route::ResultRoutes::default();
@@ -856,6 +859,11 @@ pub async fn run_session(
             return Err(
                 "Stopped at the model request limit. Use a more focused prompt to continue.".into(),
             );
+        }
+        if read_input != current_input {
+            read_input = current_input.clone();
+            read_skills.clear();
+            proposal_sources.clear();
         }
         let evidence_instruction = routes.evidence_instruction();
         let mcp_discovery = routes.pending_mcp_discovery();
@@ -1572,6 +1580,12 @@ pub async fn run_session(
         let unsent_schemas = deferred.hidden();
         // A replacement can only depend on instructions already returned to the model.
         let previously_read_skills = read_skills.clone();
+        let previous_sources = proposal_sources.clone();
+        let reading_proposal_source = reply.calls.iter().any(|call| {
+            call.name == skill_workflow::READ
+                && serde_json::from_str::<skill_workflow::ReadRequest>(&call.arguments)
+                    .is_ok_and(|read| read.for_proposal)
+        });
         let mut calls = reply.calls.clone().into_iter().peekable();
         messages.push(Message::Assistant(reply));
         let mut repair_result = None;
@@ -1792,8 +1806,10 @@ pub async fn run_session(
             } else if call.name == skill_proposals::TOOL && can_propose_skills {
                 if skill_drafts_shown_for.as_ref() == Some(&current_input) {
                     Err(ToolFailure::from("The review card is already visible for this request."))
+                } else if reading_proposal_source {
+                    Err("Review the source instructions returned by read_skill before composing its variation.".into())
                 } else {
-                    skill_proposals::show(&call.arguments, &extensions, &previously_read_skills, &messages, host)
+                    skill_proposals::show(&call.arguments, &extensions, &previously_read_skills, &previous_sources, &messages, host)
                         .inspect(|_| skill_drafts_shown_for = Some(current_input.clone()))
                         .map_err(ToolFailure::from)
                 }
@@ -1981,6 +1997,11 @@ pub async fn run_session(
                 && let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments)
                 && let Some(id) = args["id"].as_str() {
                 read_skills.insert(id.to_owned());
+                if args["for_proposal"] == true {
+                    proposal_sources.insert(id.to_owned());
+                    let (latest, _) = latest_user_message(&messages);
+                    deferred.automatic(skill_proposals::TOOL, "source read for a personal skill draft", &mut tools, latest, host);
+                }
             }
             terminal_card_batch &= status == ToolStatus::Succeeded;
             if preview_prompt.is_some() {
