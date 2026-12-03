@@ -17,5 +17,5 @@
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src data:; frame-src 'self' about: http://127.0.0.1:*; object-src 'none'; base-uri 'none'"
     }
   },
-  "bundle": { "active": true, "icon": ["icons/icon.png", "icons/icon.ico"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
+  "bundle": { "active": true, "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
 }
