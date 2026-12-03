@@ -127,8 +127,12 @@ export function splitDiffRows(diff: WorktreeDiff): SplitDiffRow[] {
     } else if (row.raw.startsWith('--- ') || row.raw.startsWith('+++ ')) {
       path = patchPath(row.raw.slice(4), row.raw.startsWith('+++') ? 'b/' : 'a/') ?? path;
     } else if (row.raw.startsWith('@@ ')) {
-      const first = Number(row.raw.match(/^@@ -(\d+)/)?.[1]);
+      const hunk = row.raw.match(/^@@ -(\d+)(?:,(\d+))? /u);
+      if (!hunk) { output.push({ label: row.raw }); continue; }
+      // For an insertion Git names the preceding line and gives it a count of zero.
+      const first = Number(hunk[1]) + (hunk[2] === '0' ? 1 : 0);
       if (first > nextOld) output.push({ label: (first - nextOld) + ' unchanged lines' });
+      nextOld = first;
     } else if (!row.raw.startsWith('index ')) {
       output.push({ label: row.raw });
     }

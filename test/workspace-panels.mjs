@@ -49,7 +49,7 @@ try {
           }
           if(command==='detached_workspace')return JSON.parse(localStorage.getItem('test/dock-session'));
           if(command==='dock_workspace'){localStorage.setItem('test/dock-return',String(Date.now()));return;}
-          if(command==='worktree_diff')return {workspace:'/tmp/worktree', base:'123abcd',status:' M src/main.ts',patch:'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -8 +8,2 @@\n-const old = 1;\n+const value = 2;\n+return value;\n'};
+          if(command==='worktree_diff')return {workspace:'/tmp/worktree', base:'123abcd',status:' M src/main.ts',patch:'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -8 +8,2 @@\n-const old = 1;\n+const value = 2;\n+return value;\n@@ -15,0 +17 @@\n+return;\n'};
           if(command==='live_browser_surface'){
             if(args.surface) window.browserFrame=args.surface.frame;
             return null;
@@ -225,7 +225,7 @@ try {
 
       assert.equal(await panel.locator('.project-git').isVisible(),true);
       assert.equal(await page.evaluate(()=>window.shellStarts),1);
-      await panel.getByText('7 unchanged lines').waitFor();
+      assert.equal(await panel.getByText('7 unchanged lines',{exact:true}).count(),2);
       await panel.getByRole('button',{name:'Comment on src/main.ts:9',exact:true}).click();
       await panel.getByRole('textbox',{name:'Line comment'}).press('Escape');
       assert.equal(await panel.locator('.split-diff-row .hljs-keyword').first().textContent(),'const');
