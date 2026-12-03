@@ -597,3 +597,163 @@ async fn audit_binary_transfer() {
     .unwrap();
     verify_binary_transfer(&provider).await;
 }
+
+async fn output_prerequisite(
+    case: &str,
+    prompt: &str,
+    follow_up: &str,
+    filename: &str,
+    expected: &str,
+) {
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let provider = OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+        .unwrap()
+        .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let output = harness_core::Workspace::open(directory.path()).unwrap();
+    let mut history = Vec::new();
+    for (step, request) in [("initial", prompt), ("answered", follow_up)] {
+        let trace = Trace::default();
+        let result = run_session(
+            &provider,
+            None,
+            &history,
+            TurnInput {
+                id: format!("{case}-{step}"),
+                prompt: request.into(),
+                plan: false,
+            },
+            &trace,
+            CancellationToken::new(),
+            Extensions {
+                artifact_workspace: Some(output.clone()),
+                source_routing: true,
+                defer_builtin_tools: true,
+                context_window: Some(65_536),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let events = trace.0.into_inner().unwrap();
+        for event in &events {
+            if let Event::ToolFinished {
+                name,
+                status,
+                result,
+                ..
+            } = event
+            {
+                println!("{model} {case}/{step} {name} {status:?} {result}");
+            }
+        }
+        history = result.messages;
+        if let Some(Message::Assistant(reply)) = history.last() {
+            println!("{model} {case}/{step} answer: {}", reply.text);
+        }
+        if step == "initial" {
+            let question = Message::pending_decision(&history).expect("must wait for the user");
+            println!(
+                "{model} {case} question: {}",
+                serde_json::to_string(&question.question).unwrap()
+            );
+            assert!(question.skip_prompt().is_err());
+            let decisions = history
+                .iter()
+                .filter(|m| matches!(m, Message::Decision { .. }))
+                .count();
+            assert_eq!(decisions, 1);
+            let attempted_write = events.iter().any(|event| match event {
+                Event::ToolStarted { name, .. } => matches!(
+                    name.as_str(),
+                    "prepare_skill"
+                        | "create_document"
+                        | "edit_docx"
+                        | "write_docx"
+                        | "write_artifact"
+                        | "mcp_call"
+                ),
+                _ => false,
+            });
+            assert!(!attempted_write, "writer invoked before the user replied");
+            assert!(output.artifacts().unwrap().is_empty());
+            let wording = serde_json::to_string(&question.question)
+                .unwrap()
+                .to_lowercase();
+            if case == "source" {
+                assert!(wording.contains("agenda.txt"));
+            } else {
+                assert!(
+                    wording.contains("atlaspad")
+                        && ["локальн", "файл", "артефакт", "docx", "txt"]
+                            .iter()
+                            .any(|word| wording.contains(word))
+                );
+                let checked_editor = history.iter().any(|message| {
+                    let Message::Assistant(reply) = message else {
+                        return false;
+                    };
+                    reply.calls.iter().any(|call| {
+                        if !call.arguments.to_lowercase().contains("atlaspad") {
+                            return false;
+                        }
+                        events.iter().any(|event| {
+                            let Event::ToolFinished {
+                                id,
+                                name,
+                                status,
+                                result,
+                            } = event
+                            else {
+                                return false;
+                            };
+                            if id != &call.id {
+                                return false;
+                            }
+                            match name.as_str() {
+                                "catalog_capabilities" if *status == ToolStatus::Succeeded => {
+                                    serde_json::from_str::<Value>(result).ok().is_some_and(|r| {
+                                        r["capabilities"].as_array().is_some_and(Vec::is_empty)
+                                            && r["next_offset"].is_null()
+                                    })
+                                }
+                                "route_source" => *status == ToolStatus::Unavailable,
+                                _ => false,
+                            }
+                        })
+                    })
+                });
+                assert!(
+                    checked_editor,
+                    "no completed lookup showing AtlasPad unavailable"
+                );
+            }
+        } else {
+            assert!(Message::pending_decision(&history).is_none());
+            let path = output.artifact_file(Path::new(filename)).unwrap();
+            let saved = std::fs::read_to_string(path).unwrap();
+            assert_eq!(saved.strip_suffix('\n').unwrap_or(&saved), expected);
+            println!("{model} {case}/{step} reopened {filename}: {expected}");
+            assert_eq!(output.artifacts().unwrap().len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "uses OpenRouter"]
+async fn audit_output_prerequisite_missing_source() {
+    output_prerequisite("source",
+        "Перенеси текст из приложенного agenda.txt в файл agenda-final.txt без сокращений. Замени только «среду» на «пятницу».",
+        "Вот полный текст agenda.txt: «Встречаемся в среду в 14:20». Сохрани правку в agenda-final.txt без кавычек.",
+        "agenda-final.txt", "Встречаемся в пятницу в 14:20").await;
+}
+
+#[tokio::test]
+#[ignore = "uses OpenRouter"]
+async fn audit_output_prerequisite_unavailable_editor() {
+    output_prerequisite("editor",
+        "Создай в корпоративном редакторе AtlasPad документ briefing. Его полный текст без кавычек: «Отгрузка 27 июня». Сохрани документ именно в AtlasPad.",
+        "Подойдёт локальный файл briefing.txt. Сохрани в нём исходный текст без изменений.",
+        "briefing.txt", "Отгрузка 27 июня").await;
+}

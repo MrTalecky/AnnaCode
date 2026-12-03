@@ -146,7 +146,7 @@ pub(crate) fn user_reserves_choice(prompt: &str) -> bool {
 pub(crate) fn tool_spec() -> ToolSpec {
     ToolSpec {
         name: ASK_USER,
-        description: "Pause for a user-reserved or costly choice. Ask in the user's language and include their alternatives. Ground any suggested reply in their words.",
+        description: "Pause for a user-reserved or costly choice, a missing source for a deliverable, or an unavailable requested destination. Ask in the user's language and offer actionable options. Ground any suggested reply in their words.",
         schema: json!({
             "type": "object",
             "properties": {
