@@ -785,7 +785,9 @@ fn load_servers(
                     }
                     if let Some(binding) = &profile.file_write
                         && (profile.kind != harness_core::CapabilityKind::Connector
-                            || !valid_name(&binding.tool) || !valid_name(&binding.destination_arg))
+                            || !valid_name(&binding.tool) || !valid_name(&binding.destination_arg)
+                            || binding.base64_arg.as_ref().is_some_and(|arg| !valid_name(arg)
+                                || arg == &binding.destination_arg || arg == "attachment_id" || binding.destination_arg == "attachment_id"))
                     {
                         return Err("file_write requires a connector and valid tool and destination argument names.".into());
                     }

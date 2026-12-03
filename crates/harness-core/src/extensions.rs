@@ -200,6 +200,7 @@ impl ExtensionRuntime {
     pub(crate) async fn execute(
         &mut self,
         extensions: &Extensions,
+        messages: &[crate::Message],
         call: &ToolCall,
         host: &impl Host,
         cancel: &CancellationToken,
@@ -240,6 +241,7 @@ impl ExtensionRuntime {
                 if let Some(SurfaceScope::FileConnector { binding, operation, .. }) = surface_scope {
                     result.tools.retain(|tool| {
                         tool.name != binding.tool || (*operation == Operation::Write
+                            && binding.base64_arg.as_ref().is_none_or(|arg| crate::binary_transfer::compatible(&tool.input_schema, arg))
                             && tool.input_schema.get("properties").and_then(|p| p.get(&binding.destination_arg))
                                 .is_some_and(|schema| schema["type"] == "string"))
                     });
@@ -261,6 +263,13 @@ impl ExtensionRuntime {
                 let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
                 if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target }) = surface_scope {
                     receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
+                    if let Some(arg) = &binding.base64_arg
+                        && let Some(tool) = receipt["tools"].as_array_mut().and_then(|tools|
+                            tools.iter_mut().find(|tool| tool["name"] == binding.tool))
+                    {
+                        crate::binary_transfer::expose_reference(&mut tool["inputSchema"], arg);
+                        receipt["file_write"]["attachments"] = crate::binary_transfer::catalog(messages);
+                    }
                 }
                 if let Some(instructions) = profile {
                     receipt["adapter_instructions"] = Value::String(instructions);
@@ -309,6 +318,13 @@ impl ExtensionRuntime {
                 {
                     return Err("Read the mcp_tools result for this route before calling the tool in a later response.".into());
                 }
+                let mut transfer = match surface_scope {
+                    Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target })
+                        if binding.tool == key.1 => binding.base64_arg.as_deref()
+                            .map(|field| crate::binary_transfer::Transfer::prepare(messages, &input.arguments, field, target))
+                            .transpose()?,
+                    _ => None,
+                };
                 let pending = host.mcp_call_pending(&key.0, &key.1);
                 let title = if pending {
                     format!(
@@ -331,6 +347,9 @@ impl ExtensionRuntime {
                         &format!("Browser route · {:?} · {origin}\n\n", scope.operation),
                     );
                 }
+                if let Some(transfer) = &transfer {
+                    details.push_str(&format!("\nSnapshot: {} ({} bytes), SHA-256 {}", transfer.name, transfer.size, transfer.hash));
+                }
                 if pending {
                     details.insert_str(0, "A previous call to this tool in this chat may already have taken effect. Approve only after verifying that it is safe to run again.\n\n");
                 }
@@ -346,6 +365,9 @@ impl ExtensionRuntime {
                     .await?;
                 if cancel.is_cancelled() || extensions.revision.is_cancelled() {
                     return Err(ToolFailure::canceled());
+                }
+                if let Some(transfer) = &mut transfer {
+                    transfer.bind(&mut input.arguments);
                 }
                 let params =
                     CallToolRequestParams::new(key.1.clone()).with_arguments(input.arguments);
@@ -382,12 +404,18 @@ impl ExtensionRuntime {
                     {
                         Err(ToolFailure::new(ToolStatus::OutcomeUnknown, error.detail))
                     }
+                    (_, Err(error)) if transfer.is_some() && matches!(error.status, ToolStatus::OutcomeUnknown | ToolStatus::Failed) => {
+                        Err(ToolFailure::new(ToolStatus::OutcomeUnknown, "Binary write dispatched without a verified read-back receipt. Check the destination before retrying."))
+                    }
                     (_, Err(error)) if error.status == ToolStatus::Failed
                         && matches!(surface_scope, Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, .. }) if binding.tool == key.1) =>
                     {
                         Err(ToolFailure::new(ToolStatus::OutcomeUnknown, error.detail))
                     }
-                    (_, Ok(result)) => Ok(serialize_tool_success(&result)),
+                    (_, Ok(result)) => match &transfer {
+                        Some(transfer) => transfer.verify(result.structured_content.as_ref()),
+                        None => Ok(serialize_tool_success(&result)),
+                    },
                     (_, Err(error)) => Err(error),
                 };
                 if matches!(&outcome, Err(error) if error.status == ToolStatus::OutcomeUnknown) {
@@ -790,13 +818,13 @@ mod tests {
             ("navigate", "https://example.com/other"),
             ("navigate", "https://other.example/fixture"),
         ] {
-            let error = runtime.execute(&extensions, &call(name, url), &host, &cancel, Some(&scope), || {})
+            let error = runtime.execute(&extensions, &[], &call(name, url), &host, &cancel, Some(&scope), || {})
                 .await.unwrap_err();
             assert_eq!(error.status, ToolStatus::Failed);
         }
         assert!(host.0.lock().unwrap().is_empty());
 
-        let result = runtime.execute(&extensions, &call("navigate", "https://example.com/fixture"), &host, &cancel, Some(&scope), || {})
+        let result = runtime.execute(&extensions, &[], &call("navigate", "https://example.com/fixture"), &host, &cancel, Some(&scope), || {})
             .await.unwrap_err();
         assert_eq!(result.status, ToolStatus::PermissionDenied);
         let approvals = host.0.lock().unwrap();
@@ -878,7 +906,7 @@ mod tests {
             .uncertain_calls
             .insert(("connector".into(), "publish".into()));
         let failure = runtime
-            .execute(&extensions, &call, &host, &cancel, None, || {})
+            .execute(&extensions, &[], &call, &host, &cancel, None, || {})
             .await
             .unwrap_err();
         assert_eq!(failure.status, ToolStatus::OutcomeUnknown);
@@ -886,7 +914,7 @@ mod tests {
 
         let mut new_turn = ExtensionRuntime::default();
         let failure = new_turn
-            .execute(&extensions, &call, &host, &cancel, None, || {})
+            .execute(&extensions, &[], &call, &host, &cancel, None, || {})
             .await
             .unwrap_err();
         assert_eq!(failure.status, ToolStatus::PermissionDenied);

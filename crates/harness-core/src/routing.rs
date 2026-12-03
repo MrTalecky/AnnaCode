@@ -73,6 +73,8 @@ pub struct CapabilityProfile {
 pub struct FileWriteBinding {
     pub tool: String,
     pub destination_arg: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base64_arg: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

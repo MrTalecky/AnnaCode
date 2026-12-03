@@ -11,6 +11,7 @@ mod diagram;
 pub mod docx;
 mod document_tools;
 pub mod documents;
+mod binary_transfer;
 mod extensions;
 mod image_search;
 mod message_drafts;
@@ -126,6 +127,10 @@ pub enum AttachmentContent {
 }
 
 impl Attachment {
+    fn transfer_description(&self) -> String {
+        format!("Attached binary file {} (attachment ID: {}, available for transfer).", self.name, self.id)
+    }
+
     pub(crate) fn excerpt(&self) -> Option<&str> {
         match self.content.as_ref()? {
             AttachmentContent::Text(text) | AttachmentContent::Word { excerpt: text, .. } => Some(text),
@@ -1931,7 +1936,7 @@ pub async fn run_session(
                             Ok(id) => {
                                 let surface_scope = routes.surface_scope(&id);
                                 let outcome = extension_runtime
-                                    .execute(&extensions, &call, host, &cancel, surface_scope.as_ref(), || {
+                                    .execute(&extensions, &messages, &call, host, &cancel, surface_scope.as_ref(), || {
                                         routes.awaiting_approval(&id, host)
                                     })
                                     .await;
@@ -1942,7 +1947,7 @@ pub async fn run_session(
                         }
                     } else {
                         extension_runtime
-                            .execute(&extensions, &call, host, &cancel, None, || {})
+                            .execute(&extensions, &messages, &call, host, &cancel, None, || {})
                             .await
                     }
                 } else {

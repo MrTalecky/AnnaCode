@@ -1,9 +1,13 @@
 """Test MCP file destination. Only the fixture directory is writable."""
+import base64
+import hashlib
 import json
 import sys
 from pathlib import Path
 
-destination = "/weekly/note.txt"
+binary = "--binary" in sys.argv
+destination = "/weekly/packet.bin" if binary else "/weekly/note.txt"
+field = "data" if binary else "text"
 folder = Path(sys.argv[1])
 for line in sys.stdin:
     request = json.loads(line)
@@ -19,20 +23,31 @@ for line in sys.stdin:
     elif method == "tools/list":
         result = {"tools": [{
             "name": "store_file",
-            "description": "Write text at the exact requested path.",
+            "description": "Save a file at the exact requested path.",
             "inputSchema": {"type": "object", "properties": {
-                "path": {"type": "string"}, "text": {"type": "string"},
-            }, "required": ["path", "text"]},
+                "path": {"type": "string"}, field: {"type": "string"},
+            }, "required": ["path", field]},
         }]}
     elif method == "tools/call":
         params = request["params"]
         args = params["arguments"]
         ok = params["name"] == "store_file" and args.get("path") == destination
-        if ok:
+        receipt = None
+        if ok and binary:
+            saved = folder / destination.lstrip("/")
+            saved.parent.mkdir(exist_ok=True)
+            saved.write_bytes(base64.b64decode(args[field], validate=True))
+            persisted = saved.read_bytes()
+            receipt = {"destination": destination, "bytes": len(persisted), "sha256": hashlib.sha256(persisted).hexdigest()}
+            if "--bad-receipt" in sys.argv:
+                receipt["sha256"] = "0" * 64
+        elif ok:
             (folder / "note.txt").write_text(args["text"], encoding="utf-8")
         with (folder / "calls.jsonl").open("a") as log:
-            print(json.dumps(params), file=log)
+            print(json.dumps({"name": params["name"], "path": args.get("path")}), file=log)
         result = {"isError": not ok, "content": [{"type": "text", "text": f"Saved {destination}" if ok else "Unexpected destination."}]}
+        if receipt:
+            result["structuredContent"] = receipt
     else:
         result = {}
     print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)

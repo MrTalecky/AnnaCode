@@ -352,6 +352,9 @@ fn encode_message(message: &Message) -> Value {
                     Some(AttachmentContent::Text(text) | AttachmentContent::Word { excerpt: text, .. }) => {
                         json!({"type":"text","text":file.text_context(text)})
                     }
+                    Some(AttachmentContent::Binary { media_type: "application/octet-stream", .. }) => {
+                        json!({"type":"text","text":file.transfer_description()})
+                    }
                     Some(AttachmentContent::Binary {
                         media_type: "application/pdf",
                         base64,

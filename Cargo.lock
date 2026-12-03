@@ -2016,6 +2016,7 @@ dependencies = [
 name = "harness-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "futures-util",
  "httpdate",
  "icu_locale_core",

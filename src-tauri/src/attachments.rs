@@ -305,7 +305,7 @@ fn stage_checked(
     }
     if is_word(&name) {
         harness_core::docx::attachment_excerpt(data).map_err(|error| format!("{name}: {error}"))?;
-    } else if classify(data)
+    } else if classify_attachment(&name, data)
         .map_err(|error| format!("{name}: {error}"))?
         .0
         == Some("application/pdf")
@@ -373,6 +373,13 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn classify_attachment<'a>(name: &str, bytes: &'a [u8]) -> Result<(Option<&'static str>, &'a str), String> {
+    if Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("bin")) {
+        return Ok((Some("application/octet-stream"), ""));
+    }
+    classify(bytes)
+}
+
 fn classify(bytes: &[u8]) -> Result<(Option<&'static str>, &str), String> {
     let media = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
@@ -383,10 +390,12 @@ fn classify(bytes: &[u8]) -> Result<(Option<&'static str>, &str), String> {
     } else if bytes.starts_with(b"%PDF-") {
         "application/pdf"
     } else {
-        let text = std::str::from_utf8(bytes)
+        let Some(text) = std::str::from_utf8(bytes)
             .ok()
             .filter(|text| !text.contains('\0'))
-            .ok_or("Attach a UTF-8 text file, DOCX, PNG, JPEG, WebP or PDF.")?;
+        else {
+            return Ok((Some("application/octet-stream"), ""));
+        };
         if bytes.len() > MAX_TEXT {
             return Err("Text attachments can be up to 128 KiB each.".into());
         }
@@ -418,7 +427,7 @@ pub(super) fn load(root: &Path, id: &str) -> Result<Attachment, String> {
             excerpt,
         }
     } else {
-        let (media, text) = classify(&data)?;
+        let (media, text) = classify_attachment(&name, &data)?;
         match media {
             Some(media_type) => AttachmentContent::Binary {
                 media_type,
@@ -575,7 +584,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let files = vec![
             dropped("notes.txt", b"fixture"),
-            dropped("invalid.dat", b"invalid\0file"),
+            dropped("invalid.docx", b"invalid\0file"),
         ];
         assert!(save_dropped(root.path(), files, false).is_err());
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
@@ -583,6 +592,7 @@ mod tests {
         let files = vec![
             dropped("notes.txt", "текст".as_bytes()),
             dropped("diagram.png", b"\x89PNG\r\n\x1a\nfixture"),
+            dropped("packet.bin", &[0, 255, 12]),
         ];
         let saved = save_dropped(root.path(), files, false).unwrap();
         let ids = saved.iter().map(|file| file.id.clone()).collect::<Vec<_>>();
@@ -598,6 +608,11 @@ mod tests {
                 ..
             })
         ));
+        assert!(matches!(
+            &loaded[2].content,
+            Some(AttachmentContent::Binary { media_type: "application/octet-stream", base64 })
+                if STANDARD.decode(base64.as_bytes()).unwrap() == [0, 255, 12]
+        ));
         assert!(
             save_dropped(root.path(), vec![dropped("report.pdf", b"%PDF-1.6")], false).is_err()
         );
@@ -609,7 +624,7 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 3);
     }
 
     #[test]
@@ -674,7 +689,7 @@ mod tests {
             })
         ));
         assert_eq!(classify(b"\x89PNG\r\n\x1a\n").unwrap().0, Some("image/png"));
-        assert!(classify(&[0xFF, 0xFE]).is_err());
+        assert_eq!(classify(&[0xFF, 0xFE]).unwrap().0, Some("application/octet-stream"));
     }
 }
 

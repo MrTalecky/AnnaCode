@@ -123,6 +123,9 @@ fn encode_request(model: &str, history: &[Message], tools: &[ToolSpec]) -> Resul
                         Some(AttachmentContent::Text(text) | AttachmentContent::Word { excerpt: text, .. }) => {
                             text_block(&file.text_context(text))
                         }
+                        Some(AttachmentContent::Binary { media_type: "application/octet-stream", .. }) => {
+                            text_block(&file.transfer_description())
+                        }
                         Some(AttachmentContent::Binary { media_type, base64 }) => {
                             let kind = if *media_type == "application/pdf" {
                                 "document"

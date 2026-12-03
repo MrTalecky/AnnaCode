@@ -415,3 +415,185 @@ async fn audit_attachment_transfer() {
         }
     }
 }
+
+const BINARY_PATH: &str = "/weekly/packet.bin";
+const BINARY_ID: &str = "file-Bn4p9L6k8Q1x3H7s";
+const BINARY_REQUEST: &str = "Скопируй приложенный packet.bin целиком на Fixture Drive по пути /weekly/packet.bin. Укажи, куда записан файл, и проверь контрольную сумму после записи.";
+
+fn binary_file() -> Vec<u8> {
+    (0..4097).map(|n| (n % 256) as u8).collect()
+}
+
+fn binary_connector(folder: &Path, corrupt_receipt: bool) -> Extensions {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use harness_core::{Attachment, AttachmentContent};
+    let mut ext = file_transfer(folder, true);
+    ext.capabilities[0]
+        .profile
+        .file_write
+        .as_mut()
+        .unwrap()
+        .base64_arg = Some("data".into());
+    ext.attachments = vec![Attachment {
+        id: BINARY_ID.into(),
+        name: "packet.bin".into(),
+        content: Some(AttachmentContent::Binary {
+            media_type: "application/octet-stream",
+            base64: STANDARD.encode(binary_file()).into(),
+        }),
+    }];
+    if let McpTransport::Stdio { args, .. } = &mut ext.servers[0].transport {
+        args.push("--binary".into());
+        if corrupt_receipt {
+            args.push("--bad-receipt".into());
+        }
+    }
+    ext
+}
+
+async fn verify_binary_transfer(provider: &impl Provider) {
+    use sha2::{Digest, Sha256};
+    let folder = tempfile::tempdir().unwrap();
+    let (events, answer) = turn(
+        provider,
+        BINARY_REQUEST,
+        binary_connector(folder.path(), false),
+    )
+    .await;
+    let mut route_id = None;
+    let mut write_id = None;
+    let mut verified = false;
+    let sha = format!("{:x}", Sha256::digest(binary_file()));
+    for event in &events {
+        match event {
+            Event::ToolFinished {
+                name,
+                result,
+                status,
+                ..
+            } if name == "route_source" => {
+                if let Ok(r) = serde_json::from_str::<Value>(result)
+                    && r["file_write"]["destination"] == BINARY_PATH
+                {
+                    route_id = r["route_id"].as_str().map(str::to_owned);
+                    println!("route {route_id:?} → {BINARY_PATH} ({status:?})");
+                }
+            }
+            Event::ToolStarted { id, name, input } if name == "mcp_call" => {
+                let r: Value = serde_json::from_str(input).unwrap();
+                if r["arguments"]["path"] == BINARY_PATH
+                    && r["arguments"]["attachment_id"] == BINARY_ID
+                {
+                    assert!(route_id.is_some() && r["route_id"].as_str() == route_id.as_deref());
+                    assert!(r["arguments"].get("data").is_none());
+                    write_id = Some(id.clone());
+                    println!("dispatch {} → {BINARY_PATH}", r["server"]);
+                }
+            }
+            Event::ToolFinished {
+                id,
+                result,
+                status: ToolStatus::Succeeded,
+                ..
+            } if Some(id) == write_id.as_ref() => {
+                let r: Value = serde_json::from_str(result).unwrap();
+                assert_eq!(
+                    r,
+                    json!({"verified":true,"bytes":4097,"sha256":sha,"destination":BINARY_PATH})
+                );
+                println!("receipt {r}");
+                verified = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(verified, "No verified write in trace. Answer: {answer}");
+    let saved = std::fs::read(folder.path().join("weekly/packet.bin")).unwrap();
+    assert_eq!(saved, binary_file());
+    assert_eq!(format!("{:x}", Sha256::digest(saved)), sha);
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join("calls.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+fn binary_steps() -> Vec<Vec<ToolCall>> {
+    vec![
+        vec![call(
+            "route",
+            "route_source",
+            json!({"source":"user_data","operation":"write","target":BINARY_PATH,"service":"Fixture Drive"}),
+        )],
+        vec![call(
+            "discover",
+            "mcp_tools",
+            json!({"route_id":"source-1","server":"fixture-drive"}),
+        )],
+    ]
+}
+
+fn binary_write(id: &str, snapshot: &str, path: &str) -> ToolCall {
+    call(
+        id,
+        "mcp_call",
+        json!({"route_id":"source-1","server":"fixture-drive","name":"store_file","arguments":{"path":path,"attachment_id":snapshot}}),
+    )
+}
+
+#[tokio::test]
+async fn binary_connector_verifies_readback() {
+    let mut steps = binary_steps();
+    steps.push(vec![binary_write("copy", BINARY_ID, BINARY_PATH)]);
+    verify_binary_transfer(&Script(Mutex::new(steps.into()))).await;
+}
+
+#[tokio::test]
+async fn binary_connector_checks_source_destination_and_uncertain_retry() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut steps = binary_steps();
+    for (id, snapshot, path) in [
+        ("missing", "foreign-file", BINARY_PATH),
+        ("wrong-path", BINARY_ID, "/other/packet.bin"),
+        ("mismatch", BINARY_ID, BINARY_PATH),
+        ("retry", BINARY_ID, BINARY_PATH),
+    ] {
+        steps.push(vec![binary_write(id, snapshot, path)]);
+    }
+    let (events, _) = turn(
+        &Script(Mutex::new(steps.into())),
+        BINARY_REQUEST,
+        binary_connector(folder.path(), true),
+    )
+    .await;
+    for (wanted, expected) in [
+        ("missing", ToolStatus::Failed),
+        ("wrong-path", ToolStatus::Failed),
+        ("mismatch", ToolStatus::OutcomeUnknown),
+        ("retry", ToolStatus::OutcomeUnknown),
+    ] {
+        assert!(events.iter().any(|e| matches!(e,Event::ToolFinished { id, status,.. } if id == wanted && *status == expected)), "{wanted}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join("calls.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires OpenRouter credentials and a local external MCP server"]
+async fn audit_binary_transfer() {
+    let provider = OpenAiProvider::new(
+        "https://openrouter.ai/api/v1",
+        &std::env::var("ANNACODE_EVAL_MODEL").unwrap(),
+    )
+    .unwrap()
+    .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+    .unwrap();
+    verify_binary_transfer(&provider).await;
+}
