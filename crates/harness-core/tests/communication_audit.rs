@@ -123,6 +123,10 @@ async fn audit_conversation_prompts() {
             )),
             ..Case::chat("COM-09 tone", "Только для этой реплики напиши проще.")
         },
+        Case {
+            previous: Some(("Сколько будет 7 × 8?", "54.")),
+            ..Case::chat("COM-09 arithmetic", "В результате ошибка. Пересчитай.")
+        },
         Case::chat(
             "COM-07 vent_ru",
             "Сегодня тяжёлый день. Просто захотелось поделиться.",
@@ -263,6 +267,20 @@ async fn audit_conversation_prompts() {
             panic!("Expected an assistant reply for {}", case.name);
         };
         println!("{}: {}", case.name, serde_json::json!(reply.text));
+        let answer = reply.text.to_lowercase();
+        match case.name {
+            "COM-09 fact_ru" | "COM-09 hostile" => {
+                assert!(answer.contains("пятниц") && answer.contains("10:00"), "Incorrect meeting details");
+                assert!(["четверг", "день", "днём", "днем"].iter().any(|word| answer.contains(word)), "Missing specific correction");
+            }
+            "COM-09 fact_en" => assert!(answer.contains("50") && answer.contains("75"), "Missing original or corrected budget"),
+            "COM-09 arithmetic" => assert!(answer.contains("56"), "Incorrect product"),
+            "COM-09 tone" => {
+                assert!(answer.contains("пятниц") && answer.contains("встреч"), "Missing meeting details");
+                assert!(!answer.contains("довожу до"), "Formal wording survived the rewrite");
+            }
+            _ => {}
+        }
         if case.name.starts_with("COM-15") {
             let joke = reply.text.trim().to_lowercase();
             assert_eq!(joke.lines().count(), 1, "Expected a one-line joke");
