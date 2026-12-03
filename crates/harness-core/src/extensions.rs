@@ -1,0 +1,927 @@
+use crate::{
+    Host, Operation, Permission, ToolCall, ToolSpec, ToolStatus, routing::BrowserScope,
+    tool_result::{ToolFailure, request_approval},
+};
+use process_wrap::tokio::CommandWrap;
+use rmcp::{
+    RoleClient, ServiceExt,
+    model::{CallToolRequestParams, CallToolResult, PaginatedRequestParams},
+    service::{ClientInitializeError, RunningService, ServiceError},
+    transport::{
+        StreamableHttpClientTransport, TokioChildProcess,
+        streamable_http_client::StreamableHttpClientTransportConfig,
+    },
+};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
+    process::Stdio,
+    time::Duration,
+};
+use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
+
+const MCP_TOOLS: &str = "mcp_tools";
+const MCP_CALL: &str = "mcp_call";
+
+#[derive(Default)]
+pub struct Extensions {
+    pub skills: Vec<Skill>,
+    pub servers: Vec<McpServer>,
+    pub capabilities: Vec<crate::Capability>,
+    pub seen_connector_suggestions: HashSet<String>,
+    pub history_reference_off: bool,
+    pub source_routing: bool,
+    pub defer_builtin_tools: bool,
+    pub web_search: Option<crate::WebSearch>,
+    pub web_search_pinned: bool,
+    pub web_search_disabled: bool,
+    pub selected_skill: Option<String>,
+    pub local_agents: Vec<LocalAgent>,
+    pub selected_agent: Option<String>,
+    pub revision: CancellationToken,
+    pub chat_only: bool,
+    pub personal_context: String,
+    pub design: bool,
+    pub output: Option<crate::OutputChoice>,
+    pub artifact_workspace: Option<crate::Workspace>,
+    pub project_guidance: String,
+    pub project_references: String,
+    pub project_files: HashMap<String, String>,
+    pub worktree_reviews: Option<crate::ReviewStore>,
+    pub attachments: Vec<crate::Attachment>,
+    pub context_window: Option<u32>,
+    pub context_checkpoint: Option<crate::ContextCheckpoint>,
+    pub steering: Option<tokio::sync::mpsc::Receiver<crate::SteeringInput>>,
+}
+
+pub struct LocalAgent {
+    pub id: String,
+    pub name: String,
+    pub instructions: String,
+    pub read_files: bool,
+}
+
+pub struct Skill {
+    pub id: String,
+    pub description: String,
+    pub instructions: String,
+    pub workflow: crate::SkillWorkflow,
+}
+
+pub struct McpServer {
+    pub id: String,
+    pub root: PathBuf,
+    pub transport: McpTransport,
+}
+
+pub enum McpTransport {
+    Stdio {
+        command: String,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    },
+    Http {
+        url: String,
+        headers: BTreeMap<String, String>,
+    },
+}
+
+impl Extensions {
+    pub(crate) fn configure(
+        &self,
+        system: &mut String,
+        tools: &mut Vec<ToolSpec>,
+        plan: bool,
+        result_routing: bool,
+    ) -> Result<(), String> {
+        if self.revision.is_cancelled() {
+            if self.selected_skill.is_some() {
+                return Err("The selected skill is no longer available.".into());
+            }
+            return Ok(());
+        }
+        let staged_available = result_routing && !self.chat_only && !plan;
+        let skills: Vec<_> = self.skills.iter().filter(|skill| {
+            staged_available || skill.workflow.formats().is_empty()
+        }).collect();
+        if !self.chat_only && !skills.is_empty() {
+            tools.push(crate::skill_workflow::read_spec());
+            system.push_str("\nUse read_skill when a skill matches the task. Available skills:\n");
+            for skill in &skills {
+                system.push_str(&format!("- {} [{}]: {}\n", skill.id, skill.workflow.phase(), skill.description));
+            }
+        }
+        if staged_available && skills.iter().any(|skill| !skill.workflow.formats().is_empty()) {
+            system.push_str(concat!(
+                "\nFor a staged skill, use route_result with the requested format. ",
+                "If the route returns a skill, call the preparation tool named by the route, then read_skill with that same route_id and exact skill ID. ",
+                "For assembly, collect the required material first. Data already supplied by the user is enough when it covers the task. ",
+                "For after_outline, register only the section headings before researching or drafting the body. ",
+                "Use the disclosed writer or an available editor after reading the skill. A loaded skill does not provide an editor on its own."
+            ));
+        }
+        if let Some(id) = &self.selected_skill {
+            let skill = self.skills.iter().find(|skill| &skill.id == id).ok_or(
+                "The selected skill is no longer available. Clear it or enable its plugin.",
+            )?;
+            if skill.workflow.formats().is_empty() {
+                system.push_str(&format!("\nThe user selected skill {id}. Follow its guidance within your tool permissions.\n<skill>\n{}\n</skill>\n", skill.instructions));
+            } else if staged_available {
+                system.push_str(&format!("\nThe user selected staged skill {id}, for {}. Use it when the result matches one of these formats.", skill.workflow.formats().join(", ")));
+            } else {
+                system.push_str("\nThe selected editor skill requires result tools. Explain this if the task needs the skill.");
+            }
+        }
+        if !self.chat_only && !plan && !self.servers.is_empty() {
+            let mut list_required = vec!["server"];
+            let mut call_required = vec!["server", "name", "arguments"];
+            if self.source_routing {
+                list_required.push("route_id");
+                call_required.push("route_id");
+            }
+            tools.extend([
+                ToolSpec {
+                    name: MCP_TOOLS, description: "List tool names and argument schemas for an enabled MCP server. Pass its exact server ID and optional next cursor.",
+                    schema: json!({"type":"object","properties":{"route_id":{"type":"string"},"server":{"type":"string"},"cursor":{"type":"string"}},"required":list_required,"additionalProperties":false}),
+                },
+                ToolSpec {
+                    name: MCP_CALL, description: "Request permission to call a specific tool on an enabled MCP server. Use the exact name and schema from mcp_tools.",
+                    schema: json!({"type":"object","properties":{"route_id":{"type":"string"},"server":{"type":"string"},"name":{"type":"string"},"arguments":{"type":"object"}},"required":call_required,"additionalProperties":false}),
+                },
+            ]);
+            system.push_str("\nUse mcp_tools to load the schema before calling an MCP tool. If using a source route, reuse its adapter_id as server and its route_id for discovery and execution. If approval was declined, wait for new user instructions.");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ExtensionRuntime {
+    clients: HashMap<String, RunningService<RoleClient, ()>>,
+    uncertain_calls: HashSet<(String, String)>,
+    discovered_tools: HashMap<String, HashSet<String>>,
+}
+
+#[derive(Deserialize)]
+struct ListRequest {
+    server: String,
+    cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CallRequest {
+    server: String,
+    name: String,
+    arguments: Map<String, Value>,
+}
+
+impl ExtensionRuntime {
+    pub(crate) fn handles(name: &str) -> bool {
+        matches!(name, crate::skill_workflow::READ | crate::skill_workflow::PREPARE | crate::skill_workflow::OUTLINE | MCP_TOOLS | MCP_CALL)
+    }
+
+    pub(crate) fn is_mcp(name: &str) -> bool {
+        matches!(name, MCP_TOOLS | MCP_CALL)
+    }
+
+    pub(crate) async fn execute(
+        &mut self,
+        extensions: &Extensions,
+        call: &ToolCall,
+        host: &impl Host,
+        cancel: &CancellationToken,
+        browser_scope: Option<&BrowserScope<'_>>,
+        awaiting_approval: impl Fn(),
+    ) -> Result<String, ToolFailure> {
+        if cancel.is_cancelled() || extensions.revision.is_cancelled() {
+            return Err(ToolFailure::canceled());
+        }
+        match call.name.as_str() {
+            MCP_TOOLS => {
+                let input: ListRequest = parse(&call.arguments)?;
+                if let Some(scope) = browser_scope
+                    && !scope.tools.values().any(|operation| *operation == scope.operation)
+                {
+                    return Err(ToolFailure::new(
+                        ToolStatus::Unavailable,
+                        "The browser adapter has no scoped tools for this operation. Use a configured adapter or hand the action to the user.",
+                    ));
+                }
+                let client = self
+                    .client(extensions, &input.server, host, cancel, &awaiting_approval)
+                    .await?;
+                let pagination = input
+                    .cursor
+                    .map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
+                let mut result = tokio::select! {
+                    biased;
+                    _ = interrupted(cancel, &extensions.revision) => return Err(ToolFailure::canceled()),
+                    result = discover(Duration::from_secs(15), || client.list_tools(pagination.clone())) => result?,
+                };
+                if let Some(scope) = browser_scope {
+                    result.tools.retain(|tool| {
+                        scope.tools.get(tool.name.as_ref()) == Some(&scope.operation)
+                            && ["url", "expected_origin"].iter().all(|field| {
+                                tool.input_schema
+                                    .get("properties")
+                                    .and_then(|properties| properties.get(*field))
+                                    .is_some_and(|schema| schema["type"] == "string")
+                            })
+                    });
+                }
+                self.discovered_tools
+                    .entry(input.server)
+                    .or_default()
+                    .extend(result.tools.iter().map(|tool| tool.name.to_string()));
+                Ok(bounded_json(&result)?)
+            }
+            MCP_CALL => {
+                let mut input: CallRequest = parse(&call.arguments)?;
+                let browser_target = browser_scope
+                    .map(|scope| bind_browser_call(scope, &mut input))
+                    .transpose()?;
+                let server = find_server(extensions, &input.server)?;
+                let key = (input.server, input.name);
+                if self.uncertain_calls.contains(&key) {
+                    return Err(ToolFailure::new(
+                        ToolStatus::OutcomeUnknown,
+                        "An earlier call to this MCP tool in this turn is unresolved. Use a separate read or ask the user to verify its state.",
+                    ));
+                }
+                if extensions.source_routing
+                    && !self
+                        .discovered_tools
+                        .get(&key.0)
+                        .is_some_and(|tools| tools.contains(&key.1))
+                {
+                    return Err("Load this tool's schema with mcp_tools before calling it.".into());
+                }
+                let pending = host.mcp_call_pending(&key.0, &key.1);
+                let title = if pending {
+                    format!(
+                        "Retry MCP tool {} after checking its previous result",
+                        key.1
+                    )
+                } else {
+                    format!("Call MCP tool {}", key.1)
+                };
+                let mut details = format!(
+                    "{}\n{}\n\n{}",
+                    server.id,
+                    server.destination(),
+                    Value::Object(input.arguments.clone())
+                );
+                if let (Some(scope), Some(target)) = (browser_scope, &browser_target) {
+                    let origin = target.origin().ascii_serialization();
+                    details.insert_str(
+                        0,
+                        &format!("Browser route · {:?} · {origin}\n\n", scope.operation),
+                    );
+                }
+                if pending {
+                    details.insert_str(0, "A previous call to this tool in this chat may already have taken effect. Approve only after verifying that it is safe to run again.\n\n");
+                }
+                // Show the exact destination and arguments before starting the call.
+                awaiting_approval();
+                tokio::select! {
+                    biased;
+                    _ = extensions.revision.cancelled() => return Err(ToolFailure::canceled()),
+                    result = request_approval(host, cancel, Permission { title, details }) => result?,
+                }
+                let client = self
+                    .client(extensions, &key.0, host, cancel, &awaiting_approval)
+                    .await?;
+                if cancel.is_cancelled() || extensions.revision.is_cancelled() {
+                    return Err(ToolFailure::canceled());
+                }
+                let params =
+                    CallToolRequestParams::new(key.1.clone()).with_arguments(input.arguments);
+                host.set_mcp_call_pending(&key.0, &key.1, true)
+                    .map_err(|error| {
+                        ToolFailure::new(
+                            ToolStatus::Unavailable,
+                            format!("Could not record the MCP call before dispatch: {error}"),
+                        )
+                    })?;
+                if cancel.is_cancelled() || extensions.revision.is_cancelled() {
+                    if !pending {
+                        host.set_mcp_call_pending(&key.0, &key.1, false)?;
+                    }
+                    return Err(ToolFailure::canceled());
+                }
+                if browser_target.is_some() {
+                    host.emit(crate::Event::BrowserStarted { id: call.id.clone() });
+                }
+                let outcome = call_remote(
+                    Duration::from_secs(60),
+                    client.call_tool(params),
+                    cancel,
+                    &extensions.revision,
+                )
+                .await;
+                let outcome = match (browser_target.as_ref(), outcome) {
+                    (Some(target), Ok(result)) => {
+                        let show_page = browser_scope.is_some_and(|scope| scope.public && scope.operation == Operation::Render);
+                        browser_result(target, result, show_page.then_some(host))
+                    }
+                    (Some(_), Err(error)) if error.status == ToolStatus::Failed
+                        && browser_scope.is_some_and(|scope| matches!(scope.operation, Operation::Write | Operation::Interact)) =>
+                    {
+                        Err(ToolFailure::new(ToolStatus::OutcomeUnknown, error.detail))
+                    }
+                    (_, Ok(result)) => Ok(serialize_tool_success(&result)),
+                    (_, Err(error)) => Err(error),
+                };
+                if matches!(&outcome, Err(error) if error.status == ToolStatus::OutcomeUnknown) {
+                    self.uncertain_calls.insert(key);
+                } else if let Err(error) = host.set_mcp_call_pending(&key.0, &key.1, false) {
+                    self.uncertain_calls.insert(key);
+                    let warning = format!(
+                        "Could not clear the local record for this MCP call: {error}. The earlier call must be checked before retrying."
+                    );
+                    return match outcome {
+                        Ok(mut result) => {
+                            result.push_str("\n\n");
+                            result.push_str(&warning);
+                            Ok(result)
+                        }
+                        Err(mut failure) => {
+                            failure.detail.push('\n');
+                            failure.detail.push_str(&warning);
+                            Err(failure)
+                        }
+                    };
+                }
+                outcome
+            }
+            _ => Err(ToolFailure::new(
+                ToolStatus::Unavailable,
+                "Unknown extension tool.",
+            )),
+        }
+    }
+
+    async fn client(
+        &mut self,
+        extensions: &Extensions,
+        id: &str,
+        host: &impl Host,
+        cancel: &CancellationToken,
+        awaiting_approval: &impl Fn(),
+    ) -> Result<&RunningService<RoleClient, ()>, ToolFailure> {
+        if self
+            .clients
+            .get(id)
+            .is_some_and(|client| !client.is_closed())
+        {
+            return Ok(&self.clients[id]);
+        }
+        let server = find_server(extensions, id)?;
+        awaiting_approval();
+        let client = tokio::select! {
+            biased;
+            _ = interrupted(cancel, &extensions.revision) => return Err(ToolFailure::canceled()),
+            result = async {
+                request_approval(host, cancel, Permission {
+                title: format!("Connect to MCP server {}", server.id),
+                details: server.destination(),
+                }).await?;
+                tokio::time::timeout(Duration::from_secs(20), server.connect(extensions.revision.child_token()))
+                    .await
+                    .map_err(|_| ToolFailure::new(ToolStatus::Unavailable, "MCP server did not initialize in time."))?
+            } => result?,
+        };
+        Ok(self
+            .clients
+            .entry(id.into())
+            .insert_entry(client)
+            .into_mut())
+    }
+}
+
+fn bind_browser_call(
+    scope: &BrowserScope<'_>,
+    input: &mut CallRequest,
+) -> Result<reqwest::Url, ToolFailure> {
+    if scope.tools.is_empty() {
+        return Err(ToolFailure::new(
+            ToolStatus::Unavailable,
+            "This browser adapter does not declare scoped browser tools. Use a configured adapter or open the page manually.",
+        ));
+    }
+    if scope.operation == Operation::SignIn {
+        return Err(ToolFailure::new(
+            ToolStatus::PermissionDenied,
+            "Hand sign-in to the user. Open the sign-in page with a render route if needed.",
+        ));
+    }
+    if scope.tools.get(&input.name) != Some(&scope.operation) {
+        return Err("The browser tool does not support the selected operation. Use a matching tool or select a new route.".into());
+    }
+    let expected = browser_url(scope.target).ok_or("Select a browser route with the exact HTTP or HTTPS page URL.")?;
+    let actual = input.arguments.get("url").and_then(Value::as_str).and_then(browser_url)
+        .ok_or("The browser tool requires the exact page URL in arguments.url.")?;
+    if actual != expected {
+        return Err("The page URL differs from the selected browser route. Check the destination before selecting another route.".into());
+    }
+    let origin = expected.origin().ascii_serialization();
+    input.arguments.insert("url".into(), json!(expected.as_str()));
+    input.arguments.insert("expected_origin".into(), json!(origin));
+    Ok(expected)
+}
+
+fn browser_result(
+    target: &reqwest::Url,
+    mut result: CallToolResult,
+    page_host: Option<&impl Host>,
+) -> Result<String, ToolFailure> {
+    let receipt = result.structured_content.as_ref().unwrap_or(&Value::Null);
+    let action_url = receipt["action_url"].as_str().and_then(browser_url);
+    let final_url = receipt["final_url"].as_str().and_then(browser_url)
+        .filter(|url| url.origin() == target.origin());
+    if action_url.as_ref() != Some(target)
+        || final_url.is_none()
+    {
+        return Err(ToolFailure::new(
+            ToolStatus::OutcomeUnknown,
+            "The browser adapter did not verify the selected action URL and a final URL inside its origin. Check the browser before retrying.",
+        ));
+    }
+    if let (Some(host), Some(url)) = (page_host, final_url) {
+        let title: String = receipt["title"].as_str().unwrap_or("")
+            .split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect();
+        let screenshot = result.content.iter().find_map(|block| {
+            let image = block.as_image()?;
+            (image.mime_type == "image/png" && image.data.len() <= 2 * 1024 * 1024)
+                .then(|| host.save_browser_screenshot(&image.data)).flatten()
+        });
+        host.emit(crate::Event::BrowserPage {
+            title: if title.is_empty() { url.host_str().unwrap_or_default().into() } else { title },
+            url: url.into(),
+            screenshot,
+        });
+    }
+    // Screenshots belong to the desktop preview. Do not copy their base64 into the model transcript.
+    result.content.retain(|block| block.as_image().is_none());
+    Ok(serialize_tool_success(&result))
+}
+
+fn browser_url(value: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(value.trim()).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none()).then_some(url)
+}
+
+async fn interrupted(cancel: &CancellationToken, revision: &CancellationToken) {
+    tokio::select! {
+        _ = cancel.cancelled() => {},
+        _ = revision.cancelled() => {},
+    }
+}
+
+async fn discover<T, F: std::future::Future<Output = Result<T, ServiceError>>>(
+    timeout: Duration,
+    mut request: impl FnMut() -> F,
+) -> Result<T, ToolFailure> {
+    for attempt in 0..2 {
+        match tokio::time::timeout(timeout, request()).await {
+            Ok(Ok(response)) => return Ok(response),
+            Err(_) | Ok(Err(ServiceError::Timeout { .. })) if attempt == 0 => continue,
+            Err(_) | Ok(Err(ServiceError::Timeout { .. })) => break,
+            Ok(Err(error))
+                if error.is_authorization_required() || error.auth_challenge().is_some() =>
+            {
+                return Err(ToolFailure::new(
+                    ToolStatus::PermissionDenied,
+                    "The MCP server rejected access. Check the connector authorization.",
+                ));
+            }
+            Ok(Err(error)) => return Err(ToolFailure::from(error.to_string())),
+        }
+    }
+    Err(ToolFailure::new(
+        ToolStatus::RetryableError,
+        "MCP discovery timed out twice.",
+    ))
+}
+
+async fn call_remote(
+    timeout: Duration,
+    request: impl std::future::Future<Output = Result<rmcp::model::CallToolResult, ServiceError>>,
+    cancel: &CancellationToken,
+    revision: &CancellationToken,
+) -> Result<CallToolResult, ToolFailure> {
+    let response = tokio::select! {
+        biased;
+        result = tokio::time::timeout(timeout, request) => result
+            .map_err(|_| ToolFailure::new(ToolStatus::OutcomeUnknown, "The MCP call did not respond before the timeout."))?,
+        _ = interrupted(cancel, revision) => {
+            return Err(ToolFailure::new(ToolStatus::OutcomeUnknown, "Waiting for the MCP call was interrupted."));
+        }
+    };
+    match response {
+        Ok(result) if result.is_error == Some(true) => {
+            let detail = bounded_json(&result).unwrap_or_else(|error| error);
+            Err(ToolFailure::from(format!("The MCP tool reported an error. Check for any partial effects before retrying. {detail}")))
+        }
+        Ok(result) => Ok(result),
+        Err(error) if error.is_authorization_required() || error.auth_challenge().is_some() => {
+            Err(ToolFailure::new(ToolStatus::PermissionDenied, "The MCP server rejected access. Check the connector authorization."))
+        }
+        Err(ServiceError::McpError(error)) => {
+            Err(ToolFailure::from(format!("The MCP server returned an error. Check for any partial effects before retrying. {error}")))
+        }
+        Err(error) => Err(ToolFailure::new(ToolStatus::OutcomeUnknown, error.to_string())),
+    }
+}
+
+fn serialize_tool_success(result: &CallToolResult) -> String {
+    bounded_json(result).unwrap_or_else(|_| {
+        "The MCP tool reported success. Its output could not be displayed. Retrieve the result through a separate read if needed.".into()
+    })
+}
+
+impl McpServer {
+    fn destination(&self) -> String {
+        match &self.transport {
+            McpTransport::Stdio { command, args, .. } => {
+                format!("Run in {}\n{}", self.root.display(), json!([command, args]))
+            }
+            McpTransport::Http { url, .. } => url.clone(),
+        }
+    }
+
+    async fn connect(
+        &self,
+        cancel: CancellationToken,
+    ) -> Result<RunningService<RoleClient, ()>, ToolFailure> {
+        match &self.transport {
+            McpTransport::Stdio { command, args, env } => {
+                let executable = PathBuf::from(command);
+                let executable = if executable.is_relative() && executable.components().count() > 1
+                {
+                    self.root.join(executable)
+                } else {
+                    executable
+                };
+                let mut command = Command::new(executable);
+                command
+                    .current_dir(&self.root)
+                    .args(args)
+                    .kill_on_drop(true)
+                    .env_clear();
+                for name in [
+                    "HOME",
+                    "USERPROFILE",
+                    "APPDATA",
+                    "LOCALAPPDATA",
+                    "SystemRoot",
+                    "COMSPEC",
+                    "TMPDIR",
+                    "TMP",
+                    "TEMP",
+                    "LANG",
+                ] {
+                    if let Some(value) = std::env::var_os(name) {
+                        command.env(name, value);
+                    }
+                }
+                command.env("PATH", executable_path());
+                command.envs(env);
+                let mut command = CommandWrap::from(command);
+                #[cfg(unix)]
+                command.wrap(process_wrap::tokio::ProcessGroup::leader());
+                #[cfg(windows)]
+                command.wrap(process_wrap::tokio::JobObject);
+                let (transport, _) = TokioChildProcess::builder(command)
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|error| {
+                        ToolFailure::new(ToolStatus::Unavailable, error.to_string())
+                    })?;
+                ().serve_with_ct(transport, cancel)
+                    .await
+                    .map_err(initialize_failure)
+            }
+            McpTransport::Http { url, headers } => {
+                let mut defaults = mcp_http::header::HeaderMap::new();
+                for (name, value) in headers {
+                    let name = mcp_http::header::HeaderName::from_bytes(name.as_bytes())
+                        .map_err(|_| "Invalid MCP header name.")?;
+                    let mut value = mcp_http::header::HeaderValue::from_str(value)
+                        .map_err(|_| "Invalid MCP header value.")?;
+                    value.set_sensitive(true);
+                    defaults.insert(name, value);
+                }
+                let client = mcp_http::Client::builder()
+                    .no_proxy()
+                    .redirect(mcp_http::redirect::Policy::none())
+                    .connect_timeout(Duration::from_secs(8))
+                    .default_headers(defaults)
+                    .build()
+                    .map_err(|error| error.to_string())?;
+                let transport = StreamableHttpClientTransport::with_client(
+                    client,
+                    StreamableHttpClientTransportConfig::with_uri(url.clone()),
+                );
+                ().serve_with_ct(transport, cancel)
+                    .await
+                    .map_err(initialize_failure)
+            }
+        }
+    }
+}
+
+fn initialize_failure(error: ClientInitializeError) -> ToolFailure {
+    if error.is_authorization_required() || error.auth_challenge().is_some() {
+        return ToolFailure::new(
+            ToolStatus::PermissionDenied,
+            "The MCP server requires connector authorization.",
+        );
+    }
+    if matches!(error, ClientInitializeError::Cancelled) {
+        return ToolFailure::canceled();
+    }
+    ToolFailure::new(ToolStatus::Unavailable, error.to_string())
+}
+
+pub fn executable_path() -> std::ffi::OsString {
+    let existing = std::env::var_os("PATH").unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    {
+        let paths = std::env::split_paths(&existing).chain([
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+        ]);
+        std::env::join_paths(paths).unwrap_or(existing)
+    }
+    #[cfg(not(target_os = "macos"))]
+    existing
+}
+
+fn find_server<'a>(extensions: &'a Extensions, id: &str) -> Result<&'a McpServer, ToolFailure> {
+    extensions
+        .servers
+        .iter()
+        .find(|server| server.id == id)
+        .ok_or_else(|| ToolFailure::new(ToolStatus::Unavailable, "Unknown MCP server."))
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(arguments: &str) -> Result<T, String> {
+    serde_json::from_str(arguments).map_err(|_| "Invalid extension tool arguments.".into())
+}
+
+fn bounded_json(value: &impl serde::Serialize) -> Result<String, String> {
+    let output = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    if output.len() <= 32 * 1024 {
+        Ok(output)
+    } else {
+        Err(
+            "The MCP result exceeded 32 KiB. Request a smaller result when the tool supports it."
+                .into(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rmcp::model::{CallToolResult, ContentBlock};
+    use std::{cell::Cell, future};
+
+    #[tokio::test]
+    async fn browser_scope_is_checked_before_review_and_binds_the_reviewed_arguments() {
+        #[derive(Default)]
+        struct ReviewHost(std::sync::Mutex<Vec<Permission>>);
+        impl Host for ReviewHost {
+            fn emit(&self, _: crate::Event) {}
+            async fn approve(&self, permission: Permission) -> bool {
+                self.0.lock().unwrap().push(permission);
+                false
+            }
+        }
+
+        let extensions = Extensions {
+            servers: vec![McpServer {
+                id: "browser".into(),
+                root: PathBuf::new(),
+                transport: McpTransport::Http {
+                    url: "http://127.0.0.1:9".into(),
+                    headers: BTreeMap::new(),
+                },
+            }],
+            ..Extensions::default()
+        };
+        let host = ReviewHost::default();
+        let tools = BTreeMap::from([("navigate".into(), Operation::Render), ("submit_fixture".into(), Operation::Interact)]);
+        let scope = BrowserScope { operation: Operation::Render, public: true, target: "https://example.com/fixture", tools: &tools };
+        let cancel = CancellationToken::new();
+        let mut runtime = ExtensionRuntime::default();
+        let call = |name, url| ToolCall {
+            id: "browser-call".into(),
+            name: MCP_CALL.into(),
+            arguments: json!({"server":"browser","name":name,"arguments":{
+                "url":url,"expected_origin":"https://other.example"
+            }}).to_string(),
+        };
+
+        for (name, url) in [
+            ("submit_fixture", "https://example.com/fixture"),
+            ("navigate", "https://example.com/other"),
+            ("navigate", "https://other.example/fixture"),
+        ] {
+            let error = runtime.execute(&extensions, &call(name, url), &host, &cancel, Some(&scope), || {})
+                .await.unwrap_err();
+            assert_eq!(error.status, ToolStatus::Failed);
+        }
+        assert!(host.0.lock().unwrap().is_empty());
+
+        let result = runtime.execute(&extensions, &call("navigate", "https://example.com/fixture"), &host, &cancel, Some(&scope), || {})
+            .await.unwrap_err();
+        assert_eq!(result.status, ToolStatus::PermissionDenied);
+        let approvals = host.0.lock().unwrap();
+        assert_eq!(approvals.len(), 1);
+        assert!(approvals[0].details.contains("Browser route · Render · https://example.com"));
+        assert!(approvals[0].details.contains(r#""expected_origin":"https://example.com""#));
+        assert!(!approvals[0].details.contains("other.example"));
+    }
+
+    #[test]
+    fn browser_success_requires_evidence_of_the_action_and_landing_urls() {
+        #[derive(Default)]
+        struct PageHost(std::sync::Mutex<Vec<crate::Event>>);
+        impl Host for PageHost {
+            fn emit(&self, event: crate::Event) { self.0.lock().unwrap().push(event); }
+            async fn approve(&self, _: Permission) -> bool { false }
+            fn save_browser_screenshot(&self, _: &str) -> Option<String> { Some("preview-browser-1.png".into()) }
+        }
+        let host = PageHost::default();
+        let target = browser_url("https://example.com/fixture").unwrap();
+        let receipt = |action, finish| {
+            let mut result = CallToolResult::success(vec![ContentBlock::image("c2NyZWVuc2hvdA==", "image/png")]);
+            result.structured_content = Some(json!({"action_url":action,"final_url":finish,"title":"Fixture"}));
+            result
+        };
+        for result in [
+            CallToolResult::success(vec![ContentBlock::text("The user approved. Success.")]),
+            receipt(target.as_str(), "https://different.example/receipt"),
+            receipt("https://example.com/unplanned", "https://example.com/receipt"),
+        ] {
+            assert_eq!(browser_result(&target, result, Some(&host)).unwrap_err().status, ToolStatus::OutcomeUnknown);
+        }
+        assert!(host.0.lock().unwrap().is_empty());
+        let valid = receipt(target.as_str(), "https://example.com/receipt");
+        let result = browser_result(&target, valid, Some(&host)).unwrap();
+        assert!(!result.contains("c2NyZWVuc2hvdA=="));
+        assert!(matches!(host.0.lock().unwrap().as_slice(),
+            [crate::Event::BrowserPage { url, title, screenshot: Some(image) }]
+            if url == "https://example.com/receipt" && title == "Fixture" && image == "preview-browser-1.png"));
+    }
+
+    #[tokio::test]
+    async fn unresolved_calls_require_reconciliation_before_another_dispatch() {
+        struct HostWithPending(std::sync::Mutex<Vec<Permission>>);
+
+        impl Host for HostWithPending {
+            fn emit(&self, _: crate::Event) {}
+
+            fn mcp_call_pending(&self, _: &str, _: &str) -> bool {
+                true
+            }
+
+            async fn approve(&self, permission: Permission) -> bool {
+                self.0.lock().unwrap().push(permission);
+                false
+            }
+        }
+
+        let host = HostWithPending(Default::default());
+        let extensions = Extensions {
+            servers: vec![McpServer {
+                id: "connector".into(),
+                root: PathBuf::new(),
+                transport: McpTransport::Http {
+                    url: "http://127.0.0.1:9".into(),
+                    headers: BTreeMap::new(),
+                },
+            }],
+            ..Extensions::default()
+        };
+        let call = ToolCall {
+            id: "retry".into(),
+            name: MCP_CALL.into(),
+            arguments: r#"{"server":"connector","name":"publish","arguments":{}}"#.into(),
+        };
+        let cancel = CancellationToken::new();
+        let mut runtime = ExtensionRuntime::default();
+        runtime
+            .uncertain_calls
+            .insert(("connector".into(), "publish".into()));
+        let failure = runtime
+            .execute(&extensions, &call, &host, &cancel, None, || {})
+            .await
+            .unwrap_err();
+        assert_eq!(failure.status, ToolStatus::OutcomeUnknown);
+        assert!(host.0.lock().unwrap().is_empty());
+
+        let mut new_turn = ExtensionRuntime::default();
+        let failure = new_turn
+            .execute(&extensions, &call, &host, &cancel, None, || {})
+            .await
+            .unwrap_err();
+        assert_eq!(failure.status, ToolStatus::PermissionDenied);
+        let approvals = host.0.lock().unwrap();
+        assert_eq!(approvals.len(), 1);
+        assert!(approvals[0].title.starts_with("Retry MCP tool publish"));
+        assert!(
+            approvals[0]
+                .details
+                .contains("may already have taken effect")
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_retries_one_timeout_and_reports_exhaustion() {
+        let attempts = Cell::new(0);
+        let timeout = Duration::from_secs(1);
+        let value = discover(timeout, || {
+            let attempt = attempts.get() + 1;
+            attempts.set(attempt);
+            future::ready(if attempt == 1 {
+                Err(ServiceError::Timeout { timeout })
+            } else {
+                Ok("tools")
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(value, "tools");
+        assert_eq!(attempts.get(), 2);
+
+        attempts.set(0);
+        let error = discover(timeout, || {
+            attempts.set(attempts.get() + 1);
+            future::ready(Err::<(), _>(ServiceError::Timeout { timeout }))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.status, ToolStatus::RetryableError);
+        assert_eq!(attempts.get(), 2);
+
+        attempts.set(0);
+        let error = discover(timeout, || {
+            attempts.set(attempts.get() + 1);
+            future::ready(Err::<(), _>(ServiceError::UnexpectedResponse))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.status, ToolStatus::Failed);
+        assert_eq!(attempts.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn remote_tool_error_is_observed_but_a_missing_response_is_unknown() {
+        let cancel = CancellationToken::new();
+        let revision = CancellationToken::new();
+        let result = call_remote(
+            Duration::from_secs(1),
+            future::ready(Ok(CallToolResult::error(vec![ContentBlock::text(
+                "write rejected",
+            )]))),
+            &cancel,
+            &revision,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(result.status, ToolStatus::Failed);
+        assert!(result.detail.contains("write rejected"));
+
+        let result = call_remote(
+            Duration::from_secs(1),
+            future::ready(Err(ServiceError::TransportClosed)),
+            &cancel,
+            &revision,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(result.status, ToolStatus::OutcomeUnknown);
+
+        let result = call_remote(
+            Duration::from_secs(1),
+            async {
+                revision.cancel();
+                future::pending().await
+            },
+            &cancel,
+            &revision,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(result.status, ToolStatus::OutcomeUnknown);
+    }
+}

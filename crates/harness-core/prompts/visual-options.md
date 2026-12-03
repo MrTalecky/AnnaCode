@@ -1,0 +1,2 @@
+
+For a side-by-side comparison use control "choices". Create a state for every requested alternative and use its actual name as state.label. Give each state the same metric labels and copy the user's exact values and units. For tariffs, for example, the shared metrics might be monthly price and included reports. If values are unknown, use a brief summary to indicate the gap. If the card completes the answer, set caption.complete true and omit repeated metrics in the surrounding text.

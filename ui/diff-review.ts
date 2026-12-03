@@ -1,0 +1,100 @@
+import type { WorktreeDiff } from './desktop';
+
+export type DiffLineAnchor = {
+  workspace: string;
+  path: string;
+  line: number;
+  text: string;
+  base?: string;
+};
+
+export type DiffComment = {
+  id: string;
+  anchor: DiffLineAnchor;
+  text: string;
+  sent?: boolean;
+};
+
+type DiffRow = {
+  raw: string;
+  oldLine?: number;
+  newLine?: number;
+  kind?: 'added' | 'removed';
+  anchor?: DiffLineAnchor;
+};
+
+const gitPathEscapes: Record<string, string> = {
+  a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r', '"': '"', '\\': '\\',
+};
+
+function patchPath(header: string, prefix: string) {
+  const raw = header.split('\t', 1)[0];
+  const path = raw.startsWith('"') && raw.endsWith('"')
+    ? raw.slice(1, -1).replace(/\\([abtnvfr"\\]|[0-7]{3})/gu, (_, escape: string) =>
+      gitPathEscapes[escape] ?? String.fromCharCode(Number.parseInt(escape, 8)))
+    : raw;
+  return path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
+}
+
+export function reviewRows(diff: WorktreeDiff): DiffRow[] {
+  let oldPath: string | undefined;
+  let newPath: string | undefined;
+  let hunk: { old: number; oldCount: number; next: number; nextCount: number } | undefined;
+
+  return diff.patch.replace(/\n$/u, '').split('\n').map(raw => {
+    if (hunk && (hunk.oldCount > 0 || hunk.nextCount > 0)) {
+      if (raw.startsWith(' ')) {
+        const oldLine = hunk.old++;
+        const newLine = hunk.next++;
+        hunk.oldCount--;
+        hunk.nextCount--;
+        return { raw, oldLine, newLine, anchor: anchor(newPath, newLine, raw) };
+      }
+      if (raw.startsWith('+')) {
+        const newLine = hunk.next++;
+        hunk.nextCount--;
+        return { raw, newLine, kind: 'added', anchor: anchor(newPath, newLine, raw) };
+      }
+      if (raw.startsWith('-')) {
+        const oldLine = hunk.old++;
+        hunk.oldCount--;
+        return { raw, oldLine, kind: 'removed', anchor: diff.base ? anchor(oldPath, oldLine, raw, diff.base) : undefined };
+      }
+      if (raw.startsWith('\\')) return { raw };
+      hunk = undefined;
+    }
+
+    if (raw.startsWith('diff --git ')) {
+      oldPath = undefined;
+      newPath = undefined;
+    } else if (raw.startsWith('--- ')) {
+      oldPath = patchPath(raw.slice(4), 'a/');
+    } else if (raw.startsWith('+++ ')) {
+      newPath = patchPath(raw.slice(4), 'b/');
+    } else {
+      const match = raw.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u);
+      if (match) hunk = { old: Number(match[1]), oldCount: Number(match[2] ?? 1), next: Number(match[3]), nextCount: Number(match[4] ?? 1) };
+    }
+    return { raw };
+  });
+
+  function anchor(path: string | undefined, line: number, raw: string, base?: string): DiffLineAnchor | undefined {
+    if (!path || !diff.workspace || line < 1) return;
+    return { workspace: diff.workspace, path, line, text: raw.slice(1).replace(/\r$/u, ''), base };
+  }
+}
+
+export function diffLocation(anchor: DiffLineAnchor) {
+  return `${anchor.path}:${anchor.line}${anchor.base ? ' (base)' : ''}`;
+}
+
+export function reviewMessage(comments: DiffComment[]) {
+  return [
+    'Review comments from this Code session. Re-read the current source before making changes. The quoted diff lines are snapshots for context.',
+    ...comments.map(({ anchor, text }) => [
+      diffLocation(anchor) + (anchor.base ? ` · commit ${anchor.base}` : ''),
+      'Diff line: ' + JSON.stringify(anchor.text),
+      text,
+    ].join('\n')),
+  ].join('\n\n');
+}

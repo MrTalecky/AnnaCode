@@ -1,0 +1,82 @@
+import type { WebSearchMode } from './desktop';
+import { writingPreferenceContext, writingPreferenceLimit, writingScopes, type WritingPreferences, type WritingScope } from './writing-preferences';
+
+export const preferenceChoices = {
+  interfaceFont: [{ value: 'system', label: 'System' }, { value: 'geist', label: 'Geist' }],
+  responseFont: [{ value: 'system', label: 'System' }, { value: 'match', label: 'Match interface' }, { value: 'geist', label: 'Geist' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Monospace' }],
+  transcriptWidth: [{ value: 'comfortable', label: 'Comfortable' }, { value: 'narrow', label: 'Narrow' }, { value: 'wide', label: 'Wide' }],
+  motion: [{ value: 'system', label: 'Follow system' }, { value: 'reduced', label: 'Reduce motion' }],
+  contrast: [{ value: 'system', label: 'Follow system' }, { value: 'high', label: 'Higher contrast' }],
+} as const;
+
+type Choice = keyof typeof preferenceChoices;
+type Choices = { [K in Choice]: typeof preferenceChoices[K][number]['value'] };
+export type WorkspacePreferences = Choices & {
+  profileName: string;
+  preferredName: string;
+  instructions: string;
+  writingProfile: string;
+  writingPreferences: WritingPreferences;
+  memory: string;
+  useMemory: boolean;
+  referenceHistory: boolean;
+  webSearchMode?: WebSearchMode;
+};
+
+const defaults: WorkspacePreferences = {
+  interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
+  profileName: '', preferredName: '', instructions: '', writingProfile: '', writingPreferences: {}, memory: '', useMemory: false, referenceHistory: true,
+};
+const key = 'agent-harness/workspace-preferences/v1';
+export const contextLimit = 4000;
+export const writingProfileLimit = 1000;
+
+export function readWorkspacePreferences(): WorkspacePreferences {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {};
+    function choice<K extends Choice>(name: K): Choices[K] {
+      return preferenceChoices[name].some(option => option.value === saved[name]) ? saved[name] : defaults[name];
+    }
+    function copy(name: 'profileName' | 'preferredName' | 'instructions' | 'writingProfile' | 'memory', length: number) {
+      return typeof saved[name] === 'string' ? saved[name].slice(0, length) : '';
+    }
+    const search = saved.webSearchMode;
+    const webSearchMode = search === 'automatic' || search === 'exa' || search === 'brave' || search === 'off' ? search : undefined;
+    const writingPreferences: WritingPreferences = {};
+    for (const scope of Object.keys(writingScopes) as WritingScope[]) {
+      const value = saved.writingPreferences?.[scope];
+      if (typeof value === 'string') writingPreferences[scope] = value.slice(0, writingPreferenceLimit);
+    }
+    return {
+      webSearchMode,
+      interfaceFont: choice('interfaceFont'), responseFont: choice('responseFont'), transcriptWidth: choice('transcriptWidth'),
+      motion: choice('motion'), contrast: choice('contrast'), profileName: copy('profileName', 80), preferredName: copy('preferredName', 80),
+      instructions: copy('instructions', contextLimit), writingProfile: copy('writingProfile', writingProfileLimit), writingPreferences,
+      memory: copy('memory', contextLimit), useMemory: saved.useMemory === true,
+      referenceHistory: saved.referenceHistory !== false,
+    };
+  } catch { return defaults; }
+}
+
+export function storeWorkspacePreferences(value: WorkspacePreferences) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+export function applyWorkspaceAppearance(value: WorkspacePreferences) {
+  const root = document.documentElement;
+  root.dataset.interfaceFont = value.interfaceFont;
+  root.dataset.responseFont = value.responseFont;
+  root.dataset.transcriptWidth = value.transcriptWidth;
+  root.dataset.motion = value.motion;
+  root.dataset.contrast = value.contrast;
+}
+
+export function personalContext({ preferredName, instructions, writingProfile, writingPreferences, memory, useMemory }: WorkspacePreferences, prompt: string) {
+  return [
+    preferredName.trim() && `Address me as ${preferredName.trim()}.`,
+    instructions.trim(),
+    writingProfile.trim() && `Writing profile for drafts in my voice only:\n${writingProfile.trim()}`,
+    writingPreferenceContext(writingPreferences, prompt),
+    useMemory && memory.trim() && `My workspace memory notes:\n${memory.trim()}`,
+  ].filter(Boolean).join('\n\n');
+}

@@ -1,0 +1,31 @@
+import { Check, Copy, RotateCw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Button } from './arc/button/button';
+
+import { copyText } from '../desktop';
+
+export function CopyAction({ label, getText }: { label: string; getText: () => string }) {
+  const [status, setStatus] = useState<'copied' | 'failed'>();
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return <>
+    <Button size="sm" variant="ghost" type="button" title={status === 'copied' ? 'Copied' : label} aria-label={label} onClick={async () => {
+      window.clearTimeout(timer.current);
+      try { await copyText(getText()); setStatus('copied'); }
+      catch { setStatus('failed'); }
+      timer.current = window.setTimeout(() => setStatus(undefined), 1800);
+    }}>
+      {status === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+    </Button>
+    {status && <span className="reply-action-status" role="status">{status === 'copied' ? 'Copied' : 'Could not copy'}</span>}
+  </>;
+}
+
+export function ReplyActions({ text, onRepeat }: { text: string; onRepeat?: () => void }) {
+  return <div className="reply-actions" role="group" aria-label="Response actions">
+    <CopyAction label="Copy response" getText={() => text} />
+    {onRepeat && <Button size="sm" variant="ghost" type="button" title="Repeat as a new request" aria-label="Repeat request" onClick={onRepeat}>
+      <RotateCw size={14} aria-hidden="true" />
+    </Button>}
+  </div>;
+}

@@ -1,0 +1,168 @@
+use std::collections::{BTreeMap, HashSet};
+
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::{
+    Event, Host, ToolCall, ToolSpec, ToolStatus, tool_result::ToolFailure, visual_guidance,
+};
+
+pub(crate) const LOAD: &str = "load_tools";
+
+fn catalog_hint(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "show_chart" => "Plot numeric data as a line, bar, or scatter chart.",
+        "show_diagram" => "Draw nodes, branches and nested groups.",
+        "show_visual" => "Compare choices or explore a setting with a slider.",
+        "show_itinerary" => "Show a plan grouped by day.",
+        "search_images" => "Find public images with credits.",
+        "start_preview" => "Start a live dev server for this project.",
+        "inspect_preview" => "Inspect the live page at desktop and mobile widths.",
+        "run_preview_scenario" => "Test a user journey in the local preview.",
+        "list_recent_chats" => "Find a recent chat.",
+        "search_chat_history" => "Find matching past messages.",
+        "read_chat_history" => "Read the original message and its surrounding context.",
+        "replace_text" => "Propose a focused edit to a file already read.",
+        "write_artifact" => "Write a file to the selected result route.",
+        "run_check" => "Run a project test or check.",
+        "present_artifact" => "Show an existing project artifact.",
+        "delegate_explore" => "Delegate a separate read-only investigation.",
+        "delegate_code" => "Delegate a code edit in an isolated worktree.",
+        _ => return None,
+    })
+}
+
+#[derive(Default)]
+pub(crate) struct DeferredTools {
+    catalog: BTreeMap<&'static str, ToolSpec>,
+    loaded: HashSet<&'static str>,
+    trace_sequence: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoadRequest {
+    names: Vec<String>,
+}
+
+impl DeferredTools {
+    pub(crate) fn configure(enabled: bool, tools: &mut Vec<ToolSpec>, system: &mut String) -> Self {
+        let mut catalog = BTreeMap::new();
+        if enabled {
+            // Derive the catalog from the already authorized tool list for this turn.
+            let (deferred, ready): (Vec<_>, Vec<_>) = std::mem::take(tools)
+                .into_iter()
+                .partition(|tool| catalog_hint(tool.name).is_some());
+            *tools = ready;
+            catalog.extend(deferred.into_iter().map(|tool| (tool.name, tool)));
+        }
+        if !catalog.is_empty() {
+            tools.push(ToolSpec {
+                name: LOAD,
+                description: "Load the full schemas of the named available built-in tools. Call those tools in your next response. Do not narrate this setup.",
+                schema: json!({"type":"object","properties":{
+                    "names":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string"}}
+                },"required":["names"],"additionalProperties":false}),
+            });
+            system.push_str("\nDeferred built-in tools. If a needed name is absent from the callable tools, call load_tools with the exact name before using it. Already callable tools need no setup.\n");
+            for name in catalog.keys() {
+                system.push_str(&format!(
+                    "- {name}: {}\n",
+                    catalog_hint(name).unwrap_or_default()
+                ));
+            }
+        }
+        Self {
+            catalog,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn reset(&mut self, tools: &mut Vec<ToolSpec>) {
+        tools.retain(|tool| !self.loaded.contains(tool.name));
+        self.loaded.clear();
+    }
+
+    pub(crate) fn hidden(&self) -> HashSet<&'static str> {
+        self.catalog
+            .keys()
+            .copied()
+            .filter(|name| !self.loaded.contains(name))
+            .collect()
+    }
+
+    pub(crate) fn guides(&self, prompt: &str) -> impl Iterator<Item = visual_guidance::Guide> + '_ {
+        let prompt = prompt.to_lowercase();
+        self.catalog.keys().copied().filter_map(move |name| {
+            self.loaded
+                .contains(name)
+                .then(|| visual_guidance::guide(name, &prompt))
+                .flatten()
+        })
+    }
+
+    pub(crate) fn load(
+        &mut self,
+        call: &ToolCall,
+        tools: &mut Vec<ToolSpec>,
+        prompt: &str,
+    ) -> Result<String, ToolFailure> {
+        let request: LoadRequest = serde_json::from_str(&call.arguments)
+            .map_err(|_| "Supply the names of up to four deferred built-in tools.")?;
+        if !(1..=4).contains(&request.names.len()) {
+            return Err("Supply one to four deferred tool names.".into());
+        }
+        let names = request.names.iter().map(|name| {
+            self.catalog.get_key_value(name.as_str()).map(|(&name, _)| name)
+                .ok_or_else(|| ToolFailure::new(ToolStatus::Unavailable, "A requested tool is not in this turn’s deferred catalog. Use an exact name from the available list."))
+        }).collect::<Result<Vec<_>, _>>()?;
+        Ok(self.activate(names, tools, prompt))
+    }
+
+    pub(crate) fn automatic(
+        &mut self,
+        name: &str,
+        reason: &'static str,
+        tools: &mut Vec<ToolSpec>,
+        prompt: &str,
+        host: &impl Host,
+    ) {
+        let Some((&name, _)) = self.catalog.get_key_value(name) else {
+            return;
+        };
+        if self.loaded.contains(name) {
+            return;
+        }
+        self.trace_sequence += 1;
+        let id = format!("builtin-schema-{}", self.trace_sequence);
+        host.emit(Event::ToolStarted {
+            id: id.clone(),
+            name: LOAD.into(),
+            input: json!({"names":[name],"reason":reason}).to_string(),
+        });
+        let result = self.activate([name], tools, prompt);
+        host.emit(Event::ToolFinished {
+            id,
+            name: LOAD.into(),
+            result,
+            status: ToolStatus::Succeeded,
+        });
+    }
+
+    fn activate(
+        &mut self,
+        names: impl IntoIterator<Item = &'static str>,
+        tools: &mut Vec<ToolSpec>,
+        prompt: &str,
+    ) -> String {
+        let mut loaded = Vec::new();
+        let lower = prompt.to_lowercase();
+        for name in names {
+            if self.loaded.insert(name) {
+                tools.push(self.catalog[name].clone());
+                loaded.push(json!({"name":name,"profile":visual_guidance::guide(name, &lower).map(|guide| guide.name)}));
+            }
+        }
+        json!({"loaded":loaded,"next":"Use the callable tool and its full schema in the next request."}).to_string()
+    }
+}

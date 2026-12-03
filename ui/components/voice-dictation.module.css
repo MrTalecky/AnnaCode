@@ -1,0 +1,30 @@
+.mound { display: block; width: 68px; height: 22px; color: var(--tone-violet); }
+.voiceLine { display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-2); min-height: 23px; }
+.status { color: var(--text-secondary); font-size: var(--text-xs); }
+.error { color: var(--danger); font-size: var(--text-xs); padding-inline: var(--space-2); overflow-wrap: anywhere; }
+.progress { width: 84px; height: 5px; accent-color: var(--accent); }
+.field { position: relative; }
+.field textarea.masked { color: transparent; caret-color: transparent; resize: none; }
+.field textarea.masked::selection { color: transparent; background: transparent; }
+.words {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: var(--space-3) var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  color: var(--foreground);
+  font-size: var(--text-field);
+  line-height: var(--leading-body);
+}
+.word {
+  display: inline-block;
+  max-width: 100%;
+  animation: dictation-word 255ms var(--ease-enter) both;
+}
+@keyframes dictation-word {
+  from { transform: translateY(3px); opacity: .16; filter: blur(2px); color: var(--accent-strong); }
+  to { transform: translateY(0); opacity: 1; filter: blur(0); color: var(--foreground); }
+}
+@media (prefers-reduced-motion: reduce) { .word { animation: none; } }

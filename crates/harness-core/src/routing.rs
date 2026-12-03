@@ -1,0 +1,1283 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{Event, Extensions, Host, ToolCall, ToolSpec, ToolStatus, tool_result::ToolFailure};
+
+pub(crate) const CATALOG: &str = "catalog_capabilities";
+pub(crate) const ROUTE: &str = "route_source";
+pub(crate) const WEB_READ: &str = "web_read";
+const LIVE_PREVIEW: &str = "live-preview";
+use crate::web_search;
+
+const PUBLIC_WEB: &str = "public-web";
+const WEATHER: &str = "open-meteo";
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityKind {
+    Connector,
+    Web,
+    Browser,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    UserData,
+    PublicWeb,
+    ProjectPreview,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    Search,
+    Read,
+    Write,
+    Render,
+    SignIn,
+    Interact,
+    Weather,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ConnectorSuggestion {
+    pub id: String,
+    pub label: String,
+    pub operation: Operation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityProfile {
+    pub kind: CapabilityKind,
+    pub operations: Vec<Operation>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub browser_tools: BTreeMap<String, Operation>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Capability {
+    pub id: String,
+    pub label: String,
+    #[serde(flatten)]
+    pub profile: CapabilityProfile,
+    pub enabled: bool,
+}
+
+impl Capability {
+    pub fn connector_profile() -> CapabilityProfile {
+        CapabilityProfile {
+            kind: CapabilityKind::Connector,
+            operations: vec![Operation::Search, Operation::Read, Operation::Write],
+            aliases: Vec::new(),
+            browser_tools: BTreeMap::new(),
+        }
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        self.id.eq_ignore_ascii_case(name)
+            || self.label.eq_ignore_ascii_case(name)
+            || self
+                .profile
+                .aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(name))
+    }
+
+    fn supports(&self, request: &RouteRequest) -> bool {
+        request.operation != Operation::Weather
+            && self.profile.operations.contains(&request.operation)
+            && match request.source {
+                Source::ProjectPreview => self.id == LIVE_PREVIEW,
+                Source::PublicWeb => {
+                    self.id != LIVE_PREVIEW
+                        && request.service.is_none()
+                        && self.profile.kind != CapabilityKind::Connector
+                }
+                Source::UserData => {
+                    self.id != LIVE_PREVIEW
+                        && self.profile.kind != CapabilityKind::Web
+                        && (self.profile.kind != CapabilityKind::Connector
+                            || request
+                                .service
+                                .as_deref()
+                                .is_none_or(|name| self.matches(name)))
+                }
+            }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteAccess {
+    Available,
+    ApprovalRequired,
+    PermissionPending,
+    PermissionDenied,
+    Unavailable,
+    OutcomeUnknown,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RouteDecision {
+    pub source: Source,
+    pub operation: Operation,
+    pub capability: Option<CapabilityKind>,
+    pub label: Option<String>,
+    pub access: RouteAccess,
+    pub reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteRequest {
+    source: Source,
+    operation: Operation,
+    target: String,
+    service: Option<String>,
+    browser: Option<String>,
+    purpose: Option<String>,
+}
+
+impl RouteRequest {
+    fn preferred(&self) -> CapabilityKind {
+        if self.browser.is_some()
+            || self.source == Source::ProjectPreview
+            || matches!(
+                self.operation,
+                Operation::Render | Operation::SignIn | Operation::Interact
+            )
+        {
+            CapabilityKind::Browser
+        } else if self.source == Source::UserData {
+            CapabilityKind::Connector
+        } else {
+            CapabilityKind::Web
+        }
+    }
+
+    fn reason(&self) -> &'static str {
+        if self.browser.is_some() {
+            "The user chose this browser."
+        } else {
+            match self.preferred() {
+                CapabilityKind::Connector => {
+                    "The request concerns user data. A connector can use the service's own access controls."
+                }
+                CapabilityKind::Web => {
+                    "This is a public lookup that does not require rendering or interaction."
+                }
+                CapabilityKind::Browser => {
+                    "This operation needs a rendered page or browser interaction."
+                }
+            }
+        }
+    }
+}
+
+pub(crate) struct BrowserScope<'a> {
+    pub operation: Operation,
+    pub public: bool,
+    pub target: &'a str,
+    pub tools: &'a BTreeMap<String, Operation>,
+}
+
+struct Plan {
+    request: RouteRequest,
+    target_key: String,
+    capability: Capability,
+}
+
+pub(crate) struct RouteRuntime {
+    catalog: Vec<Capability>,
+    seen_connector_suggestions: HashSet<String>,
+    web_search_pinned: bool,
+    web_search_disabled: bool,
+    plans: HashMap<String, Plan>,
+    unavailable: HashSet<(String, Operation, String)>,
+    restricted: HashMap<String, RouteAccess>,
+    browser_pins: HashMap<(String, Operation), (String, Source)>,
+    pending_public_access: BTreeMap<String, &'static str>,
+    pending_mcp_discovery: BTreeMap<String, String>,
+    pub(crate) lookup_attempted: bool,
+    pub(crate) built_in_public_attempted: bool,
+    pub(crate) evidence: crate::web_evidence::WebEvidence,
+    evidence_candidates: Vec<String>,
+    attempted_pages: HashSet<reqwest::Url>,
+    next_id: u64,
+}
+
+impl RouteRuntime {
+    pub(crate) fn new(extensions: &Extensions, preview: bool) -> Self {
+        let mut catalog = extensions.capabilities.clone();
+        for server in &extensions.servers {
+            if !catalog.iter().any(|entry| entry.id == server.id) {
+                catalog.push(Capability {
+                    id: server.id.clone(),
+                    label: server.id.clone(),
+                    profile: Capability::connector_profile(),
+                    enabled: true,
+                });
+            }
+        }
+        catalog.extend([
+            builtin(
+                PUBLIC_WEB,
+                "Public HTTPS",
+                CapabilityKind::Web,
+                vec![Operation::Read],
+                true,
+            ),
+            builtin(
+                web_search::ADAPTER,
+                extensions
+                    .web_search
+                    .as_ref()
+                    .map_or("Public web search", crate::WebSearch::label),
+                CapabilityKind::Web,
+                vec![Operation::Search],
+                extensions.web_search.is_some() && !extensions.web_search_disabled,
+            ),
+            builtin(
+                WEATHER,
+                crate::weather::LABEL,
+                CapabilityKind::Web,
+                vec![Operation::Weather],
+                true,
+            ),
+            builtin(
+                LIVE_PREVIEW,
+                "Code live preview",
+                CapabilityKind::Browser,
+                vec![Operation::Render, Operation::Interact],
+                preview,
+            ),
+        ]);
+        Self {
+            catalog,
+            seen_connector_suggestions: extensions.seen_connector_suggestions.clone(),
+            web_search_pinned: extensions.web_search_pinned,
+            web_search_disabled: extensions.web_search_disabled,
+            plans: HashMap::new(),
+            unavailable: HashSet::new(),
+            restricted: HashMap::new(),
+            browser_pins: HashMap::new(),
+            pending_public_access: BTreeMap::new(),
+            pending_mcp_discovery: BTreeMap::new(),
+            lookup_attempted: false,
+            built_in_public_attempted: false,
+            evidence: Default::default(),
+            evidence_candidates: Vec::new(),
+            attempted_pages: HashSet::new(),
+            next_id: 0,
+        }
+    }
+
+    pub(crate) fn configure(system: &mut String, tools: &mut Vec<ToolSpec>, extensions: &Extensions) {
+        tools.extend([
+            ToolSpec {
+                name: CATALOG,
+                description: "Find installed tools. For a requested private lookup, use the exact service as query and operation read, search or write. When the matching connector is enabled, continue with route_source even if access is approval_required. For inventory only, use operation list.",
+                schema: json!({"type":"object","properties":{
+                    "query":{"type":"string","description":"Optional service, browser or adapter kind."},
+                    "operation":{"type":"string","enum":["read","search","write","list"],"description":"Read, search or write for an operation on the app's data. List only for an inventory."},
+                    "purpose":{"type":"string","maxLength":160,"description":"What the connector would help the user do. Use the user's language and omit private details."},
+                    "offset":{"type":"integer","minimum":0,"description":"Use next_offset from the previous page."}
+                },"required":["operation"],"additionalProperties":false}),
+            },
+            ToolSpec {
+                name: ROUTE,
+                description: "Select the required adapter before retrieving data. For a private lookup use source user_data and the named connector as service. Use render and the exact URL for a requested browser. Execute the returned next_tool with the route_id. Approval is requested by the tool.",
+                schema: json!({"type":"object","properties":{
+                    "source":{"type":"string","enum":["user_data","public_web","project_preview"]},
+                    "operation":{"type":"string","enum":["search","read","write","render","sign_in","interact"]},
+                    "target":{"type":"string","description":"For public search, use a short query without private details. For a public page read, use the exact HTTPS URL supplied by the user or found in tool results. For other routes, use a stable identifier for the service or page."},
+                    "service":{"type":"string","description":"Connector name, ID or alias for user data."},
+                    "browser":{"type":"string","description":"Exact browser name or alias chosen by the user."},
+                    "purpose":{"type":"string","maxLength":160,"description":"Optional short benefit in the user's language for a connector review card, without private details. For example, 'Check which meetings overlap tomorrow.'"}
+                },"required":["source","operation","target"],"additionalProperties":false}),
+            },
+            ToolSpec {
+                name: WEB_READ,
+                description: "Open an exact public HTTPS page and get text with numbered citation passages. Pass url directly from search results or use the route_id of a public READ route. An ID from a search is not a read route. Use an authorized connector or browser for private or rendered pages.",
+                schema: json!({"type":"object","properties":{
+                    "url":{"type":"string","description":"Exact HTTPS page URL from search results or the user. Uses the public read route automatically."},
+                    "route_id":{"type":"string","description":"Existing public read route ID, used instead of url."}
+                },"oneOf":[{"required":["url"]},{"required":["route_id"]}],"additionalProperties":false}),
+            },
+        ]);
+        if extensions.web_search.is_some() && !extensions.web_search_disabled {
+            tools.push(web_search::spec());
+        }
+        tools.push(crate::weather::spec());
+        system.push_str(if extensions.web_search_disabled {
+            "\nPublic web search is off in settings. Read a directly known public URL when appropriate. For facts you cannot verify, state the gap. Do not send search queries through another tool."
+        } else {
+            "\nWhen asked to find a public source, check a reference, or verify a current public fact, use route_source with source public_web and operation search. Set target to a short query without private details. Open an exact public URL directly with web_read. If you select a route, execute its next_tool before answering. If results conflict, verify against the authority for the fact."
+        });
+        system.push_str(include_str!("../prompts/web-research.md"));
+        system.push_str("\nUse separate routes for mixed sources. Preserve any explicitly chosen browser. Use browser routes for rendering, sign-in or interaction.");
+        system.push_str(concat!(
+            "\nFor an explicit request to read connected private data, use tools before replying. Call catalog_capabilities for the named service and operation, ",
+            "then call route_source with source user_data, the same operation, the named service, and the requested item as target. ",
+            "An enabled adapter marked approval_required is ready for an access request. Call its next_tool using the returned route_id and adapter_id. ",
+            "For MCP, mcp_tools obtains schemas and mcp_call requests approval for the specific call. Let the tool display the approval. ",
+            "If the catalog shows a disabled connector for review, continue with available evidence. Skip this sequence for general advice or facts already supplied.",
+            "\nIf access is denied or pending, stop retrieving that item. Report the access state. Do not retry the same item through web search, ",
+            "another adapter, another browser, or a reworded target. Continue with unrelated authorized sources only when the user requested them."
+        ));
+        if extensions.capabilities.iter().any(|entry| entry.enabled && entry.profile.kind == CapabilityKind::Browser) {
+            system.push_str(include_str!("../prompts/browser.md"));
+        }
+        let disabled_connectors = extensions.capabilities.iter().filter(|entry| {
+            entry.profile.kind == CapabilityKind::Connector && !entry.enabled
+        }).take(8).map(|entry| entry.label.as_str()).collect::<Vec<_>>();
+        if !disabled_connectors.is_empty() {
+            system.push_str("\nInstalled connectors currently disabled: ");
+            system.push_str(&disabled_connectors.join(", "));
+            system.push_str(". To get private data from one of these services, call catalog_capabilities with query set to its exact name and operation set to read, search or write. This shows a review card before the fallback. It leaves access disabled.");
+        }
+        system.push_str("\nUse current_weather for current or coming weather in a known place, even with a greeting. Today plus the next two days is days_ahead: 2. Call once per place. Use returned dates and matching units. For rain questions give the chance. Avoid guessing if or how long it will rain, or how heavy it will be. Clarify ambiguous places and state missing data. Refer to the local observation time and Open-Meteo.");
+    }
+
+    pub(crate) fn catalog(&mut self, call: &ToolCall, host: &impl Host) -> Result<String, ToolFailure> {
+        let query: CatalogQuery = parse(&call.arguments)?;
+        let term = query.query.as_deref().unwrap_or_default().trim();
+        let connector_operation = query.operation.and_then(CatalogOperation::connector_operation);
+        let review = if query.offset == 0 && self.restricted.is_empty() {
+            connector_operation.and_then(|operation| {
+                self.offer_connector(term, operation, query.purpose.as_deref(), host)
+            })
+        } else {
+            None
+        };
+        let mut matches = self
+            .catalog
+            .iter()
+            .filter(|entry| {
+                entry.matches(term)
+                    || match entry.profile.kind {
+                        CapabilityKind::Connector => term.eq_ignore_ascii_case("connector"),
+                        CapabilityKind::Web => term.eq_ignore_ascii_case("web"),
+                        CapabilityKind::Browser => term.eq_ignore_ascii_case("browser"),
+                    }
+                    || term.is_empty()
+            })
+            .skip(query.offset);
+        const PAGE: usize = 16;
+        let entries = matches.by_ref().take(PAGE).map(|entry| json!({
+            "id": entry.id, "label": entry.label, "kind": entry.profile.kind,
+            "operations": entry.profile.operations, "aliases": entry.profile.aliases,
+            "enabled": entry.enabled,
+            "direct_tool": (entry.id == WEATHER).then_some(crate::weather::CURRENT),
+            "access": if !entry.enabled { RouteAccess::Unavailable } else if matches!(entry.id.as_str(), PUBLIC_WEB | LIVE_PREVIEW | WEATHER | web_search::ADAPTER) {
+                RouteAccess::Available
+            } else { RouteAccess::ApprovalRequired }
+        })).collect::<Vec<_>>();
+        let next_offset = matches.next().map(|_| query.offset + PAGE);
+        let next_action = connector_operation
+            .filter(|_| query.offset == 0 && !term.is_empty() && self.restricted.is_empty())
+            .and_then(|operation| {
+                let mut enabled = self.catalog.iter().filter(|entry| entry.enabled
+                    && entry.profile.kind == CapabilityKind::Connector
+                    && entry.profile.operations.contains(&operation) && entry.matches(term));
+                let connector = enabled.next()?;
+                enabled.next().is_none().then(|| json!({
+                    "tool":"route_source","source":"user_data","operation":operation,"service":connector.id,
+                    "target":"Use the requested item from the user message.",
+                    "access":"approval_required means continue with the selected tool to request approval."
+                }))
+            });
+        Ok(json!({"capabilities":entries,"next_offset":next_offset,"connector_review":review,"next_action":next_action}).to_string())
+    }
+
+    fn offer_connector(
+        &mut self,
+        service: &str,
+        operation: Operation,
+        purpose: Option<&str>,
+        host: &impl Host,
+    ) -> Option<&'static str> {
+        if service.is_empty() || !matches!(operation, Operation::Search | Operation::Read | Operation::Write) {
+            return None;
+        }
+        let mut matches = self.catalog.iter().filter(|entry| {
+            entry.profile.kind == CapabilityKind::Connector
+                && entry.profile.operations.contains(&operation)
+                && entry.matches(service)
+        });
+        let entry = matches.next()?;
+        if entry.enabled || matches.next().is_some() {
+            return None;
+        }
+        if !self.seen_connector_suggestions.insert(entry.id.clone()) {
+            return Some("The matching connector is still disabled. It has already been offered in this chat. Continue with the information already available.");
+        }
+        host.emit(Event::ConnectorSuggested {
+            suggestion: ConnectorSuggestion {
+                id: entry.id.clone(),
+                label: entry.label.clone(),
+                operation,
+                purpose: purpose.map(str::trim).filter(|value| {
+                    !value.is_empty() && value.chars().count() <= 160 && !value.chars().any(char::is_control)
+                }).map(str::to_owned),
+            },
+        });
+        Some("The matching connector is disabled. A review card is visible. Continue with the information already available.")
+    }
+
+    pub(crate) fn select(
+        &mut self,
+        call: &ToolCall,
+        host: &impl Host,
+    ) -> Result<String, ToolFailure> {
+        let mut request: RouteRequest = parse(&call.arguments)?;
+        let target = request.target.trim();
+        if target.is_empty() || target.len() > 2_048 || target.chars().any(char::is_control) {
+            return Err("Supply a valid source target.".into());
+        }
+        if self.web_search_disabled
+            && request.source == Source::PublicWeb
+            && request.operation == Operation::Search
+        {
+            let reason = "Public web search is turned off in settings.";
+            host.emit(Event::SourceRouted {
+                decision: decision(&request, None, RouteAccess::PermissionDenied, reason),
+            });
+            return Err(ToolFailure::new(ToolStatus::PermissionDenied, reason));
+        }
+        let target_key = crate::public_web::url(target)
+            .map(|url| url.to_string())
+            .unwrap_or_else(|_| target.to_ascii_lowercase());
+        let pin_key = (target_key.clone(), request.operation);
+        if let Some((browser, _)) = self.browser_pins.get(&pin_key) {
+            request.browser = Some(browser.clone());
+        } else if let Some(browser) = &request.browser {
+            self.browser_pins
+                .insert(pin_key, (browser.clone(), request.source));
+        }
+        if let Some(&access) = self.restricted.get(&target_key) {
+            let reason = match access {
+                RouteAccess::PermissionPending => "This target is awaiting an access decision.",
+                RouteAccess::PermissionDenied => {
+                    "Access to this target was declined. A different adapter cannot override it."
+                }
+                _ => {
+                    "The previous operation may already have taken effect. Verify its outcome before using another adapter."
+                }
+            };
+            host.emit(Event::SourceRouted {
+                decision: decision(&request, None, access, reason),
+            });
+            return Err(ToolFailure::new(status(access), reason));
+        }
+
+        let preferred = request.preferred();
+        let use_pinned_search = self.web_search_pinned
+            && request.source == Source::PublicWeb
+            && request.operation == Operation::Search
+            && request.browser.is_none();
+        let candidates = self.catalog.iter().filter(|entry| {
+            entry.supports(&request)
+                && (preferred != CapabilityKind::Connector
+                    || entry.profile.kind == CapabilityKind::Connector
+                    || request.service.as_deref().is_none_or(|name| entry.matches(name)))
+                && (!use_pinned_search || entry.id == web_search::ADAPTER)
+                && (preferred != CapabilityKind::Browser
+                    || entry.profile.kind == CapabilityKind::Browser)
+                && request.browser.as_deref().is_none_or(|name| {
+                    entry.profile.kind == CapabilityKind::Browser && entry.matches(name)
+                })
+                && (entry.id != PUBLIC_WEB || crate::public_web::url(target).is_ok())
+        });
+        let viable = candidates.clone().filter(|entry| {
+            entry.enabled
+                && !self.unavailable.contains(&(
+                    target_key.clone(),
+                    request.operation,
+                    entry.id.clone(),
+                ))
+        });
+        let ambiguous = if request.browser.is_some() {
+            viable.clone().take(2).count() > 1
+        } else {
+            viable
+                .clone()
+                .filter(|entry| entry.profile.kind == CapabilityKind::Connector)
+                .take(2)
+                .count()
+                > 1
+        };
+        let selected = if ambiguous {
+            None
+        } else {
+            viable.min_by_key(|entry| (entry.profile.kind != preferred, entry.id != PUBLIC_WEB))
+        };
+        let Some(capability) = selected else {
+            let installed_disabled = candidates.clone().any(|entry| !entry.enabled);
+            let review = if request.source == Source::UserData && request.browser.is_none() && !ambiguous {
+                request.service.as_deref().and_then(|service| {
+                    self.offer_connector(service, request.operation, request.purpose.as_deref(), host)
+                })
+            } else {
+                None
+            };
+            let reason = if request.browser.is_some() {
+                "The explicitly selected browser is unavailable or ambiguous. Ask the user before switching browsers."
+            } else if ambiguous {
+                "Several connectors match this request. Choose the exact service or connector before accessing the data."
+            } else if use_pinned_search {
+                "The selected search provider is unavailable. Check the web search settings."
+            } else if request.source == Source::PublicWeb
+                && request.operation == Operation::Search
+                && request.service.is_none()
+                && self
+                    .catalog
+                    .iter()
+                    .any(|entry| entry.id == web_search::ADAPTER && !entry.enabled)
+            {
+                "No public web search adapter is available in this session."
+            } else if let Some(reason) = review {
+                reason
+            } else if installed_disabled {
+                "A matching adapter is installed but disabled. Enable it before accessing this source."
+            } else {
+                "No available adapter supports this source and operation."
+            };
+            host.emit(Event::SourceRouted {
+                decision: decision(&request, None, RouteAccess::Unavailable, reason),
+            });
+            return Err(ToolFailure::new(ToolStatus::Unavailable, reason));
+        };
+
+        let access = if matches!(
+            capability.id.as_str(),
+            PUBLIC_WEB | LIVE_PREVIEW | web_search::ADAPTER
+        ) {
+            RouteAccess::Available
+        } else {
+            RouteAccess::ApprovalRequired
+        };
+        let reason = if capability.profile.kind == preferred {
+            request.reason()
+        } else if candidates
+            .clone()
+            .any(|entry| entry.profile.kind == preferred && !entry.enabled)
+        {
+            "The preferred adapter is installed but disabled. This adapter supports the same source and operation."
+        } else {
+            "The preferred adapter is unavailable. This adapter supports the same source and operation."
+        };
+        let event = decision(&request, Some(capability), access, reason);
+        let next = match capability.id.as_str() {
+            PUBLIC_WEB => WEB_READ,
+            web_search::ADAPTER => web_search::TOOL,
+            LIVE_PREVIEW if request.operation == Operation::Interact => "run_preview_scenario",
+            LIVE_PREVIEW => "inspect_preview",
+            _ => "mcp_tools",
+        };
+        self.next_id += 1;
+        let id = format!("source-{}", self.next_id);
+        let mut result =
+            json!({"route_id":id, "decision":event, "next_tool":next, "adapter_id":capability.id});
+        if next == "mcp_tools" {
+            result["next_arguments"] = json!({"route_id": id, "server": capability.id});
+            if matches!(request.operation, Operation::Read | Operation::Search | Operation::Render) {
+                self.pending_mcp_discovery.insert(id.clone(), capability.id.clone());
+            }
+        }
+        if matches!(next, WEB_READ | web_search::TOOL) {
+            self.pending_public_access.insert(id.clone(), next);
+        }
+        self.plans.insert(
+            id,
+            Plan {
+                request,
+                target_key,
+                capability: capability.clone(),
+            },
+        );
+        host.emit(Event::SourceRouted { decision: event });
+        Ok(result.to_string())
+    }
+
+    pub(crate) fn mcp(&self, call: &ToolCall) -> Result<String, ToolFailure> {
+        let args: McpRoute = parse(&call.arguments)?;
+        let plan = self.plan(&args.route_id)?;
+        if plan.capability.id != args.server
+            || matches!(
+                args.server.as_str(),
+                PUBLIC_WEB | LIVE_PREVIEW | web_search::ADAPTER
+            )
+        {
+            return Err("Use the MCP adapter selected by route_source.".into());
+        }
+        Ok(args.route_id)
+    }
+
+    pub(crate) fn browser_scope(&self, id: &str) -> Option<BrowserScope<'_>> {
+        let plan = self.plans.get(id)?;
+        (plan.capability.profile.kind == CapabilityKind::Browser).then_some(BrowserScope {
+            operation: plan.request.operation,
+            public: plan.request.source == Source::PublicWeb,
+            target: &plan.request.target,
+            tools: &plan.capability.profile.browser_tools,
+        })
+    }
+
+    pub(crate) fn awaiting_approval(&self, id: &str, host: &impl Host) {
+        if let Some(plan) = self.plans.get(id) {
+            host.emit(Event::SourceRouted {
+                decision: decision(
+                    &plan.request,
+                    Some(&plan.capability),
+                    RouteAccess::PermissionPending,
+                    "The selected adapter is awaiting approval.",
+                ),
+            });
+        }
+    }
+
+    pub(crate) fn next_input(&mut self) {
+        self.plans.clear();
+        self.pending_public_access.clear();
+        self.pending_mcp_discovery.clear();
+        self.lookup_attempted = false;
+        self.built_in_public_attempted = false;
+        self.evidence = Default::default();
+        self.evidence_candidates.clear();
+        self.attempted_pages.clear();
+    }
+
+    pub(crate) fn attempted_page(&self, url: &reqwest::Url) -> bool {
+        self.attempted_pages.contains(url)
+    }
+
+    pub(crate) fn pending_mcp_discovery(&self) -> Option<ToolCall> {
+        let (id, server) = self.pending_mcp_discovery.iter().find(|(id, _)| self.plan(id).is_ok())?;
+        Some(ToolCall {
+            id: format!("harness-discovery-{id}"),
+            name: "mcp_tools".into(),
+            arguments: json!({"route_id": id, "server": server}).to_string(),
+        })
+    }
+
+    pub(crate) fn pending_public_retrieval(
+        &self,
+        input_id: &str,
+        allow_search_candidate: bool,
+    ) -> Option<ToolCall> {
+        if !self.browser_pins.is_empty() || !self.restricted.is_empty() {
+            return None;
+        }
+        if let Some((id, tool)) = self.pending_public_access.iter().find(|(id, _)| self.plan(id).is_ok()) {
+            return Some(ToolCall {
+                id: format!("harness-public-{input_id}-{id}"),
+                name: (*tool).into(),
+                arguments: json!({"route_id": id}).to_string(),
+            });
+        }
+        // Keep this fallback to one validated search result on the normal public reader.
+        // Browser choices and outstanding access restrictions are left to their own routes.
+        if !allow_search_candidate || !self.attempted_pages.is_empty() || self.web_search_disabled
+        {
+            return None;
+        }
+        let url = self.evidence_candidates.iter()
+            .find_map(|candidate| crate::public_web::url(candidate).ok())?;
+        Some(ToolCall {
+            id: format!("harness-public-{input_id}-candidate"),
+            name: WEB_READ.into(),
+            arguments: json!({"url": url.as_str()}).to_string(),
+        })
+    }
+
+    pub(crate) fn access_was_denied(&self) -> bool {
+        self.restricted.values().any(|access| *access == RouteAccess::PermissionDenied)
+    }
+
+    pub(crate) fn evidence_instruction(&self) -> Option<String> {
+        if !self.pending_public_access.is_empty() {
+            let tools = self.pending_public_access.iter()
+                .map(|(id, tool)| format!("{tool} with route_id {id}"))
+                .collect::<Vec<_>>().join("; ");
+            Some(format!("Pending public retrievals: {tools}. Run them before answering."))
+
+        } else {
+            (!self.evidence_candidates.is_empty()).then(|| format!(
+            "Public search returned candidates. Open the most relevant candidate with web_read and its exact url before citing it. Candidate URLs: {}. If verification fails, state that it was not possible.",
+            self.evidence_candidates.join(", ")
+            ))
+        }
+    }
+
+    pub(crate) fn weather(&mut self, host: &impl Host) {
+        self.lookup_attempted = true;
+        host.emit(Event::SourceRouted {
+            decision: RouteDecision {
+                source: Source::PublicWeb,
+                operation: Operation::Weather,
+                capability: Some(CapabilityKind::Web),
+                label: Some(crate::weather::LABEL.into()),
+                access: RouteAccess::Available,
+                reason: "The weather adapter resolves the place and retrieves local data.".into(),
+            },
+        });
+    }
+
+    pub(crate) fn preview(
+        &self,
+        operation: Operation,
+        host: &impl Host,
+    ) -> Result<(), ToolFailure> {
+        let preview = self
+            .catalog
+            .iter()
+            .find(|entry| entry.id == LIVE_PREVIEW)
+            .expect("built-in preview");
+        if self
+            .browser_pins
+            .iter()
+            .any(|((_, pinned_operation), (browser, source))| {
+                *source == Source::ProjectPreview
+                    && *pinned_operation == operation
+                    && !preview.matches(browser)
+            })
+        {
+            return Err(ToolFailure::new(
+                ToolStatus::Unavailable,
+                "The user chose a different browser for the project preview.",
+            ));
+        }
+        if self
+            .plans
+            .values()
+            .any(|plan| plan.capability.id == LIVE_PREVIEW && plan.request.operation == operation)
+        {
+            return Ok(());
+        }
+        host.emit(Event::SourceRouted {
+            decision: RouteDecision {
+                source: Source::ProjectPreview,
+                operation,
+                capability: Some(CapabilityKind::Browser),
+                label: Some("Code live preview".into()),
+                access: RouteAccess::Available,
+                reason: "The project preview needs a rendered page in the Code browser.".into(),
+            },
+        });
+        Ok(())
+    }
+
+    pub(crate) fn web_query(&self, call: &ToolCall) -> Result<(String, String), ToolFailure> {
+        let args: RouteId = parse(&call.arguments)?;
+        let plan = self.plan(&args.route_id)?;
+        if plan.capability.id != web_search::ADAPTER {
+            return Err("Use the adapter selected by route_source.".into());
+        }
+        Ok((args.route_id, plan.request.target.trim().to_owned()))
+    }
+
+    pub(crate) fn web_url(&mut self, call: &ToolCall, host: &impl Host) -> Result<(String, reqwest::Url), ToolFailure> {
+        let args: WebRead = parse(&call.arguments)?;
+        let route_id = match (args.route_id, args.url) {
+            (Some(id), None) => id,
+            (None, Some(url)) => {
+                let url = crate::public_web::url(&url)?;
+                let selected = self.select(&ToolCall {
+                    id: call.id.clone(),
+                    name: ROUTE.into(),
+                    arguments: json!({"source":"public_web","operation":"read","target":url.as_str()}).to_string(),
+                }, host)?;
+                let route: RouteId = parse(&selected)?;
+                route.route_id
+            }
+            _ => return Err("Supply the exact public URL or a public read route_id.".into()),
+        };
+        let plan = self.plan(&route_id)?;
+        if plan.capability.id != PUBLIC_WEB {
+            return Err("Use the exact HTTPS URL from the search result or select a public read route. A search route cannot read a page.".into());
+        }
+        Ok((route_id, crate::public_web::url(plan.request.target.trim())?))
+    }
+
+    pub(crate) fn after(
+        &mut self,
+        id: &str,
+        outcome: &Result<String, ToolFailure>,
+        host: &impl Host,
+    ) {
+        let Some(plan) = self.plans.get(id) else {
+            return;
+        };
+        self.pending_public_access.remove(id);
+        self.pending_mcp_discovery.remove(id);
+        if plan.request.source == Source::PublicWeb
+            && matches!(plan.request.operation, Operation::Read | Operation::Render)
+            && let Ok(url) = crate::public_web::url(&plan.request.target)
+        {
+            self.attempted_pages.insert(url);
+        }
+        self.built_in_public_attempted |= matches!(plan.capability.id.as_str(), PUBLIC_WEB | web_search::ADAPTER);
+        if matches!(plan.request.operation, Operation::Search | Operation::Read) {
+            self.lookup_attempted = true;
+        }
+        let Err(error) = outcome else {
+            if plan.capability.id == web_search::ADAPTER
+                && let Ok(result) = outcome
+                && let Ok(value) = serde_json::from_str::<serde_json::Value>(result)
+                && let Some(results) = value["results"].as_array()
+            {
+                self.evidence_candidates = results.iter()
+                    .filter_map(|hit| hit["url"].as_str())
+                    .filter(|url| url.len() <= 400)
+                    .take(3)
+                    .map(str::to_owned)
+                    .collect();
+            } else if plan.capability.id == PUBLIC_WEB {
+                self.evidence_candidates.clear();
+            }
+            return;
+        };
+        let (access, reason) = match error.status {
+            ToolStatus::Unavailable => {
+                self.unavailable.insert((
+                    plan.target_key.clone(),
+                    plan.request.operation,
+                    plan.capability.id.clone(),
+                ));
+                (
+                    RouteAccess::Unavailable,
+                    "The selected adapter is unavailable.",
+                )
+            }
+            ToolStatus::PermissionDenied => {
+                self.restricted
+                    .insert(plan.target_key.clone(), RouteAccess::PermissionDenied);
+                (
+                    RouteAccess::PermissionDenied,
+                    if plan.capability.id == web_search::ADAPTER {
+                        "The search provider declined access. Other routes to this target are held for this turn."
+                    } else {
+                        "Access was declined. Other routes to this target are held for this turn."
+                    },
+                )
+            }
+            ToolStatus::OutcomeUnknown => {
+                self.restricted
+                    .insert(plan.target_key.clone(), RouteAccess::OutcomeUnknown);
+                (
+                    RouteAccess::OutcomeUnknown,
+                    "The operation's outcome could not be confirmed. Verify it before trying another route.",
+                )
+            }
+            _ => return,
+        };
+        host.emit(Event::SourceRouted {
+            decision: decision(&plan.request, Some(&plan.capability), access, reason),
+        });
+    }
+
+    fn plan(&self, id: &str) -> Result<&Plan, ToolFailure> {
+        let plan = self
+            .plans
+            .get(id)
+            .ok_or("Select a route with route_source before accessing this source.")?;
+        if let Some(&access) = self.restricted.get(&plan.target_key) {
+            return Err(ToolFailure::new(
+                status(access),
+                "The current access decision still applies to this target.",
+            ));
+        }
+        if self
+            .browser_pins
+            .get(&(plan.target_key.clone(), plan.request.operation))
+            .is_some_and(|(pin, _)| {
+                plan.capability.profile.kind != CapabilityKind::Browser
+                    || !plan.capability.matches(pin)
+            })
+        {
+            return Err(ToolFailure::new(
+                ToolStatus::Unavailable,
+                "Use the browser explicitly selected for this operation.",
+            ));
+        }
+        if self.unavailable.contains(&(
+            plan.target_key.clone(),
+            plan.request.operation,
+            plan.capability.id.clone(),
+        )) {
+            return Err(ToolFailure::new(
+                ToolStatus::Unavailable,
+                "This adapter is unavailable. Select a route again for the same target.",
+            ));
+        }
+        Ok(plan)
+    }
+}
+
+fn decision(
+    request: &RouteRequest,
+    entry: Option<&Capability>,
+    access: RouteAccess,
+    reason: &str,
+) -> RouteDecision {
+    RouteDecision {
+        source: request.source,
+        operation: request.operation,
+        capability: entry.map(|entry| entry.profile.kind),
+        label: entry.map(|entry| entry.label.clone()),
+        access,
+        reason: reason.into(),
+    }
+}
+
+fn status(access: RouteAccess) -> ToolStatus {
+    match access {
+        RouteAccess::PermissionDenied => ToolStatus::PermissionDenied,
+        RouteAccess::OutcomeUnknown => ToolStatus::OutcomeUnknown,
+        _ => ToolStatus::Unavailable,
+    }
+}
+
+fn builtin(
+    id: &str,
+    label: &str,
+    kind: CapabilityKind,
+    operations: Vec<Operation>,
+    enabled: bool,
+) -> Capability {
+    Capability {
+        id: id.into(),
+        label: label.into(),
+        profile: CapabilityProfile {
+            kind,
+            operations,
+            aliases: vec![],
+            browser_tools: BTreeMap::new(),
+        },
+        enabled,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CatalogQuery {
+    query: Option<String>,
+    operation: Option<CatalogOperation>,
+    purpose: Option<String>,
+    #[serde(default)]
+    offset: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CatalogOperation {
+    Read,
+    Search,
+    Write,
+    List,
+}
+
+impl CatalogOperation {
+    fn connector_operation(self) -> Option<Operation> {
+        match self {
+            Self::Read => Some(Operation::Read),
+            Self::Search => Some(Operation::Search),
+            Self::Write => Some(Operation::Write),
+            Self::List => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RouteId {
+    route_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebRead {
+    route_id: Option<String>,
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct McpRoute {
+    route_id: String,
+    server: String,
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(arguments: &str) -> Result<T, ToolFailure> {
+    serde_json::from_str(arguments).map_err(|_| "Invalid source routing arguments.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Permission;
+    use std::sync::Mutex;
+
+    struct IdleHost;
+    impl Host for IdleHost {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool {
+            panic!("Selecting an adapter should never request approval");
+        }
+    }
+
+    #[test]
+    fn exact_public_url_uses_the_same_read_route_and_access_checks() {
+        let mut routes = RouteRuntime::new(&Extensions::default(), false);
+        let read = |url| ToolCall {
+            id: "read".into(), name: WEB_READ.into(), arguments: json!({"url":url}).to_string(),
+        };
+        let (id, url) = routes.web_url(&read("https://example.com/notice"), &IdleHost).unwrap();
+        assert_eq!(url.as_str(), "https://example.com/notice");
+        assert_eq!(routes.plans[&id].capability.id, PUBLIC_WEB);
+        routes.after(&id, &Err(ToolFailure::new(ToolStatus::PermissionDenied, "Declined.")), &IdleHost);
+        assert!(routes.web_url(&read("https://example.com/notice"), &IdleHost).is_err());
+    }
+
+    #[test]
+    fn public_retrieval_finishes_the_route_or_opens_one_search_result() {
+        let mut routes = RouteRuntime::new(&Extensions::default(), false);
+        routes.evidence_candidates = vec![
+            "http://127.0.0.1/".into(),
+            "https://example.com/official".into(),
+            "https://example.org/other".into(),
+        ];
+        assert!(routes.pending_public_retrieval("turn", false).is_none());
+        let call = routes.pending_public_retrieval("turn", true).unwrap();
+        let (id, url) = routes.web_url(&call, &IdleHost).unwrap();
+        assert_eq!(url.as_str(), "https://example.com/official");
+
+        let call = routes.pending_public_retrieval("turn", false).unwrap();
+        assert_eq!(routes.web_url(&call, &IdleHost).unwrap(), (id.clone(), url));
+        routes.after(&id, &Err(ToolFailure::new(ToolStatus::Unavailable, "Unavailable.")), &IdleHost);
+        assert!(routes.pending_public_retrieval("turn", true).is_none());
+
+        routes.next_input();
+        routes.evidence_candidates.push("https://example.org/other".into());
+        routes.restricted.insert("https://example.com/official".into(), RouteAccess::PermissionDenied);
+        assert!(routes.pending_public_retrieval("other-turn", true).is_none());
+    }
+
+    #[test]
+    fn disabled_connector_offer_matches_the_service_and_is_shown_once() {
+        #[derive(Default)]
+        struct ReviewHost(Mutex<Vec<ConnectorSuggestion>>);
+        impl Host for ReviewHost {
+            fn emit(&self, event: Event) {
+                if let Event::ConnectorSuggested { suggestion } = event {
+                    self.0.lock().unwrap().push(suggestion);
+                }
+            }
+            async fn approve(&self, _: Permission) -> bool {
+                panic!("Showing a connector card must not request access");
+            }
+        }
+
+        let host = ReviewHost::default();
+        let mut extensions = Extensions {
+            capabilities: vec![
+                builtin("calendar", "Calendar", CapabilityKind::Connector, vec![Operation::Read], false),
+                builtin("other", "Other Inbox", CapabilityKind::Connector, vec![Operation::Read], true),
+                builtin("browser", "Browser", CapabilityKind::Browser, vec![Operation::Read], true),
+            ],
+            ..Extensions::default()
+        };
+        let route = |service: &str, operation: &str| ToolCall {
+            id: "route".into(),
+            name: ROUTE.into(),
+            arguments: json!({"source":"user_data","operation":operation,"target":"records","service":service}).to_string(),
+        };
+        let mut routes = RouteRuntime::new(&extensions, false);
+        let unsupported = routes.select(&route("Calendar", "write"), &host).unwrap_err();
+        assert_eq!(unsupported.status, ToolStatus::Unavailable);
+        assert!(host.0.lock().unwrap().is_empty());
+        let calendar = route("Calendar", "read");
+        assert_eq!(routes.select(&calendar, &host).unwrap_err().status, ToolStatus::Unavailable);
+        assert_eq!(routes.select(&calendar, &host).unwrap_err().status, ToolStatus::Unavailable);
+        let enabled = routes.select(&route("Other Inbox", "read"), &host).unwrap();
+        assert!(enabled.contains("\"adapter_id\":\"other\""));
+        extensions.seen_connector_suggestions.insert("calendar".into());
+        let mut resumed = RouteRuntime::new(&extensions, false);
+        assert!(resumed.select(&calendar, &host).unwrap_err().detail.contains("already been offered"));
+        let suggestions = host.0.lock().unwrap();
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(suggestions[0].id, "calendar");
+        assert_eq!(suggestions[0].operation, Operation::Read);
+        drop(suggestions);
+
+        extensions.seen_connector_suggestions.clear();
+        let host = ReviewHost::default();
+        let mut routes = RouteRuntime::new(&extensions, false);
+        let inventory = ToolCall {
+            id: "catalog".into(),
+            name: CATALOG.into(),
+            arguments: r#"{"query":"Calendar","operation":"list"}"#.into(),
+        };
+        routes.catalog(&inventory, &host).unwrap();
+        assert!(host.0.lock().unwrap().is_empty());
+        let review = ToolCall {
+            arguments: r#"{"query":"Calendar","operation":"read","purpose":"Check meeting overlaps."}"#.into(),
+            ..inventory
+        };
+        assert!(routes.catalog(&review, &host).unwrap().contains("review card is visible"));
+        let suggestions = host.0.lock().unwrap();
+        assert_eq!(suggestions[0].purpose.as_deref(), Some("Check meeting overlaps."));
+    }
+
+    #[test]
+    fn disabling_public_search_keeps_known_pages_and_private_connector_search() {
+        let extensions = Extensions {
+            web_search_disabled: true,
+            capabilities: vec![
+                builtin("public-mcp", "Other search", CapabilityKind::Web, vec![Operation::Search], true),
+                builtin("files-mcp", "Files", CapabilityKind::Connector, vec![Operation::Search], true),
+            ],
+            ..Extensions::default()
+        };
+        let mut tools = Vec::new();
+        let mut system = String::new();
+        RouteRuntime::configure(&mut system, &mut tools, &extensions);
+        assert!(!tools.iter().any(|tool| tool.name == web_search::TOOL));
+        assert!(tools.iter().any(|tool| tool.name == WEB_READ));
+        assert!(tools.iter().any(|tool| tool.name == crate::weather::CURRENT));
+        let mut routes = RouteRuntime::new(&extensions, false);
+        let route = |args: serde_json::Value| ToolCall {
+            id: "r".into(),
+            name: ROUTE.into(),
+            arguments: args.to_string(),
+        };
+        let public = route(json!({"source":"public_web","operation":"search","target":"some query"}));
+        assert_eq!(routes.select(&public, &IdleHost).unwrap_err().status, ToolStatus::PermissionDenied);
+        let page = route(json!({"source":"public_web","operation":"read","target":"https://example.com/"}));
+        assert!(routes.select(&page, &IdleHost).unwrap().contains(PUBLIC_WEB));
+        let private = route(json!({"source":"user_data","operation":"search","target":"notes","service":"Files"}));
+        assert!(routes.select(&private, &IdleHost).unwrap().contains("files-mcp"));
+    }
+
+    #[test]
+    fn search_requires_configuration_and_preserves_existing_mcp_precedence() {
+        let call = ToolCall {
+            id: "route".into(),
+            name: ROUTE.into(),
+            arguments:
+                json!({"source":"public_web","operation":"search","target":"test public query"})
+                    .to_string(),
+        };
+        let host = IdleHost;
+        let mut routes = RouteRuntime::new(&Extensions::default(), false);
+        let unavailable = routes.select(&call, &host).unwrap_err();
+        assert_eq!(unavailable.status, ToolStatus::Unavailable);
+        assert!(unavailable.detail.contains("No public web search adapter"));
+        let extensions = Extensions {
+            web_search: Some(crate::WebSearch::brave("fixture-token").unwrap()),
+            capabilities: vec![builtin(
+                "existing-web-mcp",
+                "Existing MCP",
+                CapabilityKind::Web,
+                vec![Operation::Search],
+                true,
+            )],
+            ..Extensions::default()
+        };
+        let mut routes = RouteRuntime::new(&extensions, false);
+        let first = routes.select(&call, &host).unwrap();
+        assert!(first.contains("\"adapter_id\":\"existing-web-mcp\""));
+        routes.after(
+            "source-1",
+            &Err(ToolFailure::new(ToolStatus::Unavailable, "Offline")),
+            &host,
+        );
+        let fallback = routes.select(&call, &host).unwrap();
+        assert!(fallback.contains("\"adapter_id\":\"public-search\""));
+
+        let mut pinned = RouteRuntime::new(
+            &Extensions {
+                web_search_pinned: true,
+                ..extensions
+            },
+            false,
+        );
+        assert!(
+            pinned
+                .select(&call, &host)
+                .unwrap()
+                .contains("\"adapter_id\":\"public-search\"")
+        );
+        pinned.after(
+            "source-1",
+            &Err(ToolFailure::new(ToolStatus::Unavailable, "Offline")),
+            &host,
+        );
+        let unavailable = pinned.select(&call, &host).unwrap_err();
+        assert_eq!(unavailable.status, ToolStatus::Unavailable);
+        assert!(unavailable.detail.contains("selected search provider"));
+    }
+
+    #[test]
+    fn only_unavailability_unlocks_a_fallback() {
+        let extensions = Extensions {
+            capabilities: vec![builtin(
+                "browser",
+                "Browser",
+                CapabilityKind::Browser,
+                vec![Operation::Read],
+                true,
+            )],
+            ..Extensions::default()
+        };
+        let mut routes = RouteRuntime::new(&extensions, false);
+        let call = ToolCall {
+            id: "route".into(),
+            name: ROUTE.into(),
+            arguments: r#"{"source":"public_web","operation":"read","target":"https://example.com/article"}"#.into(),
+        };
+        let host = IdleHost;
+        assert!(
+            routes
+                .select(&call, &host)
+                .unwrap()
+                .contains("\"adapter_id\":\"public-web\"")
+        );
+        routes.after(
+            "source-1",
+            &Err(ToolFailure::new(ToolStatus::RetryableError, "Timeout")),
+            &host,
+        );
+        assert!(
+            routes
+                .select(&call, &host)
+                .unwrap()
+                .contains("\"adapter_id\":\"public-web\"")
+        );
+        routes.after(
+            "source-1",
+            &Err(ToolFailure::new(ToolStatus::Unavailable, "Offline")),
+            &host,
+        );
+        let fallback = routes.select(&call, &host).unwrap();
+        assert!(fallback.contains("\"adapter_id\":\"browser\""));
+        assert!(fallback.contains("preferred adapter is unavailable"));
+
+        routes.after(
+            "source-3",
+            &Err(ToolFailure::new(ToolStatus::OutcomeUnknown, "No response")),
+            &host,
+        );
+        assert_eq!(
+            routes.select(&call, &host).unwrap_err().status,
+            ToolStatus::OutcomeUnknown
+        );
+    }
+}

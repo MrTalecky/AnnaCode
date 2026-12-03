@@ -1,0 +1,21 @@
+{
+  "productName": "AnnaCode",
+  "version": "0.1.0",
+  "identifier": "com.mrtalecky.agentharness",
+  "build": { "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
+  "app": {
+    "windows": [{
+      "title": "AnnaCode",
+      "create": false,
+      "dragDropEnabled": false,
+      "width": 1250,
+      "height": 780,
+      "minWidth": 740,
+      "minHeight": 530
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src data:; frame-src 'self' about: http://127.0.0.1:*; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": { "active": true, "icon": ["icons/icon.png", "icons/icon.ico"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
+}

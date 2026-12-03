@@ -1,0 +1,467 @@
+import * as ContextMenu from '@radix-ui/react-context-menu';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, CircleAlert, FolderOpen, FolderPlus, Folders, KeyRound, Keyboard, ListFilter, MoreHorizontal, Package, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plus, Search, Settings2, Trash2 } from 'lucide-react';
+import { Badge } from './components/arc/badge/badge';
+import { Button } from './components/arc/button/button';
+import { Dialog, DialogContent } from './components/arc/dialog/dialog';
+import { Input } from './components/arc/input/input';
+import { MarkdownReply } from './components/markdown-reply';
+import { ChatCardView } from './components/chat-card';
+import { CopyAction, ReplyActions } from './components/reply-actions';
+import type { Artifact } from './desktop';
+import { ThoughtLine, ThoughtTrace } from './components/thought-line';
+import { toolLabel, toolStatus } from './activity-trace';
+import { UserMenu, type ThemePreference } from './components/arc/user-menu/user-menu';
+import { chatActivityAt, folderName, sessionWait, type Chat, type Entry, type LiveChat, type View } from './sessions';
+import type { AgentDecision, Permission } from './desktop';
+import { historyAuthor, type HistoryAnchor, type HistorySource } from './chat-history';
+
+const chatNavigation = [
+  { view: 'projects', label: 'Projects', icon: FolderOpen },
+  { view: 'artifacts', label: 'Artifacts', icon: Package },
+  { view: 'design', label: 'Design', icon: Palette },
+  { view: 'plugins', label: 'Plugins', icon: Plug },
+] as const;
+const codeNavigation = [
+  ...chatNavigation.filter(item => item.view !== 'plugins'),
+  { view: 'scheduled', label: 'Scheduled', icon: CalendarClock },
+  { view: 'customize', label: 'Customize', icon: Settings2 },
+] as const;
+
+export type ChatDialogAction = 'rename' | 'delete';
+export type ChatAction = ChatDialogAction | 'pin' | 'choose-project' | 'create-project' | 'new-group' | 'archive' | 'restore'
+  | { kind: 'project'; folder: string } | { kind: 'group'; name?: string };
+export type ChatMenuData = { projects: string[]; groups: string[] };
+
+type MenuProps = { chat: Chat; busy: boolean; data: ChatMenuData; onAction: (action: ChatAction) => void };
+
+function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { context?: boolean }) {
+  const Menu = context ? ContextMenu : DropdownMenu;
+  if (chat.archived) return <Menu.Item className="chat-context-item" disabled={busy} onSelect={() => onAction('restore')}>
+    <ArchiveRestore size={15} aria-hidden="true" />Restore session
+  </Menu.Item>;
+  return <>
+    <Menu.Item className="chat-context-item" onSelect={() => onAction('pin')}>
+      {chat.pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}{chat.pinned ? 'Unpin' : 'Pin'}
+    </Menu.Item>
+    <Menu.Item className="chat-context-item" onSelect={() => onAction('rename')}><Pencil size={15} aria-hidden="true" />Rename</Menu.Item>
+    <Menu.Sub>
+      <Menu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={busy}><FolderOpen size={15} aria-hidden="true" />
+        <span>{chat.folder ? 'Change project…' : 'Add to project…'}</span><ChevronRight size={14} aria-hidden="true" />
+      </Menu.SubTrigger>
+      <Menu.Portal><Menu.SubContent className="chat-context chat-submenu" collisionPadding={8} sideOffset={4}>
+        <Menu.Item className="chat-context-item" onSelect={() => onAction('choose-project')}><Search size={15} aria-hidden="true" />Find or open a project…</Menu.Item>
+        <Menu.Item className="chat-context-item" onSelect={() => onAction('create-project')}><FolderPlus size={15} aria-hidden="true" />New project…</Menu.Item>
+        {!!data.projects.length && <Menu.Separator className="chat-context-divider" />}
+        {data.projects.map(folder => <Menu.Item className="chat-context-item" key={folder} disabled={folder === chat.folder}
+          textValue={folderName(folder)} onSelect={() => onAction({ kind: 'project', folder })}>
+          <span className="chat-menu-name" title={folder}>{folderName(folder)}</span>
+        </Menu.Item>)}
+      </Menu.SubContent></Menu.Portal>
+    </Menu.Sub>
+    <Menu.Sub>
+      <Menu.SubTrigger className="chat-context-item chat-sub-trigger"><Folders size={15} aria-hidden="true" /><span>Move to group</span><ChevronRight size={14} aria-hidden="true" /></Menu.SubTrigger>
+      <Menu.Portal><Menu.SubContent className="chat-context chat-submenu" collisionPadding={8} sideOffset={4}>
+        <Menu.Item className="chat-context-item" onSelect={() => onAction('new-group')}><Plus size={15} aria-hidden="true" />New group…</Menu.Item>
+        {chat.group && <Menu.Item className="chat-context-item" onSelect={() => onAction({ kind: 'group' })}>Remove from group</Menu.Item>}
+        {!!data.groups.length && <Menu.Separator className="chat-context-divider" />}
+        {data.groups.map(name => <Menu.Item className="chat-context-item" key={name} disabled={name === chat.group}
+          onSelect={() => onAction({ kind: 'group', name })}><span className="chat-menu-name">{name}</span></Menu.Item>)}
+      </Menu.SubContent></Menu.Portal>
+    </Menu.Sub>
+    <Menu.Separator className="chat-context-divider" />
+    {chat.mode === 'code' && <Menu.Item className="chat-context-item" disabled={busy} onSelect={() => onAction('archive')}>
+      <Archive size={15} aria-hidden="true" />Archive session
+    </Menu.Item>}
+    <Menu.Item className="chat-context-item" data-danger disabled={busy} onSelect={() => onAction('delete')}><Trash2 size={15} aria-hidden="true" />Delete</Menu.Item>
+  </>;
+}
+
+function ConversationRow({ chat, selected, status, question, data, onSelect, onAction }: {
+  chat: Chat; selected: boolean; status?: LiveChat; question?: AgentDecision | null; data: ChatMenuData;
+  onSelect: () => void; onAction: (action: ChatAction) => void;
+}) {
+  const label = `Actions for ${chat.title}`;
+  const wait = chat.archived ? undefined : sessionWait(question, status);
+  const dot = wait ? 'waiting' : selected ? 'active' : status?.running ? 'working' : chat.unreadResult ? 'unread' : 'idle';
+  const activity = wait ? (wait.kind === 'approval' ? 'Awaiting approval' : 'Waiting for your answer')
+    : status?.running ? 'Working' : chat.unreadResult ? 'New result' : undefined;
+  return <div className="chat-row" data-current={selected || undefined}>
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>
+        <button className="chat-item" type="button" aria-current={selected ? 'page' : undefined} title={chat.title} onClick={onSelect}>
+          <span className="session-dot" data-state={dot} title={activity} role={activity ? 'img' : undefined}
+            aria-label={activity} aria-hidden={activity ? undefined : true} />
+          <span className="chat-item-text"><strong>{chat.title}</strong></span>
+          {chat.pinned && !chat.archived ? <Pin size={12} role="img" aria-label="Pinned" className="pin-mark" /> : null}
+        </button>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content className="chat-context" aria-label={label} collisionPadding={8}>
+          <ChatMenuItems context chat={chat} busy={!!status?.running} data={data} onAction={onAction} />
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+    <ChatActionsMenu chat={chat} busy={!!status?.running} data={data} onAction={onAction} className="chat-more" label={label}>
+      <MoreHorizontal size={15} aria-hidden="true" />
+    </ChatActionsMenu>
+  </div>;
+}
+
+export function ChatActionsMenu({ chat, busy, data, onAction, className, label, children }: MenuProps & {
+  className: string; label: string; children: ReactNode;
+}) {
+  return <DropdownMenu.Root>
+    <DropdownMenu.Trigger className={className} type="button" aria-label={label} title={label}>{children}</DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content className="chat-context" aria-label={label} sideOffset={4} align="start" collisionPadding={8}>
+        <ChatMenuItems chat={chat} busy={busy} data={data} onAction={onAction} />
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>;
+}
+
+export function GroupDialog({ groups, onClose, onCreate }: { groups: string[]; onClose: () => void; onCreate: (name: string) => void }) {
+  const [name, setName] = useState('');
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent title="New chat group" description="Give the group a name to organize this conversation in the sidebar.">
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (name.trim()) onCreate(groups.find(item => item.toLocaleLowerCase() === name.trim().toLocaleLowerCase()) ?? name.trim());
+      }}>
+        <Input label="Group name" autoFocus value={name} maxLength={60} onChange={event => setName(event.currentTarget.value)} />
+        <div className="dialog-actions"><Button type="submit" disabled={!name.trim()}>Move to group</Button></div>
+      </form>
+    </DialogContent>
+  </Dialog>;
+}
+
+const recentLimit = 12;
+
+function localDay(date: Date, offset = 0) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset).getTime();
+}
+
+function useToday() {
+  const [today, setToday] = useState(() => localDay(new Date()));
+  useEffect(() => {
+    let timer: number;
+    function sync() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setToday(localDay(now));
+      timer = window.setTimeout(sync, localDay(now, 1) - now.getTime() + 10);
+    }
+    sync();
+    window.addEventListener('focus', sync);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', sync);
+    };
+  }, []);
+  return today;
+}
+
+function recentByDate(chats: Chat[], today: number) {
+  const year = new Date(today).getFullYear();
+  const yesterday = localDay(new Date(today), -1);
+  const days = new Map<number, { label: string; chats: Chat[] }>();
+  for (const chat of chats) {
+    const at = chatActivityAt(chat);
+    const date = new Date(at);
+    const day = at ? localDay(date) : 0;
+    const bucket = days.get(day);
+    if (bucket) {
+      bucket.chats.push(chat);
+      continue;
+    }
+    const label = day === today ? 'Today' : day === yesterday ? 'Yesterday' : day === 0 ? 'Undated'
+      : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: date.getFullYear() === year ? undefined : 'numeric' });
+    days.set(day, { label, chats: [chat] });
+  }
+  return days;
+}
+
+export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, onKeyboardShortcuts, onModelSettings }: {
+  chats: Chat[];
+  current: Chat;
+  view: View;
+  live: Record<string, LiveChat>;
+  questions: Record<string, AgentDecision | null>;
+  hidden: boolean;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  onSearch: (trigger: HTMLElement) => void;
+  onNavigate: (view: View) => void;
+  onChatAction: (id: string, action: ChatAction) => void;
+  data: ChatMenuData;
+  profileName: string;
+  theme: ThemePreference;
+  onThemeChange: (theme: ThemePreference, trigger: HTMLButtonElement) => void;
+  onModelSettings: () => void;
+  onSettings: () => void;
+  onKeyboardShortcuts: () => void;
+}) {
+  const [pinnedOpen, setPinnedOpen] = useState(true);
+  const [recentOpen, setRecentOpen] = useState(true);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filter, setFilter] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const today = useToday();
+  const groupId = useId();
+  const [closedGroups, setClosedGroups] = useState<string[]>([]);
+  const code = current.mode === 'code';
+  const navigation = code ? codeNavigation : chatNavigation;
+  const conversationLabel = code ? 'Sessions' : 'Chats';
+  const term = filter.trim().toLocaleLowerCase();
+  const conversations = chats.filter(chat => chat.mode === current.mode
+    && (!term || [chat.title, chat.folder, chat.group].some(text => text?.toLocaleLowerCase().includes(term))));
+  const matches = conversations.filter(chat => !chat.archived);
+  const archived = conversations.filter(chat => chat.archived).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
+  const pinned = matches.filter(chat => chat.pinned);
+  const recent = matches.filter(chat => !chat.pinned && !chat.group).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
+  const visible = showAll || term ? recent : recent.filter((chat, index) => index < recentLimit || chat.id === current.id);
+  const row = (chat: Chat) => <ConversationRow key={chat.id} chat={chat} selected={view === 'session' && chat.id === current.id}
+    status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
+    onAction={action => onChatAction(chat.id, action)} />;
+
+  return <aside id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={hidden}>
+    <div className="sidebar-actions">
+      <nav className="sidebar-nav" aria-label={code ? 'Code navigation' : 'Chat navigation'}>
+        <button className="nav-item sidebar-search" type="button" aria-haspopup="dialog" title="Open workspace search (⌘/Ctrl+K)"
+          onClick={event => onSearch(event.currentTarget)}><Search size={16} aria-hidden="true" />Search</button>
+        <button className="nav-item new-session" type="button" onClick={onNew}><Plus size={16} aria-hidden="true" />{code ? 'New session' : 'New chat'}</button>
+        {navigation.map(({ view: destination, label, icon: Icon }) => (
+          <button key={destination} className="nav-item" type="button" aria-current={view === destination ? 'page' : undefined}
+            onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" />{label}</button>
+        ))}
+      </nav>
+    </div>
+    <nav className="chat-list" aria-label={conversationLabel}>
+      {pinned.length > 0 && <div className="conversation-group">
+        <h2><button className="conversation-toggle" type="button" aria-expanded={pinnedOpen} aria-controls={`${groupId}-pinned`}
+          onClick={() => setPinnedOpen(value => !value)}>Pinned <ChevronDown size={13} aria-hidden="true" /></button></h2>
+        <div id={`${groupId}-pinned`} hidden={!pinnedOpen}>{pinned.map(row)}</div>
+      </div>}
+      {data.groups.map((name, index) => {
+        const members = matches.filter(chat => chat.group === name && !chat.pinned);
+        if (!members.length) return null;
+        const expanded = !!term || !closedGroups.includes(name);
+        const section = `${groupId}-group-${index}`;
+        return <div className="conversation-group" key={name}>
+          <h2><button className="conversation-toggle" type="button" aria-expanded={expanded} aria-controls={section}
+            onClick={() => setClosedGroups(items => items.includes(name) ? items.filter(item => item !== name) : [...items, name])}>
+            <Folders size={14} aria-hidden="true" /><span>{name}</span><ChevronDown size={13} aria-hidden="true" />
+          </button></h2>
+          <div id={section} hidden={!expanded}>{members.map(row)}</div>
+        </div>;
+      })}
+      <div className="conversation-group">
+        <div className="conversation-heading">
+          <h2><button className="conversation-toggle" type="button" aria-expanded={recentOpen} aria-controls={`${groupId}-recent`}
+            onClick={() => setRecentOpen(value => !value)}>
+            {conversationLabel} <ChevronDown size={13} aria-hidden="true" />
+          </button></h2>
+          <Button variant="ghost" size="sm" className="list-filter" aria-label={`Filter ${conversationLabel.toLowerCase()}`}
+            title={`Filter ${conversationLabel.toLowerCase()}`} aria-expanded={filterOpen} onClick={() => {
+              if (filterOpen) setFilter('');
+              setFilterOpen(value => !value);
+            }}><ListFilter size={15} aria-hidden="true" /></Button>
+        </div>
+        {filterOpen && <div className="chat-filter"><Input type="search" autoFocus label={`Search ${conversationLabel.toLowerCase()}`}
+          placeholder="Title or project" value={filter} onChange={event => {
+            setFilter(event.currentTarget.value);
+            setPinnedOpen(true);
+            setRecentOpen(true);
+          }}
+          onKeyDown={event => { if (event.key === 'Escape') { setFilter(''); setFilterOpen(false); } }} /></div>}
+        {term && !conversations.length && <p className="sidebar-empty">No matches</p>}
+        <div id={`${groupId}-recent`} hidden={!recentOpen}>
+          {[...recentByDate(visible, today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
+            <h3 id={`${groupId}-${day}`}>{bucket.label}</h3>
+            {bucket.chats.map(row)}
+          </section>)}
+        </div>
+      </div>
+      {code && archived.length > 0 && <div className="conversation-group">
+        <h2><button className="conversation-toggle" type="button" aria-expanded={archiveOpen || !!term}
+          aria-controls={`${groupId}-archive`} onClick={() => setArchiveOpen(value => !value)}>
+          <Archive size={14} aria-hidden="true" /><span>Archived sessions</span><ChevronDown size={13} aria-hidden="true" />
+        </button></h2>
+        <div id={`${groupId}-archive`} hidden={!archiveOpen && !term}>{archived.map(row)}</div>
+      </div>}
+    </nav>
+    <div className="sidebar-list-footer">
+      {recentOpen && !term && recent.length > recentLimit && (showAll || visible.length < recent.length) &&
+        <button type="button" className="chat-view-all" onClick={() => setShowAll(value => !value)}>
+          {showAll ? 'Show recent' : `View all ${recent.length}`}
+        </button>}
+    </div>
+    <footer className="sidebar-account">
+      <UserMenu user={{ name: profileName.trim() || 'Local workspace', email: 'On this device' }} showName align="start"
+        theme={theme} onThemeChange={onThemeChange}
+        items={[
+          { label: 'Settings', icon: <Settings2 size={16} aria-hidden="true" />, keys: ['⌘', ','], onSelect: onSettings },
+          { label: 'Keyboard shortcuts', icon: <Keyboard size={16} aria-hidden="true" />, keys: ['⌘', '/'], onSelect: onKeyboardShortcuts },
+          { label: 'Models & API keys', icon: <KeyRound size={16} aria-hidden="true" />, onSelect: onModelSettings },
+        ]} />
+    </footer>
+  </aside>;
+}
+
+export function ChatActionDialog({ chat, action, onClose, onConfirm }: {
+  chat: Chat; action: ChatDialogAction; onClose: () => void; onConfirm: (title: string) => Promise<void>;
+}) {
+  const [title, setTitle] = useState(chat.title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const rename = action === 'rename';
+  const conversation = chat.mode === 'code' ? 'session' : 'chat';
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (saving || (rename && !title.trim())) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onConfirm(title.trim());
+      onClose();
+    } catch (error) {
+      setError(String(error));
+      setSaving(false);
+    }
+  }
+
+  return <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
+    <DialogContent title={rename ? `Rename ${conversation}` : `Delete ${conversation}?`}
+      description={rename ? 'Choose a name that will help you find it later.'
+        : `The conversation and its draft will be permanently deleted. Files in the project stay on disk.`}>
+      <form onSubmit={submit}>
+        {rename ? <Input label="Name" value={title} autoFocus maxLength={100}
+          onFocus={event => event.currentTarget.select()} onChange={event => setTitle(event.currentTarget.value)} />
+          : <p className="delete-chat-title">{chat.title}</p>}
+        {error && <p className="activity-error" role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <Button type="button" variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant={rename ? 'primary' : 'danger'} disabled={saving || (rename && !title.trim())}>
+            {rename ? 'Save name' : 'Delete'}
+          </Button>
+        </div>
+      </form>
+    </DialogContent>
+  </Dialog>;
+}
+
+function HistorySourceDetails({ source }: { source?: HistorySource }) {
+  if (!source) return null;
+  return <div className="message-source" role="group" aria-label="Source message details">
+    <span>{historyAuthor(source.author)}</span>
+    <span aria-hidden="true"> · </span>
+    {source.date ? <time dateTime={source.date}>{source.date}</time> : <span>Date unavailable</span>}
+    {source.date_kind === 'turn' && <span> (turn date)</span>}
+  </div>;
+}
+
+export function ActivityEntry({ entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual }: {
+  entry: Entry; pending?: boolean; status?: string; onReview?: (id: string) => void;
+  replyActions?: boolean; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
+  onScenarioSaved?: (source: string) => void;
+  onHistoryLink?: (anchor: HistoryAnchor) => boolean;
+  historySource?: HistorySource;
+  artifactCards?: Artifact[];
+  onReviewConnector?: (id: string) => void;
+  onDismissConnector?: (id: string) => void;
+  onVisualFollowUp?: (text: string) => void;
+  onSaveVisual?: (title: string, html: string) => Promise<Artifact>;
+}) {
+  if (entry.kind === 'trace') return <ThoughtTrace trace={entry} status={status} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
+  if (entry.kind === 'thought') return <ThoughtLine duration={entry.duration} />;
+  if (entry.kind === 'chat-card') return <ChatCardView card={entry.card} caption={entry.caption} onFollowUp={onVisualFollowUp} onSave={onSaveVisual} />;
+  if (entry.kind === 'connector-suggestion') {
+    if (entry.dismissed) return null;
+    const { id, label, operation, purpose } = entry.suggestion;
+    const verb = { search: 'Search', read: 'Read', write: 'Update' }[operation];
+    return <article className="connector-suggestion" aria-label={`Connector suggestion for ${label}`}>
+      <Plug size={18} aria-hidden="true" />
+      <div className="connector-suggestion-copy">
+        <strong>{label} is disabled</strong>
+        <p>{purpose || `${verb} data in ${label} after enabling the connector.`}</p>
+        <div className="connector-suggestion-actions">
+          <Button size="sm" variant="secondary" onClick={() => onReviewConnector?.(id)}>Review connector</Button>
+          <Button size="sm" variant="ghost" onClick={() => onDismissConnector?.(entry.id)}>Dismiss</Button>
+        </div>
+      </div>
+    </article>;
+  }
+  if (entry.kind === 'decision') {
+    return <article data-message-id={entry.id} tabIndex={-1} className="message decision-card" aria-label="Agent question">
+      {pending ? <span className="agent-label">Waiting for your answer</span> : <>
+        <p className="decision-question">{entry.prompt}</p>
+        <ol className="decision-options">
+          {entry.options.map((option, index) => <li key={index}>
+            <strong>{option.label}</strong>
+            {index === entry.recommendation && <Badge size="sm" tone="info">Recommended</Badge>}
+            <p>{option.detail}</p>
+          </li>)}
+        </ol>
+      </>}
+    </article>;
+  }
+  if (entry.kind === 'task-start') {
+    return <p className="task-start" role="status" aria-label={entry.mode === 'prepare_only' ? 'Preparation started' : 'Task started'}>{entry.text}</p>;
+  }
+  if (entry.kind === 'agent-message') {
+    return <article data-message-id={entry.id} tabIndex={-1} className="message agent" aria-label="Agent update">
+      <HistorySourceDetails source={historySource} />
+      <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} />
+    </article>;
+  }
+  if (entry.kind === 'artifact' || entry.kind === 'browser-page') return null;
+  if (entry.kind === 'error') {
+    return <p className="activity-error" role="status"><CircleAlert size={16} aria-hidden="true" /> <span>{entry.text}</span></p>;
+  }
+  if (entry.kind === 'tool') {
+    const status = toolStatus(entry.result, 'Interrupted');
+    return (
+      <details className="tool-row">
+        <summary><ChevronRight size={14} className="disclosure" aria-hidden="true" />
+          <span>{toolLabel(entry.name)}</span>
+          <Badge size="sm" tone={status === 'Error' ? 'danger' : 'neutral'}>{status}</Badge>
+        </summary>
+        <pre className="tool-output">{entry.result === undefined ? entry.input : entry.input + '\n\n' + entry.result}</pre>
+      </details>
+    );
+  }
+  return <article data-message-id={entry.id} tabIndex={-1} className={'message ' + entry.kind} aria-label={entry.kind === 'user' ? 'You' : 'Agent'}>
+    <HistorySourceDetails source={historySource} />
+    {entry.kind === 'user' && !!entry.files?.length && <ul className="message-files" aria-label="Attached files">
+      {entry.files.map(file => <li key={file.id}><Paperclip size={13} aria-hidden="true" /><span>{file.name}</span></li>)}
+    </ul>}
+    {entry.kind === 'agent' ? <>
+      <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
+      {replyActions && <ReplyActions text={entry.text} onRepeat={onRepeat} />}
+    </> : entry.text && <>
+      <p>{entry.text}</p>
+      {entry.text.trim() && <div className="reply-actions message-actions" role="group" aria-label="Message actions">
+        <CopyAction label="Copy message" getText={() => entry.text} />
+      </div>}
+    </>}
+  </article>;
+}
+
+export function ApprovalDialog({ permission, onDecide }: { permission: Permission | null; onDecide: (allow: boolean) => void }) {
+  return (
+    <Dialog open={!!permission} onOpenChange={open => { if (!open) onDecide(false); }}>
+      <DialogContent title={permission?.title ?? 'Approval'} description="Review the exact action before allowing it."
+        onPointerDownOutside={event => event.preventDefault()} className="permission-dialog">
+        <pre className="permission-details">{permission?.details}</pre>
+        <div className="dialog-actions">
+          <Button variant="secondary" onClick={() => onDecide(false)}>Decline</Button>
+          <Button onClick={() => onDecide(true)}>Allow once</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

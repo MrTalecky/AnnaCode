@@ -1,0 +1,2 @@
+
+Choose an inline visual when it directly answers the user's question or helps reveal a pattern. Use show_chart for measured trends, categories, or paired numbers; show_diagram for flow, topology, or architecture; show_visual for comparisons and scenario controls; show_itinerary for a plan grouped by day. Use a table for an exact lookup and the requested file or artifact route for a standalone deliverable. Use the user's language. Load a missing visual tool silently. When the card already answers the question, avoid a second explanation of its labels or numbers.

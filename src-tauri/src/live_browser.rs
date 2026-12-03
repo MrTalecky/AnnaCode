@@ -1,0 +1,414 @@
+use serde::{Deserialize, Serialize};
+use tauri::WebviewWindow;
+
+#[derive(Deserialize)]
+pub(crate) struct BrowserFrame {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BrowserSurface {
+    id: String,
+    initial_url: Option<String>,
+    frame: BrowserFrame,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum BrowserAction {
+    Navigate { url: String },
+    Back,
+    Forward,
+    Reload,
+    Stop,
+    Close,
+}
+
+#[derive(Serialize)]
+pub(crate) struct BrowserStatus {
+    url: Option<String>,
+    title: Option<String>,
+    loading: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
+    error: Option<String>,
+    new_tab_url: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn live_browser_surface(
+    window: WebviewWindow,
+    surface: Option<BrowserSurface>,
+) -> Result<Option<BrowserStatus>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        native::on_main(&window, move |parent, browser| {
+            browser.show(parent, surface)
+        })
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, surface);
+        Err("The live browser is available on macOS.".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn live_browser_action(
+    window: WebviewWindow,
+    id: String,
+    action: BrowserAction,
+) -> Result<Option<BrowserStatus>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        native::on_main(&window, move |_, browser| browser.perform(&id, action)).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, id, action);
+        Err("The live browser is available on macOS.".into())
+    }
+}
+
+fn web_url(value: &str) -> Option<reqwest::Url> {
+    if value.len() > 8192 {
+        return None;
+    }
+    let url = reqwest::Url::parse(value).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+#[cfg(target_os = "macos")]
+mod native {
+    use super::*;
+    use block2::DynBlock;
+    use objc2::{
+        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+        rc::{Allocated, Retained},
+        runtime::ProtocolObject,
+    };
+    use objc2_app_kit::NSView;
+    use objc2_foundation::{
+        NSError, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest,
+    };
+    use objc2_web_kit::{
+        WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+        WKNavigationType, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    };
+    use std::{cell::RefCell, collections::HashMap, time::Duration};
+
+    thread_local! {
+        static BROWSER: RefCell<Browser> = RefCell::new(Browser::default());
+    }
+
+    #[derive(Default)]
+    struct NavigationState {
+        error: RefCell<Option<String>>,
+        new_tab: RefCell<Option<String>>,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = NavigationState]
+        struct PageNavigation;
+
+        unsafe impl NSObjectProtocol for PageNavigation {}
+
+        unsafe impl WKNavigationDelegate for PageNavigation {
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            fn decide_policy(
+                &self,
+                _: &WKWebView,
+                action: &WKNavigationAction,
+                complete: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+            ) {
+                let request = unsafe { action.request() };
+                let url = request
+                    .URL()
+                    .and_then(|url| url.absoluteString())
+                    .and_then(|url| web_url(&url.to_string()));
+                let frame = unsafe { action.targetFrame() };
+                if frame.is_none() {
+                    if let Some(url) = url
+                        && unsafe { action.navigationType() } == WKNavigationType::LinkActivated
+                    {
+                        self.ivars().new_tab.replace(Some(url.into()));
+                    }
+                    complete.call((WKNavigationActionPolicy::Cancel,));
+                } else if url.is_some() {
+                    if frame.is_some_and(|frame| unsafe { frame.isMainFrame() }) {
+                        self.ivars().error.replace(None);
+                    }
+                    complete.call((WKNavigationActionPolicy::Allow,));
+                } else {
+                    complete.call((WKNavigationActionPolicy::Cancel,));
+                }
+            }
+
+            #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+            fn failed_to_open(&self, _: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
+                self.record_error(error);
+            }
+
+            #[unsafe(method(webView:didFailNavigation:withError:))]
+            fn failed_to_load(&self, _: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
+                self.record_error(error);
+            }
+        }
+    );
+
+    impl PageNavigation {
+        fn new(thread: MainThreadMarker) -> Retained<Self> {
+            let this: Allocated<Self> = Self::alloc(thread);
+            let this = this.set_ivars(NavigationState::default());
+            unsafe { msg_send![super(this), init] }
+        }
+
+        fn record_error(&self, error: &NSError) {
+            // WebKit cancels its own navigation when the user stops or replaces a load.
+            if error.code() != -999 {
+                self.ivars()
+                    .error
+                    .replace(Some(error.localizedDescription().to_string()));
+            }
+        }
+    }
+
+    struct Tab {
+        view: Retained<WKWebView>,
+        navigation: Retained<PageNavigation>,
+    }
+
+    impl Tab {
+        fn new(host_view: &NSView, frame: NSRect) -> Self {
+            let thread = MainThreadMarker::new().expect("WebKit is hosted on the main thread");
+            let configuration = unsafe { WKWebViewConfiguration::new(thread) };
+            // Use an independent, in-memory website store with no Tauri scripts or handlers.
+            let store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(thread) };
+            unsafe {
+                configuration.setWebsiteDataStore(&store);
+                configuration
+                    .preferences()
+                    .setJavaScriptCanOpenWindowsAutomatically(false);
+            }
+            let view = unsafe {
+                WKWebView::initWithFrame_configuration(
+                    WKWebView::alloc(thread),
+                    frame,
+                    &configuration,
+                )
+            };
+            let navigation = PageNavigation::new(thread);
+            unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*navigation))) };
+            host_view.addSubview(&view);
+            Self { view, navigation }
+        }
+
+        fn navigate(&self, value: &str) -> Result<(), String> {
+            let url =
+                web_url(value).ok_or("Enter an HTTP or HTTPS address without credentials.")?;
+            let url = NSURL::URLWithString(&NSString::from_str(url.as_str()))
+                .ok_or("WebKit could not open this address.")?;
+            self.navigation.ivars().error.replace(None);
+            unsafe { self.view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+            Ok(())
+        }
+
+        fn status(&self) -> BrowserStatus {
+            let view = &self.view;
+            unsafe {
+                BrowserStatus {
+                    url: view
+                        .URL()
+                        .and_then(|url| url.absoluteString())
+                        .and_then(|value| web_url(&value.to_string()))
+                        .map(Into::into),
+                    title: view
+                        .title()
+                        .map(|value| value.to_string().chars().take(180).collect()),
+                    loading: view.isLoading(),
+                    can_go_back: view.canGoBack(),
+                    can_go_forward: view.canGoForward(),
+                    error: self.navigation.ivars().error.borrow().clone(),
+                    new_tab_url: self.navigation.ivars().new_tab.take(),
+                }
+            }
+        }
+    }
+
+    impl Drop for Tab {
+        fn drop(&mut self) {
+            unsafe {
+                self.view.setNavigationDelegate(None);
+                self.view.stopLoading();
+            }
+            self.view.removeFromSuperview();
+        }
+    }
+
+    #[derive(Default)]
+    pub(super) struct Browser {
+        tabs: HashMap<String, Tab>,
+        visible: Option<String>,
+    }
+
+    impl Browser {
+        pub(super) fn show(
+            &mut self,
+            parent: &WKWebView,
+            surface: Option<BrowserSurface>,
+        ) -> Result<Option<BrowserStatus>, String> {
+            let host_view = unsafe { parent.superview() }
+                .ok_or("The browser is not attached to its main window.")?;
+            let frame = surface
+                .as_ref()
+                .and_then(|item| viewport(parent, &item.frame))
+                .map(|rect| parent.convertRect_toView(rect, Some(&host_view)));
+            let requested = surface
+                .as_ref()
+                .filter(|_| frame.is_some())
+                .map(|item| item.id.as_str());
+            if self.visible.as_deref() != requested
+                && let Some(previous) = self.visible.take()
+                && let Some(tab) = self.tabs.get(&previous)
+            {
+                tab.view.setHidden(true);
+            }
+            let (Some(surface), Some(frame)) = (surface, frame) else {
+                return Ok(None);
+            };
+            if !super::super::valid_task_id(&surface.id) {
+                return Err("Invalid browser tab.".into());
+            }
+            if !self.tabs.contains_key(&surface.id) {
+                if self.tabs.len() >= 40 {
+                    return Err("Close another browser tab first.".into());
+                }
+                let tab = Tab::new(&host_view, frame);
+                if let Some(url) = &surface.initial_url {
+                    tab.navigate(url)?;
+                }
+                self.tabs.insert(surface.id.clone(), tab);
+            }
+            let tab = &self.tabs[&surface.id];
+            if tab.view.frame() != frame {
+                tab.view.setFrame(frame);
+            }
+            if self.visible.as_deref() != Some(surface.id.as_str()) {
+                tab.view.setHidden(false);
+            }
+            self.visible = Some(surface.id);
+            Ok(Some(tab.status()))
+        }
+
+        pub(super) fn perform(
+            &mut self,
+            id: &str,
+            action: BrowserAction,
+        ) -> Result<Option<BrowserStatus>, String> {
+            if matches!(action, BrowserAction::Close) {
+                self.tabs.remove(id);
+                if self.visible.as_deref() == Some(id) {
+                    self.visible = None;
+                }
+                return Ok(None);
+            }
+            if self.visible.as_deref() != Some(id) {
+                return Err("Select this browser tab first.".into());
+            }
+            let tab = &self.tabs[id];
+            match action {
+                BrowserAction::Navigate { url } => tab.navigate(&url)?,
+                BrowserAction::Back => {
+                    unsafe { tab.view.goBack() };
+                }
+                BrowserAction::Forward => {
+                    unsafe { tab.view.goForward() };
+                }
+                BrowserAction::Reload => {
+                    unsafe { tab.view.reload() };
+                }
+                BrowserAction::Stop => unsafe { tab.view.stopLoading() },
+                BrowserAction::Close => unreachable!(),
+            }
+            Ok(Some(tab.status()))
+        }
+    }
+
+    fn viewport(parent: &WKWebView, frame: &BrowserFrame) -> Option<NSRect> {
+        // The HTML viewport starts below the title bar in the enclosing WebKit view.
+        let bounds = parent.safeAreaRect();
+        let zoom = unsafe { parent.pageZoom() };
+        let x = frame.x * zoom;
+        let top = frame.y * zoom;
+        let width = (frame.width * zoom).min(bounds.size.width - x);
+        let height = (frame.height * zoom).min(bounds.size.height - top);
+        if ![x, top, width, height]
+            .iter()
+            .all(|value| value.is_finite())
+            || x < 0.0
+            || top < 0.0
+            || width < 4.0
+            || height < 4.0
+        {
+            return None;
+        }
+        let y = if parent.isFlipped() {
+            top
+        } else {
+            bounds.size.height - top - height
+        };
+        Some(NSRect::new(
+            NSPoint::new(bounds.origin.x + x, bounds.origin.y + y),
+            NSSize::new(width, height),
+        ))
+    }
+
+    pub(super) async fn on_main<T: Send + 'static>(
+        window: &WebviewWindow,
+        action: impl FnOnce(&WKWebView, &mut Browser) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        window
+            .with_webview(move |platform| {
+                // The Tauri window owns this native view and dispatches onto its UI thread.
+                let parent = unsafe { &*platform.inner().cast::<WKWebView>() };
+                let result = BROWSER.with(|browser| action(parent, &mut browser.borrow_mut()));
+                let _ = send.send(result);
+            })
+            .map_err(|error| error.to_string())?;
+        tokio::time::timeout(Duration::from_secs(5), receive)
+            .await
+            .map_err(|_| "The browser window did not respond.")?
+            .map_err(|_| "The browser window closed.")?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_url;
+
+    #[test]
+    fn browser_addresses_keep_native_pages_away_from_app_protocols() {
+        for value in ["https://example.com/a", "http://127.0.0.1:8080/"] {
+            assert!(web_url(value).is_some());
+        }
+        for value in [
+            "tauri://localhost",
+            "file:///tmp/index.html",
+            "javascript:void(0)",
+            "https://name:pass@example.com/",
+        ] {
+            assert!(web_url(value).is_none());
+        }
+    }
+}

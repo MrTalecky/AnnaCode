@@ -1,0 +1,91 @@
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { ArrowDownUp, Check, FolderOpen, FolderPlus, MoreHorizontal, Pin, PinOff, Search } from 'lucide-react';
+import { useState } from 'react';
+import { revealProject } from '../desktop';
+import { folderName } from '../sessions';
+import { Button } from './arc/button/button';
+import { EmptyState } from './arc/empty-state/empty-state';
+import { Input } from './arc/input/input';
+
+export type ProjectActivity = Record<string, { openedAt?: number; pinned?: boolean }>;
+const dateLabel = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+const sortChoices = { recent: 'Recently opened', name: 'Name (A–Z)' } as const;
+type Sort = keyof typeof sortChoices;
+
+export function ProjectCatalog({ projects, activity, busy, onOpen, onNew, onPick, onPin }: {
+  projects: string[];
+  activity: ProjectActivity;
+  busy: boolean;
+  onOpen: (project: string) => void;
+  onNew: () => void;
+  onPick: () => void;
+  onPin: (project: string) => void;
+}) {
+  const [sort, setSort] = useState<Sort>('recent');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [error, setError] = useState('');
+  const term = query.trim().toLocaleLowerCase();
+  const matches = projects.filter(path => path.toLocaleLowerCase().includes(term)).sort((first, second) => {
+    const pinned = Number(!!activity[second]?.pinned) - Number(!!activity[first]?.pinned);
+    const recent = sort === 'recent' ? (activity[second]?.openedAt ?? 0) - (activity[first]?.openedAt ?? 0) : 0;
+    return pinned || recent || folderName(first).localeCompare(folderName(second), undefined, { numeric: true });
+  });
+
+  return <>
+    <div className="catalog-heading">
+      <h1>Projects</h1>
+      <div className="catalog-controls">
+        <Button type="button" size="sm" variant="ghost" className="catalog-icon" aria-label="Search projects" title="Search projects"
+          aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}><Search size={16} aria-hidden="true" /></Button>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon"
+            aria-label="Sort projects" title={`Sort projects · ${sortChoices[sort]}`}><ArrowDownUp size={16} aria-hidden="true" /></Button></DropdownMenu.Trigger>
+          <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" sideOffset={5} align="end">
+            <DropdownMenu.RadioGroup value={sort} onValueChange={value => setSort(value as Sort)}>
+              {(Object.keys(sortChoices) as Sort[]).map(value => <DropdownMenu.RadioItem key={value} value={value} className="chat-context-item catalog-choice">
+                {sortChoices[value]}<DropdownMenu.ItemIndicator><Check size={14} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Content></DropdownMenu.Portal>
+        </DropdownMenu.Root>
+        <Button type="button" size="sm" variant="secondary" onClick={onPick} disabled={busy}>Open folder…</Button>
+        <Button type="button" size="sm" onClick={onNew} disabled={busy}><FolderPlus size={15} aria-hidden="true" />New project</Button>
+      </div>
+    </div>
+    {error && <p className="activity-error" role="alert">{error}</p>}
+    {searchOpen && <div className="catalog-search project-search">
+      <Search size={16} aria-hidden="true" />
+      <Input type="search" autoFocus label="Filter projects by name or path" placeholder="Filter by project name or path…" value={query}
+        onChange={event => setQuery(event.currentTarget.value)} />
+    </div>}
+    {matches.length ? <ul className="catalog project-grid">
+      {matches.map(folder => {
+        const name = folderName(folder);
+        const { openedAt, pinned } = activity[folder] ?? {};
+        return <li key={folder} className="project-tile" data-pinned={pinned || undefined}>
+          <button type="button" className="project-link" title={folder} onClick={() => onOpen(folder)}>
+            <span className="catalog-emblem"><FolderOpen size={18} aria-hidden="true" /></span>
+            <span className="catalog-copy"><strong>{name}</strong><small>{openedAt ? dateLabel.format(openedAt) : folder}</small></span>
+          </button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon project-more"
+              aria-label={`Actions for project ${name}`} title={pinned ? 'Pinned project' : 'Project actions'}>
+              {pinned ? <Pin size={15} aria-hidden="true" /> : <MoreHorizontal size={17} aria-hidden="true" />}
+            </Button></DropdownMenu.Trigger>
+            <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" sideOffset={5} align="end">
+              <DropdownMenu.Item className="chat-context-item" onSelect={() => {
+                setError('');
+                void revealProject(folder).catch(error => setError(String(error)));
+              }}><FolderOpen size={15} aria-hidden="true" />Show in Folder</DropdownMenu.Item>
+              <DropdownMenu.Item className="chat-context-item" onSelect={() => onPin(folder)}>
+                {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}{pinned ? 'Unpin project' : 'Pin project'}
+              </DropdownMenu.Item>
+            </DropdownMenu.Content></DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        </li>;
+      })}
+    </ul> : <EmptyState className="page-empty" icon={<FolderOpen size={23} />} title={projects.length ? 'No matching projects' : 'No projects yet'}
+      description={projects.length ? 'Try another project name or path.' : 'Create a project or open an existing folder.'} />}
+  </>;
+}

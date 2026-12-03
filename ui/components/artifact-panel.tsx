@@ -1,0 +1,319 @@
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Maximize2, MessageSquare, Minimize2, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { copyText, exportArtifact, openArtifact, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
+import { folderName } from '../sessions';
+import { AnimatedChoices } from './animated-choices';
+import { Button } from './arc/button/button';
+import { MarkdownReply } from './markdown-reply';
+import { EditableDocumentView } from './editable-document';
+
+function artifactExtension(path: string) {
+  return /\.([^.]+)$/.exec(folderName(path))?.[1].toLowerCase() ?? '';
+}
+
+function artifactLabel(file: Artifact) {
+  const name = folderName(file.path);
+  const extension = artifactExtension(name);
+  if (extension === 'docs') return { name: name.replace(/\.docs$/i, ''), extension: '', detail: 'Editable document', Icon: FileText };
+  if (['htm', 'html'].includes(extension)) return { name, extension, detail: 'Web prototype', Icon: Braces };
+  if (['md', 'doc', 'docx', 'pdf', 'txt'].includes(extension)) return { name, extension, detail: 'Document', Icon: FileText };
+  if (['csv', 'xlsx', 'xls', 'ods'].includes(extension)) return { name, extension, detail: 'Spreadsheet', Icon: Table2 };
+  return { name, extension, detail: 'File', Icon: File };
+}
+
+export function opensInArtifactPreview(file: Artifact) {
+  return ['html', 'htm', 'md', 'txt', 'json', 'docx', 'pdf', 'csv', 'xlsx', 'docs'].includes(artifactExtension(file.path));
+}
+
+export function artifactSource(file: Artifact) {
+  const { catalog } = file;
+  if (file.project.startsWith('chat:')) return 'Chat output';
+  const base = folderName(catalog?.base_project ?? file.project);
+  return catalog?.origin === 'worktree' ? `${base} · Git worktree` : base;
+}
+
+export function ArtifactCard({ file, onPreview, compact = false, selected = false, showSource = !compact }: {
+  file: Artifact; onPreview: (file: Artifact) => void; compact?: boolean; selected?: boolean; showSource?: boolean;
+}) {
+  const [error, setError] = useState('');
+  const { name, extension, detail, Icon } = artifactLabel(file);
+  return <div className="artifact-card" data-compact={compact || undefined} data-selected={selected || undefined}>
+    <button className="catalog-row catalog-button" type="button" onClick={() => onPreview(file)}
+      aria-label={`Preview ${name}`} aria-current={selected || undefined} title={file.path}>
+      <span className="catalog-emblem artifact-emblem" data-format={extension}><Icon size={20} aria-hidden="true" /></span>
+      <span className="catalog-copy"><strong>{name}</strong><small>{showSource ? [artifactSource(file), file.catalog?.modified_at == null ? '' : new Date(file.catalog.modified_at).toLocaleDateString()].filter(Boolean).join(' · ')
+        : [detail, extension.toUpperCase()].filter(Boolean).join(' · ')}</small></span>
+      {compact && <ChevronRight className="artifact-card-arrow" size={16} aria-hidden="true" />}
+    </button>
+    <Button size="sm" variant="ghost" title="Show in Folder" aria-label={'Show in Folder: ' + name} onClick={() => {
+      setError('');
+      void revealArtifact(file).catch(error => setError(String(error)));
+    }}><FolderOpen size={16} aria-hidden="true" />{!compact && <span>Show in Folder</span>}</Button>
+    {error && <p className="activity-error" role="alert">{error}</p>}
+  </div>;
+}
+
+export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onClose, onRefine, onHandoff }: {
+  file: Artifact;
+  updates?: number;
+  focusOnOpen: boolean;
+  visible?: boolean;
+  onClose: () => void;
+  onRefine: (file: Artifact) => void;
+  onHandoff?: (file: Artifact, defaults: Record<string, string>) => void;
+}) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => { if (visible && focusOnOpen) panel.current?.focus({ preventScroll: true }); }, [visible, focusOnOpen]);
+  const [preview, setPreview] = useState<ArtifactPreview>();
+  const [revision, setRevision] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const [error, setError] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [mode, setMode] = useState<'preview' | 'source'>('preview');
+  const [copied, setCopied] = useState(false);
+  const { name, extension, detail } = artifactLabel(file);
+  const html = preview?.kind === 'text' && (preview.format === 'html' || preview.format === 'htm');
+  const editable = preview?.kind === 'editable_document' ? preview.document : undefined;
+  const copyable = editable ? [`# ${editable.title}`, ...editable.sections.map(section => `## ${section.heading}\n\n${section.body}`)].join('\n\n')
+    : preview?.kind === 'text' ? preview.content
+    : preview?.kind === 'document' ? preview.paragraphs.map(paragraph => paragraph.text).join('\n\n') : undefined;
+
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [copied]);
+  const { project, path } = file;
+  useEffect(() => {
+    let current = true;
+    previewArtifact({ project, path }).then(result => {
+      if (!current) return;
+      setLoadError('');
+      setPreview(previous => previous?.kind === 'editable_document' && result.kind === 'editable_document'
+        && previous.document.revision > result.document.revision ? previous : result);
+    })
+      .catch(error => { if (current) setLoadError(String(error)); });
+    return () => { current = false; };
+  }, [project, path, revision, updates]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) return;
+      if (expanded) setExpanded(false);
+      else onClose();
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [expanded, onClose, visible]);
+
+  function action(operation: () => Promise<void>) {
+    setError('');
+    void operation().catch(error => setError(String(error)));
+  }
+
+  return <aside ref={panel} hidden={!visible} tabIndex={-1} aria-label="Artifact preview" className="changes-panel artifact-panel tab-reveal" data-expanded={expanded || undefined}>
+    <header className="changes-heading artifact-heading">
+      <div className="artifact-heading-title"><h2 title={path}>{editable?.title ?? name}</h2><small>{detail}{extension && ` · ${extension.toUpperCase()}`}</small></div>
+      {html && <AnimatedChoices label="HTML view" value={mode} onChange={setMode}
+        choices={[{ value: 'preview', label: 'Preview', icon: <Eye size={16} /> },
+          { value: 'source', label: 'Source', icon: <Code2 size={16} /> }]} />}
+      {copyable !== undefined && <Button size="sm" variant="secondary" title={html ? 'Copy HTML' : 'Copy document'}
+        aria-label={html ? 'Copy HTML' : 'Copy document'} onClick={() => action(async () => {
+          await copyText(copyable);
+          setCopied(true);
+        })}>{copied ? <BadgeCheck size={16} /> : <Copy size={16} />}<span>{copied ? 'Copied' : 'Copy'}</span></Button>}
+      {copied && <span className="artifact-announcement" role="status">Copied to clipboard</span>}
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" title="Artifact actions" aria-label="Artifact actions"><Ellipsis size={18} /></Button></DropdownMenu.Trigger>
+        <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" sideOffset={6}>
+          <DropdownMenu.Item className="chat-context-item" onSelect={() => action(async () => { await exportArtifact(file); })}><Download size={15} />{editable ? 'Download Markdown' : 'Save a copy'}</DropdownMenu.Item>
+          {!editable && <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => openArtifact(file))}><ExternalLink size={15} />{html ? 'Open in system browser' : 'Open original'}</DropdownMenu.Item>}
+          <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => revealArtifact(file))}><FolderOpen size={15} />Show in Folder</DropdownMenu.Item>
+          <DropdownMenu.Item className="chat-context-item" onSelect={() => {
+            setLoadError('');
+            if (!editable) setPreview(undefined);
+            setRevision(value => value + 1);
+          }}><RefreshCw size={15} />Refresh preview</DropdownMenu.Item>
+        </DropdownMenu.Content></DropdownMenu.Portal>
+      </DropdownMenu.Root>
+      <Button size="sm" variant="ghost" title={expanded ? 'Exit full screen' : 'Full screen'} aria-label={expanded ? 'Exit full screen' : 'Full screen'} onClick={() => setExpanded(!expanded)}>
+        {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+      </Button>
+      <Button size="sm" variant="ghost" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={17} /></Button>
+    </header>
+    {(error || loadError) && <p className="activity-error" role="alert">{error || loadError}</p>}
+    {!preview ? !loadError && <p className="subtle preview-message" role="status">Loading preview…</p>
+      : preview.kind === 'unavailable' ? <p className="subtle preview-message">{preview.message}</p>
+      : preview.kind === 'table' ? <TablePreview key={revision} {...preview} />
+      : preview.kind === 'media' ? <MediaPreview mediaType={preview.media_type} data={preview.data} name={name} />
+      : preview.kind === 'editable_document' ? <EditableDocumentView file={file} document={preview.document} readOnly={preview.read_only}
+          onSave={document => setPreview({ ...preview, document })} />
+      : preview.kind === 'document' ? <div className="artifact-preview-body document-preview">
+        <article className="document-page" aria-label={name}>
+          {preview.paragraphs.map((paragraph, index) => {
+            const Heading = `h${Math.max(1, Math.min(6, paragraph.heading))}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+            return paragraph.heading ? <Heading key={index}>{paragraph.text}</Heading> : <p key={index}>{paragraph.text}</p>;
+          })}
+        </article>
+      </div>
+      : html ? <>
+        <div className="artifact-canvas" hidden={mode === 'source'}>
+          <DesignPreview key={revision} file={file} html={preview.content} onRefine={onRefine} onHandoff={onHandoff} />
+        </div>
+        {mode === 'source' && <div className="artifact-preview-body artifact-source" tabIndex={0} role="region" aria-label="HTML source">
+          <pre><code>{preview.content}</code></pre>
+        </div>}
+      </> : preview.format === 'md' || preview.format === 'txt' ? <div className="artifact-preview-body document-preview">
+        <article className="document-page" aria-label={name}>
+          {preview.format === 'md' ? <MarkdownReply text={preview.content} /> : <p>{preview.content}</p>}
+        </article>
+      </div> : <div className="artifact-preview-body"><pre>{preview.content}</pre></div>}
+
+  </aside>;
+}
+
+function TablePreview({ sheets, truncated }: Extract<ArtifactPreview, { kind: 'table' }>) {
+  const [index, setIndex] = useState(0);
+  const rows = sheets[index]?.rows ?? [];
+  const columns = Math.max(0, ...rows.map(row => row.length));
+  return <>
+    <div className="preview-controls">
+      {sheets.length > 1 && <label>Sheet <select value={index} onChange={event => setIndex(Number(event.currentTarget.value))}>
+        {sheets.map((sheet, index) => <option value={index} key={sheet.name}>{sheet.name}</option>)}
+      </select></label>}
+      {truncated && <small className="subtle">Showing the first part of the workbook</small>}
+    </div>
+    <div className="artifact-preview-body" tabIndex={0} role="region" aria-label="Spreadsheet">
+      {columns ? <table className="artifact-table">
+        <thead><tr><th aria-label="Row" />{Array.from({ length: columns }, (_, column) => <th key={column} scope="col">
+          {column < 26 ? String.fromCharCode(65 + column) : 'A' + String.fromCharCode(65 + column - 26)}
+        </th>)}</tr></thead>
+        <tbody>{rows.map((row, i) => <tr key={i}><th scope="row">{i + 1}</th>
+          {Array.from({ length: columns }, (_, column) => <td key={column}>{row[column]}</td>)}
+        </tr>)}</tbody>
+      </table> : <p className="subtle">This sheet is empty.</p>}
+    </div>
+  </>;
+}
+
+function MediaPreview({ mediaType, data, name }: { mediaType: string; data: string; name: string }) {
+  const src = 'data:' + mediaType + ';base64,' + data;
+  return <div className="artifact-preview-body preview-media">
+    {mediaType.startsWith('image/') ? <img src={src} alt={name} />
+      : mediaType.startsWith('audio/') ? <audio controls src={src} aria-label={name} />
+      : <video controls src={src} aria-label={name} />}
+  </div>;
+}
+
+type Tweak = { name: string; label: string; values: string[]; initial: string };
+const cssToken = /^(?:#[\da-fA-F]{3,8}|[a-zA-Z][\w-]{0,30}|-?\d{1,5}(?:\.\d{1,3})?(?:px|rem|em|%|vw|vh)?)$/;
+
+function designSource(html: string) {
+  const inert = document.createElement('template');
+  inert.innerHTML = html;
+  const meta = inert.content.querySelector('meta[name="agent-harness-tweaks"]');
+  let tweaks: Tweak[] = [];
+  if (meta) {
+    try {
+      const entries: unknown = JSON.parse(meta.getAttribute('content') ?? '');
+      if (Array.isArray(entries)) tweaks = entries.slice(0, 10).flatMap(entry => {
+        if (!entry || typeof entry.name !== 'string' || !/^--[a-z][a-z0-9-]{0,39}$/.test(entry.name)
+          || typeof entry.label !== 'string' || !Array.isArray(entry.values)) return [];
+        const values = entry.values.slice(0, 10).filter((value: unknown) => typeof value === 'string' && cssToken.test(value));
+        return values.length ? [{ name: entry.name, label: entry.label.slice(0, 60), values,
+          initial: values.includes(entry.default) ? entry.default : values[0] }] : [];
+      });
+    } catch { /* The design remains viewable when tweak metadata is invalid. */ }
+  }
+
+  const generatedImages = new Set<HTMLImageElement>();
+  if (inert.content.querySelector('meta[name="agent-harness-inline-visual"]')) {
+    const shapes = new Set(['svg', 'title', 'g', 'rect', 'text', 'circle', 'polyline', 'polygon', 'line']);
+    const geometry = new Set(['xmlns', 'width', 'height', 'viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
+      'points', 'r', 'rx', 'cx', 'cy', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'opacity', 'font-size', 'font-family', 'font-weight', 'text-anchor']);
+    for (const graphic of inert.content.querySelectorAll('svg')) {
+      for (const element of [graphic, ...graphic.querySelectorAll('*')]) {
+        if (!shapes.has(element.localName)) { element.remove(); continue; }
+        for (const attribute of [...element.attributes]) {
+          if (!geometry.has(attribute.name) || /url\s*\(/i.test(attribute.value)) element.removeAttribute(attribute.name);
+        }
+      }
+      const img = document.createElement('img');
+      img.alt = graphic.querySelector('title')?.textContent ?? '';
+      img.style.cssText = 'display:block;width:100%;height:auto';
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(graphic));
+      generatedImages.add(img);
+      graphic.replaceWith(img);
+    }
+  }
+
+  inert.content.querySelectorAll('script, iframe, object, embed, link, base, meta, svg, math, template').forEach(element => element.remove());
+  inert.content.querySelectorAll('style').forEach(element => {
+    const stylesheet = new CSSStyleSheet();
+    try {
+      // Constructed stylesheets discard @import without fetching it.
+      stylesheet.replaceSync(element.textContent ?? '');
+      element.textContent = Array.from(stylesheet.cssRules, rule => rule.cssText)
+        .join('\n').replace(/<\/style/gi, '\\3c /style');
+    } catch { element.remove(); }
+  });
+  inert.content.querySelectorAll('*').forEach(element => {
+    for (const { name, value } of [...element.attributes]) {
+      if (['target', 'ping', 'action', 'formaction', 'srcset', 'poster', 'background', 'download', 'srcdoc'].includes(name)
+        || name.startsWith('on')
+        || (name === 'src' && !generatedImages.has(element as HTMLImageElement) && !/^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(value))
+        || (name === 'href' && !value.startsWith('#'))) element.removeAttribute(name);
+    }
+  });
+  return { body: inert.innerHTML, tweaks };
+}
+
+function DesignPreview({ file, html, onRefine, onHandoff }: {
+  file: Artifact;
+  html: string;
+  onRefine: (file: Artifact) => void;
+  onHandoff?: (file: Artifact, defaults: Record<string, string>) => void;
+}) {
+  const [width, setWidth] = useState('100%');
+  const [tweaksOpen, setTweaksOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const key = 'agent-harness/design/' + JSON.stringify([file.project, file.path]);
+  const [{ body, tweaks }] = useState(() => designSource(html));
+  const baseline = Object.fromEntries(tweaks.map(tweak => [tweak.name, tweak.initial]));
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    try {
+      const defaults = JSON.parse(localStorage.getItem(key) ?? '{}');
+      return Object.fromEntries(tweaks.map(tweak => [tweak.name, tweak.values.includes(defaults?.[tweak.name]) ? defaults[tweak.name] : tweak.initial]));
+    } catch { return baseline; }
+  });
+  const css = Object.entries(values).map(([name, value]) => name + ':' + value).join(';');
+  const srcDoc = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; form-action \'none\'">'
+    + body + '<style>:root{' + css + '}</style>';
+
+  return <>
+    <div className="preview-controls">
+      <label>Viewport <select value={width} onChange={event => setWidth(event.currentTarget.value)}>
+        <option value="100%">Fit</option><option value="768px">Tablet</option><option value="390px">Mobile</option>
+      </select></label>
+      {!!tweaks.length && <Button size="sm" variant="ghost" aria-expanded={tweaksOpen} onClick={() => setTweaksOpen(!tweaksOpen)}><SlidersHorizontal size={15} />Tweaks</Button>}
+      <Button size="sm" variant="ghost" onClick={() => onRefine(file)}><MessageSquare size={15} />Refine in chat</Button>
+      {onHandoff && <Button size="sm" variant="secondary" onClick={() => onHandoff(file, values)}><Code2 size={15} />Implement in Code</Button>}
+    </div>
+    {tweaksOpen && <div className="design-tweaks">
+      {tweaks.map(tweak => <label key={tweak.name}>{tweak.label}<select value={values[tweak.name]} onChange={event => {
+        setSaved(false); setValues({ ...values, [tweak.name]: event.currentTarget.value });
+      }}>{tweak.values.map(value => <option key={value}>{value}</option>)}</select></label>)}
+      <div className="project-hub-actions"><Button size="sm" variant="ghost" onClick={() => { setSaved(false); setValues(baseline); }}>Reset</Button>
+        <Button size="sm" variant="secondary" onClick={() => {
+          try { localStorage.setItem(key, JSON.stringify(values)); setSaved(true); }
+          catch { setSaved(false); }
+        }}>{saved ? 'Defaults saved' : 'Save as defaults'}</Button></div>
+    </div>}
+    <div className="design-stage">
+      <iframe title="Design canvas" sandbox="" srcDoc={srcDoc} style={{ width }} />
+    </div>
+  </>;
+}

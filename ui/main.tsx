@@ -1,0 +1,1626 @@
+import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MotionConfig, useReducedMotion } from 'motion/react';
+import { ActivityEntry, ApprovalDialog, ChatActionDialog, GroupDialog, Sidebar, type ChatAction } from './components';
+import ArcadePixel from './components/smoothui/arcade-pixel/arcade-pixel';
+import type { ThemePreference } from './components/arc/user-menu/user-menu';
+import { ArtifactCard, ArtifactPanel, opensInArtifactPreview } from './components/artifact-panel';
+import { DevPreviewPanel } from './components/dev-preview-panel';
+import { BrowserPageCard, BrowserPagePanel, PreviewTabs, type LiveBrowserTab } from './components/browser-pages';
+import { LiveBrowserPanel } from './components/live-browser-panel';
+import { ProjectHub } from './components/project-hub';
+import { ChangesPanel, type ReviewChoice } from './components/changes-panel';
+import { SettingsDialog, type SettingsTab } from './components/settings-dialog';
+import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
+import type { ProjectActivity } from './components/project-catalog';
+import { WorkspaceSearch } from './components/workspace-search';
+import { addScenarioEvent, addSubagentEvent, recordReasoning, scenarioAttempt, traceText, type BrowserScenarioActivity, type SubagentActivity, type TraceEntry, type TraceOutcome, type TraceStep } from './activity-trace';
+import { WorkspaceToolbar } from './components/workspace-toolbar';
+import { CodeActivity } from './components/code-activity';
+import { CodeWaitingSessions } from './components/code-waiting-sessions';
+import { Composer, readComposerPreferences, storeComposerPreferences } from './components/composer';
+import { SidebarPage } from './sidebar-pages';
+import { Button } from './components/arc/button/button';
+import { EmptyState } from './components/arc/empty-state/empty-state';
+import { actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type AgentEvent, type Artifact, type LiveBrowserStatus } from './desktop';
+import { reviewMessage, type DiffComment } from './diff-review';
+import { findHistorySource, pickHistory, type HistoryAnchor, type HistorySource } from './chat-history';
+import { artifactCardsByTurn, conversationMarkdown, mentionsLinks } from './transcript';
+import { ReducedWorkspaceMotion } from './workspace-motion';
+import { applyWorkspaceAppearance, personalContext, readWorkspacePreferences, storeWorkspacePreferences, type WorkspacePreferences } from './workspace-preferences';
+import { writingPreferenceCommand, writingScopes } from './writing-preferences';
+import { chatActivityAt, completedReplies, folderName, greetings, id, modelConnection, newChat, ready, restoreChats, selectComposerModel, sessionWait, storeChats, type Chat, type Entry, type LiveChat, type Mode, type ModeAttention, type QueuedMessage, type SessionWait, type UserEntry, type View } from './sessions';
+import '@fontsource-variable/geist';
+import './components/arc/foundation.css';
+import './style.css';
+
+type Location = { chatId: string; view: View; project?: string; connector?: string };
+const sidebarKey = 'agent-harness/sidebar-hidden';
+const projectActivityKey = 'agent-harness/projects/activity/v1';
+
+function readProjectActivity(): ProjectActivity {
+  try {
+    const saved = JSON.parse(localStorage.getItem(projectActivityKey) ?? '{}');
+    const result: ProjectActivity = Object.create(null);
+    for (const [folder, value] of Object.entries(saved ?? {})) {
+      if (!value || typeof value !== 'object') continue;
+      const { openedAt, pinned } = value as ProjectActivity[string];
+      result[folder] = {
+        openedAt: typeof openedAt === 'number' && openedAt > 0 && openedAt <= 8.64e15 ? openedAt : undefined,
+        pinned: pinned === true,
+      };
+    }
+    return result;
+  } catch { return {}; }
+}
+
+function readSidebarPreference() {
+  try { return localStorage.getItem(sidebarKey) === 'true'; } catch { return false; }
+}
+
+function isAboveLatest(element: HTMLElement) {
+  return element.scrollHeight - element.scrollTop - element.clientHeight > 64;
+}
+
+function App() {
+  const [initial] = useState(restoreChats);
+  const [theme, setTheme] = useState<ThemePreference>(initialTheme);
+  const [chats, setChats] = useState(initial.chats);
+  const latestChats = useRef(chats);
+  const [messageJump, setMessageJump] = useState<HistoryAnchor>();
+  const [historySource, setHistorySource] = useState<HistorySource>();
+  const [privateChat, setPrivateChat] = useState<Chat | null>(null);
+  const [privateError, setPrivateError] = useState('');
+  const privateId = useRef<string | null>(null);
+  const openingPrivate = useRef(false);
+  const privateReturnPosition = useRef<number | undefined>(undefined);
+  const [active, setActive] = useState(initial.active);
+  const [live, setLive] = useState<Record<string, LiveChat>>({});
+  const [questions, setQuestions] = useState<Record<string, AgentDecision | null>>({});
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [knownProjects, setKnownProjects] = useState<string[]>([]);
+  const [projectActivity, setProjectActivity] = useState(readProjectActivity);
+  const [menuError, setMenuError] = useState('');
+  const [projectError, setProjectError] = useState('');
+  const [catalogProjectOpen, setCatalogProjectOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchRevision, setSearchRevision] = useState(0);
+  const searchTrigger = useRef<HTMLElement | null>(null);
+  const searchMessage = useRef<HistoryAnchor | undefined>(undefined);
+  const [chatAction, setChatAction] = useState<{ id: string; action: Exclude<Extract<ChatAction, string>, 'pin' | 'archive' | 'restore'> } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  const [artifactRevision, setArtifactRevision] = useState(0);
+  const [view, setView] = useState<View>('session');
+  const [selectedProject, setSelectedProject] = useState<string>();
+  const [selectedConnector, setSelectedConnector] = useState<string>();
+  const [preview, setPreview] = useState<{ file: Artifact; revision: string; focus: boolean; updates?: number }>();
+  const [previewTab, setPreviewTab] = useState<{ chatId: string; id: string; focus?: boolean }>();
+  const [webTabs, setWebTabs] = useState<Record<string, LiveBrowserTab[]>>({});
+  const [closedPageTabs, setClosedPageTabs] = useState<Set<string>>(() => new Set());
+  const visibleSession = useRef<string | undefined>(undefined);
+  const [devPreviewChat, setDevPreviewChat] = useState<string>();
+  const visibleCodeSession = useRef<string | undefined>(undefined);
+  const previewTrigger = useRef<HTMLElement | null>(null);
+  const [sidebarHidden, setSidebarHidden] = useState(readSidebarPreference);
+  const [navigation, setNavigation] = useState<{ back: Location[]; forward: Location[] }>({ back: [], forward: [] });
+  const [showLatest, setShowLatest] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<{ chatId: string; message: string }>();
+  const [panel, setPanel] = useState<'settings' | null>(null);
+  const [changes, setChanges] = useState<{ chatId: string; reviewId: string } | null>(null);
+  const changesTrigger = useRef<HTMLElement | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
+  const [settingsRevision, setSettingsRevision] = useState(0);
+  const settingsTrigger = useRef<HTMLElement | null>(null);
+  const [workspacePreferences, setWorkspacePreferences] = useState(initialWorkspacePreferences);
+  const referenceHistory = useRef(workspacePreferences.referenceHistory);
+  const systemReduced = useReducedMotion();
+  const reduceMotion = workspacePreferences.motion === 'reduced' || systemReduced;
+  const [composerPreferences, setComposerPreferences] = useState(readComposerPreferences);
+  const requestOrder = useRef(new Map<string, number>());
+  const creating = useRef(new Set<string>());
+  const activeTurns = useRef(new Map<string, string>());
+  const steerRequests = useRef(new Map<string, QueuedMessage>());
+  const titleRequests = useRef(new Set<string>());
+  const transcript = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const scrollPositions = useRef(new Map<string, number>());
+  const restorePosition = useRef<number | undefined>(undefined);
+  const lastActive = useRef<Partial<Record<Mode, string>>>({});
+  const incognito = privateChat !== null;
+  const chat = privateChat ?? chats.find(item => item.id === active) ?? chats[0];
+  const sessionVisible = incognito || view === 'session';
+  const state = live[chat.id] ?? ready;
+  const hasArtifactPreview = !incognito && !!preview;
+  const canPreview = !incognito && !chat.archived && view === 'session' && chat.mode === 'code' && !!chat.folder;
+  const hasDevPreview = canPreview && devPreviewChat === chat.id;
+  const selectedTab = previewTab?.chatId === chat.id ? previewTab.id : undefined;
+  const canBrowse = !incognito && view === 'session' && liveBrowserAvailable();
+  const sessionWebTabs = webTabs[chat.id] ?? [];
+  const activeWebTab = canBrowse ? sessionWebTabs.find(tab => tab.id === selectedTab) : undefined;
+  const observedPages = chat.entries.filter(entry => entry.kind === 'browser-page');
+  const browserPage = !incognito && view === 'session' ? observedPages.find(page => page.id === selectedTab) : undefined;
+  const recentPages = observedPages.filter(page => !closedPageTabs.has(page.id)).slice(-12);
+  if (browserPage && !recentPages.some(page => page.id === browserPage.id)) recentPages.unshift(browserPage);
+  const browserOpen = !!(browserPage || activeWebTab);
+  const devPreviewOpen = !browserOpen && hasDevPreview && (!hasArtifactPreview || selectedTab === 'live');
+  const previewOpen = !browserOpen && !devPreviewOpen && hasArtifactPreview;
+  const previewPanelOpen = previewOpen || devPreviewOpen || browserOpen;
+  const changesOpen = !previewPanelOpen && !incognito && view === 'session' && !!chat.folder && changes?.chatId === chat.id;
+  const reviewChoices: ReviewChoice[] = changesOpen ? chat.entries.flatMap(entry => entry.kind === 'trace'
+    ? entry.steps.flatMap(step => step.kind === 'subagent' && step.reviewId
+      ? [{ id: step.reviewId, title: step.title }] : []) : []).reverse() : [];
+  const selectedReview = reviewChoices.find(choice => choice.id === changes?.reviewId)?.id ?? '';
+  const question = questions[chat.id];
+  const recoveredQuestion: Entry | null = question && !chat.entries.some(entry => entry.id === question.id)
+    ? { ...question, kind: 'decision' } : null;
+  const replies = completedReplies(chat.entries);
+  const artifactCards = artifactCardsByTurn(chat.entries);
+  const empty = chat.entries.length === 0 && !recoveredQuestion;
+  const showStarterPrompts = empty && !incognito && chat.mode === 'chat' && !chat.design;
+  const greeting = incognito ? 'You’re incognito' : chat.design ? 'What are we designing?' : greetings[chat.greeting];
+  const attention: Partial<Record<Mode, ModeAttention>> = {};
+  const waitingCode: { chat: Chat; wait: SessionWait }[] = [];
+  for (const item of chats) {
+    if (item.archived) continue;
+    const wait = sessionWait(questions[item.id], live[item.id]);
+    if (wait) {
+      attention[item.mode] = 'waiting';
+      if (item.mode === 'code') waitingCode.push({ chat: item, wait });
+    } else if (item.unreadResult) attention[item.mode] ??= 'unread';
+  }
+  waitingCode.sort((a, b) => chatActivityAt(b.chat) - chatActivityAt(a.chat));
+  const actionChat = chatAction && chats.find(item => item.id === chatAction.id);
+  const projects = [...new Set([...knownProjects, ...chats.flatMap(item => item.folder ? [item.folder] : [])])];
+  const groups = [...new Set(chats.flatMap(item => item.group ? [item.group] : []))].sort((a, b) => a.localeCompare(b));
+  const chatMenu = { projects, groups };
+  const historyLocation = { chatId: chat.id, view, project: selectedProject, connector: selectedConnector };
+  const exists = (location: Location) => chats.some(item => item.id === location.chatId);
+  const canBack = navigation.back.some(exists);
+  const canForward = navigation.forward.some(exists);
+  const canExport = !incognito && (chat.entries.some(entry => entry.kind === 'agent' || entry.kind === 'agent-message' || entry.kind === 'chat-card' || entry.kind === 'task-start' || entry.kind === 'user' || entry.kind === 'decision') || !!recoveredQuestion);
+
+  useLayoutEffect(() => {
+    visibleSession.current = !incognito && view === 'session' ? chat.id : undefined;
+    visibleCodeSession.current = canPreview ? chat.id : undefined;
+  }, [canPreview, chat.id, incognito, view]);
+
+  useEffect(() => {
+    if (incognito || view !== 'session' || !chat.unreadResult) return;
+    setChats(items => items.map(item => item.id === chat.id ? { ...item, unreadResult: undefined } : item));
+  }, [chat.id, chat.unreadResult, incognito, view]);
+
+  useEffect(() => {
+    if (theme !== 'system') return;
+    const sync = () => applyTheme(theme);
+    systemTheme.addEventListener('change', sync);
+    return () => systemTheme.removeEventListener('change', sync);
+  }, [theme]);
+
+  useEffect(() => {
+    let current = true;
+    sessionCatalog().then(({ projects, deleted, questions, worktrees, archived }) => {
+      if (!current) return;
+      setKnownProjects(items => [...new Set([...items, ...projects])]);
+      setQuestions(items => ({ ...questions, ...items }));
+      if (worktrees || archived) {
+        const archiveIds = archived && new Set(archived);
+        setChats(items => items.map(item => {
+          const worktree = worktrees ? worktrees[item.id] : item.worktree;
+          const isArchived = archiveIds ? archiveIds.has(item.id) : !!item.archived;
+          return item.worktree === worktree && !!item.archived === isArchived
+            ? item : { ...item, worktree, archived: isArchived || undefined };
+        }));
+      }
+      if (!deleted.length) return;
+      const removed = new Set(deleted);
+      if (!initial.chats.some(item => removed.has(item.id))) return;
+      const former = initial.chats.find(item => item.id === initial.active);
+      const replacement = newChat(former);
+      const currentChats = initial.chats.filter(item => !removed.has(item.id));
+      const next = currentChats.find(item => item.mode === former?.mode) ?? currentChats[0] ?? replacement;
+      setChats(items => {
+        const kept = items.filter(item => !removed.has(item.id));
+        return kept.length ? kept : [replacement];
+      });
+      setActive(id => removed.has(id) ? next.id : id);
+    }).catch(() => undefined).finally(() => { if (current) setLoadingCatalog(false); });
+    return () => { current = false; };
+  }, [initial]);
+
+  useEffect(() => {
+    function save() {
+      try {
+        storeChats(chats, active);
+        setStorageError(false);
+      } catch {
+        setStorageError(true);
+      }
+    }
+    const timer = window.setTimeout(save, 250);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [chats, active]);
+
+  useLayoutEffect(() => {
+    latestChats.current = chats;
+  }, [chats]);
+
+  useLayoutEffect(() => {
+    const element = transcript.current;
+    if (!element) return;
+    if (messageJump && messageJump.chatId === chat.id && view === 'session') {
+      const message = element.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(messageJump.messageId) + '"]');
+      if (message) {
+        message.scrollIntoView({ block: 'center' });
+        message.focus({ preventScroll: true });
+        restorePosition.current = undefined;
+      }
+      setMessageJump(undefined);
+    } else if (restorePosition.current !== undefined) {
+      element.scrollTop = restorePosition.current;
+      restorePosition.current = undefined;
+    } else if (followLatest.current) {
+      element.scrollTop = element.scrollHeight;
+    }
+    const above = isAboveLatest(element);
+    followLatest.current = !above;
+    setShowLatest(above);
+  }, [chat.id, chat.entries, chat.queued, question, view, sidebarHidden, messageJump]);
+
+  useEffect(() => {
+    try { localStorage.setItem(projectActivityKey, JSON.stringify(projectActivity)); } catch { /* Optional preference. */ }
+  }, [projectActivity]);
+
+  const shortcutsAvailable = !panel && !chatAction && !catalogProjectOpen && (view !== 'session' || !state.permission);
+  const searchAvailable = shortcutsAvailable && !incognito;
+
+  const openSearch = useCallback((trigger?: HTMLElement) => {
+    const origin = trigger ?? document.activeElement;
+    searchTrigger.current = origin instanceof HTMLElement ? origin : null;
+    setSearchRevision(revision => revision + 1);
+    setSearchOpen(true);
+  }, []);
+
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.repeat || event.isComposing) return;
+    const key = event.key.toLowerCase();
+    if ((key === ',' || key === '/') && !event.shiftKey && (shortcutsAvailable || panel === 'settings') && !searchOpen) {
+      event.preventDefault();
+      if (panel === 'settings') setSettingsTab(key === ',' ? 'appearance' : 'shortcuts');
+      else openSettings(key === ',' ? 'appearance' : 'shortcuts');
+      return;
+    }
+    if (!shortcutsAvailable) return;
+    if (key === 'i' && event.shiftKey && !searchOpen) {
+      event.preventDefault();
+      if (incognito) leaveIncognito();
+      else void enterIncognito();
+    } else if (key === 'n' && !event.shiftKey && !incognito && !searchOpen) {
+      event.preventDefault();
+      void createChat();
+    } else if (key === 'k' && !event.shiftKey && searchAvailable) {
+      event.preventDefault();
+      if (searchOpen) setSearchOpen(false);
+      else openSearch();
+    }
+  });
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => handleShortcut(event);
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+
+  useEffect(() => {
+    if (!searchAvailable) setSearchOpen(false);
+  }, [searchAvailable]);
+
+  function returnSearchFocus(navigating: boolean) {
+    const targetMessage = searchMessage.current;
+    searchMessage.current = undefined;
+    if (navigating && targetMessage) {
+      setMessageJump({ ...targetMessage });
+      return;
+    }
+    if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+    const trigger = searchTrigger.current;
+    if (!navigating && trigger?.isConnected && trigger !== document.body && !trigger.closest('[hidden]')) trigger.focus();
+    else {
+      const target = document.querySelector<HTMLElement>('.session[data-empty] textarea')
+        ?? document.querySelector<HTMLElement>('.workspace-toolbar button[aria-controls="workspace-sidebar"]');
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  function markProjectOpened(folder: string) {
+    const openedAt = Date.now();
+    setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], openedAt } }));
+  }
+
+  function pinProject(folder: string) {
+    setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], pinned: !items[folder]?.pinned } }));
+  }
+
+  function openSettings(tab: SettingsTab, trigger?: HTMLElement) {
+    settingsTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setSettingsTab(tab);
+    setSettingsRevision(revision => revision + 1);
+    setPanel('settings');
+  }
+
+  function updateWorkspacePreferences(updates: Partial<WorkspacePreferences>) {
+    if (updates.referenceHistory !== undefined) referenceHistory.current = updates.referenceHistory;
+    setWorkspacePreferences(current => ({ ...current, ...updates }));
+  }
+
+  useLayoutEffect(() => {
+    applyWorkspaceAppearance(workspacePreferences);
+    try { storeWorkspacePreferences(workspacePreferences); } catch { setStorageError(true); }
+  }, [workspacePreferences]);
+
+  function changeAppearance(next: ThemePreference, trigger: HTMLElement) {
+    setTheme(next);
+    revealTheme(next, trigger);
+    try { localStorage.setItem(themeKey, next); } catch { /* Optional preference. */ }
+  }
+
+  async function enterIncognito() {
+    if (openingPrivate.current || privateId.current) return;
+    const next = newChat(chat, 'chat');
+    setPrivateError('');
+    openingPrivate.current = true;
+    try {
+      await openIncognito(next.id);
+      privateReturnPosition.current = !followLatest.current ? transcript.current?.scrollTop : undefined;
+      restorePosition.current = undefined;
+      followLatest.current = true;
+      privateId.current = next.id;
+      setPrivateChat({ ...next, title: 'Incognito chat' });
+    } catch (error) {
+      setPrivateError(error instanceof Error ? error.message : String(error));
+    } finally {
+      openingPrivate.current = false;
+    }
+  }
+
+  function leaveIncognito() {
+    const closed = privateId.current;
+    if (!closed) return;
+    privateId.current = null;
+    restorePosition.current = privateReturnPosition.current;
+    followLatest.current = restorePosition.current === undefined;
+    setPanel(null);
+    setPrivateChat(null);
+    setLive(items => {
+      const remaining = { ...items };
+      delete remaining[closed];
+      return remaining;
+    });
+    void closeIncognito(closed).catch(error => setPrivateError(String(error)));
+  }
+
+  function toggleSidebar() {
+    const hidden = !sidebarHidden;
+    setSidebarHidden(hidden);
+    try { localStorage.setItem(sidebarKey, String(hidden)); } catch { /* Optional preference. */ }
+  }
+
+  function updateChat(chatId: string, updates: Partial<Chat> | ((item: Chat) => Partial<Chat>)) {
+    const update = (item: Chat) => ({ ...item, ...(typeof updates === 'function' ? updates(item) : updates) });
+    if (chatId === privateId.current) setPrivateChat(item => item ? update(item) : null);
+    else setChats(items => items.map(item => item.id === chatId ? update(item) : item));
+  }
+
+  function updateLive(chatId: string, updates: Partial<LiveChat>) {
+    setLive(items => ({ ...items, [chatId]: { ...(items[chatId] ?? ready), ...updates } }));
+  }
+
+  function append(chatId: string, entry: Entry) {
+    updateChat(chatId, item => ({ entries: [...item.entries, entry] }));
+  }
+
+  function showLocation(location: Location) {
+    if (view === 'session' && transcript.current) {
+      if (followLatest.current) scrollPositions.current.delete(chat.id);
+      else scrollPositions.current.set(chat.id, transcript.current.scrollTop);
+    }
+    restorePosition.current = location.view === 'session' ? scrollPositions.current.get(location.chatId) : undefined;
+    followLatest.current = restorePosition.current === undefined;
+    setPanel(null);
+    setPreview(undefined);
+    setPreviewTab(undefined);
+    previewTrigger.current = null;
+    setSelectedProject(location.project);
+    setSelectedConnector(location.connector);
+    setHistorySource(undefined);
+    setView(location.view);
+    setActive(location.chatId);
+  }
+
+  function navigate(view: View, chatId = chat.id, project?: string, connector?: string) {
+    if (view === historyLocation.view && chatId === historyLocation.chatId
+      && project === selectedProject && connector === selectedConnector) return;
+    setNavigation(history => ({ back: [...history.back, historyLocation].slice(-50), forward: [] }));
+    showLocation({ view, chatId, project, connector });
+  }
+
+  function traverseHistory(direction: -1 | 1) {
+    const back = navigation.back.filter(exists);
+    const forward = navigation.forward.filter(exists);
+    const location = (direction === -1 ? back : forward).pop();
+    if (!location) return;
+    (direction === -1 ? forward : back).push(historyLocation);
+    const targetChat = chats.find(item => item.id === location.chatId);
+    if (targetChat) lastActive.current[targetChat.mode] = targetChat.id;
+    setNavigation({ back, forward });
+    showLocation(location);
+  }
+
+  function select(chatId: string, mode: Mode) {
+    lastActive.current[mode] = chatId;
+    navigate('session', chatId);
+  }
+
+  function openHistoryMessage(anchor: HistoryAnchor) {
+    const target = chats.find(item => item.id === anchor.chatId);
+    if (incognito || !target) return false;
+    const source = findHistorySource(target, anchor.messageId);
+    if (!source) return false;
+    select(target.id, target.mode);
+    setHistorySource(source);
+    setMessageJump(anchor);
+    return true;
+  }
+
+  async function createChat(mode: Mode = chat.mode, project?: string, draft = '', design = false) {
+    const next = { ...newChat(chat, mode), prompt: draft, design };
+    if (project) creating.current.add(next.id);
+    setChats(items => [next, ...items]);
+    select(next.id, mode);
+    if (!project) return;
+    try {
+      const folder = await openProjectSession(next.id, project);
+      if (folder) {
+        updateChat(next.id, item => ({ folder: item.folder ?? folder }));
+        markProjectOpened(folder);
+      }
+    } catch (error) {
+      append(next.id, { id: id(), kind: 'error', text: String(error) });
+    } finally {
+      creating.current.delete(next.id);
+      updateChat(next.id, {});
+    }
+  }
+
+  function switchMode(mode: Mode) {
+    if (mode === chat.mode) { navigate('session'); return; }
+    lastActive.current[chat.mode] = chat.id;
+    const candidates = chats.filter(item => item.mode === mode && !item.archived);
+    const target = candidates.find(item => item.id === lastActive.current[mode]) ?? candidates[0];
+    if (target) select(target.id, mode);
+    else void createChat(mode);
+  }
+
+  function openProject(folder: string) {
+    markProjectOpened(folder);
+    navigate('projects', chat.id, folder);
+  }
+
+  function previewFile(file: Artifact) {
+    if (!previewOpen) previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setChanges(null);
+    setPreviewTab(undefined);
+    setPreview({ file, revision: id(), focus: true });
+  }
+
+  function closePreview() {
+    setPreview(undefined);
+    const trigger = previewTrigger.current;
+    previewTrigger.current = null;
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    else if (canPreview && devPreviewChat === chat.id) {
+      document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Live preview"]')?.focus({ preventScroll: true });
+    }
+  }
+
+  function addBrowserTab(url?: string) {
+    if (!canBrowse) return;
+    if (sessionWebTabs.length >= 12) {
+      setMenuError('Close a browser tab before opening another.');
+      return;
+    }
+    const tab = { id: id(), initialUrl: url ?? null, title: url ? new URL(url).hostname : 'New tab' };
+    setWebTabs(previous => ({ ...previous, [chat.id]: [...(previous[chat.id] ?? []), tab] }));
+    setPreviewTab({ chatId: chat.id, id: tab.id, focus: !url });
+  }
+
+  function closeBrowserTab(tabId: string) {
+    const index = sessionWebTabs.findIndex(tab => tab.id === tabId);
+    if (index < 0) {
+      setClosedPageTabs(previous => new Set(previous).add(tabId));
+      if (selectedTab === tabId) {
+        const next = recentPages.find(page => page.id !== tabId) ?? sessionWebTabs.at(-1);
+        setPreviewTab(next ? { chatId: chat.id, id: next.id } : undefined);
+      }
+      return;
+    }
+    const tabs = sessionWebTabs.filter(tab => tab.id !== tabId);
+    setWebTabs(previous => ({ ...previous, [chat.id]: tabs }));
+    if (selectedTab === tabId) {
+      const next = tabs[Math.min(index, tabs.length - 1)] ?? recentPages.at(-1);
+      setPreviewTab(next ? { chatId: chat.id, id: next.id } : undefined);
+      if (!next) window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Browser"]')?.focus());
+    }
+    void actOnBrowser(tabId, { type: 'close' }).catch(problem => setMenuError(String(problem)));
+  }
+
+  function toggleBrowser() {
+    if (browserOpen) {
+      setPreviewTab(undefined);
+      return;
+    }
+    const recent = sessionWebTabs.at(-1);
+    if (recent) setPreviewTab({ chatId: chat.id, id: recent.id });
+    else addBrowserTab();
+  }
+
+  function updateBrowserTab(tabId: string, status: LiveBrowserStatus) {
+    if (!status.url) return;
+    const title = status.title?.trim() || new URL(status.url).hostname;
+    setWebTabs(previous => {
+      const tabs = previous[chat.id];
+      const tab = tabs?.find(item => item.id === tabId);
+      if (!tab || tab.title === title && tab.currentUrl === status.url) return previous;
+      return { ...previous, [chat.id]: tabs.map(item => item.id === tabId
+        ? { ...item, title, currentUrl: status.url ?? undefined } : item) };
+    });
+  }
+
+  function refineDesign(file: Artifact) {
+    const path = file.project.startsWith('chat:') ? file.path : '.agent-harness/artifacts/' + file.path;
+    const draft = 'Refine the prototype in ' + JSON.stringify(path) + '.\n\n';
+    const matches = (item: Chat) => item.entries.some(entry => entry.kind === 'artifact'
+      && entry.file.project === file.project && entry.file.path === file.path);
+    const source = matches(chat) ? chat : chats.find(matches);
+    if (!source) {
+      if (!file.project.startsWith('chat:')) void createChat('chat', file.project, draft, true);
+      return;
+    }
+    updateChat(source.id, item => ({ prompt: item.prompt || draft }));
+    if (source.id === chat.id && view === 'session') closePreview();
+    else select(source.id, source.mode);
+  }
+
+  function handoffDesign(file: Artifact, defaults: Record<string, string>) {
+    const path = '.agent-harness/artifacts/' + file.path;
+    const variables = Object.keys(defaults).length ? '\nUse these selected CSS variables as defaults: ' + JSON.stringify(defaults) + '.' : '';
+    void createChat('code', file.project, 'Implement the design in ' + JSON.stringify(path)
+      + ' as a working interface in this project. Read the prototype and its relevant assets, preserve its design intent, and verify desktop and mobile layouts.' + variables);
+  }
+
+  async function changeCodeArchive(target: Chat, archived: boolean) {
+    if (picking || target.mode !== 'code' || !!target.archived === archived) return;
+    if (activeTurns.current.has(target.id) || creating.current.has(target.id)) {
+      setMenuError('Wait for the current operation to finish before archiving this Code session.');
+      return;
+    }
+    setPicking(true);
+    try {
+      await setCodeSessionArchived(target.id, archived);
+      updateChat(target.id, item => ({ archived: archived || undefined, queuePaused: !!item.queued?.length }));
+      if (!archived) {
+        select(target.id, target.mode);
+      } else if (visibleSession.current === target.id) {
+        const next = chats.find(item => item.id !== target.id && item.mode === 'code' && !item.archived);
+        if (next) select(next.id, next.mode);
+        else void createChat('code');
+      }
+    } catch (error) {
+      setMenuError(String(error));
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  function chatMenuAction(chatId: string, action: ChatAction) {
+    setMenuError('');
+    if (action === 'archive' || action === 'restore') {
+      const target = chats.find(item => item.id === chatId);
+      if (target) void changeCodeArchive(target, action === 'archive');
+      return;
+    }
+    if (typeof action === 'object') {
+      if (action.kind === 'group') updateChat(chatId, { group: action.name });
+      else {
+        const target = chats.find(item => item.id === chatId);
+        if (target) void assignProject(target, { kind: 'existing', folder: action.folder }).catch(error => setMenuError(String(error)));
+      }
+      return;
+    }
+    if (action === 'pin') {
+      updateChat(chatId, item => ({ pinned: !item.pinned }));
+      return;
+    }
+    setPanel(null);
+    setChatAction({ id: chatId, action });
+  }
+
+  async function confirmChatAction(title: string) {
+    if (!chatAction || !actionChat || (chatAction.action !== 'rename' && chatAction.action !== 'delete')) return;
+    if (chatAction.action === 'rename') {
+      updateChat(actionChat.id, { title, renamed: true, titlePending: false });
+      return;
+    }
+    const removed = actionChat.id;
+    if (activeTurns.current.has(removed) || creating.current.has(removed) || picking) {
+      throw new Error('Wait for the current operation to finish before deleting this conversation.');
+    }
+    await deleteSession(removed);
+    const remaining = chats.filter(item => item.id !== removed);
+    if (active === removed) {
+      let next = remaining.find(item => item.mode === actionChat.mode && !item.archived);
+      if (!next) {
+        next = newChat(actionChat);
+        remaining.unshift(next);
+      }
+      select(next.id, next.mode);
+    }
+    setChats(remaining);
+    setLive(items => {
+      const updated = { ...items };
+      delete updated[removed];
+      return updated;
+    });
+    setQuestions(items => ({ ...items, [removed]: null }));
+    requestOrder.current.delete(removed);
+    scrollPositions.current.delete(removed);
+    for (const tab of webTabs[removed] ?? []) void actOnBrowser(tab.id, { type: 'close' }).catch(() => {});
+    setWebTabs(previous => {
+      const updated = { ...previous };
+      delete updated[removed];
+      return updated;
+    });
+  }
+
+  function openDevPreview(chatId: string) {
+    setPreviewTab({ chatId, id: 'live' });
+    setChanges(null);
+    setDevPreviewChat(chatId);
+  }
+
+  function openChanges(reviewId = '') {
+    setDevPreviewChat(undefined);
+    setPreview(undefined);
+    setPreviewTab(undefined);
+    if (!changesOpen) changesTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setChanges({ chatId: chat.id, reviewId });
+    if (!reviewId) void refreshDiff(chat.id);
+  }
+
+  function closeChanges() {
+    setChanges(null);
+    const trigger = changesTrigger.current;
+    changesTrigger.current = null;
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  }
+
+  async function refreshDiff(chatId: string) {
+    const request = (requestOrder.current.get(chatId) ?? 0) + 1;
+    requestOrder.current.set(chatId, request);
+    try {
+      const diff = await worktreeDiff(chatId);
+      if (requestOrder.current.get(chatId) === request) updateLive(chatId, { diff, diffError: null });
+    } catch (error) {
+      if (requestOrder.current.get(chatId) === request) updateLive(chatId, { diffError: String(error) });
+    }
+  }
+
+  async function assignProject(target: Chat, request: ProjectRequest, isNew = false): Promise<boolean> {
+    if (picking || activeTurns.current.has(target.id) || creating.current.has(target.id)) {
+      throw new Error('Wait for the current operation to finish before changing projects.');
+    }
+    setPicking(true);
+    try {
+      let selected: string | null;
+      switch (request.kind) {
+        case 'existing': selected = await openProjectSession(target.id, request.folder); break;
+        case 'folder': selected = await openWorkspace(target.id); break;
+        case 'new': selected = await createProjectSession(target.id, request.name, request.chooseLocation); break;
+      }
+      if (!selected) return false;
+      const folder = selected;
+      markProjectOpened(folder);
+      setKnownProjects(items => items.includes(folder) ? items : [...items, folder]);
+      if (isNew) setChats(items => [{ ...target, folder }, ...items]);
+      else updateChat(target.id, { folder });
+      if (view === 'projects' || catalogProjectOpen) navigate('projects', chat.id, folder);
+      else select(target.id, target.mode);
+      updateLive(target.id, ready);
+      void refreshDiff(target.id);
+      setArtifactRevision(revision => revision + 1);
+      return true;
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  async function openFolderFromProjects() {
+    const isNew = !!chat.folder || chat.entries.length > 0;
+    setProjectError('');
+    try {
+      await assignProject(isNew ? newChat(chat) : chat, { kind: 'folder' }, isNew);
+    } catch (error) {
+      setProjectError(String(error));
+    }
+  }
+
+  async function isolateCodeSession(target: Chat) {
+    if (picking || target.mode !== 'code' || target.worktree || activeTurns.current.has(target.id)) return;
+    setPicking(true);
+    setMenuError('');
+    try {
+      const worktree = await createCodeWorktree(target.id);
+      updateChat(target.id, { worktree });
+      setDevPreviewChat(undefined);
+      void refreshDiff(target.id);
+    } catch (error) {
+      setMenuError(String(error));
+    } finally {
+      setPicking(false);
+    }
+  }
+
+  function enqueue(target: Chat, input: QueuedMessage, clearDraft = false) {
+    updateChat(target.id, item => ({
+      queued: [...(item.queued ?? []), input],
+      ...(clearDraft ? { prompt: '', attachments: undefined, output: undefined } : {}),
+    }));
+  }
+
+  function sendDraft(text: string) {
+    const files = incognito ? undefined : chat.attachments;
+    if (creating.current.has(chat.id) || loadingCatalog || picking || (!text.trim() && (question || !files?.length)) || !chat.connection.model.trim()) return;
+    const output = !incognito && !question && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) ? chat.output : undefined;
+    const input = { id: id(), text, files, output };
+    if (activeTurns.current.has(chat.id) || (chat.queued?.length && !chat.queuePaused && !question)) {
+      enqueue(chat, input, true);
+    } else void submitTurn(chat, input, 'draft');
+  }
+
+  function answerQuestion(questionId: string, choice: number | 'skip') {
+    if (question?.id !== questionId) return;
+    if (choice === 'skip') {
+      if (question.can_skip) void submitTurn(chat, { id: id(), text: 'Use a reversible default.' }, 'skip');
+      return;
+    }
+    const option = question.options[choice];
+    if (option) void submitTurn(chat, { id: id(), text: `${choice + 1}. ${option.label}` }, 'decision');
+  }
+
+  function repeatRequest(prompt: UserEntry) {
+    if (question || loadingCatalog || picking || creating.current.has(chat.id) || !chat.connection.model.trim()) return;
+    const input = { id: id(), text: prompt.text, files: prompt.files, output: prompt.output };
+    if (activeTurns.current.has(chat.id) || chat.queued?.length) enqueue(chat, input);
+    else void submitTurn(chat, input, 'repeat');
+  }
+
+  function updateQueued(input: QueuedMessage, edit: boolean) {
+    if (steerRequests.current.get(chat.id)?.id === input.id) return;
+    updateChat(chat.id, current => {
+      if (edit && (current.prompt.trim() || current.attachments?.length)) return {};
+      return {
+        queued: current.queued?.filter(item => item.id !== input.id),
+        ...(edit ? { prompt: input.text, attachments: input.files, output: input.output } : {}),
+      };
+    });
+  }
+
+  async function sendNow() {
+    const input = chat.queued?.[0];
+    const chatId = chat.id;
+    if (!input || questions[chatId] || steerRequests.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || !chat.connection.model.trim()) return;
+    const turnId = activeTurns.current.get(chatId);
+    if (turnId === input.id) return;
+    if (!turnId) {
+      void submitTurn(chat, input, 'queue', true);
+      return;
+    }
+    const inputId = input.id;
+    steerRequests.current.set(chatId, input);
+    updateLive(chatId, { steeringId: inputId });
+    function clear() {
+      if (steerRequests.current.get(chatId)?.id !== inputId) return;
+      steerRequests.current.delete(chatId);
+      updateLive(chatId, { steeringId: undefined });
+    }
+    try {
+      if (!await steerTurn(chatId, turnId, input, incognito)) clear();
+    } catch (error) {
+      clear();
+      if (!incognito || privateId.current === chatId) append(chatId, { id: id(), kind: 'error', text: String(error) });
+    }
+  }
+
+  const drainQueues = useEffectEvent(() => {
+    if (loadingCatalog || picking) return;
+    for (const target of privateChat ? [...chats, privateChat] : chats) {
+      const first = target.queued?.[0];
+      if (!first || target.archived || target.queuePaused || questions[target.id] || activeTurns.current.has(target.id)
+        || creating.current.has(target.id) || !target.connection.model.trim()) continue;
+      if (target.folder && chats.some(candidate => candidate.folder === target.folder && activeTurns.current.has(candidate.id))) continue;
+      void submitTurn(target, first, 'queue');
+    }
+  });
+  useEffect(() => { drainQueues(); }, [chats, privateChat, live, questions, loadingCatalog, picking]);
+
+  function canSendDiffComment(target: Chat) {
+    return target.mode === 'code' && !target.archived && !target.connection.chatOnly
+      && !!(target.worktree ?? target.folder) && !!target.connection.model.trim()
+      && !questions[target.id] && !activeTurns.current.has(target.id) && !creating.current.has(target.id)
+      && !loadingCatalog && !picking && (!target.queued?.length || !!target.queuePaused)
+      && !chats.some(candidate => (candidate.worktree ?? candidate.folder) === (target.worktree ?? target.folder)
+        && activeTurns.current.has(candidate.id));
+  }
+
+  async function sendDiffComment(target: Chat, comment: DiffComment) {
+    if (!canSendDiffComment(target) || comment.sent) return;
+    if (comment.anchor.workspace !== (target.worktree ?? target.folder)) {
+      throw new Error("The comment belongs to a different worktree.");
+    }
+    const prompt = reviewMessage([comment]);
+    if (new TextEncoder().encode(prompt).length > 64 * 1024) {
+      throw new Error('The commented line is too long to send to the agent.');
+    }
+    const sent = await submitTurn(target, { id: id(), text: prompt }, 'review', false, comment.anchor.workspace);
+    if (!sent) throw new Error('The turn was interrupted. Check the conversation before sending the comment again.');
+    updateChat(target.id, current => ({
+      diffComments: current.diffComments?.map(item => item.id === comment.id ? { ...item, sent: true } : item),
+    }));
+  }
+
+  async function submitTurn(chat: Chat, input: QueuedMessage, source: 'draft' | 'queue' | 'repeat' | 'decision' | 'skip' | 'review', resume = false, reviewWorkspace?: string) {
+    const chatId = chat.id;
+    const incognito = privateId.current === chatId;
+    const { text: prompt } = input;
+    const files = incognito ? [] : input.files ?? [];
+    if (chat.archived || activeTurns.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || (!prompt.trim() && !files.length) || !chat.connection.model.trim()) return;
+    const queuedQuestion = questions[chatId];
+    const recoveredQuestion: Entry | null = queuedQuestion && !chat.entries.some(entry => entry.id === queuedQuestion.id)
+      ? { ...queuedQuestion, kind: 'decision' } : null;
+    const previousMessage = chat.entries.find(entry => entry.kind === 'user');
+    const first = !incognito && !chat.renamed && !previousMessage;
+    const connection = modelConnection(chat);
+    activeTurns.current.set(chatId, input.id);
+    if (chatId === (privateChat?.id ?? active)) followLatest.current = true;
+    const updatedAt = Date.now();
+    const userEntry: UserEntry = { ...input, kind: 'user', at: updatedAt, model: connection.model, files: files.length ? files : undefined };
+    const preference = !incognito && !files.length && !input.output && !queuedQuestion
+      && (source === 'draft' || source === 'queue') ? writingPreferenceCommand(prompt) : undefined;
+    if (preference) {
+      let saved = false;
+      try {
+        const preferences = readWorkspacePreferences();
+        const writingPreferences = { ...preferences.writingPreferences, [preference.scope]: preference.preference };
+        storeWorkspacePreferences({ ...preferences, writingPreferences });
+        updateWorkspacePreferences({ writingPreferences });
+        saved = true;
+      } catch {
+        setStorageError(true);
+      }
+      const scopes = { workEmail: 'рабочих писем', personalEmail: 'личных писем', workMessage: 'рабочих сообщений' };
+      const text = saved
+        ? preference.russian ? `Сохранил предпочтение для ${scopes[preference.scope]}.` : `Saved for ${writingScopes[preference.scope].toLowerCase()}.`
+        : preference.russian ? 'Сохранить предпочтение не удалось.' : 'The preference could not be saved.';
+      updateChat(chatId, current => ({
+        ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined } : { queued: current.queued?.filter(item => item.id !== input.id) }),
+        updatedAt,
+        title: first ? prompt.trim().slice(0, 60) : current.title,
+        entries: [...current.entries, userEntry, { id: id(), kind: 'agent-message', text, replyTo: input.id, at: updatedAt }],
+      }));
+      activeTurns.current.delete(chatId);
+      return saved;
+    }
+    const started = performance.now();
+    let trace: TraceEntry = { id: id(), kind: 'trace', startedAt: updatedAt, duration: 0, outcome: 'running', steps: [] };
+    const initialTrace = trace;
+    updateChat(chatId, current => ({
+      ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined } : {}),
+      ...(source === 'queue' ? { queued: current.queued?.filter(item => item.id !== input.id) } : {}),
+      ...(resume ? { queuePaused: false } : {}),
+      updatedAt,
+      title: first ? Array.from((prompt.trim() || files.map(file => file.name).join(', ')).replace(/\s+/gu, ' ')).slice(0, 60).join('') : current.title,
+      titlePending: first || current.titlePending,
+      entries: [...current.entries, ...(recoveredQuestion ? [recoveredQuestion] : []), userEntry, initialTrace],
+    }));
+    updateLive(chatId, { running: true, status: 'Preparing response' });
+
+    const isCurrent = () => !incognito || privateId.current === chatId;
+    const elapsed = () => Math.round(performance.now() - started);
+    function updateTrace(steps: TraceStep[], outcome: TraceOutcome = trace.outcome) {
+      trace = { ...trace, steps, outcome, duration: elapsed() };
+      const snapshot = trace;
+      updateChat(chatId, current => ({ entries: current.entries.map(entry => entry.id === snapshot.id ? snapshot : entry) }));
+    }
+
+    function record(step: TraceStep) {
+      updateTrace([...trace.steps, step]);
+    }
+
+    let round = 0;
+    let compactionId: string | undefined;
+    let response: string | null = null;
+    let replyTo = input.id;
+    const inputs = [input];
+    const tools = new Map<string, string>();
+    const turnArtifacts = new Set<string>();
+    function receive(event: AgentEvent) {
+      if (!isCurrent()) return;
+      switch (event.type) {
+        case 'chat_history_requested': {
+          if (incognito) break;
+          let result;
+          try {
+            if (!referenceHistory.current) throw new Error('Search and reference past chats is off in Settings → Privacy.');
+            result = { Ok: pickHistory(latestChats.current, event.request, chatId, new Set(inputs.map(entry => entry.id))) };
+          } catch (problem) {
+            result = { Err: problem instanceof Error ? problem.message : String(problem) };
+          }
+          void respondChatHistory(chatId, input.id, event.id, result).catch(() => undefined);
+          break;
+        }
+        case 'connector_suggested': {
+          if (incognito) break;
+          const entry = { id: id(), kind: 'connector-suggestion' as const, suggestion: event.suggestion };
+          updateChat(chatId, current => current.entries.some(item =>
+            item.kind === 'connector-suggestion' && item.suggestion.id === entry.suggestion.id
+          ) ? {} : { entries: [...current.entries, entry] });
+          break;
+        }
+        case 'context_compaction_started':
+          compactionId = id();
+          record({ id: compactionId, kind: 'context', at: elapsed() });
+          updateLive(chatId, { status: 'Compacting context' });
+          break;
+        case 'context_compacted':
+        case 'context_compaction_failed': {
+          const result = event.type === 'context_compacted'
+            ? { messages: event.messages, before: event.estimated_before, after: event.estimated_after, summary: event.summary }
+            : { error: event.error };
+          updateTrace(trace.steps.map(step => step.kind === 'context' && step.id === compactionId ? { ...step, result } : step));
+          compactionId = undefined;
+          break;
+        }
+        case 'input_steered': {
+          const selected = steerRequests.current.get(chatId);
+          if (!selected || selected.id !== event.id) break;
+          steerRequests.current.delete(chatId);
+          replyTo = selected.id;
+          inputs.push(selected);
+          record({ id: id(), kind: 'steering', at: elapsed() });
+          response = null;
+          updateChat(chatId, current => ({
+            queued: current.queued?.filter(item => item.id !== selected.id),
+            entries: [...current.entries, { ...selected, kind: 'user', at: Date.now(), model: connection.model }],
+            updatedAt: Date.now(),
+          }));
+          updateLive(chatId, { steeringId: undefined });
+          break;
+        }
+        case 'task_started':
+          record({ id: id(), kind: 'task-start', mode: event.mode, at: elapsed(),
+            reason: event.reason, assumption: event.assumption, stopBefore: event.stop_before });
+          append(chatId, { id: id(), kind: 'task-start', mode: event.mode, text: event.text });
+          break;
+        case 'progress':
+          record({ id: id(), kind: 'progress', text: traceText(event.text), at: elapsed() });
+          break;
+        case 'user_message':
+          record({ id: id(), kind: 'user-message', at: elapsed() });
+          append(chatId, { id: id(), kind: 'agent-message', text: event.text, replyTo, at: Date.now() });
+          break;
+        case 'chat_card':
+          append(chatId, { id: id(), kind: 'chat-card', card: event.card, caption: event.caption });
+          break;
+        case 'output_selected':
+          record({ id: id(), kind: 'output-selected', output: event.output, at: elapsed() });
+          break;
+        case 'response_started':
+          response = null;
+          record({ id: id(), kind: 'model', at: elapsed(), round: ++round });
+          updateLive(chatId, { status: 'Preparing response' });
+          break;
+        case 'reasoning':
+          if (!event.text) break;
+          if (trace.steps.at(-1)?.kind !== 'reasoning') updateLive(chatId, { status: 'Thinking' });
+          updateTrace(recordReasoning(trace.steps, id(), event.text, elapsed()));
+          break;
+        case 'text': {
+          if (!event.text) break;
+          if (!response || trace.steps.at(-1)?.kind === 'reasoning') {
+            record({ id: id(), kind: 'text', at: elapsed() });
+            updateLive(chatId, { status: 'Responding' });
+          }
+          if (response) {
+            const entryId = response;
+            updateChat(chatId, current => ({
+              entries: current.entries.map(entry => entry.kind === 'agent' && entry.id === entryId
+                ? { ...entry, text: entry.text + event.text } : entry),
+            }));
+          } else {
+            response = id();
+            append(chatId, {
+              id: response, kind: 'agent', text: event.text, replyTo, at: Date.now(), complete: false,
+              artifactDelivery: incognito ? undefined : {
+                turnId: input.id, project: chat.folder ?? `chat:${chatId}`,
+                keepLinks: inputs.some(message => mentionsLinks(message.text)) || undefined,
+              },
+            });
+          }
+          break;
+        }
+        case 'source_routed':
+          record({ id: id(), kind: 'source-route', at: elapsed(), decision: event.decision });
+          break;
+        case 'browser_started': {
+          const entryId = tools.get(event.id);
+          updateTrace(trace.steps.map(step => step.kind === 'tool' && step.id === entryId
+            ? { ...step, browserAt: elapsed() } : step));
+          updateLive(chatId, { status: 'Using browser' });
+          break;
+        }
+        case 'browser_page': {
+          if (incognito) break;
+          const pageId = id();
+          append(chatId, { id: pageId, kind: 'browser-page', title: event.title, url: event.url, screenshot: event.screenshot });
+          if (visibleSession.current === chatId) setPreviewTab({ chatId, id: pageId });
+          break;
+        }
+        case 'web_search_attempt':
+          record({ id: id(), kind: 'web-search-attempt', at: elapsed(), attempt: event.attempt });
+          break;
+        case 'web_citations':
+          record({ id: id(), kind: 'web-citations', at: elapsed(), citations: event.citations, issue: event.issue });
+          break;
+        case 'tool_started': {
+          const entryId = id();
+          tools.set(event.id, entryId);
+          updateLive(chatId, { status: 'Running tool' });
+          const at = elapsed();
+          const usesBrowser = event.name === 'inspect_preview';
+          if (usesBrowser) updateLive(chatId, { status: 'Using browser' });
+          record({ id: entryId, kind: 'tool', callId: event.id, name: event.name, input: traceText(event.input), at,
+            browserAt: usesBrowser ? at : undefined });
+          break;
+        }
+        case 'tool_finished': {
+          const entryId = tools.get(event.id);
+          if (entryId) {
+            if (trace.steps.some(step => step.kind === 'tool' && step.id === entryId && step.browserAt !== undefined))
+              updateLive(chatId, { status: 'Running tool' });
+            updateTrace(trace.steps.map(step => step.kind === 'tool' && step.id === entryId
+              ? { ...step, result: traceText(event.result), status: event.status, finishedAt: elapsed() } : step));
+          }
+          if (event.name === 'replace_text') void refreshDiff(chatId);
+          break;
+        }
+        case 'independent_review_started':
+          record({
+            id: id(), kind: 'subagent', agentId: event.id, callId: event.id, title: 'Independent review',
+            task: traceText(event.task), at: elapsed(), outcome: 'running', steps: [],
+            verification: { candidate: traceText(event.candidate), evidence: event.evidence, historyMessages: event.history_messages },
+          });
+          updateLive(chatId, { status: 'Verifying result' });
+          break;
+        case 'independent_review_finished':
+          updateTrace(trace.steps.map(step => step.kind === 'subagent' && step.agentId === event.id && step.verification
+            ? { ...step, outcome: 'complete', verification: { ...step.verification, verdict: event.verdict },
+              result: traceText(event.summary), finishedAt: elapsed() } : step));
+          break;
+        case 'subagent_started': {
+          const parentId = tools.get(event.parent_call_id);
+          const activity: SubagentActivity = {
+            id: parentId ?? id(), kind: 'subagent', agentId: event.id, callId: event.parent_call_id,
+            title: event.title, task: traceText(event.task), editing: event.editing, at: elapsed(), outcome: 'running', steps: [],
+          };
+          if (parentId) updateTrace(trace.steps.map(step => step.id === parentId ? activity : step));
+          else record(activity);
+          updateLive(chatId, { status: 'Running subagent' });
+          break;
+        }
+        case 'subagent_activity':
+          updateTrace(trace.steps.map(step => step.kind === 'subagent' && step.agentId === event.id
+            ? addSubagentEvent(step, event.event, elapsed() - step.at) : step));
+          break;
+        case 'subagent_review_ready':
+          updateTrace(trace.steps.map(step => step.kind === 'subagent' && step.agentId === event.id
+            ? { ...step, reviewId: event.review_id } : step));
+          break;
+        case 'subagent_finished':
+          updateTrace(trace.steps.map(step => step.kind === 'subagent' && step.agentId === event.id
+            ? { ...step, outcome: event.outcome, result: traceText(event.result), finishedAt: elapsed() } : step));
+          break;
+        case 'preview_scenario_activity': {
+          const scenario = event.event;
+          const attempt = event.attempt ?? 1;
+          const entry = tools.get(event.id);
+          if (scenario.type === 'started' && attempt === 1) {
+            const activity: BrowserScenarioActivity = {
+              id: entry ?? id(), kind: 'browser-scenario', at: elapsed(),
+              title: scenario.title, viewport: scenario.viewport, project: scenario.project,
+              ...scenarioAttempt(scenario),
+            };
+            if (entry) updateTrace(trace.steps.map(step => step.id === entry ? activity : step));
+            else {
+              tools.set(event.id, activity.id);
+              record(activity);
+            }
+          } else {
+            updateTrace(trace.steps.map(step => step.kind === 'browser-scenario' && step.id === entry
+              ? addScenarioEvent(step, attempt, scenario) : step));
+          }
+          if (scenario.type === 'started') updateLive(chatId, {
+            status: 'Running browser scenario',
+            ...(attempt > 1 && scenario.changes?.length ? { previewRevision: `${input.id}:${event.id}:${attempt}` } : {}),
+          });
+          break;
+        }
+        case 'dev_preview_ready':
+          if (visibleCodeSession.current === chatId) openDevPreview(chatId);
+          break;
+        case 'preview_draft':
+          record({ id: id(), kind: 'preview-draft', at: elapsed(), source: traceText(event.source), error: event.error });
+          break;
+        case 'artifact_checked':
+          record({ id: id(), kind: 'artifact-check', at: elapsed(), path: event.path,
+            method: event.method, status: event.status, error: event.error });
+          break;
+        case 'document_updated': {
+          const project = chat.worktree ?? chat.folder ?? `chat:${chatId}`;
+          if (visibleSession.current === chatId) {
+            setPreview(current => current?.file.project === project && current.file.path === event.path
+              ? { ...current, updates: (current.updates ?? 0) + 1 } : current);
+          }
+          break;
+        }
+        case 'chat_artifact_available':
+        case 'artifact_available': {
+          if (incognito) break;
+          const project = event.type === 'chat_artifact_available' ? `chat:${chatId}` : chat.worktree ?? chat.folder ?? `chat:${chatId}`;
+          const artifactKey = JSON.stringify([project, event.path]);
+          if (turnArtifacts.has(artifactKey)) break;
+          turnArtifacts.add(artifactKey);
+          const file = { project, path: event.path };
+          append(chatId, { id: id(), kind: 'artifact', file, turnId: input.id });
+          if (visibleSession.current === chatId && opensInArtifactPreview(file)) {
+            setChanges(null);
+            setPreviewTab(undefined);
+            setPreview({ file, revision: id(), focus: false });
+          }
+          break;
+        }
+        case 'approval_requested':
+          record({ id: `approval-${event.id}`, kind: 'approval', at: elapsed(), title: event.permission.title });
+          updateLive(chatId, { permission: { id: event.id, ...event.permission }, status: 'Awaiting approval' });
+          break;
+        case 'approval_resolved':
+          updateTrace(trace.steps.map(step => step.kind === 'approval' && step.id === `approval-${event.id}`
+            ? { ...step, allowed: event.allowed } : step));
+          break;
+      }
+    }
+
+    try {
+      const { question: next, prepared } = await runTurn(chatId, connection,
+        { id: userEntry.id, prompt, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
+          preview: !incognito && chat.mode === 'code' && !!chat.folder,
+          design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(workspacePreferences, prompt),
+          web_search_mode: incognito ? undefined : workspacePreferences.webSearchMode,
+          history_reference_off: !incognito && !referenceHistory.current,
+          seen_connector_suggestions: incognito ? undefined : chat.entries.flatMap(entry =>
+            entry.kind === 'connector-suggestion' ? [entry.suggestion.id] : []).slice(-512),
+          attachment_ids: files.map(file => file.id),
+          review_workspace: reviewWorkspace,
+          selected_agent: !incognito && chat.skill?.kind === 'agent' ? chat.skill.id : undefined,
+          decision: queuedQuestion ? { id: queuedQuestion.id, skip: source === 'skip' } : undefined },
+        incognito || chat.skill?.kind === 'agent' ? null : chat.skill?.id ?? null,
+        receive, incognito);
+      if (!isCurrent()) return;
+      if (next) record({ id: next.id, kind: 'question', at: elapsed() });
+      updateTrace(trace.steps, next ? 'waiting' : prepared ? 'prepared' : 'complete');
+      if (prepared && !next) {
+        updateChat(chatId, current => current.queued?.length ? { queuePaused: true } : {});
+      }
+      if (!incognito) setQuestions(items => ({ ...items, [chatId]: next }));
+      if (next) append(chatId, { ...next, kind: 'decision' });
+      const completed = response;
+      const finishedAt = Date.now();
+      const finishedInBackground = !incognito && !next && visibleSession.current !== chatId;
+      updateChat(chatId, current => ({
+        updatedAt: finishedAt,
+        unreadResult: finishedInBackground || current.unreadResult,
+        ...(!next && completed ? {
+          entries: current.entries.map(entry => entry.id === completed && entry.kind === 'agent' ? { ...entry, complete: true } : entry),
+        } : {}),
+      }));
+      updateLive(chatId, { status: prepared && !next ? 'Preparation complete' : 'Ready' });
+      if (!incognito && (first || chat.titlePending) && !titleRequests.current.has(chatId)) {
+        const seed = previousMessage ?? userEntry;
+        const titlePrompt = seed.text.trim() || seed.files?.map(file => file.name).join(', ') || '';
+        titleRequests.current.add(chatId);
+        void generateTitle(connection, titlePrompt).then(title => {
+          if (!title) return;
+          updateChat(chatId, current => !current.renamed && current.titlePending
+            && current.entries.find(entry => entry.kind === 'user')?.id === seed.id ? { title, titlePending: false } : {});
+        }).catch(() => { /* Keep the provisional title and retry on a subsequent turn. */ })
+          .finally(() => titleRequests.current.delete(chatId));
+      }
+      return true;
+    } catch (error) {
+      if (!isCurrent()) return;
+      const details = error instanceof Error ? error.message : String(error);
+      const canceled = details === 'Turn canceled.';
+      updateTrace(trace.steps, canceled ? 'canceled' : 'failed');
+      updateLive(chatId, { status: canceled ? 'Stopped' : 'Interrupted' });
+      if (!canceled) append(chatId, { id: id(), kind: 'error', text: details });
+      if (source === 'decision' || source === 'skip' || source === 'review') return;
+      const unsaved = inputs.map(message => ({ ...message, id: id() }));
+      updateChat(chatId, current => {
+        if (source === 'draft' && unsaved.length === 1 && !current.prompt.trim() && !current.attachments?.length) {
+          return { prompt: input.text, attachments: input.files, output: input.output, queuePaused: true };
+        }
+        if (queuedQuestion) return { queuePaused: true };
+        return { queued: [...unsaved, ...(current.queued ?? [])], queuePaused: true };
+      });
+    } finally {
+      activeTurns.current.delete(chatId);
+      steerRequests.current.delete(chatId);
+      if (isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined });
+      if (!incognito) {
+        if (chat.folder) void refreshDiff(chatId);
+        setArtifactRevision(revision => revision + 1);
+      }
+    }
+  }
+
+  async function decision(allow: boolean) {
+    if (!state.permission) return;
+    const chatId = chat.id;
+    updateLive(chatId, { permission: null, status: allow ? 'Executing' : 'Declined' });
+    try {
+      await decide(chatId, state.permission.id, allow);
+    } catch (error) {
+      append(chatId, { id: id(), kind: 'error', text: String(error) });
+    }
+  }
+
+  async function stop() {
+    const chatId = chat.id;
+    updateChat(chatId, { queuePaused: true });
+    updateLive(chatId, { status: 'Stopping' });
+    try {
+      await cancelTurn(chatId, incognito);
+    } catch (error) {
+      if (!incognito || privateId.current === chatId) {
+        updateLive(chatId, { status: 'Could not stop' });
+        append(chatId, { id: id(), kind: 'error', text: String(error) });
+      }
+    }
+  }
+
+  async function saveConversation() {
+    if (exporting || !canExport) return;
+    setExporting(true);
+    setExportError(undefined);
+    try {
+      const entries = recoveredQuestion ? [...chat.entries, recoveredQuestion] : chat.entries;
+      await exportConversation(chat.title, conversationMarkdown(chat.title, entries));
+    } catch (error) {
+      setExportError({ chatId: chat.id, message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <ReducedWorkspaceMotion.Provider value={!!reduceMotion}>
+    <MotionConfig reducedMotion={workspacePreferences.motion === 'reduced' ? 'always' : 'user'}>
+    <div className="workbench" onDragOver={event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'none';
+    }} onDrop={event => {
+      if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+    }} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={(changesOpen || previewPanelOpen) || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
+      {incognito ? <header className="incognito-toolbar">
+        <h1><Ghost size={17} aria-hidden="true" />Incognito chat</h1>
+        <Button type="button" size="sm" variant="ghost" aria-label="Close incognito chat" title="Close incognito (⌘/Ctrl+Shift+I)"
+          onClick={leaveIncognito}><X size={18} aria-hidden="true" /></Button>
+      </header> : <>
+      <WorkspaceToolbar chat={chat} data={chatMenu} view={view} sidebarHidden={sidebarHidden} canBack={canBack} canForward={canForward}
+        busy={state.running || picking} canExport={canExport} exporting={exporting} changesOpen={changesOpen} devPreviewOpen={devPreviewOpen} attention={attention}
+        onWorktree={() => void isolateCodeSession(chat)}
+        browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
+        onDevPreview={() => devPreviewOpen ? setDevPreviewChat(undefined) : openDevPreview(chat.id)}
+        onSidebar={toggleSidebar} onHistory={traverseHistory} onSearch={openSearch} onMode={switchMode}
+        onChatAction={action => chatMenuAction(chat.id, action)} onChanges={() => changesOpen ? closeChanges() : openChanges()}
+        onRevealProject={() => {
+          if (!chat.folder) return;
+          setMenuError('');
+          void revealProject(chat.worktree ?? chat.folder).catch(error => setMenuError(String(error)));
+        }} onExport={() => void saveConversation()}
+        onIncognito={empty && view === 'session' ? () => void enterIncognito() : undefined} />
+      <Sidebar chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden} onSelect={chatId => select(chatId, chat.mode)}
+        onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
+        onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}
+        onSettings={() => openSettings('appearance')} onKeyboardShortcuts={() => openSettings('shortcuts')}
+        onModelSettings={() => openSettings('models')} />
+      </>}
+      {!sessionVisible ? view === 'projects' && selectedProject ? (
+        <ProjectHub key={selectedProject} project={selectedProject} chats={chats.filter(item => item.folder === selectedProject)}
+          busy={picking || loadingCatalog} memoryRevision={artifactRevision} onBack={() => navigate('projects')}
+          onNew={() => void createChat(chat.mode, selectedProject)}
+          onDesign={() => void createChat('chat', selectedProject, '', true)}
+          onChat={item => select(item.id, item.mode)} onHistoryLink={openHistoryMessage} onFiles={() => navigate('artifacts', chat.id, selectedProject)} onScreenshot={previewFile} />
+      ) : (
+        <SidebarPage key={view} view={view} projects={projects} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
+          project={selectedProject} connector={selectedConnector} onPreview={previewFile}
+          onStartDesign={folder => void createChat('chat', folder, '', true)}
+          onOpenProject={openProject} onPickProject={openFolderFromProjects}
+          onNewProject={() => { setProjectError(''); setCatalogProjectOpen(true); }} onPinProject={pinProject} onSettings={() => openSettings('models')}
+          onExtensions={() => navigate('plugins')} onUseSkill={skill => {
+            updateChat(chat.id, skill.kind === 'agent' ? { skill, output: undefined } : { skill });
+            navigate('session');
+          }}
+          onDeactivate={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))} />
+      ) : <main className="session" data-empty={empty || undefined}>
+        <div className="transcript-shell">
+          {exportError?.chatId === chat.id && <p className="activity-error export-error" role="status">{exportError.message}</p>}
+          <div className="transcript" ref={transcript} role="region" aria-label="Activity" tabIndex={0} onScroll={event => {
+            const above = isAboveLatest(event.currentTarget);
+            followLatest.current = !above;
+            setShowLatest(above);
+          }}>
+            {!empty ? (
+              <div className="activity-lane tab-reveal" key={chat.id}>
+                {chat.entries.map(entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
+                  selected={entry.id === browserPage?.id} onOpen={() => {
+                    if (closedPageTabs.has(entry.id)) setClosedPageTabs(previous => {
+                      const next = new Set(previous);
+                      next.delete(entry.id);
+                      return next;
+                    });
+                    setPreviewTab({ chatId: chat.id, id: entry.id, focus: true });
+                  }} />
+                  : entry.kind === 'artifact' ? <ArtifactCard compact key={entry.id} file={entry.file} onPreview={previewFile}
+                  selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
+                  replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(replies.get(entry.id)!) : undefined} onReview={chat.folder && !incognito ? openChanges : undefined}
+                  onPreview={incognito ? undefined : previewFile} onHistoryLink={incognito ? undefined : openHistoryMessage}
+                  historySource={historySource?.chat_id === chat.id && historySource.message_id === entry.id ? historySource : undefined}
+                  onVisualFollowUp={chat.archived ? undefined : text => {
+                    updateChat(chat.id, current => ({ prompt: [current.prompt.trimEnd(), text].filter(Boolean).join('\n\n') }));
+                    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Task"]')?.focus());
+                  }}
+                  onSaveVisual={incognito || chat.archived || entry.kind !== 'chat-card' ? undefined : async (title, html) => {
+                    const file = await saveVisualArtifact(chat.id, title, html);
+                    append(chat.id, { id: id(), kind: 'artifact', file });
+                    setArtifactRevision(revision => revision + 1);
+                    previewFile(file);
+                    return file;
+                  }}
+                  onReviewConnector={connector => navigate('plugins', chat.id, undefined, connector)}
+                  onDismissConnector={entryId => updateChat(chat.id, current => ({
+                    entries: current.entries.map(item => item.kind === 'connector-suggestion' && item.id === entryId
+                      ? { ...item, dismissed: true } : item),
+                  }))}
+                  artifactCards={entry.kind === 'agent' && entry.artifactDelivery ? artifactCards.get(entry.artifactDelivery.turnId) : undefined}
+                  onScenarioSaved={source => updateChat(chat.id, current => ({
+                    entries: current.entries.map(item => item.kind === 'trace' && item.id === entry.id
+                      ? { ...item, steps: item.steps.map(step => step.kind === 'browser-scenario' && step.source === source
+                        ? { ...step, saved: true } : step) } : item),
+                  }))} />)}
+                {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived && !state.running} />}
+              </div>
+            ) : (
+              <div className="empty-lane tab-reveal" key={chat.id}>
+                <EmptyState key={chat.id} className="workspace-empty" title={greeting}
+                  titleContent={<ArcadePixel key={chat.id} text={greeting} animate={reduceMotion ? 'none' : 'type'}
+                    speed={1.8} pixelSize={2.5} gap={0.6} palette={['transparent', 'var(--greeting-pixel)']} />}
+                  description={chat.design && !incognito ? chat.folder ? 'Describe a prototype to create in ' + folderName(chat.folder) + '.' : 'Describe a prototype to preview beside this chat.' : incognito ? 'This chat is cleared when you close it and stays out of AnnaCode history and search.' : chat.folder ? 'Tell me what you’re building, fixing, or figuring out.' : 'Start a conversation, or add a project to work with files.'}
+                  icon={incognito ? <Ghost size={24} aria-hidden="true" /> : <Waypoints size={24} aria-hidden="true" />}
+                  action={incognito || chat.archived || chat.folder ? undefined : <>
+                    <Button variant="secondary" onClick={() => chatMenuAction(chat.id, 'choose-project')} disabled={picking}>
+                      <FolderOpen size={15} aria-hidden="true" />Choose project
+                    </Button>
+                    <Button variant="ghost" onClick={() => chatMenuAction(chat.id, 'create-project')} disabled={picking}>
+                      <FolderPlus size={15} aria-hidden="true" />New project
+                    </Button>
+                  </>} />
+                {!incognito && !chat.archived && chat.mode === 'code' && <>
+                  <CodeWaitingSessions sessions={waitingCode} onOpen={(target, questionId) => {
+                    select(target.id, target.mode);
+                    if (questionId) setMessageJump({ chatId: target.id, messageId: questionId });
+                  }} />
+                  <CodeActivity chats={chats} />
+                </>}
+              </div>
+            )}
+          </div>
+          {showLatest && <Button className="jump-latest" type="button" size="sm" variant="secondary" aria-label="Jump to latest message"
+            title="Jump to latest message" onClick={() => {
+              const element = transcript.current;
+              if (!element) return;
+              element.focus({ preventScroll: true });
+              element.scrollTo({ top: element.scrollHeight,
+                behavior: reduceMotion ? 'instant' : 'smooth' });
+            }}><ArrowDown size={16} aria-hidden="true" /></Button>}
+        </div>
+        {chat.archived ? <div className="archived-session" aria-label="Archived Code session" role="region">
+          <span><Archive size={16} aria-hidden="true" />Archived session</span>
+          <Button size="sm" variant="secondary" disabled={loadingCatalog || picking}
+            onClick={() => chatMenuAction(chat.id, 'restore')}>Restore session</Button>
+        </div> : <Composer key={chat.id} chat={chat} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
+          connections={incognito ? [] : chats}
+          onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer')}
+          sources={workspacePreferences} onSourcePreferences={updateWorkspacePreferences}
+          onSourceSettings={openSettings} onManagePlugins={() => navigate('plugins')}
+          question={question} onPlan={plan => updateChat(chat.id, { plan })} onOutput={output => updateChat(chat.id, { output })}
+          onClearSkill={() => updateChat(chat.id, { skill: undefined })}
+          preferences={composerPreferences} onDraft={prompt => updateChat(chat.id, { prompt })}
+          showStarterPrompts={showStarterPrompts} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
+          onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={sendDraft} onAnswer={answerQuestion} onSendNow={sendNow} onQueued={updateQueued}
+          onStop={stop} onModel={model => updateChat(chat.id, current => selectComposerModel(current, model))}
+          onModelSettings={trigger => openSettings('models', trigger)} />}
+        {incognito && <p className="incognito-note">Messages go to the selected model. Its provider’s data policies apply.</p>}
+      </main>}
+      {menuError && <p className="activity-error incognito-error" role="alert">{menuError}</p>}
+      {privateError && <p className="activity-error incognito-error" role="alert">{privateError}</p>}
+      <WorkspaceSearch key={searchRevision} open={searchOpen && searchAvailable} chats={chats} projects={projects} activity={projectActivity}
+        onClose={() => setSearchOpen(false)} onChat={target => select(target.id, target.mode)} onMessage={anchor => {
+          const opened = openHistoryMessage(anchor);
+          if (opened) searchMessage.current = anchor;
+          return opened;
+        }}
+        onProject={openProject} onArtifact={file => { navigate('artifacts'); previewFile(file); }}
+        onPage={navigate} onNew={() => void createChat()} returnFocus={returnSearchFocus} />
+      {catalogProjectOpen && <ProjectDialog projects={projects} current={null} create
+        onClose={() => setCatalogProjectOpen(false)} onCreate={() => undefined}
+        onProject={request => assignProject(newChat(chat), request, true)} />}
+      <SettingsDialog key={settingsRevision} tab={panel === 'settings' && (view !== 'session' || !state.permission) ? settingsTab : null}
+        chat={chat} chats={chats} busy={state.running} incognito={incognito} preferences={workspacePreferences} theme={theme} composer={composerPreferences}
+        onTab={setSettingsTab} onClose={() => setPanel(null)} onTheme={changeAppearance} onPreferences={updateWorkspacePreferences}
+        onComposer={value => { setComposerPreferences(value); storeComposerPreferences(value); }} onModel={updates => updateChat(chat.id, updates)}
+        onPlugins={() => { setPanel(null); navigate('plugins'); }} onIncognito={() => { setPanel(null); void enterIncognito(); }}
+        onRestoreFocus={() => {
+          const trigger = settingsTrigger.current;
+          if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+          const target = trigger?.isConnected && trigger !== document.body ? trigger
+            : document.querySelector<HTMLElement>('.sidebar-account button[aria-haspopup="menu"], .session textarea');
+          target?.focus({ preventScroll: true });
+        }} />
+      {previewPanelOpen && <div className="changes-panel preview-stack">
+        {(recentPages.length > 0 || sessionWebTabs.length > 0 || hasArtifactPreview && hasDevPreview) && <PreviewTabs pages={recentPages} web={sessionWebTabs}
+          selected={activeWebTab?.id ?? browserPage?.id ?? (devPreviewOpen ? 'live' : 'artifact')}
+          artifact={hasArtifactPreview && preview ? folderName(preview.file.path) : undefined} live={hasDevPreview}
+          onNew={canBrowse ? () => addBrowserTab() : undefined} onClose={closeBrowserTab}
+          onSelect={tab => setPreviewTab(tab === 'artifact' ? undefined : { chatId: chat.id, id: tab })} />}
+      {hasArtifactPreview && preview && <ArtifactPanel key={preview.revision} visible={previewOpen} focusOnOpen={preview.focus}
+        file={preview.file} updates={preview.updates} onClose={closePreview} onRefine={refineDesign}
+        onHandoff={preview.file.project.startsWith('chat:') ? undefined : handoffDesign} />}
+      {hasDevPreview && chat.folder && <DevPreviewPanel key={chat.worktree ?? chat.id} visible={devPreviewOpen} sessionId={chat.id} project={chat.folder} sourceRevision={state.previewRevision}
+        canLaunchProfile={!state.running && !chat.plan && !questions[chat.id]}
+        canSendFeedback={!!chat.connection.model.trim()}
+        onSendFeedback={(text, image) => enqueue(chat, { id: id(), text, files: [image] })}
+        onClose={() => {
+          setDevPreviewChat(undefined);
+          document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Live preview"]')?.focus({ preventScroll: true });
+        }} onScreenshot={file => previewFile({ ...file, project: chat.worktree ?? file.project })} />}
+        {browserPage && <BrowserPagePanel key={browserPage.id} page={browserPage} sessionId={chat.id} focusOnOpen={!!previewTab?.focus}
+          onLive={canBrowse ? () => addBrowserTab(browserPage.url) : undefined} onClose={() => {
+          setPreviewTab(undefined);
+          window.requestAnimationFrame(() => document.getElementById(`browser-card-${browserPage.id}`)?.focus());
+        }} />}
+        {activeWebTab && <LiveBrowserPanel key={activeWebTab.id} tab={activeWebTab} focusAddress={!!previewTab?.focus}
+          onTabStatus={status => updateBrowserTab(activeWebTab.id, status)} onNewTab={addBrowserTab}
+          onClose={() => {
+            setPreviewTab(undefined);
+            window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Browser"]')?.focus());
+          }} />}
+      </div>}
+      {changesOpen && <ChangesPanel key={chat.id} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
+        discussion={chat.mode === 'code' ? {
+          comments: chat.diffComments ?? [],
+          readOnly: !!chat.archived,
+          canSend: canSendDiffComment(chat),
+          onAdd: (anchor, text) => updateChat(chat.id, current => ({
+            diffComments: [...(current.diffComments ?? []), { id: id(), anchor, text }],
+          })),
+          onRemove: commentId => updateChat(chat.id, current => ({
+            diffComments: current.diffComments?.filter(comment => comment.id !== commentId),
+          })),
+          onSend: comment => sendDiffComment(chat, comment),
+        } : undefined}
+        onSelect={openChanges} onClose={closeChanges} onRefresh={() => void refreshDiff(chat.id)} />}
+      <ApprovalDialog permission={view === 'session' && !chatAction ? state.permission : null} onDecide={decision} />
+      {chatAction && actionChat && (chatAction.action === 'new-group'
+        ? <GroupDialog key={actionChat.id} groups={groups} onClose={() => setChatAction(null)} onCreate={name => {
+          updateChat(actionChat.id, { group: name });
+          setChatAction(null);
+        }} />
+        : chatAction.action === 'rename' || chatAction.action === 'delete'
+        ? <ChatActionDialog key={actionChat.id} chat={actionChat} action={chatAction.action}
+          onClose={() => setChatAction(null)} onConfirm={confirmChatAction} />
+        : <ProjectDialog key={`${actionChat.id}:${chatAction.action}`} projects={projects} current={actionChat.folder} create={chatAction.action === 'create-project'}
+          onClose={() => setChatAction(null)} onCreate={() => setChatAction({ id: actionChat.id, action: 'create-project' })}
+          onProject={request => assignProject(actionChat, request)} />)}
+    </div>
+    </MotionConfig>
+    </ReducedWorkspaceMotion.Provider>
+  );
+}
+
+const themeKey = 'agent-harness/theme';
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+
+function readTheme(): ThemePreference {
+  try {
+    const value = localStorage.getItem(themeKey);
+    if (value === 'dark' || value === 'light') return value;
+  } catch { /* Default to system appearance. */ }
+  return 'system';
+}
+
+function resolveTheme(theme: ThemePreference) {
+  return theme === 'system' ? (systemTheme.matches ? 'dark' : 'light') : theme;
+}
+
+function applyTheme(theme: ThemePreference) {
+  document.documentElement.dataset.theme = resolveTheme(theme);
+}
+
+let themeTransition: ViewTransition | undefined;
+let themeRequest = 0;
+
+// UIArc's Reveal transition starts at the button that selected the new appearance.
+function revealTheme(theme: ThemePreference, trigger: HTMLElement) {
+  const root = document.documentElement;
+  const next = resolveTheme(theme);
+  const request = ++themeRequest;
+  themeTransition?.skipTransition();
+  if (root.dataset.theme === next || !document.startViewTransition
+      || root.dataset.motion === 'reduced' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    applyTheme(theme);
+    return;
+  }
+
+  const bounds = trigger.getBoundingClientRect();
+  const x = bounds.left + bounds.width / 2;
+  const y = bounds.top + bounds.height / 2;
+  const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  root.style.setProperty('--theme-x', `${x}px`);
+  root.style.setProperty('--theme-y', `${y}px`);
+  root.style.setProperty('--theme-radius', `${radius}px`);
+  root.dataset.themeMotion = 'reveal';
+
+  const transition = document.startViewTransition(() => {
+    if (themeRequest === request) applyTheme(theme);
+  });
+  themeTransition = transition;
+  void transition.ready.catch(() => undefined);
+  void transition.finished.then(() => {
+    if (themeTransition !== transition) return;
+    themeTransition = undefined;
+    delete root.dataset.themeMotion;
+  });
+}
+
+const initialWorkspacePreferences = readWorkspacePreferences();
+applyWorkspaceAppearance(initialWorkspacePreferences);
+const initialTheme = readTheme();
+applyTheme(initialTheme);
+createRoot(document.getElementById('root')!).render(<App />);

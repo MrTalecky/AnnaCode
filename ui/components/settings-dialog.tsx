@@ -1,0 +1,276 @@
+import { ChartNoAxesColumn, Code2, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
+import { LayoutGroup, motion } from 'motion/react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
+import type { Chat } from '../sessions';
+import { contextLimit, preferenceChoices, writingProfileLimit, type WorkspacePreferences } from '../workspace-preferences';
+import { writingPreferenceLimit, writingScopes, type WritingScope } from '../writing-preferences';
+import { AnimatedChoices } from './animated-choices';
+import { Button } from './arc/button/button';
+import { Dialog, DialogContent } from './arc/dialog/dialog';
+import { Input } from './arc/input/input';
+import { Select } from './arc/select/select';
+import { Switch } from './arc/switch/switch';
+import { motionTokens } from './arc/lib/motion-tokens';
+import { Textarea } from './arc/textarea/textarea';
+import type { ThemePreference } from './arc/user-menu/user-menu';
+import type { ComposerPreferences } from './composer';
+import { ModelFields, ProviderCredentials } from './model-dialog';
+import { UsageSettings } from './usage-settings';
+
+const braveSearch: CredentialTarget = { kind: 'brave_search' };
+
+const sections = [
+  { id: 'profile', label: 'Profile', icon: UserRound, search: 'name local account avatar' },
+  { id: 'appearance', label: 'Appearance', icon: Palette, search: 'theme fonts interface response transcript width motion contrast accessibility dark light' },
+  { id: 'assistant', label: 'Assistant', icon: Sparkles, search: 'instructions memory preferences personalization writing profile tone import export' },
+  { id: 'models', label: 'Models & API keys', icon: Settings2, search: 'model connection provider key endpoint ollama anthropic openai context code brave search web' },
+  { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn, search: 'tokens requests sessions models limits telemetry consumption billing cost' },
+  { id: 'composer', label: 'Composer', icon: Code2, search: 'dictation language microphone send enter keyboard' },
+  { id: 'privacy', label: 'Privacy', icon: Shield, search: 'incognito data history past chats reference local provider' },
+  { id: 'plugins', label: 'Plugins', icon: Plug, search: 'extensions skills connectors mcp import' },
+  { id: 'shortcuts', label: 'Keyboard shortcuts', icon: Keyboard, search: 'hotkeys key bindings navigation search send shortcuts' },
+] as const;
+export type SettingsTab = typeof sections[number]['id'];
+const themes = [
+  { value: 'system', label: 'System theme', icon: <Monitor size={16} aria-hidden="true" /> },
+  { value: 'light', label: 'Light theme', icon: <Sun size={16} aria-hidden="true" /> },
+  { value: 'dark', label: 'Dark theme', icon: <Moon size={16} aria-hidden="true" /> },
+] as const;
+
+function SettingRow({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
+  return <div className="setting-row"><div><strong>{title}</strong>{description && <p>{description}</p>}</div>{children}</div>;
+}
+
+function Appearance({ preferences, theme, onTheme, onPreferences }: {
+  preferences: WorkspacePreferences; theme: ThemePreference;
+  onTheme: (theme: ThemePreference, trigger: HTMLButtonElement) => void; onPreferences: (updates: Partial<WorkspacePreferences>) => void;
+}) {
+  const controls = {
+    interfaceFont: 'Interface font', responseFont: 'Chat font', transcriptWidth: 'Transcript width',
+    motion: 'Motion', contrast: 'Contrast',
+  } as const;
+  const labels = { motion: 'Controls transitions and animated status indicators.', contrast: 'Makes text and controls easier to distinguish.' };
+  const draw = (field: keyof typeof controls) => <SettingRow key={field} title={controls[field]}
+    description={field === 'motion' || field === 'contrast' ? labels[field] : undefined}>
+    <Select label={controls[field]} value={preferences[field]} options={[...preferenceChoices[field]]}
+      onValueChange={value => onPreferences({ [field]: value })} />
+  </SettingRow>;
+  return <><h3>General</h3>
+    <SettingRow title="Theme"><AnimatedChoices choices={themes} value={theme} label="Theme" onChange={onTheme} /></SettingRow>
+    {(['interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
+    <h3>Accessibility</h3>{(['motion', 'contrast'] as const).map(draw)}
+  </>;
+}
+
+function AssistantPreferences({ preferences, onPreferences }: {
+  preferences: WorkspacePreferences; onPreferences: (updates: Partial<WorkspacePreferences>) => void;
+}) {
+  const file = useRef<HTMLInputElement>(null);
+  const [feedback, setFeedback] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function importMemory(input: HTMLInputElement) {
+    const selected = input.files?.[0];
+    input.value = '';
+    if (!selected || busy) return;
+    setBusy(true);
+    try {
+      if (selected.size > contextLimit * 4) throw new Error(`Memory notes can contain up to ${contextLimit} characters.`);
+      const contents = await selected.text();
+      const joined = [preferences.memory.trim(), contents.trim()].filter(Boolean).join('\n\n');
+      if (joined.length > contextLimit) throw new Error(`Combined notes exceed ${contextLimit} characters.`);
+      if (!contents.trim()) throw new Error('The selected file is empty.');
+      onPreferences({ memory: joined });
+      setFeedback('Imported notes into workspace memory.');
+    } catch (error) { setFeedback(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function exportMemory() {
+    setBusy(true);
+    setFeedback('');
+    try {
+      if (await exportConversation('Workspace memory', preferences.memory)) setFeedback('Saved memory as Markdown.');
+    } catch (error) { setFeedback(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="settings-fields">
+    <Textarea label="Instructions" description="Add preferences for the assistant to follow in regular chats and code sessions." maxLength={contextLimit}
+      placeholder="For example, keep explanations brief and include verification steps." value={preferences.instructions}
+      onChange={event => onPreferences({ instructions: event.currentTarget.value })} />
+    <Textarea label="Writing profile" description="Describe how you write emails, posts, or messages. Applies when the assistant drafts in your voice." maxLength={writingProfileLimit}
+      placeholder="For example, use short paragraphs in work emails and sign off with my first name." value={preferences.writingProfile}
+      onChange={event => onPreferences({ writingProfile: event.currentTarget.value })} />
+    <h3>Writing preferences by type</h3>
+    {(Object.keys(writingScopes) as WritingScope[]).map(scope => <Textarea
+      key={scope} label={writingScopes[scope]} maxLength={writingPreferenceLimit}
+      value={preferences.writingPreferences[scope] ?? ''}
+      onChange={event => onPreferences({
+        writingPreferences: { ...preferences.writingPreferences, [scope]: event.currentTarget.value },
+      })} />)}
+    <h3>Memory</h3>
+    <SettingRow title="Use workspace memory" description="Send the notes below to your selected model in regular conversations.">
+      <Switch aria-label="Use workspace memory" checked={preferences.useMemory} onCheckedChange={useMemory => onPreferences({ useMemory })} />
+    </SettingRow>
+    <Textarea label="Memory notes" description="Write or import the context you want to reuse." maxLength={contextLimit} value={preferences.memory}
+      onChange={event => onPreferences({ memory: event.currentTarget.value })} />
+    <div className="provider-actions">
+      <input hidden ref={file} type="file" accept=".md,.txt,text/markdown,text/plain" onChange={event => void importMemory(event.currentTarget)} />
+      <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => file.current?.click()}>Import notes…</Button>
+      <Button type="button" size="sm" variant="secondary" disabled={busy || !preferences.memory.trim()} onClick={() => void exportMemory()}>Export notes…</Button>
+    </div>
+    {feedback && <p className="subtle" role="status">{feedback}</p>}
+  </div>;
+}
+
+const searchProviders = [
+  { value: 'automatic', label: 'Automatic' },
+  { value: 'exa', label: 'Exa' },
+  { value: 'brave', label: 'Brave Search' },
+  { value: 'off', label: 'Off' },
+];
+
+function WebSearchSettings({ selected, busy, onChange }: {
+  selected?: WebSearchMode; busy: boolean; onChange: (mode: WebSearchMode) => void;
+}) {
+  const [legacyMode, setLegacyMode] = useState<WebSearchMode>();
+  useEffect(() => {
+    if (selected) return;
+    let active = true;
+    providerKeyStatus(braveSearch).then(
+      present => { if (active) setLegacyMode(present ? 'brave' : 'automatic'); },
+      () => { if (active) setLegacyMode('automatic'); },
+    );
+    return () => { active = false; };
+  }, [selected]);
+
+  const mode = selected ?? legacyMode;
+  return <section className="settings-group" aria-labelledby="web-search-heading">
+    <h3 id="web-search-heading">Web search</h3>
+    <p className="settings-intro">{mode === 'off'
+      ? 'Public search is off. You can still ask to open a known public page or check the weather.'
+      : 'Automatic search uses Exa and can switch to Tavily if Exa hits a limit or has a temporary error. The provider receives the public search query.'}</p>
+    <Select label="Search provider" value={mode ?? 'automatic'} options={searchProviders}
+      disabled={busy || !mode} onValueChange={value => {
+        if (value === 'automatic' || value === 'exa' || value === 'brave' || value === 'off') onChange(value);
+      }} />
+    {mode === 'brave' && <ProviderCredentials target={braveSearch} label="Brave Search API key" disabled={busy} />}
+  </section>;
+}
+
+export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences, composer, theme, onTab, onClose, onTheme, onPreferences, onComposer, onModel, onPlugins, onIncognito, onRestoreFocus }: {
+  tab: SettingsTab | null; chat: Chat; chats: Chat[]; busy: boolean; incognito: boolean; preferences: WorkspacePreferences; composer: ComposerPreferences; theme: ThemePreference;
+  onTab: (tab: SettingsTab) => void; onClose: () => void; onTheme: (theme: ThemePreference, trigger: HTMLButtonElement) => void;
+  onPreferences: (updates: Partial<WorkspacePreferences>) => void; onComposer: (value: ComposerPreferences) => void; onModel: (updates: Partial<Chat>) => void;
+  onPlugins: () => void; onIncognito: () => void; onRestoreFocus: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const sectionId = useId();
+  const current = sections.find(item => item.id === tab);
+  const term = query.trim().toLocaleLowerCase();
+  const matches = sections.filter(item => `${item.label} ${item.search}`.toLocaleLowerCase().includes(term));
+  const selected = matches.find(item => item.id === tab) ?? matches[0];
+  const scroll = useRef<HTMLDivElement>(null);
+
+  function select(next: SettingsTab) {
+    scroll.current?.scrollTo(0, 0);
+    onTab(next);
+  }
+
+  let content: ReactNode;
+  switch (selected?.id) {
+    case 'profile':
+      content = <div className="settings-fields">
+        <Input label="Display name" maxLength={80} placeholder="Local workspace" value={preferences.profileName}
+          onChange={event => onPreferences({ profileName: event.currentTarget.value })} />
+        <Input label="What should the assistant call you?" maxLength={80} value={preferences.preferredName}
+          onChange={event => onPreferences({ preferredName: event.currentTarget.value })} />
+      </div>;
+      break;
+    case 'appearance':
+      content = <Appearance preferences={preferences} theme={theme} onTheme={onTheme} onPreferences={onPreferences} />;
+      break;
+    case 'assistant':
+      content = <AssistantPreferences preferences={preferences} onPreferences={onPreferences} />;
+      break;
+    case 'models':
+      content = <><p className="settings-intro">Connection for {incognito ? 'this incognito chat' : chat.mode === 'code' ? 'this code session' : 'this chat'}.</p>
+        <ModelFields key={chat.id} chat={chat} busy={busy} onUpdate={onModel} />
+        {!incognito && <WebSearchSettings selected={preferences.webSearchMode} busy={busy}
+          onChange={webSearchMode => onPreferences({ webSearchMode })} />}</>;
+      break;
+    case 'usage':
+      content = tab && <UsageSettings chats={chats} />;
+      break;
+    case 'composer':
+      content = <>
+        <SettingRow title="Send with">
+          <Select label="Send with" value={composer.enterSends ? 'enter' : 'shortcut'}
+            options={[{ value: 'enter', label: 'Enter (Shift + Enter for a new line)' }, { value: 'shortcut', label: '⌘ / Ctrl + Enter' }]}
+            onValueChange={value => onComposer({ ...composer, enterSends: value === 'enter' })} />
+        </SettingRow>
+        <SettingRow title="Dictation language">
+          <Select label="Dictation language" value={composer.language}
+            options={[{ value: 'auto', label: 'Auto' }, { value: 'ru', label: 'Русский' }, { value: 'en', label: 'English' }]}
+            onValueChange={value => onComposer({ ...composer, language: value as DictationLanguage })} />
+        </SettingRow>
+      </>;
+      break;
+    case 'privacy':
+      content = <>
+        <SettingRow title="Local history" description="Regular chats and drafts are stored on this device. Requests go to the model you select." />
+        <SettingRow title="Search and reference past chats" description="Let the assistant look up saved chats in this project, or chats without a project when you are outside one.">
+          <Switch aria-label="Search and reference past chats" checked={preferences.referenceHistory}
+            onCheckedChange={referenceHistory => onPreferences({ referenceHistory })} />
+        </SettingRow>
+        <SettingRow title="Incognito chat" description="Incognito keeps conversations in memory and clears them when you close the chat.">
+          <Button type="button" size="sm" variant="secondary" disabled={incognito} onClick={onIncognito}><Ghost size={15} aria-hidden="true" />Open incognito</Button>
+        </SettingRow>
+      </>;
+      break;
+    case 'plugins':
+      content = <SettingRow title="Manage plugins" description="Import local packages and manage skills or MCP connectors.">
+        <Button type="button" size="sm" variant="secondary" disabled={incognito} onClick={onPlugins}>Open Plugins</Button>
+      </SettingRow>;
+      break;
+    case 'shortcuts':
+      content = <dl className="shortcut-list">
+        {[
+          ['New chat or session', '⌘ / Ctrl', 'N'], ['Search workspace', '⌘ / Ctrl', 'K'], ['Incognito chat', '⌘ / Ctrl', 'Shift', 'I'],
+          ['Settings', '⌘ / Ctrl', ','], ['Keyboard shortcuts', '⌘ / Ctrl', '/'],
+          ['Send message', ...(composer.enterSends ? ['Enter'] : ['⌘ / Ctrl', 'Enter'])],
+          ['Insert a new line', ...(composer.enterSends ? ['Shift', 'Enter'] : ['Enter'])],
+          ['Use suggested reply', 'Tab'], ['Close dialog or discard dictation', 'Esc'],
+        ].map(([label, ...keys]) => <div key={label}><dt>{label}</dt><dd>{keys.map(key => <kbd key={key}>{key}</kbd>)}</dd></div>)}
+      </dl>;
+  }
+
+  return <Dialog open={!!current} onOpenChange={open => { if (!open) { setQuery(''); onClose(); } }}>
+    <DialogContent title="Settings" aria-describedby={undefined} className="workspace-settings"
+      onCloseAutoFocus={event => { event.preventDefault(); onRestoreFocus(); }}>
+      <div className="settings-layout">
+        <aside className="settings-sidebar">
+          <div className="catalog-search project-search"><Search size={16} aria-hidden="true" />
+            <Input type="search" label="Search settings" placeholder="Search settings…" value={query}
+              onChange={event => { setQuery(event.currentTarget.value); scroll.current?.scrollTo(0, 0); }} />
+          </div>
+          <LayoutGroup id={sectionId}><nav aria-label="Settings sections">
+            {matches.map(({ id, label, icon: Icon }) => <button key={id} type="button" className="settings-nav-item"
+              aria-current={selected?.id === id ? 'page' : undefined} aria-controls={sectionId} onClick={() => select(id)}>
+              {selected?.id === id && <motion.span layoutId="selection" className="choice-highlight" transition={motionTokens.spring.morph} aria-hidden="true" />}
+              <Icon size={16} aria-hidden="true" /><span className="settings-nav-label">{label}</span>
+            </button>)}
+          </nav></LayoutGroup>
+        </aside>
+        <div ref={scroll} className="settings-scroll" id={sectionId}>
+          <section className="settings-panel tab-reveal" key={selected?.id ?? 'empty'} aria-label={selected?.label ?? 'Search results'}>
+            <h2>{selected?.label ?? 'No settings found'}</h2>
+            {content}
+          </section>
+        </div>
+      </div>
+    </DialogContent>
+  </Dialog>;
+}

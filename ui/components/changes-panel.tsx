@@ -1,0 +1,263 @@
+import { GitCompareArrows, MessageSquarePlus, RefreshCw, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { applyWorktreeReview, readDiffSource, readWorktreeReview, type DiffSource, type WorktreeDiff, type WorktreeReview } from '../desktop';
+import { diffLocation, reviewRows, type DiffComment, type DiffLineAnchor } from '../diff-review';
+import type { LiveChat } from '../sessions';
+import { Button } from './arc/button/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
+
+export type ReviewChoice = { id: string; title: string };
+
+export function ChangesPanel({ sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
+  sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
+  discussion?: DiffDiscussion;
+  onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
+}) {
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
+
+  return <aside id="workspace-changes" className="changes-panel tab-reveal" aria-label="Changes"
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.stopPropagation();
+        onClose();
+      }
+    }}>
+    <header className="changes-heading">
+      <GitCompareArrows size={16} aria-hidden="true" />
+      <h2>Changes</h2>
+      <Button ref={close} variant="ghost" size="sm" aria-label="Close changes" title="Close changes" onClick={onClose}>
+        <X size={16} aria-hidden="true" />
+      </Button>
+    </header>
+    {choices.length > 0 && <label className="changes-source">
+      Compare
+      <select value={selection} onChange={event => onSelect(event.target.value)}>
+        <option value="">Project working tree</option>
+        <optgroup label="Subagent patches">
+          {choices.map((choice, index) => <option key={choice.id} value={choice.id}>{index + 1}. {choice.title}</option>)}
+        </optgroup>
+      </select>
+    </label>}
+    {selection ? <SubagentReview key={selection} sessionId={sessionId} reviewId={selection}
+      running={state.running} onApplied={onRefresh} /> : <>
+      <div className="changes-content">
+        <p className="changes-meta">Project working tree · Git HEAD</p>
+        {discussion && <LineComments sessionId={sessionId} discussion={discussion} />}
+        {state.diffError ? <p className="activity-error" role="alert">{state.diffError}</p>
+          : state.diff?.status ? <DiffTabs patch={state.diff.patch} files={<pre className="patch">{state.diff.status}</pre>}
+            renderPatch={discussion && !discussion.readOnly && state.diff.patch
+              ? <ReviewPatch diff={state.diff} onAdd={discussion.onAdd} /> : undefined} />
+          : <p className="subtle" role="status">{state.diff ? 'No Git changes.' : 'Loading project changes…'}</p>}
+      </div>
+      <footer className="changes-actions">
+        <Button size="sm" variant="ghost" onClick={onRefresh}><RefreshCw size={14} aria-hidden="true" />Refresh</Button>
+      </footer>
+    </>}
+  </aside>;
+}
+
+type DiffDiscussion = {
+  comments: DiffComment[];
+  readOnly: boolean;
+  canSend: boolean;
+  onAdd: (anchor: DiffLineAnchor, text: string) => void;
+  onRemove: (id: string) => void;
+  onSend: (comment: DiffComment) => Promise<void>;
+};
+
+function ReviewPatch({ diff, onAdd }: { diff: WorktreeDiff; onAdd: DiffDiscussion['onAdd'] }) {
+  const rows = useMemo(() => reviewRows(diff), [diff]);
+  const [editing, setEditing] = useState<{ index: number; anchor: DiffLineAnchor }>();
+  const [draft, setDraft] = useState('');
+  const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { input.current?.focus(); }, [editing]);
+
+  return <div className="patch review-patch" aria-label="Git diff">
+    {rows.map(({ raw, oldLine, newLine, kind, anchor }, index) => {
+      const current = editing?.index === index && anchor && diffLocation(editing.anchor) === diffLocation(anchor)
+        && editing.anchor.workspace === anchor.workspace && editing.anchor.base === anchor.base && editing.anchor.text === anchor.text;
+      return <div key={index}>
+        <div className={`review-patch-row ${kind ?? ''}`}>
+          {anchor ? <button type="button" className="review-line-add" title={`Comment on ${diffLocation(anchor)}`}
+            aria-label={`Comment on ${diffLocation(anchor)}`} aria-expanded={!!current}
+            onClick={() => { setEditing({ index, anchor }); setDraft(''); }}>
+            <MessageSquarePlus size={14} aria-hidden="true" />
+          </button> : <span />}
+          <span className="review-line-number" aria-hidden="true">{oldLine}</span>
+          <span className="review-line-number" aria-hidden="true">{newLine}</span>
+          <code>{raw || ' '}</code>
+        </div>
+        {current && <form className="review-note-form" onSubmit={event => {
+          event.preventDefault();
+          if (!draft.trim()) return;
+          onAdd(anchor, draft.trim());
+          setEditing(undefined);
+          setDraft('');
+        }}>
+          <textarea ref={input} aria-label="Line comment" placeholder={`Comment on ${diffLocation(anchor)}`}
+            value={draft} maxLength={2000} rows={3} onChange={event => setDraft(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setEditing(undefined);
+              }
+            }} />
+          <div className="review-note-actions">
+            <Button type="submit" size="sm" disabled={!draft.trim()}>Add comment</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(undefined)}>Cancel</Button>
+          </div>
+        </form>}
+      </div>;
+    })}
+  </div>;
+}
+
+function LineComments({ sessionId, discussion }: { sessionId: string; discussion: DiffDiscussion }) {
+  const [source, setSource] = useState<{ id: string; value?: DiffSource; error?: string }>();
+  const [sending, setSending] = useState<string>();
+  const [sendError, setSendError] = useState('');
+  const latestSource = useRef(0);
+
+  async function openSource(comment: DiffComment) {
+    const request = ++latestSource.current;
+    setSource({ id: comment.id });
+    try {
+      const value = await readDiffSource(sessionId, comment.anchor);
+      if (latestSource.current === request) setSource({ id: comment.id, value });
+    } catch (reason) {
+      if (latestSource.current === request) setSource({ id: comment.id, error: String(reason) });
+    }
+  }
+
+  async function send(comment: DiffComment) {
+    setSending(comment.id);
+    setSendError('');
+    try {
+      await discussion.onSend(comment);
+    } catch (reason) {
+      setSendError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setSending(undefined);
+    }
+  }
+
+  if (!discussion.comments.length) return null;
+  return <section className="review-notes" aria-label="Diff comments">
+    <h3>Diff comments</h3>
+    {discussion.comments.map(comment => <article className="review-note" key={comment.id}>
+      <Button type="button" variant="ghost" size="sm" title="Open source"
+        aria-label={`Open source ${diffLocation(comment.anchor)}`}
+        aria-expanded={source?.id === comment.id}
+        onClick={() => {
+          if (source?.id === comment.id) {
+            latestSource.current++;
+            setSource(undefined);
+          } else {
+            void openSource(comment);
+          }
+        }}>
+        <code>{diffLocation(comment.anchor)}</code>
+      </Button>
+      <p>{comment.text}</p>
+      {source?.id === comment.id && (source.error ? <p className="activity-error" role="alert">{source.error}</p>
+        : source.value ? <pre className="patch review-source" tabIndex={0} aria-label={`Source at ${diffLocation(comment.anchor)}`}>
+          {source.value.lines.map((line, index) => {
+            const number = (source.value?.first_line ?? 1) + index;
+            return <span key={number} data-current={number === comment.anchor.line || undefined}>{number}  {line}{'\n'}</span>;
+          })}
+        </pre> : <p className="changes-meta" role="status">Opening source…</p>)}
+      <div className="review-note-actions">
+        {comment.sent ? <span className="changes-meta" role="status">Sent to agent</span> : !discussion.readOnly && <>
+          <Button type="button" size="sm" disabled={!discussion.canSend || !!sending} onClick={() => void send(comment)}>
+            {sending === comment.id ? 'Sending…' : 'Send to agent'}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" disabled={sending === comment.id}
+            onClick={() => discussion.onRemove(comment.id)}>Remove</Button>
+        </>}
+      </div>
+    </article>)}
+    {sendError && <p className="activity-error" role="alert">{sendError}</p>}
+  </section>;
+}
+
+function SubagentReview({ sessionId, reviewId, running, onApplied }: {
+  sessionId: string; reviewId: string; running: boolean; onApplied: () => void;
+}) {
+  const [review, setReview] = useState<WorktreeReview>();
+  const [error, setError] = useState('');
+  const [applying, setApplying] = useState(false);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const pending = review?.files.filter(file => !review.applied_files.includes(file)) ?? [];
+  const selected = pending.filter(file => !excluded.includes(file));
+  useEffect(() => {
+    let current = true;
+    void readWorktreeReview(sessionId, reviewId).then(
+      result => { if (current) setReview(result); },
+      reason => { if (current) setError(String(reason)); },
+    );
+    return () => { current = false; };
+  }, [sessionId, reviewId]);
+
+  async function apply() {
+    if (running || applying || selected.length === 0) return;
+    setError('');
+    setApplying(true);
+    try {
+      setReview(await applyWorktreeReview(sessionId, reviewId, selected));
+      onApplied();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setApplying(false);
+    }
+  }
+
+  return <>
+    <div className="changes-content">
+      {review && <>
+        <p className="changes-meta">Base commit <code title={review.base}>{review.base.slice(0, 10)}</code>
+          {' · '}{review.files.length} {review.files.length === 1 ? 'file' : 'files'}</p>
+        <DiffTabs patch={review.patch} files={<ul className="changes-files">
+          {review.files.map(file => {
+            const applied = review.applied_files.includes(file);
+            return <li key={file}><label>
+              <input type="checkbox" checked={applied || !excluded.includes(file)} disabled={applied || applying}
+                onChange={event => {
+                  const checked = event.currentTarget.checked;
+                  setExcluded(items => checked ? items.filter(item => item !== file) : [...items, file]);
+                }} />
+              <code>{file}</code>{applied && <span className="changes-meta">Applied</span>}
+            </label></li>;
+          })}
+        </ul>} />
+      </>}
+      {!review && !error && <p className="subtle" role="status">Loading subagent patch…</p>}
+    </div>
+    {(review || error) && <footer className="changes-actions">
+      {error && <p className="activity-error" role="alert">{error}</p>}
+      {review && pending.length === 0 ? <p className="changes-meta" role="status">Applied to the project.</p> : review && <>
+        {running && <p className="changes-meta">You can apply this patch after the turn ends.</p>}
+        <Button size="sm" disabled={running || applying || selected.length === 0} onClick={() => void apply()}>
+          {applying ? 'Applying…' : `Apply ${selected.length} ${selected.length === 1 ? 'file' : 'files'}`}
+        </Button>
+      </>}
+    </footer>}
+  </>;
+}
+
+function DiffTabs({ patch, files, renderPatch }: { patch: string; files: ReactNode; renderPatch?: ReactNode }) {
+  return <Tabs defaultValue="patch">
+    <TabsList aria-label="Change views">
+      <TabsTrigger value="patch">Diff</TabsTrigger>
+      <TabsTrigger value="files">Files</TabsTrigger>
+    </TabsList>
+    <TabsContent value="patch">
+      {renderPatch ?? (patch ? <pre className="patch" tabIndex={0} aria-label="Git diff">{patch.replace(/\n$/u, '').split('\n').map((line, index) =>
+        <span key={index} className={line.startsWith('+') && !line.startsWith('+++') ? 'added'
+          : line.startsWith('-') && !line.startsWith('---') ? 'removed' : undefined}>{line}{'\n'}</span>
+      )}</pre> : <p className="subtle">No tracked diff. Check Files for untracked changes.</p>)}
+    </TabsContent>
+    <TabsContent value="files">{files}</TabsContent>
+  </Tabs>;
+}

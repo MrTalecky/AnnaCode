@@ -1,0 +1,91 @@
+use reqwest::header::HeaderMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Debug, Default)]
+pub struct ResponseUsage {
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub rate_limits: Option<RateLimits>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RateLimits {
+    pub requests: Option<u64>,
+    pub requests_remaining: Option<u64>,
+    pub tokens: Option<u64>,
+    pub tokens_remaining: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_reset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_reset: Option<String>,
+}
+
+impl RateLimits {
+    fn parse(headers: &HeaderMap, names: [&str; 4], resets: [&str; 2]) -> Option<Self> {
+        let [requests, requests_remaining, tokens, tokens_remaining] =
+            names.map(|name| headers.get(name)?.to_str().ok()?.parse::<u64>().ok());
+        let [requests_reset, tokens_reset] = resets.map(|name| {
+            let value = headers.get(name)?.to_str().ok()?;
+            (!value.is_empty() && value.len() <= 48).then(|| value.to_owned())
+        });
+        if [requests, requests_remaining, tokens, tokens_remaining]
+            .iter()
+            .all(Option::is_none)
+            && requests_reset.is_none() && tokens_reset.is_none()
+        {
+            return None;
+        }
+        Some(Self {
+            requests,
+            requests_remaining,
+            tokens,
+            tokens_remaining,
+            requests_reset,
+            tokens_reset,
+        })
+    }
+
+    pub(crate) fn openai(headers: &HeaderMap) -> Option<Self> {
+        Self::parse(
+            headers,
+            [
+                "x-ratelimit-limit-requests",
+                "x-ratelimit-remaining-requests",
+                "x-ratelimit-limit-tokens",
+                "x-ratelimit-remaining-tokens",
+            ],
+            ["x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"],
+        )
+    }
+
+    pub(crate) fn anthropic(headers: &HeaderMap) -> Option<Self> {
+        Self::parse(
+            headers,
+            [
+                "anthropic-ratelimit-requests-limit",
+                "anthropic-ratelimit-requests-remaining",
+                "anthropic-ratelimit-tokens-limit",
+                "anthropic-ratelimit-tokens-remaining",
+            ],
+            ["anthropic-ratelimit-requests-reset", "anthropic-ratelimit-tokens-reset"],
+        )
+    }
+}
+
+impl ResponseUsage {
+    pub(crate) fn observe_openai(&mut self, usage: &Value) {
+        self.input_tokens = usage["prompt_tokens"].as_u64().or(self.input_tokens);
+        self.output_tokens = usage["completion_tokens"].as_u64().or(self.output_tokens);
+    }
+
+    pub(crate) fn observe_anthropic(&mut self, usage: &Value) {
+        let input = usage["input_tokens"].as_u64().and_then(|input| {
+            input
+                .checked_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0))?
+                .checked_add(usage["cache_read_input_tokens"].as_u64().unwrap_or(0))
+        });
+        self.input_tokens = input.or(self.input_tokens);
+        self.output_tokens = usage["output_tokens"].as_u64().or(self.output_tokens);
+    }
+}

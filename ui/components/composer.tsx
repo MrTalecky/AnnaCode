@@ -1,0 +1,586 @@
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
+import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
+import { Badge } from './arc/badge/badge';
+import { Button } from './arc/button/button';
+import { Textarea } from './arc/textarea/textarea';
+import { CopyAction } from './reply-actions';
+import { ComposerModelMenu } from './composer-model-menu';
+import { ComposerSourcesMenu } from './composer-sources-menu';
+import type { WorkspacePreferences } from '../workspace-preferences';
+import { DecisionPanel } from './decision-panel';
+import { SendGlyph } from './send-glyph';
+import { useVoiceDictation, VoiceMound } from './voice-dictation';
+import styles from './voice-dictation.module.css';
+
+const promptTemplates = [
+  { name: 'summarize', description: 'Summarize this conversation', prompt: 'Summarize this conversation and list the decisions and open questions.' },
+  { name: 'compare', description: 'Compare the options', prompt: 'Compare the options side by side and recommend one with a short explanation.' },
+  { name: 'draft', description: 'Write a first draft', prompt: 'Write a first draft based on what we discussed.' },
+  { name: 'explain', description: 'Explain in plain language', prompt: 'Explain this in plain language and give a concrete example.' },
+  { name: 'tasks', description: 'Outline the next steps', prompt: 'Turn what we discussed into a short, prioritized task list.' },
+];
+
+const starters = [
+  { title: 'Write', Icon: PenLine, prompt: 'Help me draft a polished first version of ' },
+  { title: 'Learn', Icon: GraduationCap, prompt: 'Teach me the basics of this topic using a practical example: ' },
+  { title: 'Build', Icon: Code2, prompt: 'Help me build a working prototype for ' },
+  { title: 'Plan', Icon: Coffee, prompt: 'Help me make a practical plan for ' },
+];
+
+export type ComposerPreferences = { enterSends: boolean; language: DictationLanguage };
+const shortcutKey = 'agent-harness/enter-sends';
+const languageKey = 'agent-harness/dictation-language';
+
+export function readComposerPreferences(): ComposerPreferences {
+  try {
+    const language = localStorage.getItem(languageKey);
+    return {
+      enterSends: localStorage.getItem(shortcutKey) !== 'false',
+      language: language === 'ru' || language === 'en' ? language : 'auto',
+    };
+  } catch {
+    return { enterSends: true, language: 'auto' };
+  }
+}
+
+export function storeComposerPreferences(value: ComposerPreferences) {
+  try {
+    localStorage.setItem(shortcutKey, String(value.enterSends));
+    localStorage.setItem(languageKey, value.language);
+  } catch { /* Optional preferences. */ }
+}
+
+function appendDictation(draft: string, spoken: string) {
+  if (!spoken) return draft;
+  const separator = draft && !/\s$/u.test(draft) ? ' ' : '';
+  return draft + separator + spoken;
+}
+
+function projectMention(text: string, caret: number) {
+  const token = /(?:^|[\s([{])@([^\s@]*)$/u.exec(text.slice(0, caret));
+  if (!token) return null;
+  const query = token[1];
+  const end = caret + (text.slice(caret).match(/^[^\s@]*/u)?.[0].length ?? 0);
+  return { start: caret - query.length - 1, end, query };
+}
+
+export function Composer({ chat, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onUseSkill }: {
+  chat: Chat; live: LiveChat; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
+  question: AgentDecision | null | undefined; incognito: boolean;
+  connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
+  onProject?: (action: 'choose-project' | 'create-project') => void; onComposerSettings: () => void;
+  sources: Pick<WorkspacePreferences, 'useMemory' | 'referenceHistory' | 'webSearchMode'>;
+  onSourcePreferences: (updates: Partial<WorkspacePreferences>) => void;
+  onSourceSettings: (tab: 'assistant' | 'models', trigger?: HTMLElement) => void;
+  onManagePlugins: () => void;
+  onPlan: (plan: boolean) => void; onOutput: (output?: OutputChoice) => void; onClearSkill: () => void;
+  showStarterPrompts: boolean;
+  onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
+  onDraft: (prompt: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string) => void;
+  onAnswer: (questionId: string, choice: number | 'skip') => void;
+  onSendNow: () => void; onQueued: (input: QueuedMessage, edit: boolean) => void; onStop: () => void; onModelSettings: (trigger?: HTMLElement) => void;
+}) {
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const suggestionId = useId();
+  const templatesId = useId();
+  const projectFilesId = useId();
+  const [caret, setCaret] = useState<number | null>(null);
+  const [mentionsDismissed, setMentionsDismissed] = useState(false);
+  const [fileIndex, setFileIndex] = useState(0);
+  const [projectLookup, setProjectLookup] = useState<{ key: string; paths: string[]; error?: string }>();
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const attachmentsPending = useRef(false);
+  const [templateIndex, setTemplateIndex] = useState(0);
+  const [templatesDismissed, setTemplatesDismissed] = useState(false);
+  const actionTrigger = useRef<HTMLButtonElement>(null);
+  const leavingMenu = useRef(false);
+  const [plugins, setPlugins] = useState<LocalPlugin[]>();
+  const [pluginsError, setPluginsError] = useState('');
+
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const showSkills = showStarterPrompts && !chat.connection.chatOnly;
+  const loadPlugins = !incognito && (showSkills || actionsOpen);
+  const skills = plugins?.filter(plugin => plugin.enabled)
+    .flatMap(plugin => plugin.skills.map(skill => ({ id: skill.id, name: skill.name, folder: plugin.folder }))) ?? [];
+
+  useEffect(() => {
+    if (!loadPlugins) return;
+    let current = true;
+    void listPlugins().then(items => {
+      if (!current) return;
+      setPlugins(items);
+      setPluginsError('');
+    }).catch(error => {
+      if (!current) return;
+      setPlugins(undefined);
+      setPluginsError(String(error));
+    });
+    return () => { current = false; };
+  }, [loadPlugins, actionsOpen]);
+  const files = chat.attachments ?? [];
+  const [choosingFiles, setChoosingFiles] = useState(false);
+  const [attachmentError, setAttachmentError] = useState('');
+  const blocked = disabled || choosingFiles || !chat.connection.model.trim();
+  const voice = useVoiceDictation(preferences.language, (text, send) => {
+    const full = appendDictation(chat.prompt, text);
+    if (send && !blocked) onSend(full);
+    else onDraft(full);
+    editor.current?.focus();
+  });
+  const capturing = voice.phase === 'listening' || voice.phase === 'finishing';
+  const display = appendDictation(chat.prompt, voice.preview);
+  const waveform = voice.phase !== 'idle';
+  const templateQuery = !question && !blocked && !waveform && !templatesDismissed ? /^\/([a-z]*)$/i.exec(display) : null;
+  const templates = templateQuery ? promptTemplates.filter(item => item.name.startsWith(templateQuery[1].toLowerCase())) : [];
+  const activeTemplate = Math.min(templateIndex, templates.length - 1);
+  const suggestion = !blocked && !live.running && !waveform && !display ? question?.suggested_reply : null;
+
+  const project = chat.folder;
+  const remaining = attachmentLimit - files.length;
+  const acceptsDrop = !incognito && !disabled && !choosingFiles && !waveform;
+  const documents = !!cloudProvider(chat.preset);
+  const mention = project && !incognito && !question && !disabled && !waveform && !mentionsDismissed
+    && remaining > 0 && caret !== null ? projectMention(display, caret) : null;
+  const query = mention?.query;
+  const lookupKey = project && query !== undefined ? JSON.stringify([project, query]) : null;
+  const lookup = projectLookup?.key === lookupKey ? projectLookup : undefined;
+  const projectFiles = lookup?.paths ?? [];
+  const activeFile = Math.min(fileIndex, projectFiles.length - 1);
+
+  useEffect(() => {
+    if (!project || query === undefined || !lookupKey || choosingFiles) return;
+    let current = true;
+    const timeout = setTimeout(() => {
+      void listProjectAttachments(chat.id, project, query).then(paths => {
+        if (current) setProjectLookup({ key: lookupKey, paths });
+      }).catch(error => {
+        if (current) setProjectLookup({ key: lookupKey, paths: [], error: String(error) });
+      });
+    }, query ? 100 : 0);
+    return () => { current = false; clearTimeout(timeout); };
+  }, [chat.id, project, query, lookupKey, choosingFiles]);
+
+  useEffect(() => {
+    if (activeFile < 0) return;
+    document.getElementById(`${projectFilesId}-${activeFile}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeFile, projectFilesId, lookup]);
+
+  function fitEditor() {
+    const textarea = editor.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${textarea.scrollHeight}px`;
+    if (!mirror.current) return;
+    textarea.scrollTop = textarea.scrollHeight;
+    mirror.current.scrollTop = textarea.scrollTop;
+  }
+
+  useLayoutEffect(fitEditor, [display]);
+  useLayoutEffect(() => {
+    const node = form.current;
+    if (!node) return;
+    let width = node.clientWidth;
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry || entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fitEditor);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (blocked) return;
+    if (capturing) { void voice.finish(true); return; }
+    if (voice.phase === 'idle' && (chat.prompt.trim() || (!question && files.length))) onSend(chat.prompt);
+  }
+
+  async function addAttachments(load: () => Promise<ChatAttachment[]>, onAdded?: () => void) {
+    if (attachmentsPending.current || incognito || disabled) return;
+    attachmentsPending.current = true;
+    setAttachmentError('');
+    setChoosingFiles(true);
+    try {
+      const picked = await load();
+      if (picked.length) {
+        onAttachments([...files, ...picked]);
+        onAdded?.();
+      }
+    } catch (error) {
+      setAttachmentError(error instanceof Error ? error.message : String(error));
+    } finally {
+      attachmentsPending.current = false;
+      setChoosingFiles(false);
+      editor.current?.focus();
+    }
+  }
+
+  function chooseProjectFile(path: string) {
+    if (!project || !mention || choosingFiles) return;
+    const original = display;
+    const { start, end } = mention;
+    void addAttachments(
+      async () => [await attachProjectFile(chat.id, project, path, documents)],
+      () => {
+        if (editor.current?.value !== original) return;
+        const reference = `@${/[\s"@]/u.test(path) ? JSON.stringify(path) : path}`;
+        const suffix = original.slice(end);
+        const separator = /^\s/u.test(suffix) ? '' : ' ';
+        const cursor = start + reference.length + separator.length;
+        setMentionsDismissed(true);
+        onDraft(original.slice(0, start) + reference + separator + suffix);
+        requestAnimationFrame(() => editor.current?.setSelectionRange(cursor, cursor));
+      },
+    );
+  }
+
+  function dropFiles(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDraggingFiles(false);
+    if (!acceptsDrop) return;
+    if (Array.from(event.dataTransfer.items).some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
+      setAttachmentError('Drop individual files to attach them.');
+      return;
+    }
+    const dropped = Array.from(event.dataTransfer.files);
+    if (dropped.length) {
+      setMentionsDismissed(true);
+      void addAttachments(() => attachDroppedFiles(chat.id, dropped, remaining, documents));
+    }
+  }
+
+  function chooseTemplate(template: typeof promptTemplates[number]) {
+    setTemplatesDismissed(true);
+    onDraft(template.prompt);
+    editor.current?.focus();
+  }
+
+  function applyStarter(prompt: string, skill?: SelectedSkill) {
+    if (skill) onUseSkill(skill, prompt);
+    else onDraft(prompt);
+    editor.current?.focus();
+    editor.current?.setSelectionRange(prompt.length, prompt.length);
+  }
+
+  function onEditorKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (mention && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMentionsDismissed(true);
+        return;
+      }
+      if (projectFiles.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault();
+        const shift = event.key === 'ArrowDown' ? 1 : -1;
+        setFileIndex((activeFile + shift + projectFiles.length) % projectFiles.length);
+        return;
+      }
+      if (event.key === 'Enter' || (event.key === 'Tab' && activeFile >= 0)) {
+        event.preventDefault();
+        if (!event.repeat && activeFile >= 0) chooseProjectFile(projectFiles[activeFile]);
+        return;
+      }
+    }
+    if (templates.length && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setTemplatesDismissed(true);
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const shift = event.key === 'ArrowDown' ? 1 : -1;
+        setTemplateIndex((activeTemplate + shift + templates.length) % templates.length);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        if (!event.repeat) chooseTemplate(templates[activeTemplate]);
+        return;
+      }
+    }
+    if (event.key === 'Tab' && suggestion && !event.repeat && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      onDraft(suggestion);
+      return;
+    }
+    if (event.key !== 'Enter'
+        || event.shiftKey || event.altKey || !(preferences.enterSends || event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    if (!event.repeat) form.current?.requestSubmit();
+  }
+
+  const voiceLabel = voice.phase === 'listening' ? 'Stop dictation' : waveform ? 'Cancel dictation' : 'Voice dictation';
+  const status = voice.phase === 'downloading' ? 'Downloading voice model (190 MB)…'
+    : voice.phase === 'starting' ? 'Opening microphone…'
+    : voice.phase === 'listening' ? 'Listening…'
+    : 'Finishing dictation…';
+
+  return <form ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
+    if (event.key === 'Escape' && waveform) { event.preventDefault(); voice.cancel(); editor.current?.focus(); }
+  }}>
+    {!!chat.queued?.length && <section className="composer-queue" aria-label="Queued messages">
+      <header className="composer-queue-heading">
+        <span><Clock3 size={14} aria-hidden="true" />{chat.queued.length} queued</span>
+        <span className="composer-queue-status" role="status">{live.steeringId ? 'Sending at the next step…'
+          : question && !live.running ? 'Waiting for your answer'
+          : chat.queuePaused ? 'Paused' : live.running ? 'After this response' : ''}</span>
+        <Button type="button" size="sm" variant="secondary" disabled={blocked || !!question || !!live.steeringId || live.status === 'Stopping'} onClick={onSendNow}>
+          <ArrowUpRight size={14} aria-hidden="true" />Send now
+        </Button>
+      </header>
+      <ol className="composer-queue-list">
+        {chat.queued.map(input => <li key={input.id}>
+          <span title={[input.text, ...(input.files?.map(file => file.name) ?? [])].join('\n')}>
+            {input.text.trim() || input.files?.map(file => file.name).join(', ')}
+            {input.output && <small> · {outputLabels[input.output]}</small>}
+            {!!input.text.trim() && !!input.files?.length && <small> · {input.files.length} attached</small>}
+          </span>
+          {input.text.trim() && <CopyAction label="Copy queued message" getText={() => input.text} />}
+          <Button type="button" size="sm" variant="ghost" aria-label="Edit queued message" title="Move to composer"
+            disabled={live.steeringId === input.id || !!chat.prompt.trim() || !!files.length || choosingFiles || waveform}
+            onClick={() => { onQueued(input, true); editor.current?.focus(); }}><Pencil size={14} aria-hidden="true" /></Button>
+          <Button type="button" size="sm" variant="ghost" aria-label="Remove queued message" title="Remove from queue"
+            disabled={live.steeringId === input.id} onClick={() => onQueued(input, false)}><X size={14} aria-hidden="true" /></Button>
+        </li>)}
+      </ol>
+    </section>}
+    {storageError && <p className="persistence-error" role="status">Could not save your chats on this device.</p>}
+    {question && <DecisionPanel key={question.id} question={question} disabled={blocked || live.running || waveform}
+      sending={live.running} onWrite={() => editor.current?.focus()} onChoose={choice => onAnswer(question.id, choice)} />}
+    <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}
+      onDragOver={event => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = acceptsDrop && remaining > 0 ? 'copy' : 'none';
+        setDraggingFiles(true);
+      }}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDraggingFiles(false);
+      }}
+      onDrop={dropFiles}>
+      {mention && !choosingFiles && <div className="composer-templates composer-project-files">
+        <p className="project-files-caption">Project files</p>
+        <ul id={projectFilesId} role="listbox" aria-label="Project files">
+          {projectFiles.map((path, index) => <li key={path} id={`${projectFilesId}-${index}`} role="option"
+            aria-selected={index === activeFile} title={path} onMouseDown={event => event.preventDefault()} onClick={() => chooseProjectFile(path)}>
+            <span><Paperclip size={14} aria-hidden="true" />{path.split('/').at(-1)}</span>
+            {path.includes('/') && <small>{path}</small>}
+          </li>)}
+        </ul>
+        {!projectFiles.length && <p className="project-files-caption" role="status">{lookup?.error ?? (lookup ? 'No matching project files.' : 'Finding project files…')}</p>}
+      </div>}
+      {!!templates.length && <ul id={templatesId} className="composer-templates" role="listbox" aria-label="Prompt templates">
+        {templates.map((template, index) => <li key={template.name} id={`${templatesId}-${index}`} role="option"
+          aria-selected={index === activeTemplate} onMouseDown={event => event.preventDefault()} onClick={() => chooseTemplate(template)}>
+          <span>/{template.name}</span><small>{template.description}</small>
+        </li>)}
+      </ul>}
+      {chat.skill && <div className="composer-skill">
+        <span>{chat.skill.kind === 'agent' ? 'Agent' : 'Skill'} · {chat.skill.name}</span>
+        <Button type="button" size="sm" variant="ghost" aria-label={chat.skill.kind === 'agent' ? 'Clear agent' : 'Clear skill'}
+          disabled={live.running} onClick={onClearSkill}><X size={14} aria-hidden="true" /></Button>
+      </div>}
+      {!!files.length && <ul className="composer-files" aria-label="Files to send">
+        {files.map(file => <li key={file.id}>
+          <Paperclip size={14} aria-hidden="true" /><span title={file.projectPath ?? file.name}>{file.name}</span>
+          <Button type="button" size="sm" variant="ghost" disabled={choosingFiles}
+            aria-label={`Remove ${file.name}`} onClick={() => onAttachments(files.filter(item => item.id !== file.id))}>
+            <X size={14} aria-hidden="true" />
+          </Button>
+        </li>)}
+      </ul>}
+      {draggingFiles && acceptsDrop && <div className="composer-drop-hint" aria-hidden="true">
+        <Paperclip size={16} />{remaining > 0 ? 'Drop files to attach' : 'Attachment limit reached'}
+      </div>}
+      {attachmentError && <p className="attachment-error" role="alert">{attachmentError}</p>}
+      <div className={styles.field}>
+        <Textarea ref={editor} className={`composer-field ${voice.preview ? styles.masked : ''}`} label="Task" value={display}
+          aria-describedby={suggestion ? suggestionId : undefined} aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
+          aria-activedescendant={mention && !choosingFiles && activeFile >= 0 ? `${projectFilesId}-${activeFile}` : templates.length ? `${templatesId}-${activeTemplate}` : undefined} data-suggested={suggestion ? '' : undefined} readOnly={capturing}
+          placeholder={waveform ? 'Your words appear here…' : suggestion ?? (question ? 'Reply to the agent…' : chat.mode === 'code' ? 'Ask about your code or describe a change…' : 'Ask anything…')}
+          autoFocus={chat.entries.length === 0} rows={1}
+          onScroll={event => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop; }}
+          onFocus={event => setCaret(event.currentTarget.selectionStart)}
+          onSelect={event => {
+            const { selectionStart, selectionEnd } = event.currentTarget;
+            setCaret(selectionStart === selectionEnd ? selectionStart : null);
+          }}
+          onBlur={() => { setCaret(null); setTemplatesDismissed(true); }}
+          onChange={event => {
+            setTemplateIndex(0);
+            setTemplatesDismissed(false);
+            setFileIndex(0);
+            setMentionsDismissed(false);
+            setCaret(event.currentTarget.selectionStart);
+            onDraft(event.currentTarget.value);
+          }} onKeyDown={onEditorKey} />
+        {voice.preview && <div ref={mirror} className={`${styles.words} chat-font`} aria-hidden="true">
+          {chat.prompt}{chat.prompt && !/\s$/u.test(chat.prompt) ? ' ' : ''}
+          {(voice.preview.match(/\S+|\s+/gu) ?? []).map((part, index) => /^\s/u.test(part) ? part
+            : <span key={`${index}:${part}`} className={styles.word}>{part}</span>)}
+        </div>}
+      </div>
+      {waveform && <div className={styles.voiceLine} aria-label="Voice input">
+        <VoiceMound level={voice.level} listening={voice.phase === 'listening'} />
+        <span className={styles.status} role="status">{status}</span>
+        {voice.phase === 'downloading' && <progress className={styles.progress} aria-label="Voice model download" max={1} value={voice.progress} />}
+      </div>}
+      {voice.error && <div className={styles.error} role="alert">{voice.error}</div>}
+      {suggestion && <div className="suggestion-row">
+        <span className="suggestion-description" id={suggestionId}>Suggested reply. {suggestion} Press Tab to insert it as a draft.</span>
+        <Button type="button" variant="ghost" size="sm" className="insert-suggestion"
+          onClick={() => { onDraft(suggestion); editor.current?.focus(); }}>
+          Use suggestion <kbd>Tab</kbd>
+        </Button>
+      </div>}
+      <div className="composer-actions">
+        <div className="composer-left">
+          {!incognito && <DropdownMenu.Root open={actionsOpen} onOpenChange={setActionsOpen}>
+            <DropdownMenu.Trigger asChild><Button ref={actionTrigger} type="button" variant="ghost" size="sm" className="composer-add"
+              aria-label="Composer actions" title="Composer actions"><Plus size={18} aria-hidden="true" /></Button></DropdownMenu.Trigger>
+            <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="start" sideOffset={8}
+              onCloseAutoFocus={event => {
+                if (!leavingMenu.current) return;
+                leavingMenu.current = false;
+                event.preventDefault();
+              }}>
+              <DropdownMenu.Item className="chat-context-item" disabled={disabled || choosingFiles || files.length >= attachmentLimit}
+                onSelect={() => void addAttachments(() => pickAttachments(chat.id, remaining, documents))}>
+                <Paperclip size={15} aria-hidden="true" />Attach files…
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="chat-context-divider" />
+              <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles} onSelect={() => onProject?.('create-project')}>
+                <FolderPlus size={15} aria-hidden="true" />New project…
+              </DropdownMenu.Item>
+              {!chat.connection.chatOnly && !!skills.length && <DropdownMenu.Sub>
+                <DropdownMenu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={disabled || live.running}>
+                  <Sparkles size={15} aria-hidden="true" /><span>Skills</span><ChevronRight size={14} aria-hidden="true" />
+                </DropdownMenu.SubTrigger>
+                <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu composer-skill-menu" collisionPadding={8} sideOffset={4}>
+                  {skills.map(skill => <DropdownMenu.Item key={`${skill.folder}:${skill.id}`} className="chat-context-item"
+                    onSelect={() => onUseSkill(skill)}>{skill.name}</DropdownMenu.Item>)}
+                </DropdownMenu.SubContent></DropdownMenu.Portal>
+              </DropdownMenu.Sub>}
+              <DropdownMenu.Separator className="chat-context-divider" />
+              <ComposerSourcesMenu plugins={plugins} catalogError={pluginsError} busy={disabled || live.running}
+                chatOnly={!!chat.connection.chatOnly} preferences={sources} onPreferences={onSourcePreferences}
+                onConnectorChange={(folder, serverId, enabled) => setPlugins(items => items?.map(plugin =>
+                  plugin.folder === folder ? { ...plugin, servers: plugin.servers.map(server =>
+                    server.id === serverId ? { ...server, enabled } : server) } : plugin))}
+                onManagePlugins={() => { leavingMenu.current = true; onManagePlugins(); }}
+                onSettings={tab => { leavingMenu.current = true; onSourceSettings(tab, actionTrigger.current ?? undefined); }} />
+              <DropdownMenu.Separator className="chat-context-divider" />
+              <DropdownMenu.Item className="chat-context-item" onSelect={onComposerSettings}>
+                <Keyboard size={15} aria-hidden="true" />Composer settings
+              </DropdownMenu.Item>
+            </DropdownMenu.Content></DropdownMenu.Portal>
+          </DropdownMenu.Root>}
+        </div>
+        <div className="composer-right">
+          {voice.phase === 'listening' && <Button type="button" variant="ghost" size="sm"
+            aria-label="Discard dictation" title="Discard dictation (Esc)" onClick={() => { voice.cancel(); editor.current?.focus(); }}>
+            <X size={15} aria-hidden="true" />
+          </Button>}
+          <Button type="button" variant={waveform ? 'secondary' : 'ghost'} size="sm" aria-pressed={waveform} aria-label={voiceLabel} title={voiceLabel}
+            onClick={() => {
+              if (voice.phase === 'listening') void voice.finish();
+              else if (waveform) voice.cancel();
+              else { void voice.start(); editor.current?.focus(); }
+            }}>
+            {voice.phase === 'listening' ? <Square size={14} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+          </Button>
+          {live.status !== 'Ready' && live.status !== 'Thinking' && live.status !== 'Responding' &&
+            <Badge tone={live.running ? 'info' : 'neutral'} size="sm" role="status">{live.status}</Badge>}
+          {live.running && <Button type="button" className="send stop-response" size="sm" variant="ghost"
+            aria-label="Stop" title="Stop response and pause queue" disabled={live.status === 'Stopping'} onClick={onStop}>
+            <SendGlyph busy />
+          </Button>}
+          <Button type="submit" className="send" size="sm"
+            aria-label={live.running ? 'Queue message' : 'Send'}
+            title={live.running ? 'Queue after this response' : preferences.enterSends ? 'Send (Enter)' : 'Send (⌘ / Ctrl + Enter)'}
+            disabled={blocked || (!capturing && (waveform || (!chat.prompt.trim() && (!!question || !files.length))))}>
+            <SendGlyph busy={false} />
+          </Button>
+        </div>
+      </div>
+    </div>
+    <div className="composer-config" role="group" aria-label="Session setup">
+      {onProject && <button type="button" className="composer-config-button composer-project-button"
+        aria-haspopup="dialog" title={chat.folder ?? 'Choose a project or folder'} disabled={disabled || live.running || choosingFiles}
+        onClick={() => onProject('choose-project')}>
+        <FolderOpen size={15} aria-hidden="true" />
+        <span className="composer-config-name">{chat.folder ? folderName(chat.folder) : 'Project or folder'}</span>
+        <ChevronDown size={13} aria-hidden="true" />
+      </button>}
+      {!incognito && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) && !question &&
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild><button type="button" className="composer-config-button"
+            aria-label={`Output format: ${chat.output ? outputLabels[chat.output] : 'Auto'}`}
+            disabled={disabled || choosingFiles}>
+            {chat.output ? outputLabels[chat.output] : 'Output'}
+            <ChevronDown size={13} aria-hidden="true" />
+          </button></DropdownMenu.Trigger>
+          <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="start" sideOffset={6} collisionPadding={8}>
+            <DropdownMenu.RadioGroup value={chat.output ?? 'auto'} onValueChange={value => onOutput(value === 'auto' ? undefined : value as OutputChoice)}>
+              {([['auto', 'Auto', 'Choose from the request'],
+                ['docs', 'Docs', 'Editable document'],
+                ['design', 'Design', 'HTML prototype'],
+                ['artifact', 'Artifact', 'Let the agent choose a saved format']] as const).map(([value, title, detail]) =>
+                <DropdownMenu.RadioItem key={value} value={value} className="chat-context-item">
+                  <span>{title}</span><small className="subtle">{detail}</small>
+                  <DropdownMenu.ItemIndicator asChild><Check size={14} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+                </DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Content></DropdownMenu.Portal>
+        </DropdownMenu.Root>}
+      <div className="composer-config-model">
+        <ComposerModelMenu chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
+          onSelect={onModel} onSettings={onModelSettings} />
+        {chat.mode === 'code' && !incognito && !chat.connection.chatOnly && <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild><Button type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
+            aria-label={`Permission mode: ${chat.plan ? 'Plan' : 'Manual'}`} disabled={disabled || live.running}>
+            {chat.plan ? <ListTodo size={15} aria-hidden="true" /> : <Shield size={15} aria-hidden="true" />}
+            {chat.plan ? 'Plan' : 'Manual'}<ChevronDown size={13} aria-hidden="true" />
+          </Button></DropdownMenu.Trigger>
+          <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="end" sideOffset={8}>
+            <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : 'manual'} onValueChange={value => onPlan(value === 'plan')}>
+              <DropdownMenu.RadioItem value="manual" className="chat-context-item permission-mode-option">
+                <span><strong>Manual</strong><small>Ask before edits and commands</small></span>
+                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+              <DropdownMenu.RadioItem value="plan" className="chat-context-item permission-mode-option">
+                <span><strong>Plan</strong><small>Inspect files and propose a plan</small></span>
+                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Content></DropdownMenu.Portal>
+        </DropdownMenu.Root>}
+      </div>
+    </div>
+    {showStarterPrompts && !display && !files.length && !waveform && !chat.skill && !live.running &&
+      <div className="composer-starters" role="group" aria-label="Start with a prompt or skill">
+        {starters.map(({ title, Icon, prompt }) => <Button key={title} type="button" size="sm" variant="ghost"
+          disabled={disabled} onClick={() => applyStarter(prompt)}><Icon size={15} aria-hidden="true" />{title}</Button>)}
+        {showSkills && skills.slice(0, 2).map(skill => <Button key={`${skill.folder}:${skill.id}`} type="button" size="sm" variant="ghost"
+          title={`Use skill: ${skill.name}`} disabled={disabled} onClick={() => applyStarter(`Use ${skill.name} to help me with `, skill)}>
+          <Sparkles size={15} aria-hidden="true" />{skill.name}
+        </Button>)}
+      </div>}
+  </form>;
+}

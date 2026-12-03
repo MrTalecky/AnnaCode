@@ -1,0 +1,453 @@
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{Event, Host, ToolCall, ToolSpec, decision};
+
+pub(crate) const SOURCE_USE: &str = include_str!("../prompts/source-use.md");
+pub(crate) const BASE: &str = include_str!("../prompts/communication.md");
+pub(crate) const AGENT_MESSAGES: &str = include_str!("../prompts/agent-messages.md");
+
+#[derive(Clone, Copy)]
+pub(crate) enum AnswerGuidance {
+    Summary(&'static str),
+    BriefEvaluation(&'static str),
+    Description(&'static str),
+}
+
+impl AnswerGuidance {
+    pub(crate) fn instruction(self) -> &'static str {
+        match self {
+            Self::Summary(text) | Self::BriefEvaluation(text) | Self::Description(text) => text,
+        }
+    }
+}
+
+pub(crate) fn short_condition(text: &str) -> Option<&str> {
+    let line = text.lines().find(|line| !line.trim().is_empty())?.trim();
+    let lower = line.to_lowercase();
+    let has_condition = lower.starts_with("зависит от ") || lower.starts_with("it depends on ");
+    (has_condition && line.split_whitespace().count() >= 7).then_some(line)
+}
+
+pub(crate) fn answer_guidance(prompt: &str, russian: bool) -> Option<AnswerGuidance> {
+    let prompt = prompt.to_lowercase();
+    let cues = |phrases: &[&str]| phrases.iter().any(|phrase| prompt.contains(phrase));
+    let one_word = cues(&[
+        "ответь одним словом",
+        "ответ одним словом",
+        "answer in one word",
+        "one-word answer",
+    ]);
+    let evaluates = prompt
+        .split_inclusive('?')
+        .filter_map(|sentence| {
+            sentence
+                .strip_suffix('?')
+                .and_then(|question| question.rsplit(['.', '!', '\n']).next())
+                .map(str::trim)
+        })
+        .any(|question| {
+            matches!(
+                question,
+                "это хорошее решение"
+                    | "это хорошая мера"
+                    | "это удачная мера"
+                    | "is this a good decision"
+                    | "is this a good idea"
+                    | "is this good policy"
+                    | "is this a good policy"
+            ) || question.starts_with("разумно ли ")
+        });
+    if one_word && evaluates {
+        return Some(AnswerGuidance::BriefEvaluation(if russian {
+            include_str!("../prompts/brief-evaluation-ru.md")
+        } else {
+            include_str!("../prompts/brief-evaluation.md")
+        }));
+    }
+    let summary = cues(&[
+        "резюмируй",
+        "кратко перескажи",
+        "сделай краткое резюме",
+        "summarize",
+        "summarise",
+        "give a brief summary",
+    ]);
+    if summary || inline_list_request(&prompt).is_some() {
+        return Some(AnswerGuidance::Summary(if russian {
+            include_str!("../prompts/grounded-summary-ru.md")
+        } else {
+            include_str!("../prompts/grounded-summary.md")
+        }));
+    }
+    let question = prompt.trim_end_matches(['?', '.', '!', ' ']).rsplit(['.', '!', '?', '\n']).next()?.trim();
+    if prompt.matches('?').count() <= 1
+        && (question.starts_with("что предлагает ")
+            || question.starts_with("что предложил ")
+            || ((question.starts_with("what does ") || question.starts_with("what did "))
+                && question.ends_with(" propose")))
+    {
+        return Some(AnswerGuidance::Description(if russian {
+            "Ответь на вопрос о содержании предложения. Если условия уже даны, назови только саму меру и прямо указанные детали. Отделяй содержание предложения от реакции других сторон. Не добавляй предполагаемые мотивы, последствия или группы людей, которых нет в источнике. Если условий нет, проверь доступный источник."
+        } else {
+            "Describe the proposal. When the terms are supplied, state the measure and its explicit details. Distinguish the proposal from other parties’ reactions. Omit inferred motives, effects and affected groups. If the terms are absent, check an available source."
+        }));
+    }
+    None
+}
+
+pub(crate) fn refers_to_attachment(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    [
+        "в приложенном ", "из приложенного ", "в прикреплённом ", "в прикрепленном ",
+        "из прикреплённого ", "из прикрепленного ", "во вложении", "из вложения",
+        "in the attached ", "from the attached ", "in the attachment", "from the attachment",
+    ].iter().any(|phrase| lower.contains(phrase))
+}
+
+pub(crate) fn requests_short_personal_draft(prompt: &str) -> bool {
+    let prompt = prompt.trim_start().to_lowercase();
+    let starts = |verbs: &[&str]| verbs.iter().any(|verb| prompt.starts_with(verb));
+    let contains = |terms: &[&str]| terms.iter().any(|term| prompt.contains(term));
+    (starts(&["напиши ", "составь ", "набросай "])
+        && contains(&["от моего имени", "в моём стиле", "в моем стиле"])
+        && contains(&["коротк", "кратк"])
+        && contains(&["письмо", "сообщение", "пост"]))
+        || (starts(&["write ", "draft "])
+            && contains(&["on my behalf", "in my voice"])
+            && contains(&["short ", "brief "])
+            && contains(&["email", "message", "post"]))
+}
+
+pub(crate) fn format_inline_list(prompt: &str) -> Option<String> {
+    let (source, count) = inline_list_request(prompt)?;
+    let has_non_time_colon = source.as_bytes().iter().enumerate().any(|(index, byte)| {
+        *byte == b':'
+            && !(index > 0
+                && source.as_bytes()[index - 1].is_ascii_digit()
+                && source
+                    .as_bytes()
+                    .get(index + 1)
+                    .is_some_and(u8::is_ascii_digit))
+    });
+    if source.chars().count() > 360 || has_non_time_colon || source.contains(['?', '!', '\n', '`'])
+    {
+        return None;
+    }
+    let statements: Vec<_> = source.split_inclusive(". ").map(str::trim).collect();
+    if statements.len() != count
+        || statements.iter().any(|statement| {
+            let mut words = statement.split_whitespace();
+            let first = words.next().unwrap_or_default().to_lowercase();
+            let command = matches!(
+                first.as_str(),
+                "создай"
+                    | "сделай"
+                    | "найди"
+                    | "отправь"
+                    | "перенеси"
+                    | "напиши"
+                    | "запусти"
+                    | "подготовь"
+                    | "проверь"
+                    | "измени"
+                    | "используй"
+                    | "сравни"
+                    | "сохрани"
+                    | "create"
+                    | "find"
+                    | "send"
+                    | "move"
+                    | "write"
+                    | "run"
+                    | "check"
+                    | "compare"
+                    | "use"
+            );
+            command || words.count() < 2
+        })
+    {
+        return None;
+    }
+    Some(
+        statements
+            .iter()
+            .map(|statement| format!("- {statement}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+fn inline_list_request(prompt: &str) -> Option<(&str, usize)> {
+    let (source, instruction) = prompt
+        .trim()
+        .trim_end_matches(['.', '!', '?'])
+        .rsplit_once(". ")?;
+    let source = &prompt.trim()[..source.len() + 1];
+    let instruction = instruction.trim().to_lowercase();
+    let instruction = instruction
+        .strip_suffix(" без вступления")
+        .or_else(|| instruction.strip_suffix(" with no introduction"))
+        .unwrap_or(&instruction);
+    let list_formats = [
+        ("дай ровно ", " маркированного списка"),
+        ("оформи в ", " маркированного списка"),
+        ("give exactly ", " bullet points"),
+        ("format as ", " bullet points"),
+        ("резюмируй ровно ", ""),
+        ("сократи до ", ""),
+    ];
+    let count = list_formats.iter().find_map(|(start, end)| {
+        let value = instruction.strip_prefix(start)?.strip_suffix(end)?;
+        match value {
+            "два пункта" | "двумя пунктами" | "two" => Some(2),
+            "три пункта" | "тремя пунктами" | "three" => Some(3),
+            "четыре пункта" | "четырьмя пунктами" | "four" => Some(4),
+            _ => value
+                .strip_suffix(" пункта")
+                .or_else(|| value.strip_suffix(" пунктов"))
+                .unwrap_or(value)
+                .parse()
+                .ok(),
+        }
+    })?;
+    (2..=4).contains(&count).then_some((source, count))
+}
+
+pub(crate) const TASK_START: &str = "task_start";
+pub(crate) const USER_MESSAGE: &str = "user_message";
+const PROGRESS_LIMIT: usize = 360;
+const MESSAGE_LIMIT: usize = 12_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskMode {
+    #[default]
+    Start,
+    PrepareOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Channel {
+    Progress,
+    Message,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartArguments {
+    mode: TaskMode,
+    text: String,
+    reason: Option<String>,
+    assumption: Option<String>,
+    stop_before: Option<String>,
+    #[serde(default)]
+    independent_review: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MessageArguments {
+    channel: Channel,
+    text: String,
+}
+
+pub(crate) fn tools() -> [ToolSpec; 2] {
+    [
+        ToolSpec {
+            name: TASK_START,
+            description: "Announce a useful first step when ready to do it. If work must wait for a user decision, call ask_user directly. Use prepare_only when you can actually inspect or draft before an unresolved irreversible action.",
+            schema: json!({"type":"object","properties":{
+                "mode":{"type":"string","enum":["start","prepare_only"]},
+                "text":{"type":"string","description":"One brief sentence in the user's language."},
+                "reason":{"type":"string","description":"Why this start is appropriate, if material."},
+                "assumption":{"type":"string","description":"Material assumption for reversible work."},
+                "stop_before":{"type":"string","description":"For prepare_only, the unresolved action that needs the user's decision."},
+                "independent_review":{"type":"boolean","description":"Set true when a wrong result could have serious consequences."}
+            },"required":["mode","text"],"additionalProperties":false}),
+        },
+        ToolSpec {
+            name: USER_MESSAGE,
+            description: "Deliver an intermediate result. Progress stays in the activity trace. Message shows Markdown as written in chat. Use ask_user to wait for input and a normal reply for the final answer.",
+            schema: json!({"type":"object","properties":{
+                "channel":{"type":"string","enum":["progress","message"]},
+                "text":{"type":"string","minLength":1,"maxLength":MESSAGE_LIMIT,"description":format!("Use the user's language. Progress: at most {PROGRESS_LIMIT} characters.")}
+            },"required":["channel","text"],"additionalProperties":false}),
+        },
+    ]
+}
+
+#[derive(Default)]
+pub(crate) struct TurnCommunication {
+    mode: TaskMode,
+    started: bool,
+    began_operations: bool,
+    independent_review: bool,
+    delivered: HashSet<(Channel, String)>,
+}
+
+impl TurnCommunication {
+    pub(crate) fn mode(&self) -> TaskMode {
+        self.mode
+    }
+
+    pub(crate) fn independent_review(&self) -> bool {
+        self.independent_review
+    }
+
+    pub(crate) fn next_input(&mut self) {
+        self.started = false;
+        self.began_operations = false;
+        self.delivered.clear();
+    }
+
+    pub(crate) fn handles(name: &str) -> bool {
+        matches!(name, TASK_START | USER_MESSAGE)
+    }
+
+    pub(crate) fn before_action(&mut self, call: &ToolCall, isolated_output: bool) -> bool {
+        self.began_operations = true;
+        self.mode == TaskMode::Start
+            || matches!(
+                call.name.as_str(),
+                "read_file"
+                    | "read_artifact"
+                    | crate::skill_workflow::READ
+                    | crate::skill_workflow::PREPARE
+                    | crate::skill_workflow::OUTLINE
+                    | decision::ASK_USER
+                    | crate::routing::CATALOG
+                    | crate::routing::ROUTE
+                    | crate::routing::WEB_READ
+                    | crate::web_evidence::SUBMIT
+                    | crate::web_search::TOOL
+                    | crate::weather::CURRENT
+                    | crate::chat_cards::CHART
+                    | crate::chat_cards::ITINERARY
+                    | crate::chat_history::SEARCH
+                    | crate::chat_history::READ
+                    | crate::chat_history::RECENT
+                    | crate::result_route::TOOL
+                    | crate::word_tools::READ
+                    | crate::document_tools::VERIFY
+            )
+            || (isolated_output
+                && matches!(
+                    call.name.as_str(),
+                    "write_artifact"
+                        | crate::word_tools::WRITE
+                        | crate::word_tools::EDIT
+                        | crate::word_tools::FILL
+                        | crate::document_tools::CREATE
+                        | crate::document_tools::WRITE
+                ))
+    }
+
+    pub(crate) fn deliver(
+        &mut self,
+        call: &ToolCall,
+        host: &impl Host,
+    ) -> Result<&'static str, String> {
+        if call.name == TASK_START {
+            if self.started {
+                return Ok("The task start has already been delivered.");
+            }
+            if self.began_operations {
+                return Err("Declare task_start before the first operational tool.".into());
+            }
+            let input: StartArguments =
+                serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
+            validate(&input.text, 360)?;
+            for value in [&input.reason, &input.assumption, &input.stop_before]
+                .into_iter()
+                .flatten()
+            {
+                validate(value, 360)?;
+            }
+            if self.mode == TaskMode::PrepareOnly && input.mode == TaskMode::Start {
+                return Err("Preparation mode remains active for this run. Ask for the user's decision before proceeding.".into());
+            }
+            self.mode = input.mode;
+            self.independent_review |= input.independent_review;
+            self.started = true;
+            host.emit(Event::TaskStarted {
+                mode: input.mode,
+                text: input.text,
+                reason: input.reason,
+                assumption: input.assumption,
+                stop_before: input.stop_before,
+            });
+            return Ok("Task start delivered.");
+        }
+
+        let input: MessageArguments =
+            serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
+        validate(
+            &input.text,
+            if input.channel == Channel::Progress {
+                PROGRESS_LIMIT
+            } else {
+                MESSAGE_LIMIT
+            },
+        )?;
+        if !self.delivered.insert((input.channel, input.text.clone())) {
+            return Ok("This message has already been delivered.");
+        }
+        host.emit(match input.channel {
+            Channel::Progress => Event::Progress { text: input.text },
+            Channel::Message => Event::UserMessage { text: input.text },
+        });
+        Ok("Message delivered.")
+    }
+}
+
+fn validate(text: &str, max: usize) -> Result<(), String> {
+    if text.trim().is_empty() || text.chars().count() > max || text.contains('\0') {
+        return Err(format!(
+            "Provide non-empty text of at most {max} characters."
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_list_keeps_facts_and_leaves_operations_to_the_agent() {
+        let text = "Совещание перенесли на пятницу, 10:00. Вопросы нужны до четверга. Дай ровно два пункта маркированного списка без вступления.";
+        assert_eq!(
+            format_inline_list(text).as_deref(),
+            Some("- Совещание перенесли на пятницу, 10:00.\n- Вопросы нужны до четверга.")
+        );
+        assert!(format_inline_list(&text.replace("два пункта", "три пункта")).is_none());
+        let action = "Найди вчерашний отчёт. Проверь итоговую сумму. Дай ровно два пункта маркированного списка без вступления.";
+        assert!(format_inline_list(action).is_none());
+    }
+
+    #[test]
+    fn brief_evaluation_guidance_preserves_factual_yes_or_no() {
+        assert!(matches!(
+            answer_guidance("Это хорошая мера? Ответь одним словом.", true),
+            Some(AnswerGuidance::BriefEvaluation(_))
+        ));
+        assert!(
+            answer_guidance(
+                "Назвал ли автор это хорошее решение? Ответь одним словом.",
+                true
+            )
+            .is_none()
+        );
+        assert_eq!(
+            short_condition(
+                "Зависит от того, улучшатся ли автобусы без ущерба для доступа к центру.\n\nРассмотрим выгоды отдельно."
+            ),
+            Some("Зависит от того, улучшатся ли автобусы без ущерба для доступа к центру.")
+        );
+        assert!(short_condition("Зависит от обстоятельств.").is_none());
+    }
+}

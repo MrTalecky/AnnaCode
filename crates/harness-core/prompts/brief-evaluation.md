@@ -1,0 +1,1 @@
+Start with “It depends on” and answer in one short sentence. If the source names a goal and an objection, include both details and weigh the concrete benefit against the risk behind the objection. Use only facts supported by the request or evidence.

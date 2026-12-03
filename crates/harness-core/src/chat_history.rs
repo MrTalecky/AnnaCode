@@ -1,0 +1,346 @@
+use crate::{Host, ToolCall, ToolSpec, ToolStatus, tool_result::ToolFailure};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+pub(crate) const SEARCH: &str = "search_chat_history";
+pub(crate) const READ: &str = "read_chat_history";
+pub(crate) const RECENT: &str = "list_recent_chats";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HistoryRequest {
+    Search {
+        query: String,
+        chat_id: Option<String>,
+        author: Option<HistoryAuthor>,
+        after: Option<String>,
+        before: Option<String>,
+        #[serde(default)]
+        offset: usize,
+    },
+    Read {
+        chat_id: String,
+        message_id: String,
+        match_offset: Option<usize>,
+        #[serde(default)]
+        offset: usize,
+    },
+    Recent {
+        period: Option<RecentPeriod>,
+        after: Option<String>,
+        before: Option<String>,
+        limit: Option<usize>,
+        #[serde(default)]
+        offset: usize,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecentPeriod {
+    Today,
+    Yesterday,
+    LastWeek,
+    LastSevenDays,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryAuthor {
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct HistoryResult {
+    pub messages: Vec<HistoryMessage>,
+    #[serde(default)]
+    pub chats: Vec<RecentChat>,
+    pub next_offset: Option<usize>,
+    pub scope: HistoryScope,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct RecentChat {
+    pub chat_id: String,
+    pub chat_title: String,
+    pub last_message_id: String,
+    pub last_activity_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryScope {
+    Project,
+    Unassigned,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct HistoryMessage {
+    pub chat_id: String,
+    pub message_id: String,
+    pub chat_title: String,
+    pub author: HistoryAuthor,
+    pub date: Option<String>,
+    pub date_kind: Option<DateKind>,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_offset: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DateKind {
+    Message,
+    Turn,
+}
+
+pub(crate) fn tools() -> [ToolSpec; 3] {
+    [
+        ToolSpec {
+            name: SEARCH,
+            description: "Find previous messages by topic. If the user refers to their last chat or a time window, call list_recent_chats first to identify the chat even when the topic is known. Search within that chat_id. Read the original when a hit does not settle the question.",
+            schema: json!({"type":"object","properties":{
+                "query":{"type":"string","maxLength":200,"description":"Topic terms or a phrase from the discussion. Use an empty query only with a date filter."},
+                "chat_id":{"type":"string","description":"Optional chat ID or complete chat-history link. This only narrows the existing access scope."},
+                "author":{"type":"string","enum":["user","assistant"]},
+                "after":{"type":"string","description":"Inclusive local date YYYY-MM-DD"},
+                "before":{"type":"string","description":"Inclusive local date YYYY-MM-DD"},
+                "offset":{"type":"integer","minimum":0,"description":"Pass next_offset with the same filters only if more results are needed."}
+            },"required":["query"],"additionalProperties":false}),
+        },
+        ToolSpec {
+            name: RECENT,
+            description: "Use first for the user's last chat, yesterday or another time window, even if a topic is named. For the last chat, set limit to 1. Returns chat IDs and message anchors. Then search within that chat or read its anchor.",
+            schema: json!({"type":"object","properties":{
+                "period":{"type":"string","enum":["today","yesterday","last_week","last_seven_days"],"description":"Local time window. last_week is the previous Monday through Sunday. Use period or explicit dates."},
+                "after":{"type":"string","description":"Inclusive local date YYYY-MM-DD. Omit period when using dates."},
+                "before":{"type":"string","description":"Inclusive local date YYYY-MM-DD. Omit period when using dates."},
+                "limit":{"type":"integer","minimum":1,"maximum":20,"description":"Use 1 for the last chat. Defaults to 6."},
+                "offset":{"type":"integer","minimum":0,"description":"The previous next_offset, with the same filters and limit."}
+            },"additionalProperties":false}),
+        },
+        ToolSpec {
+            name: READ,
+            description: "Read a specific original message and its neighbors. Pass match_offset from search to open a long message near the match, for example to verify whether a proposal was accepted.",
+            schema: json!({"type":"object","properties":{
+                "chat_id":{"type":"string","description":"Exact chat ID returned with the message."},
+                "message_id":{"type":"string","description":"Exact message ID returned by history search."},
+                "match_offset":{"type":"integer","minimum":0,"description":"Use the search hit's match_offset on the first read to include nearby messages."},
+                "offset":{"type":"integer","minimum":0,"description":"On subsequent reads, use next_offset from the previous read only if the relevant passage continues. Omit match_offset when continuing."}
+            },
+                "required":["chat_id","message_id"],"additionalProperties":false}),
+        },
+    ]
+}
+
+pub(crate) async fn execute(
+    call: &ToolCall,
+    host: &impl Host,
+    cancel: &CancellationToken,
+) -> Result<String, ToolFailure> {
+    let mut args: serde_json::Value =
+        serde_json::from_str(&call.arguments).map_err(|_| "Invalid history request.")?;
+    let fields = args.as_object_mut().ok_or("Invalid history request.")?;
+    if fields.contains_key("kind") {
+        return Err("Invalid history request.".into());
+    }
+    let kind = match call.name.as_str() {
+        SEARCH => "search",
+        READ => "read",
+        RECENT => "recent",
+        _ => return Err("Invalid history tool.".into()),
+    };
+    fields.insert("kind".into(), kind.into());
+    let mut request: HistoryRequest =
+        serde_json::from_value(args).map_err(|_| "Invalid history request.")?;
+    match &mut request {
+        HistoryRequest::Search {
+            query,
+            chat_id,
+            after,
+            before,
+            ..
+        } => {
+            if query.chars().count() > 200
+                || (query.trim().is_empty() && after.is_none() && before.is_none())
+            {
+                return Err("Provide a short topic or at least one date filter.".into());
+            }
+            if let Some(id) = chat_id {
+                *id = search_chat_id(id)
+                    .ok_or("Use an exact chat ID or chat-history link.")?
+                    .into();
+            }
+        }
+        HistoryRequest::Read {
+            chat_id,
+            message_id,
+            ..
+        } if !valid_id(chat_id) || !valid_id(message_id) => {
+            return Err("Use the exact chat and message IDs returned by history search.".into());
+        }
+        HistoryRequest::Read {
+            match_offset: Some(_),
+            offset,
+            ..
+        } if *offset != 0 => {
+            return Err("Use match_offset for the first read or offset to continue.".into());
+        }
+        HistoryRequest::Recent { period, after, before, limit, .. }
+            if limit.is_some_and(|value| !(1..=20).contains(&value))
+                || (period.is_some() && (after.is_some() || before.is_some())) => {
+            return Err("Use a relative period or explicit dates, and a limit from 1 to 20.".into());
+        }
+        _ => {}
+    }
+    let recent = match &request {
+        HistoryRequest::Recent { limit, .. } => Some(limit.unwrap_or(6)),
+        _ => None,
+    };
+    let result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(ToolFailure::canceled()),
+        value = tokio::time::timeout(std::time::Duration::from_secs(8), host.chat_history(request)) =>
+            value.map_err(|_| ToolFailure::new(ToolStatus::Unavailable, "Chat history did not respond."))??,
+    };
+    if let Some(limit) = recent {
+        let chats: Vec<_> = result.chats.into_iter().take(limit)
+            .filter(|chat| valid_id(&chat.chat_id) && valid_id(&chat.last_message_id))
+            .map(|chat| json!({
+                "link": format!("chat-history://{}/{}", chat.chat_id, chat.last_message_id),
+                "chat": chat,
+            }))
+            .collect();
+        return Ok(json!({"chats": chats, "next_offset": result.next_offset, "scope": result.scope}).to_string());
+    }
+    let messages: Vec<_> = result
+        .messages
+        .into_iter()
+        .take(6)
+        .filter(|message| valid_id(&message.chat_id) && valid_id(&message.message_id))
+        .map(|message| {
+            json!({
+                "link": format!("chat-history://{}/{}", message.chat_id, message.message_id),
+                "message": message,
+            })
+        })
+        .collect();
+    serde_json::to_string(
+        &json!({"matches":messages,"next_offset":result.next_offset,"scope":result.scope}),
+    )
+    .map_err(|error| error.to_string().into())
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|value| value.is_ascii_hexdigit())
+}
+
+fn search_chat_id(value: &str) -> Option<&str> {
+    // Some models omit the scheme when copying the two IDs from a message link.
+    let value = value.strip_prefix("chat-history://").unwrap_or(value);
+    let chat_id = match value.split_once('/') {
+        Some((chat, message)) if valid_id(message) => chat,
+        Some(_) => return None,
+        None => value,
+    };
+    valid_id(chat_id).then_some(chat_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Event, Permission};
+
+    struct LocalHistory;
+
+    impl Host for LocalHistory {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool {
+            false
+        }
+        fn chat_history_available(&self) -> bool {
+            true
+        }
+        async fn chat_history(&self, request: HistoryRequest) -> Result<HistoryResult, String> {
+            if matches!(request, HistoryRequest::Recent { period: Some(RecentPeriod::Yesterday), limit: Some(1), .. }) {
+                return Ok(HistoryResult {
+                    messages: vec![],
+                    chats: vec![RecentChat {
+                        chat_id: "a".repeat(32),
+                        chat_title: "Launch".into(),
+                        last_message_id: "b".repeat(32),
+                        last_activity_date: Some("2026-11-26".into()),
+                    }],
+                    next_offset: Some(1),
+                    scope: HistoryScope::Unassigned,
+                });
+            }
+            assert!(
+                matches!(request, HistoryRequest::Search { query, chat_id: Some(chat_id), author: Some(HistoryAuthor::User),
+                after: Some(after), .. } if query == "rollout" && chat_id == "a".repeat(32) && after == "2026-11-26")
+            );
+            Ok(HistoryResult {
+                messages: vec![HistoryMessage {
+                    chat_id: "a".repeat(32),
+                    message_id: "b".repeat(32),
+                    chat_title: "Launch".into(),
+                    author: HistoryAuthor::User,
+                    date: Some("2026-11-26".into()),
+                    date_kind: Some(DateKind::Message),
+                    text: "Approved rollout by region.".into(),
+                    match_offset: Some(123),
+                }],
+                chats: vec![],
+                next_offset: Some(6),
+                scope: HistoryScope::Unassigned,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn history_tool_returns_exact_citation_metadata_and_a_continuation() {
+        let call = ToolCall {
+            id: "history".into(),
+            name: SEARCH.into(),
+            arguments: json!({
+                "query":"rollout",
+                "chat_id":format!("chat-history://{}/{}", "a".repeat(32), "b".repeat(32)),
+                "author":"user",
+                "after":"2026-11-26"
+            }).to_string(),
+        };
+        let output = execute(&call, &LocalHistory, &CancellationToken::new())
+            .await
+            .unwrap();
+        let result: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let hit = &result["matches"][0];
+        assert_eq!(
+            hit["link"],
+            format!("chat-history://{}/{}", "a".repeat(32), "b".repeat(32))
+        );
+        assert_eq!(hit["message"]["author"], "user");
+        assert_eq!(hit["message"]["date"], "2026-11-26");
+        assert_eq!(hit["message"]["match_offset"], 123);
+        assert_eq!(result["next_offset"], 6);
+        assert_eq!(result["scope"], "unassigned");
+    }
+
+    #[tokio::test]
+    async fn recent_history_returns_navigation_metadata_without_message_bodies() {
+        let call = ToolCall {
+            id: "recent".into(),
+            name: RECENT.into(),
+            arguments: r#"{"period":"yesterday","limit":1}"#.into(),
+        };
+        let output = execute(&call, &LocalHistory, &CancellationToken::new()).await.unwrap();
+        let result: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert!(result.get("matches").is_none());
+        assert_eq!(result["chats"][0]["chat"]["last_activity_date"], "2026-11-26");
+        assert_eq!(result["chats"][0]["link"], format!("chat-history://{}/{}", "a".repeat(32), "b".repeat(32)));
+        assert_eq!(result["next_offset"], 1);
+        let invalid = ToolCall { arguments: r#"{"period":"yesterday","after":"2026-11-01"}"#.into(), ..call };
+        assert!(execute(&invalid, &LocalHistory, &CancellationToken::new()).await.is_err());
+    }
+}

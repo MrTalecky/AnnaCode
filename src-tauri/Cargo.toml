@@ -1,0 +1,44 @@
+[package]
+name = "annacode"
+version = "0.1.0"
+edition = "2024"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.22"
+cpal = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+sha2 = "0.10"
+whisper-rs = "0.16"
+harness-core = { path = "../crates/harness-core" }
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["sync", "fs", "io-util"] }
+tokio-util = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+yaml_serde = "0.10"
+tempfile = "3"
+calamine = "0.39.0"
+csv = "1.4.0"
+pdf-extract = "0.12.1"
+quick-xml = "0.42"
+zip = { version = "9.9.0", default-features = false }
+tauri-plugin-clipboard-manager = "2"
+tokio-tungstenite = "0.29"
+futures-util = "0.3"
+which = "7"
+process-wrap = { version = "10", default-features = false, features = ["tokio1", "process-group", "job-object"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+getrandom = "0.4"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSDictionary", "NSError", "NSGeometry", "NSValue", "NSURL", "NSURLRequest"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSBitmapImageRep", "NSImage", "NSImageRep", "NSView", "NSResponder"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKSnapshotConfiguration", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKPreferences", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "block2"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat", "block2"] }
+security-framework = "3.7"
