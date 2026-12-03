@@ -24,6 +24,8 @@ pub struct Installation {
     enabled: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     disabled_servers: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    disabled_tools: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +114,7 @@ struct AgentView {
 struct ServerView {
     id: String,
     transport: &'static str,
+    disabled_tools: BTreeSet<String>,
     label: String,
     profile: CapabilityProfile,
     enabled: bool,
@@ -168,12 +171,14 @@ pub async fn import_plugin(
         root,
         enabled: false,
         disabled_servers: BTreeSet::new(),
+        disabled_tools: Default::default(),
     };
     let mut package = inspect(&entry)?;
     let mut store = state.store.lock().expect("session state");
     if let Some(installed) = store.plugins.iter().find(|item| item.root == entry.root) {
         package.view.enabled = installed.enabled;
         for server in &mut package.view.servers {
+            server.disabled_tools = installed.disabled_tools.get(&server.id).cloned().unwrap_or_default();
             server.enabled = !installed.disabled_servers.contains(&server.id);
         }
         return Ok(Some(package.view));
@@ -236,6 +241,42 @@ pub fn set_plugin_enabled(
     if !enabled {
         state.invalidate_extensions(&store);
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn inspect_connector_tools(state: State<'_, AppState>, folder: String, server_id: String) -> Result<Vec<Value>, String> {
+    let (server, revision) = {
+        let store = state.store.lock().expect("session state");
+        let entry = store.plugins.iter().find(|e| e.root == Path::new(&folder) && e.enabled
+            && !e.disabled_servers.contains(&server_id)).ok_or("Enable the connector first.")?;
+        let server = inspect(entry)?.servers.into_iter().find(|s| s.id == server_id).ok_or("Unknown server.")?;
+        (server, state.extensions_revision.lock().expect("extension state").clone())
+    };
+    server.inspect_tools(revision).await
+}
+
+#[tauri::command]
+pub fn set_connector_tool_enabled(state: State<'_, AppState>, folder: String, server_id: String, name: String, enabled: bool) -> Result<(), String> {
+    update_tool_access(&state, folder, server_id, name, enabled)
+}
+
+fn update_tool_access(state: &AppState, folder: String, server_id: String, name: String, enabled: bool) -> Result<(), String> {
+    let mut store = state.store.lock().expect("session state");
+    let entry = store.plugins.iter_mut().find(|e| e.root == Path::new(&folder) && e.enabled).ok_or("Unknown or disabled package.")?;
+    if name.is_empty() || name.len() > 1024 || !inspect(entry)?.servers.iter().any(|s| s.id == server_id) {
+        return Err("Unknown server or invalid tool name.".into());
+    }
+    let previous = entry.disabled_tools.clone();
+    let disabled = entry.disabled_tools.entry(server_id.clone()).or_default();
+    if enabled { disabled.remove(&name); } else { disabled.insert(name); }
+    if disabled.is_empty() { entry.disabled_tools.remove(&server_id); }
+    if previous == entry.disabled_tools { return Ok(()); }
+    if let Err(e) = state.save(&store) {
+        store.plugins.iter_mut().find(|e| e.root == Path::new(&folder)).unwrap().disabled_tools = previous;
+        return Err(e);
+    }
+    if !enabled { state.invalidate_extensions(&store); }
     Ok(())
 }
 
@@ -332,6 +373,7 @@ pub fn turn_extensions(
                 if let (Some(revision), Some(skill)) = (package.personal_revision, package.skills.first()) {
                     extensions.personal_skill_revisions.insert(skill.id.clone(), revision);
                 }
+                extensions.disabled_tools.extend(entry.disabled_tools.clone());
                 extensions.skills.extend(package.skills);
                 extensions.local_agents.extend(package.agents);
                 extensions.servers.extend(package.servers.into_iter()
@@ -487,6 +529,7 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
         skills.push(skill);
     }
     for server in &mut view.servers {
+        server.disabled_tools = entry.disabled_tools.get(&server.id).cloned().unwrap_or_default();
         server.enabled = !entry.disabled_servers.contains(&server.id);
     }
     Ok(Package {
@@ -818,6 +861,7 @@ fn load_servers(
                 let id = format!("{identity}:{name}");
                 view.servers.push(ServerView {
                     id: id.clone(),
+                    disabled_tools: Default::default(),
                     label: name,
                     profile,
                     enabled: true,
@@ -1034,7 +1078,7 @@ mod tests {
         fs::write(root.join(MANIFEST), json!({"name":"file-fixture","mcpServers":{
             "inbox":server("read","path"),"output":server("write","path"),"invalid":server("write","")
         }}).to_string()).unwrap();
-        let entry = Installation { root, personal_name: None, enabled: true, disabled_servers: Default::default() };
+        let entry = Installation { root, personal_name: None, enabled: true, disabled_servers: Default::default(), disabled_tools: Default::default() };
         let package = inspect(&entry).unwrap();
         assert!(package.view.issues.iter().any(|issue| issue.contains("file_write")));
         let runtime = turn_extensions(vec![entry], CancellationToken::new(), None, false);
@@ -1058,7 +1102,7 @@ mod tests {
         fs::write(root.join(MANIFEST), json!({"name":"desktop-fixture","mcpServers":{
             "valid":server("read"),"invalid":server("write")
         }}).to_string()).unwrap();
-        let entry = Installation { root, personal_name: None, enabled: true, disabled_servers: Default::default() };
+        let entry = Installation { root, personal_name: None, enabled: true, disabled_servers: Default::default(), disabled_tools: Default::default() };
         let package = inspect(&entry).unwrap();
         assert!(package.view.issues.iter().any(|issue| issue.contains("native_tools")));
         let runtime = turn_extensions(vec![entry], CancellationToken::new(), None, false);
@@ -1103,6 +1147,7 @@ mod tests {
             root,
             enabled: false,
             disabled_servers: BTreeSet::new(),
+            disabled_tools: Default::default(),
         };
         let package = inspect(&entry).unwrap();
         assert_eq!(package.view.agents.iter().map(|agent| agent.name.as_str()).collect::<Vec<_>>(), ["helper"]);
@@ -1198,6 +1243,8 @@ mod tests {
         update_connector(&state, folder, calendar, false).unwrap();
         assert!(revision.is_cancelled());
 
+        let notes = package.view.servers.iter().find(|s| s.label == "notes").unwrap().id.clone();
+        update_tool_access(&state, folder.into(), notes.clone(), "write".into(), false).unwrap();
         let reopened = AppState::load(data).unwrap();
         let entries = reopened.store.lock().unwrap().plugins.clone();
         let reopened_view = inspect(&entries[0]).unwrap().view;
@@ -1205,6 +1252,7 @@ mod tests {
         assert!(reopened_view.servers.iter().any(|server| server.id == *calendar && !server.enabled));
         let runtime = turn_extensions(entries, CancellationToken::new(), None, false);
         assert_eq!(runtime.servers.len(), 1);
+        assert!(runtime.disabled_tools[&notes].contains("write"));
         assert!(runtime.servers[0].id.ends_with(":notes"));
         assert!(runtime.skills.iter().any(|skill| skill.id.ends_with(":dev-note")));
         assert!(runtime.capabilities.iter().any(|item| item.id == *calendar && !item.enabled));
@@ -1224,6 +1272,7 @@ mod tests {
             root: root.clone(),
             enabled: false,
             disabled_servers: BTreeSet::new(),
+            disabled_tools: Default::default(),
         })
         .unwrap();
         assert_eq!(package.view.name, "dev-note");
@@ -1241,6 +1290,7 @@ mod tests {
             root,
             enabled: true,
             disabled_servers: BTreeSet::new(),
+            disabled_tools: Default::default(),
         })
         .unwrap();
         assert_eq!(package.view.name, "plugin-dev");

@@ -75,6 +75,7 @@ pub(super) fn save_personal_skill(
         enabled: true,
         root: root.path().canonicalize().map_err(|e| e.to_string())?,
         disabled_servers: BTreeSet::new(),
+        disabled_tools: Default::default(),
     };
     store.plugins.push(entry);
     if let Err(error) = state.save(&store) {
@@ -163,6 +164,7 @@ mod tests {
             personal_name: None,
             enabled: true,
             disabled_servers: Default::default(),
+            disabled_tools: Default::default(),
         });
         assert!(save_personal_skill(&state, &foreign).is_err());
         assert_eq!(
@@ -427,6 +429,7 @@ mod tests {
             personal_name: None,
             enabled: true,
             disabled_servers: Default::default(),
+            disabled_tools: Default::default(),
         });
         let skills = catalog(&state).skills;
         let plugin_id = &skills

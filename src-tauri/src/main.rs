@@ -259,6 +259,7 @@ impl AppState {
 
     fn invalidate_extensions(&self, store: &SessionStore) {
         for (id, session) in &store.sessions {
+            session.approval.grants.lock().expect("approval grants").clear();
             background::request_stop(self, id, session);
         }
         let revision =
@@ -270,7 +271,8 @@ impl AppState {
 #[derive(Default)]
 struct Approval {
     next_id: AtomicU64,
-    pending: Mutex<Option<(u64, oneshot::Sender<bool>)>>,
+    pending: Mutex<Option<(u64, oneshot::Sender<(bool, bool)>)>>,
+    grants: Mutex<std::collections::HashSet<(String, String)>>,
 }
 
 struct DesktopHost<'a> {
@@ -456,6 +458,12 @@ impl Host for DesktopHost<'_> {
         if self.bypass_permissions {
             return !self.cancel.is_cancelled();
         }
+        let key = (permission.title.clone(), permission.details.clone());
+        if self.approval.grants.lock().expect("approval grants").contains(&key) {
+            if self.cancel.is_cancelled() { return false; }
+            self.emit(Event::Progress { text: format!("Session permission applied: {}", permission.title) });
+            return true;
+        }
         let id = self.approval.next_id.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = oneshot::channel();
         *self.approval.pending.lock().expect("approval state") = Some((id, send));
@@ -467,7 +475,10 @@ impl Host for DesktopHost<'_> {
             biased;
             _ = self.cancel.cancelled() => false,
             result = receive => match result {
-                Ok(allowed) => {
+                Ok((allowed, for_session)) => {
+                    if allowed && for_session {
+                        self.approval.grants.lock().expect("approval grants").insert(key);
+                    }
                     self.emit(Event::ApprovalResolved { id, allowed });
                     allowed
                 }
@@ -530,6 +541,7 @@ fn assign_workspace(
     if session.workspace.is_some() && Message::pending_decision(&session.history).is_some() {
         return Err("Answer the pending question before changing projects.".into());
     }
+    session.approval.grants.lock().expect("approval grants").clear();
     let previous = session.workspace.replace(path.to_path_buf());
     let previous_start =
         std::mem::replace(&mut session.project_history_start, session.history.len());
@@ -646,6 +658,7 @@ impl AppState {
             return Err("A worktree already exists at the session's checkout path.".into());
         }
         harness_core::create_session_worktree(&project, &path)?;
+        session.approval.grants.lock().expect("approval grants").clear();
         session.worktree = Some(path.clone());
         if let Err(error) = self.save(&store) {
             store.sessions.get_mut(session_id).expect("existing session").worktree = None;
@@ -1372,11 +1385,17 @@ async fn wait_for_project_memory(state: &AppState, project: &Path, cancel: &Canc
 }
 
 #[tauri::command]
+async fn source_icon(host: String) -> Option<String> {
+    harness_core::source_icon(&host).await
+}
+
+#[tauri::command]
 fn decide(
     state: State<'_, AppState>,
     session_id: String,
     id: u64,
     allow: bool,
+    for_session: Option<bool>,
 ) -> Result<(), String> {
     let approvals = state
         .store
@@ -1391,7 +1410,7 @@ fn decide(
         return Err("This approval request is no longer active.".into());
     }
     if let Some((_, send)) = pending.take() {
-        send.send(allow)
+        send.send((allow, for_session.unwrap_or(false)))
             .map_err(|_| "This approval request is no longer active.".to_string())?;
     }
     Ok(())
@@ -1707,10 +1726,13 @@ fn main() {
             library::open_message_link,
             library::load_image_thumbnail,
             extensions::import_plugin,
+            source_icon,
             extensions::list_plugins,
             extensions::save_skill_proposal,
             extensions::set_plugin_enabled,
             extensions::set_connector_enabled,
+            extensions::inspect_connector_tools,
+            extensions::set_connector_tool_enabled,
             extensions::remove_plugin,
             voice::voice_model_ready,
             voice::download_voice_model,
@@ -2038,10 +2060,14 @@ mod tests {
             async {
                 tokio::task::yield_now().await;
                 let (_, send) = host.approval.pending.lock().unwrap().take().unwrap();
-                send.send(true).unwrap();
+                send.send((true, true)).unwrap();
             }
         );
         assert!(allowed);
+        assert!(host.approve(Permission { title: "Run check".into(), details: "test".into() }).await);
+        assert_eq!(host.approval.next_id.load(Ordering::Relaxed), 1);
+        assert!(!host.approval.grants.lock().unwrap().contains(&("Run check".into(), "another command".into())));
+        assert!(Session::default().approval.grants.lock().unwrap().is_empty());
         host.emit(Event::ToolFinished {
             id: "check".into(),
             name: "run_check".into(),
@@ -2059,6 +2085,7 @@ mod tests {
                 "tool_started",
                 "approval_requested",
                 "approval_resolved",
+                "progress",
                 "tool_finished"
             ]
         );

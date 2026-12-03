@@ -21,6 +21,7 @@ mod preview;
 mod preview_repair;
 mod preview_scenario;
 mod public_web;
+pub use public_web::source_icon;
 mod quiz;
 mod result_route;
 mod routing;
@@ -894,7 +895,7 @@ pub async fn run_session(
         }
         if remaining == 0 {
             return Err(
-                "Stopped at the model request limit. Use a more focused prompt to continue.".into(),
+                "Stopped at the model request limit (12 requests). Review the last completed action before continuing.".into(),
             );
         }
         if read_input != current_input {
@@ -1188,7 +1189,7 @@ pub async fn run_session(
                 }
             }
         }
-        let provider_messages = if can_ask && !extensions.chat_only {
+        let mut provider_messages = if can_ask && !extensions.chat_only {
             attachment_snapshots::for_provider(&messages)
         } else {
             std::borrow::Cow::Borrowed(messages.as_slice())
@@ -1199,7 +1200,15 @@ pub async fn run_session(
             tools.push(attachment_snapshots::spec());
         }
         let retry_tools;
-        let request_tools = if communication.needs_start() {
+        let final_report = remaining == 1 && !communication.needs_start() && !ask_first
+            && !waiting_for_output && !history_pending && !review_required && mcp_discovery.is_none()
+            && pending_delivery.is_none() && !withhold_draft;
+        let request_tools = if final_report {
+            if let Message::System(text) = &mut provider_messages.to_mut()[0] {
+                text.push_str("\nThis is the final model request for this turn. Report verified results, failed attempts and what remains unresolved. Do not claim incomplete actions succeeded.");
+            }
+            &[][..]
+        } else if communication.needs_start() {
             let start = tools.iter().find(|tool| tool.name == communication::TASK_START)
                 .ok_or("Background preparation requires task tools.")?;
             std::slice::from_ref(start)
@@ -1225,6 +1234,9 @@ pub async fn run_session(
                 .map(|tool| ToolSpec { name: tool.name, description: tool.description, schema: tool.schema.clone() })
                 .chain(draft_card_available.then(message_drafts::spec))
                 .collect::<Vec<_>>();
+            &retry_tools
+        } else if !communication.can_start() && tools.iter().any(|t| t.name == communication::TASK_START) {
+            retry_tools = tools.iter().filter(|t| t.name != communication::TASK_START).cloned().collect();
             &retry_tools
         } else {
             &tools

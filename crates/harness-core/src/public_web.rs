@@ -62,40 +62,65 @@ pub(crate) async fn read(url: Url, cancel: &CancellationToken) -> Result<String,
     }
 }
 
+async fn public_client(page: &Url) -> Result<reqwest::Client, ToolFailure> {
+    let host = page.domain().ok_or("Public hostname is missing.")?;
+    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, 443))
+        .await
+        .map_err(|_| {
+            ToolFailure::new(
+                ToolStatus::Unavailable,
+                "The public hostname could not be resolved.",
+            )
+        })?
+        .collect();
+    if addresses.is_empty()
+        || addresses
+            .iter()
+            .any(|address| !public_address(address.ip()))
+    {
+        return Err(ToolFailure::new(
+            ToolStatus::PermissionDenied,
+            "The hostname does not resolve exclusively to public addresses.",
+        ));
+    }
+    // Pin DNS for this hop. Every redirect is validated and resolved again.
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &addresses)
+        .build()
+        .map_err(|_| {
+            ToolFailure::new(
+                ToolStatus::Unavailable,
+                "The public web client could not be initialized.",
+            )
+        })?;
+    Ok(client)
+}
+
+/// Fetch only a small raster icon from the source's own public origin.
+pub async fn source_icon(host: &str) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let page = url(&format!("https://{host}/favicon.ico")).ok()?;
+    if page.domain()? != host { return None; }
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let mut response = public_client(&page).await.ok()?.get(page).send().await.ok()?;
+        if !response.status().is_success() { return None; }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if data.len() + chunk.len() > 64 * 1024 { return None; }
+            data.extend_from_slice(&chunk);
+        }
+        let mime = if data.starts_with(b"\x00\x00\x01\x00") { "image/x-icon" }
+            else if data.starts_with(b"\x89PNG\r\n\x1a\n") { "image/png" }
+            else { return None; };
+        Some(format!("data:{mime};base64,{}", STANDARD.encode(data)))
+    }).await.ok().flatten()
+}
+
 async fn fetch(mut page: Url) -> Result<String, ToolFailure> {
     for _ in 0..5 {
-        let host = page.domain().ok_or("Public hostname is missing.")?;
-        let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, 443))
-            .await
-            .map_err(|_| {
-                ToolFailure::new(
-                    ToolStatus::Unavailable,
-                    "The public hostname could not be resolved.",
-                )
-            })?
-            .collect();
-        if addresses.is_empty()
-            || addresses
-                .iter()
-                .any(|address| !public_address(address.ip()))
-        {
-            return Err(ToolFailure::new(
-                ToolStatus::PermissionDenied,
-                "The hostname does not resolve exclusively to public addresses.",
-            ));
-        }
-        // Pin DNS for this hop. Every redirect is validated and resolved again.
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .resolve_to_addrs(host, &addresses)
-            .build()
-            .map_err(|_| {
-                ToolFailure::new(
-                    ToolStatus::Unavailable,
-                    "The public web client could not be initialized.",
-                )
-            })?;
+        let client = public_client(&page).await?;
         let mut response = client
             .get(page.clone())
             .header(header::ACCEPT, "text/html, text/plain, application/json")

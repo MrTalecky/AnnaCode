@@ -329,6 +329,10 @@ impl TurnCommunication {
         }
     }
 
+    pub(crate) fn can_start(&self) -> bool {
+        !self.started && !self.began_operations
+    }
+
     pub(crate) fn needs_start(&self) -> bool {
         self.background && !self.started
     }
@@ -410,7 +414,7 @@ impl TurnCommunication {
                 return Ok("The task start has already been delivered.");
             }
             if self.began_operations {
-                return Err("Declare task_start before the first operational tool.".into());
+                return Err("Declare task_start before the first operational tool. Work has already started. Continue the task without calling task_start again.".into());
             }
             let mut input: StartArguments =
                 serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;

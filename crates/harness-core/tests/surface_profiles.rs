@@ -167,6 +167,23 @@ async fn native_actions_require_the_returned_schema_on_the_same_route() {
 }
 
 #[tokio::test]
+async fn disabled_native_tool_is_excluded_from_discovery_and_dispatch() {
+    let mut extensions = adapters(true);
+    extensions.disabled_tools.entry("notes".into()).or_default().insert("read_window".into());
+    let tools = extensions.servers.iter().find(|s| s.id == "notes").unwrap()
+        .inspect_tools(CancellationToken::new()).await.unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "read_window" && t["schemaBytes"].as_u64().unwrap() > 0));
+    let provider = Script(Mutex::new(VecDeque::from([
+        vec![call("route","route_source",json!({"source":"native_app","operation":"read","service":"Test Notes","target":"Test Notes window"}))],
+        vec![call("discover","mcp_tools",json!({"server":"notes","route_id":"source-1"}))],
+        vec![call("invoke","mcp_call",json!({"server":"notes","route_id":"source-1","name":"read_window","arguments":{}}))],
+    ])));
+    let (events, _) = turn(&provider, "Read the title from Test Notes.", extensions).await;
+    assert!(events.iter().any(|e| matches!(e, Event::ToolFinished{id,result,..} if id=="discover" && !result.contains("read_window"))));
+    assert!(events.iter().any(|e| matches!(e, Event::ToolFinished{id,status:ToolStatus::PermissionDenied,..} if id=="invoke")));
+}
+
+#[tokio::test]
 #[ignore = "uses OpenRouter and two local fixture adapters"]
 async fn audit_surface_profiles() {
     let provider = OpenAiProvider::new(

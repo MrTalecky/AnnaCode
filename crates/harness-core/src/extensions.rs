@@ -32,6 +32,7 @@ pub struct Extensions {
     pub allow_skill_proposals: bool,
     pub personal_skill_revisions: HashMap<String, String>,
     pub servers: Vec<McpServer>,
+    pub disabled_tools: BTreeMap<String, std::collections::BTreeSet<String>>,
     pub capabilities: Vec<crate::Capability>,
     pub seen_connector_suggestions: HashSet<String>,
     pub history_reference_off: bool,
@@ -231,8 +232,8 @@ impl ExtensionRuntime {
                 let client = self
                     .client(extensions, &input.server, host, cancel, &awaiting_approval)
                     .await?;
-                let pagination = input
-                    .cursor
+                let (remote, offset) = discovery_cursor(input.cursor)?;
+                let pagination = remote.clone()
                     .map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
                 let mut result = tokio::select! {
                     biased;
@@ -263,6 +264,9 @@ impl ExtensionRuntime {
                             })
                     });
                 }
+                if let Some(disabled) = extensions.disabled_tools.get(&input.server) {
+                    result.tools.retain(|tool| !disabled.contains(tool.name.as_ref()));
+                }
                 let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
                 if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target }) = surface_scope {
                     receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
@@ -277,16 +281,22 @@ impl ExtensionRuntime {
                 if let Some(instructions) = profile {
                     receipt["adapter_instructions"] = Value::String(instructions);
                 }
+                page_discovery(&mut receipt, remote, offset)?;
+                let names: Vec<String> = receipt["tools"].as_array().into_iter().flatten()
+                    .filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect();
                 let receipt = bounded_json(&receipt)?;
                 let route = surface_scope.and(input.route_id);
                 let discovered = self.discovered_tools.entry((input.server, route)).or_default();
-                for tool in &result.tools {
-                    discovered.entry(tool.name.to_string()).or_insert(self.batch);
+                for name in names {
+                    discovered.entry(name).or_insert(self.batch);
                 }
                 Ok(receipt)
             }
             MCP_CALL => {
                 let mut input: CallRequest = parse(&call.arguments)?;
+                if extensions.disabled_tools.get(&input.server).is_some_and(|tools| tools.contains(&input.name)) {
+                    return Err(ToolFailure::new(ToolStatus::PermissionDenied, "This tool is disabled in MCP settings."));
+                }
                 if surface_scope.is_none() && extensions.capabilities.iter().any(|cap|
                     cap.id == input.server && matches!(cap.profile.kind, crate::CapabilityKind::Browser | crate::CapabilityKind::NativeApp)
                 ) {
@@ -633,6 +643,36 @@ fn serialize_tool_success(result: &CallToolResult) -> String {
 }
 
 impl McpServer {
+    /// List tool metadata on an explicit request from the connector settings.
+    pub async fn inspect_tools(&self, revision: CancellationToken) -> Result<Vec<Value>, String> {
+        let token = revision.child_token();
+        let _guard = token.clone().drop_guard();
+        let inspect = async {
+            let client = self.connect(token.clone()).await.map_err(|e| e.detail)?;
+            let mut tools = Vec::new();
+            let mut seen = HashSet::new();
+            let mut cursor = None;
+            loop {
+                let pagination = cursor.take().map(|c| PaginatedRequestParams::default().with_cursor(Some(c)));
+                let page = discover(Duration::from_secs(15), || client.list_tools(pagination.clone()))
+                    .await.map_err(|error| error.detail)?;
+                for tool in page.tools {
+                    if tools.len() >= 4096 { return Err("Server exceeded the catalog limit.".into()); }
+                    let bytes = serde_json::to_vec(&tool).map_err(|e| e.to_string())?.len();
+                    tools.push(json!({"name":tool.name,"description":tool.description.as_deref().unwrap_or("").chars().take(300).collect::<String>(), "schemaBytes":bytes}));
+                }
+                let Some(next) = page.next_cursor else { return Ok(tools); };
+                if seen.len() >= 128 || !seen.insert(next.clone()) { return Err("Invalid MCP pagination.".into()); }
+                cursor = Some(next);
+            }
+        };
+        tokio::select! {
+            _ = revision.cancelled() => Err("Connector settings changed.".into()),
+            result = tokio::time::timeout(Duration::from_secs(25), inspect) =>
+                result.map_err(|_| "Connector inspection timed out.".to_string())?,
+        }
+    }
+
     fn destination(&self) -> String {
         match &self.transport {
             McpTransport::Stdio { command, args, .. } => {
@@ -762,6 +802,44 @@ fn parse<T: for<'de> Deserialize<'de>>(arguments: &str) -> Result<T, String> {
     serde_json::from_str(arguments).map_err(|_| "Invalid extension tool arguments.".into())
 }
 
+const DISCOVERY_CURSOR: &str = "annie-page:";
+
+fn discovery_cursor(cursor: Option<String>) -> Result<(Option<String>, usize), String> {
+    if let Some(value) = cursor.as_deref().and_then(|s| s.strip_prefix(DISCOVERY_CURSOR)) {
+        return serde_json::from_str(value).map_err(|_| "Invalid discovery cursor.".into());
+    }
+    Ok((cursor, 0))
+}
+
+// A remote MCP page may be much larger than the model-facing receipt.
+fn page_discovery(receipt: &mut Value, remote: Option<String>, offset: usize) -> Result<(), String> {
+    if offset == 0 && bounded_json(receipt).is_ok() { return Ok(()); }
+    let tools = receipt["tools"].as_array_mut().ok_or("Missing tool list.")?;
+    let all = std::mem::take(tools);
+    if offset > all.len() { return Err("Tool catalog changed. Restart discovery.".into()); }
+    let mut bytes = serde_json::to_vec(receipt).map_err(|e| e.to_string())?.len();
+    let mut page = Vec::new();
+    let mut next = offset;
+    let mut omitted = 0;
+    for tool in all.iter().skip(offset) {
+        let size = serde_json::to_vec(tool).map_err(|e| e.to_string())?.len() + 1;
+        if bytes + size > 30 * 1024 {
+            if !page.is_empty() { break; }
+            omitted += 1;
+        } else {
+            bytes += size;
+            page.push(tool);
+        }
+        next += 1;
+    }
+    receipt["tools"] = json!(page);
+    if next < all.len() {
+        receipt["nextCursor"] = json!(format!("{DISCOVERY_CURSOR}{}", json!([remote, next])));
+    }
+    if omitted > 0 { receipt["omitted_oversized_schemas"] = json!(omitted); }
+    Ok(())
+}
+
 fn bounded_json(value: &impl serde::Serialize) -> Result<String, String> {
     let output = serde_json::to_string(value).map_err(|error| error.to_string())?;
     if output.len() <= 32 * 1024 {
@@ -779,6 +857,26 @@ mod tests {
     use super::*;
     use rmcp::model::{CallToolResult, ContentBlock};
     use std::{cell::Cell, future};
+
+    #[test]
+    fn discovery_repages_large_remote_pages_without_losing_the_remote_cursor() {
+        let tools = (0..9).map(|i| json!({"name":format!("t{i}"), "description":"a".repeat(6000)})).collect::<Vec<_>>();
+        let original = json!({"tools":tools, "nextCursor":"remote-next"});
+        let mut first = original.clone();
+        page_discovery(&mut first, Some("remote-start".into()), 0).unwrap();
+        assert!(bounded_json(&first).is_ok());
+        let (remote, offset) = discovery_cursor(Some(first["nextCursor"].as_str().unwrap().into())).unwrap();
+        assert_eq!(remote.as_deref(), Some("remote-start"));
+        let mut second = original;
+        page_discovery(&mut second, remote, offset).unwrap();
+        assert_eq!(second["nextCursor"], "remote-next");
+        assert!(bounded_json(&second).is_ok());
+        assert_eq!([first["tools"].as_array().unwrap().as_slice(), second["tools"].as_array().unwrap().as_slice()].concat(), tools);
+        let mut oversized = json!({"tools":[{"name":"large","description":"a".repeat(40000)}, {"name":"small"}]});
+        page_discovery(&mut oversized, None, 0).unwrap();
+        assert_eq!(oversized["omitted_oversized_schemas"], 1);
+        assert_eq!(oversized["tools"], json!([{"name":"small"}]));
+    }
 
     #[tokio::test]
     async fn browser_scope_is_checked_before_review_and_binds_the_reviewed_arguments() {
