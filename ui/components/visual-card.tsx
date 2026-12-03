@@ -7,6 +7,7 @@ import { plot, visualHtml, visualImageUrl, visualSeriesColors, visualSnapshot } 
 import { layoutDiagram, type DiagramLayout } from '../diagram-layout';
 import { diagramSnapshot } from '../diagram-svg';
 import { DiagramView, useDiagramTheme } from './diagram-view';
+import { BarChart } from './arc/bar-chart/bar-chart';
 import { Button } from './arc/button/button';
 import { Dialog, DialogContent, DialogTrigger } from './arc/dialog/dialog';
 
@@ -30,21 +31,29 @@ function Chart({ card, selection, select }: {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  const arcBars = card.style === 'bar' && card.series.length === 1 && card.labels?.length === card.series[0].values.length &&
+      pointCount > 0 && pointCount <= 48 && card.series[0].values.every(value => Number.isSafeInteger(value) && value >= 0);
   return <div ref={panel} className="visual-chart">
     {card.y_label && <div className="chat-card-meta">{card.y_label}</div>}
-    <img className="visual-plot" src={visualImageUrl(plot(card, width, enabled, selected < 0 ? null : selected))}
+    {arcBars
+      ? <BarChart label={card.series[0].name} onInspect={active => select({ ...selection, active })} formatValue={value => value.toLocaleString(undefined, { maximumFractionDigits: 3 })}
+          period={card.x_label ?? card.title} averageLabel="Average"
+          categoryLabel={card.x_label ?? 'Category'} valueLabel={card.y_label ?? 'Value'} data={card.series[0].values.map((value, i) => ({
+            key: String(i), value, label: card.labels![i], axisLabel: card.labels![i],
+          }))}/>
+      : <img className="visual-plot" src={visualImageUrl(plot(card, width, enabled, selected < 0 ? null : selected))}
       alt={`${card.title} · ${card.style} chart`}
       onClick={card.labels ? event => {
         const { left, width } = event.currentTarget.getBoundingClientRect();
         const fraction = (event.clientX - left - 57) / Math.max(1, width - 75);
         select({ ...selection, active: Math.max(0, Math.min(pointCount - 1, Math.floor(fraction * pointCount))) });
-      } : undefined} />
+      } : undefined} />}
     {card.x_label && <div className="chat-card-meta chart-x-label">{card.x_label}</div>}
     <div className="visual-chart-controls">
-      <label className="visual-slider"><span>Inspect point</span>
+      {!arcBars && <label className="visual-slider"><span>Inspect point</span>
         <input aria-label="Inspect point" type="range" min={0} max={pointCount - 1} step={1} value={Math.max(0, selected)}
           onChange={event => select({ ...selection, active: Number(event.currentTarget.value) })} />
-      </label>
+      </label>}
       {selected >= 0 && <output className="visual-value">
         {card.labels && <strong>{card.labels[selected]}</strong>}
         {enabled.map(index => {
