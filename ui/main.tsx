@@ -98,8 +98,13 @@ function App() {
   const [selectedProject, setSelectedProject] = useState<string>();
   const [selectedConnector, setSelectedConnector] = useState<string>();
   const [preview, setPreview] = useState<{ file: Artifact; revision: string; focus: boolean; updates?: number }>();
-  const [previewTab, setPreviewTab] = useState<{ chatId: string; id: string; focus?: boolean }>();
-  const [webTabs, setWebTabs] = useState<Record<string, LiveBrowserTab[]>>({});
+  const [restoredBrowser] = useState(() => {
+    const chatId = liveBrowserAvailable() ? localStorage.getItem('annacode/open-browser') : null;
+    return chatId ? { chatId, id: id() } : undefined;
+  });
+  const [previewTab, setPreviewTab] = useState<{ chatId: string; id: string; focus?: boolean } | undefined>(restoredBrowser);
+  const [webTabs, setWebTabs] = useState<Record<string, LiveBrowserTab[]>>(() => restoredBrowser
+    ? { [restoredBrowser.chatId]: [{ id: restoredBrowser.id, initialUrl: null, title: 'New tab' }] } : {});
   const [closedPageTabs, setClosedPageTabs] = useState<Set<string>>(() => new Set());
   const visibleSession = useRef<string | undefined>(undefined);
   const [devPreviewChat, setDevPreviewChat] = useState<string>();
@@ -111,7 +116,18 @@ function App() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<{ chatId: string; message: string }>();
   const [panel, setPanel] = useState<'settings' | null>(null);
-  const [changes, setChanges] = useState<{ chatId: string; reviewId: string; panes: ProjectPane[] } | null>(null);
+  const [changes, setChanges] = useState<{ chatId: string; reviewId: string; panes: ProjectPane[] } | null>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem('annacode/open-project-panes') ?? 'null');
+      if (value && typeof value.chatId === 'string' && Array.isArray(value.panes))
+        return { chatId: value.chatId, reviewId: '', panes: value.panes.filter((pane: string) => ['files', 'git', 'terminal'].includes(pane)) };
+    } catch { /* Start with closed project panes. */ }
+    return null;
+  });
+  useEffect(() => {
+    if (changes) localStorage.setItem('annacode/open-project-panes', JSON.stringify(changes));
+    else localStorage.removeItem('annacode/open-project-panes');
+  }, [changes]);
   const changesTrigger = useRef<HTMLElement | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [settingsRevision, setSettingsRevision] = useState(0);
@@ -147,10 +163,17 @@ function App() {
   const recentPages = observedPages.filter(page => !closedPageTabs.has(page.id)).slice(-12);
   if (browserPage && !recentPages.some(page => page.id === browserPage.id)) recentPages.unshift(browserPage);
   const browserOpen = !!(browserPage || activeWebTab);
+  useEffect(() => {
+    if (view !== 'session' || incognito) return;
+    if (browserOpen && chat.mode === 'code') localStorage.setItem('annacode/open-browser', chat.id);
+    else if (localStorage.getItem('annacode/open-browser') === chat.id) localStorage.removeItem('annacode/open-browser');
+  }, [browserOpen, chat.id, chat.mode, incognito, view]);
   const devPreviewOpen = !browserOpen && hasDevPreview && (!hasArtifactPreview || selectedTab === 'live');
   const previewOpen = !browserOpen && !devPreviewOpen && hasArtifactPreview;
   const previewPanelOpen = previewOpen || devPreviewOpen || browserOpen;
   const changesOpen = (chat.mode === "code" || !previewPanelOpen) && !incognito && view === 'session' && !!chat.folder && changes?.chatId === chat.id;
+  const restoreGit = changesOpen && changes?.panes.includes('git') && !changes.reviewId;
+  useEffect(() => { if (restoreGit && !state.diff && !state.diffError) void refreshDiff(chat.id); }, [restoreGit, chat.id]);
   const reviewChoices: ReviewChoice[] = changesOpen ? chat.entries.flatMap(entry => entry.kind === 'trace'
     ? entry.steps.flatMap(step => step.kind === 'subagent' && step.reviewId
       ? [{ id: step.reviewId, title: step.title }] : []) : []).reverse() : [];
@@ -1353,6 +1376,37 @@ function App() {
     }
   }
 
+      const dockPreview = previewPanelOpen ? <div className="changes-panel preview-stack">
+        {(recentPages.length > 0 || sessionWebTabs.length > 0 || hasArtifactPreview && hasDevPreview) && <PreviewTabs pages={recentPages} web={sessionWebTabs}
+          selected={activeWebTab?.id ?? browserPage?.id ?? (devPreviewOpen ? 'live' : 'artifact')}
+          artifact={hasArtifactPreview && preview ? folderName(preview.file.path) : undefined} live={hasDevPreview}
+          onNew={canBrowse ? () => addBrowserTab() : undefined} onClose={closeBrowserTab}
+          onSelect={tab => setPreviewTab(tab === 'artifact' ? undefined : { chatId: chat.id, id: tab })} />}
+      {hasArtifactPreview && preview && <ArtifactPanel key={preview.revision} visible={previewOpen} focusOnOpen={preview.focus}
+        file={preview.file} updates={preview.updates} onClose={closePreview} onRefine={refineDesign}
+        onHandoff={preview.file.project.startsWith('chat:') ? undefined : handoffDesign} />}
+      {hasDevPreview && chat.folder && <DevPreviewPanel key={chat.worktree ?? chat.id} visible={devPreviewOpen} sessionId={chat.id} project={chat.folder} sourceRevision={state.previewRevision}
+        canLaunchProfile={!state.running && !chat.plan && !questions[chat.id]}
+        canSendFeedback={!!chat.connection.model.trim()}
+        onSendFeedback={(text, image) => enqueue(chat, { id: id(), text, files: [image] })}
+        onClose={() => {
+          setDevPreviewChat(undefined);
+          document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"]')?.focus({ preventScroll: true });
+        }} onScreenshot={file => previewFile({ ...file, project: chat.worktree ?? file.project })} />}
+        {browserPage && <BrowserPagePanel key={browserPage.id} page={browserPage} sessionId={chat.id} focusOnOpen={!!previewTab?.focus}
+          onLive={canBrowse ? () => addBrowserTab(browserPage.url) : undefined} onClose={() => {
+          setPreviewTab(undefined);
+          window.requestAnimationFrame(() => document.getElementById(`browser-card-${browserPage.id}`)?.focus());
+        }} />}
+        {activeWebTab && <LiveBrowserPanel key={activeWebTab.id} tab={activeWebTab} focusAddress={!!previewTab?.focus}
+          onTabStatus={status => updateBrowserTab(activeWebTab.id, status)} onNewTab={addBrowserTab}
+          onClose={() => {
+            setPreviewTab(undefined);
+            window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"], .workspace-toolbar [aria-label="Browser"]')?.focus());
+          }} />}
+      </div> : null;
+
+  const combinedDock = chat.mode === 'code' && !!chat.folder && sessionVisible && !incognito;
   return (
     <ReducedWorkspaceMotion.Provider value={!!reduceMotion}>
     <MotionConfig reducedMotion={workspacePreferences.motion === 'reduced' ? 'always' : 'user'}>
@@ -1533,36 +1587,9 @@ function App() {
           target?.focus({ preventScroll: true });
         }} />
       {(changesOpen || previewPanelOpen) && <div className="changes-panel workspace-dock">
-      {previewPanelOpen && <div className="changes-panel preview-stack">
-        {(recentPages.length > 0 || sessionWebTabs.length > 0 || hasArtifactPreview && hasDevPreview) && <PreviewTabs pages={recentPages} web={sessionWebTabs}
-          selected={activeWebTab?.id ?? browserPage?.id ?? (devPreviewOpen ? 'live' : 'artifact')}
-          artifact={hasArtifactPreview && preview ? folderName(preview.file.path) : undefined} live={hasDevPreview}
-          onNew={canBrowse ? () => addBrowserTab() : undefined} onClose={closeBrowserTab}
-          onSelect={tab => setPreviewTab(tab === 'artifact' ? undefined : { chatId: chat.id, id: tab })} />}
-      {hasArtifactPreview && preview && <ArtifactPanel key={preview.revision} visible={previewOpen} focusOnOpen={preview.focus}
-        file={preview.file} updates={preview.updates} onClose={closePreview} onRefine={refineDesign}
-        onHandoff={preview.file.project.startsWith('chat:') ? undefined : handoffDesign} />}
-      {hasDevPreview && chat.folder && <DevPreviewPanel key={chat.worktree ?? chat.id} visible={devPreviewOpen} sessionId={chat.id} project={chat.folder} sourceRevision={state.previewRevision}
-        canLaunchProfile={!state.running && !chat.plan && !questions[chat.id]}
-        canSendFeedback={!!chat.connection.model.trim()}
-        onSendFeedback={(text, image) => enqueue(chat, { id: id(), text, files: [image] })}
-        onClose={() => {
-          setDevPreviewChat(undefined);
-          document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"]')?.focus({ preventScroll: true });
-        }} onScreenshot={file => previewFile({ ...file, project: chat.worktree ?? file.project })} />}
-        {browserPage && <BrowserPagePanel key={browserPage.id} page={browserPage} sessionId={chat.id} focusOnOpen={!!previewTab?.focus}
-          onLive={canBrowse ? () => addBrowserTab(browserPage.url) : undefined} onClose={() => {
-          setPreviewTab(undefined);
-          window.requestAnimationFrame(() => document.getElementById(`browser-card-${browserPage.id}`)?.focus());
-        }} />}
-        {activeWebTab && <LiveBrowserPanel key={activeWebTab.id} tab={activeWebTab} focusAddress={!!previewTab?.focus}
-          onTabStatus={status => updateBrowserTab(activeWebTab.id, status)} onNewTab={addBrowserTab}
-          onClose={() => {
-            setPreviewTab(undefined);
-            window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"], .workspace-toolbar [aria-label="Browser"]')?.focus());
-          }} />}
-      </div>}
-      {changesOpen && <ChangesPanel panes={chat.mode === "code" ? changes?.panes : undefined} key={chat.id} project={chat.folder!} workspace={(chat.worktree ?? chat.folder)!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
+      {!combinedDock && dockPreview}
+      {(changesOpen || combinedDock && previewPanelOpen) && <ChangesPanel preview={combinedDock ? dockPreview : undefined}
+        panes={chat.mode === "code" ? (changesOpen ? changes?.panes : []) : undefined} key={chat.id} project={chat.folder!} workspace={(chat.worktree ?? chat.folder)!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
         discussion={chat.mode === 'code' ? {
           comments: chat.diffComments ?? [],
           readOnly: !!chat.archived,

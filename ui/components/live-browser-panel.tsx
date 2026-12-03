@@ -4,7 +4,7 @@ import { actOnBrowser, openMessageLink, updateBrowserSurface, type LiveBrowserAc
 import type { LiveBrowserTab } from './browser-pages';
 import { Button } from './arc/button/button';
 
-const overlays = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [role="dialog"][aria-modal="true"]';
+const overlays = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [role="dialog"][aria-modal="true"], [data-dock-moving]';
 
 function typedAddress(input: string) {
   const value = input.trim();
@@ -72,7 +72,7 @@ export function LiveBrowserPanel({ tab, focusAddress, onClose, onTabStatus, onNe
     const resize = new ResizeObserver(schedule);
     resize.observe(element);
     const overlayChanges = new MutationObserver(schedule);
-    overlayChanges.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state', 'aria-modal'] });
+    overlayChanges.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state', 'aria-modal', 'data-dock-moving'] });
     window.addEventListener('resize', schedule);
     document.addEventListener('visibilitychange', schedule);
     const timer = window.setInterval(sync, 350);

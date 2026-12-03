@@ -63,7 +63,8 @@ export function ProjectTerminal({ sessionId }: { sessionId: string }) {
   const [error,setError] = useState('');
   useEffect(() => {
     if (!target.current) return;
-    const terminal = new Terminal({cursorBlink:true, fontSize:13, scrollback:2000});
+    const fontSize = () => Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize) * 13 / 16);
+    const terminal = new Terminal({cursorBlink:true, fontSize:fontSize(), scrollback:2000});
     const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(target.current); fit.fit();
     const id = crypto.randomUUID();
     let active = true, ready = false;
@@ -78,9 +79,14 @@ export function ProjectTerminal({ sessionId }: { sessionId: string }) {
       fit.fit(); void invoke('resize_console',{id,cols:terminal.cols,rows:terminal.rows}).catch(report); terminal.focus();
     }).catch(report);
     const observer = new ResizeObserver(() => { if (target.current?.clientWidth) fit.fit(); }); observer.observe(target.current);
+    const appearance = new MutationObserver(() => {
+      terminal.options.fontSize = fontSize();
+      if (target.current?.clientWidth) fit.fit();
+    });
+    appearance.observe(document.documentElement, { attributes: true, attributeFilter: ['data-font-size'] });
     const size = terminal.onResize(({cols,rows}) => { if (ready) void invoke('resize_console',{id,cols,rows}).catch(report); });
     const input = terminal.onData(data => { if (ready) void invoke('console_input',{id,data}).catch(report); });
-    return () => { active=false; observer.disconnect(); input.dispose(); size.dispose(); terminal.dispose(); if (ready) void close(); };
+    return () => { active=false; observer.disconnect(); appearance.disconnect(); input.dispose(); size.dispose(); terminal.dispose(); if (ready) void close(); };
   }, [sessionId]);
   return <>{error && <p role="alert">{error}</p>}<div ref={target} className="project-terminal" aria-label="Project terminal"/></>;
 }

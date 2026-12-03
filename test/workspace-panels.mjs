@@ -26,6 +26,9 @@ try {
       page.setDefaultTimeout(7500);
       await page.addInitScript(({origin,chatId})=>{
         if (window!==window.top || location.origin!==origin) return;
+        Object.defineProperty(navigator,'userAgent',{value:'Macintosh fixture'});
+        window.isTauri = true;
+
         const key = 'agent-harness/workbench/v1';
         if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
           id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',prompt:'',preset:'custom',
@@ -36,6 +39,11 @@ try {
           if(command==='session_catalog')return {projects:[],deleted:[],questions:{}};
           if(command==='list_artifacts')return {files:[],errors:[]};
           if(command==='list_plugins')return [];
+          if(command==='worktree_diff')return {workspace:'/tmp/example', status:'',patch:''};
+          if(command==='live_browser_surface'){
+            if(args.surface) window.browserFrame=args.surface.frame;
+            return null;
+          }
           if(command==='generate_title')return 'Artifact verification';
           if(command==='run_turn') {
             window.sentReview={...args.request, sessionId:args.sessionId};
@@ -126,6 +134,45 @@ try {
       await toggle('Git changes');
       await toggle('Git changes');
       assert.equal(await divider.getAttribute('aria-valuenow'),savedSize);
+      await toggle('Browser');
+      const browserGrip=page.getByRole('button',{name:'Move Browser'});
+      await browserGrip.waitFor();
+      const readFrame=()=>page.evaluate(()=>window.browserFrame);
+      await page.waitForFunction(()=>window.browserFrame?.width>0);
+      const oldFrame=await readFrame();
+      const tree=page.locator('[data-dock-pane=files]');
+      const treeBox=await tree.boundingBox();
+      const browserBox=await browserGrip.boundingBox();
+      await page.mouse.move(browserBox.x+24,browserBox.y+8);
+      await page.mouse.down();
+      await page.mouse.move(treeBox.x+18,treeBox.y+17,{steps:10});
+      await page.mouse.up();
+      await page.waitForFunction(height=>window.browserFrame?.height < height-50,oldFrame.height);
+      await panel.getByRole('button',{name:'Move Terminal'}).press('ArrowRight');
+      const columns=panel.getByRole('separator',{name:'Workspace columns'});
+      const oldSplit=Number(await columns.getAttribute('aria-valuenow'));
+      await columns.press('ArrowRight');
+      assert.ok(Number(await columns.getAttribute('aria-valuenow'))>oldSplit);
+      const stored=await page.evaluate(()=>localStorage.getItem('annacode/workspace-layout/v1'));
+      assert.equal(await page.evaluate(()=>window.shellStarts),1);
+      assert.equal(await page.evaluate(()=>document.documentElement.dataset.fontSize),'small');
+      await page.reload();
+      await panel.getByRole('button',{name:'Move Browser'}).waitFor();
+      await panel.getByRole('button',{name:'Move Terminal'}).waitFor();
+      assert.equal(await page.evaluate(()=>localStorage.getItem('annacode/workspace-layout/v1')),stored);
+      const browserAfter=await panel.locator('[data-dock-pane=browser]').boundingBox();
+      const terminalAfter=await terminal.boundingBox();
+      assert.ok(browserAfter.x < terminalAfter.x);
+      const compactText = await page.getByRole('textbox',{name:'Task'}).evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+      await page.keyboard.press('Meta+,');
+      const fontSize = page.getByRole('combobox',{name:'Text size'});
+      await fontSize.click();
+      await page.getByRole('option',{name:'Extra large',exact:true}).click();
+      assert.equal(await page.evaluate(()=>document.documentElement.dataset.fontSize),'extra-large');
+      await page.reload();
+      assert.equal(await page.evaluate(()=>document.documentElement.dataset.fontSize),'extra-large');
+      assert.ok(await page.getByRole('textbox',{name:'Task'}).evaluate(el=>parseFloat(getComputedStyle(el).fontSize)) > compactText);
+      await panel.getByRole('button',{name:'Close browser panel'}).click();
       await toggle('Git changes');
       await toggle('Terminal');
       assert.equal(await page.evaluate(()=>window.shellCloses),1);

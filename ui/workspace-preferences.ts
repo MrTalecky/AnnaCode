@@ -3,7 +3,7 @@ import type { WebSearchMode } from './desktop';
 import { writingPreferenceContext, writingPreferenceLimit, writingScopes, type WritingPreferences, type WritingScope } from './writing-preferences';
 
 export const preferenceChoices = {
-  fontSize: [{ value: 'small', label: 'Small' }, { value: 'normal', label: 'Default' }, { value: 'large', label: 'Large' }],
+  fontSize: [{ value: 'extra-small', label: 'Extra small' }, { value: 'small', label: 'Compact (default)' }, { value: 'normal', label: 'Standard' }, { value: 'large', label: 'Large' }, { value: 'extra-large', label: 'Extra large' }],
   interfaceFont: [{ value: 'system', label: 'System' }, { value: 'geist', label: 'Geist' }],
   responseFont: [{ value: 'system', label: 'System' }, { value: 'match', label: 'Match interface' }, { value: 'geist', label: 'Geist' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Monospace' }],
   transcriptWidth: [{ value: 'comfortable', label: 'Comfortable' }, { value: 'narrow', label: 'Narrow' }, { value: 'wide', label: 'Wide' }],
@@ -27,7 +27,7 @@ export type WorkspacePreferences = Choices & {
 };
 
 const defaults: WorkspacePreferences = {
-  fontSize: 'normal', interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
+  fontSize: 'small', interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
   profileName: '', preferredName: '', instructions: '', writingProfile: '', writingPreferences: {}, memory: '', suppressedTopics: [], useMemory: false, referenceHistory: true,
 };
 const key = 'agent-harness/workspace-preferences/v1';
