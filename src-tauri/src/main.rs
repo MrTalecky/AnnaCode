@@ -1085,6 +1085,7 @@ async fn run_turn(
         match tauri::async_runtime::spawn_blocking(move || {
             let mut configured =
                 extensions::turn_extensions(plugins, revision, skill_id, connection.chat_only);
+            configured.allow_skill_proposals = !private;
             configured.history_reference_off = history_reference_off;
             configured.seen_connector_suggestions = seen_connector_suggestions
                 .into_iter()
@@ -1612,6 +1613,7 @@ fn main() {
             library::load_image_thumbnail,
             extensions::import_plugin,
             extensions::list_plugins,
+            extensions::save_skill_proposal,
             extensions::set_plugin_enabled,
             extensions::set_connector_enabled,
             extensions::remove_plugin,

@@ -29,6 +29,8 @@ const MCP_CALL: &str = "mcp_call";
 #[derive(Default)]
 pub struct Extensions {
     pub skills: Vec<Skill>,
+    pub allow_skill_proposals: bool,
+    pub personal_skill_revisions: HashMap<String, String>,
     pub servers: Vec<McpServer>,
     pub capabilities: Vec<crate::Capability>,
     pub seen_connector_suggestions: HashSet<String>,
@@ -111,7 +113,8 @@ impl Extensions {
             tools.push(crate::skill_workflow::read_spec());
             system.push_str("\nUse read_skill when a skill matches the task. Available skills:\n");
             for skill in &skills {
-                system.push_str(&format!("- {} [{}]: {}\n", skill.id, skill.workflow.phase(), skill.description));
+                let owner = if self.personal_skill_revisions.contains_key(&skill.id) { ", personal" } else { "" };
+                system.push_str(&format!("- {} [{}{}]: {}\n", skill.id, skill.workflow.phase(), owner, skill.description));
             }
         }
         if staged_available && skills.iter().any(|skill| !skill.workflow.formats().is_empty()) {

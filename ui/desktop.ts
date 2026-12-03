@@ -1,7 +1,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import type { HistoryRequest, HistoryResult } from './chat-history';
 import type { DiffLineAnchor } from './diff-review';
-import type { ChatCard, VisualCaption } from './chat-cards';
+import type { ChatCard, SkillProposal, VisualCaption } from './chat-cards';
 
 export type OutputChoice = 'docs' | 'design' | 'artifact';
 
@@ -459,6 +459,10 @@ export function openMessageLink(url: string) {
 
 export function importPlugin() {
   return invoke<LocalPlugin | null>('import_plugin');
+}
+
+export function saveSkillProposal(draft: SkillProposal) {
+  return invoke<void>('save_skill_proposal', { draft });
 }
 
 export function listPlugins() {

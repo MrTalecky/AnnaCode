@@ -14,6 +14,7 @@ fn catalog_hint(name: &str) -> Option<&'static str> {
         "show_chart" => "Plot numeric data as a line, bar, or scatter chart.",
         "show_diagram" => "Draw nodes, branches and nested groups.",
         "show_visual" => "Compare choices or explore a setting with a slider.",
+        crate::skill_proposals::TOOL => "Review a reusable workflow as a personal skill draft before the user saves it.",
         crate::quiz::TOOL => "Present a knowledge quiz or flashcards. Use ask_user for subjective choices.",
         crate::translation::TOOL => crate::translation::HINT,
         "show_instructions" => "Show 3–8 ordered instructions. Use text for one or two actions.",

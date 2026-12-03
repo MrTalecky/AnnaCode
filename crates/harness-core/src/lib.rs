@@ -22,6 +22,8 @@ mod quiz;
 mod result_route;
 mod routing;
 mod skill_workflow;
+mod skill_proposals;
+pub use skill_proposals::SkillProposal;
 mod independent_review;
 mod subagent;
 mod tool_result;
@@ -730,6 +732,11 @@ pub async fn run_session(
         system.push_str(include_str!("../prompts/translation.md"));
         system.push_str(include_str!("../prompts/quiz.md"));
     }
+    let can_propose_skills = cards_available && extensions.allow_skill_proposals;
+    if can_propose_skills {
+        tools.push(skill_proposals::spec());
+        system.push_str(include_str!("../prompts/skill-proposals.md"));
+    }
     let images_configured = routing_enabled && cards_available && !extensions.web_search_disabled;
     if images_configured {
         tools.push(image_search::spec());
@@ -797,6 +804,7 @@ pub async fn run_session(
             files: extensions.attachments.clone(),
         });
     }
+    let mut read_skills = std::collections::HashSet::new();
     let mut extension_runtime = extensions::ExtensionRuntime::default();
     let mut routes = routing::RouteRuntime::new(&extensions, preview_workspace.is_some());
     let mut result_routes = result_route::ResultRoutes::default();
@@ -1518,6 +1526,8 @@ pub async fn run_session(
         let mut terminal_card_batch = reply.calls.iter().all(|call| chat_cards::is_visual(&call.name))
             || (reply.calls.len() == 1 && matches!(reply.calls[0].name.as_str(), message_drafts::TOOL | "show_instructions" | translation::TOOL | quiz::TOOL));
         let unsent_schemas = deferred.hidden();
+        // A replacement can only depend on instructions already returned to the model.
+        let previously_read_skills = read_skills.clone();
         let mut calls = reply.calls.clone().into_iter().peekable();
         messages.push(Message::Assistant(reply));
         let mut repair_result = None;
@@ -1735,6 +1745,9 @@ pub async fn run_session(
                         "Live preview requires a writable Code session with a project.",
                     ))
                 }
+            } else if call.name == skill_proposals::TOOL && can_propose_skills {
+                skill_proposals::show(&call.arguments, &extensions, &previously_read_skills, &messages, host)
+                    .map_err(ToolFailure::from)
             } else if call.name == message_drafts::TOOL {
                 if !draft_card_available || draft_shown_for.as_ref() == Some(&current_input) {
                     Err("A draft card is unavailable or has already been shown for this request.".into())
@@ -1915,6 +1928,11 @@ pub async fn run_session(
                 deferred.automatic("replace_text", "preview repair is active", &mut tools, latest, host);
             }
             let (status, result) = tool_result::report(result);
+            if call.name == skill_workflow::READ && status == ToolStatus::Succeeded
+                && let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments)
+                && let Some(id) = args["id"].as_str() {
+                read_skills.insert(id.to_owned());
+            }
             terminal_card_batch &= status == ToolStatus::Succeeded;
             if preview_prompt.is_some() {
                 preview_publication.observe(&call, status);

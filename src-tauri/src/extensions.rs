@@ -1,3 +1,5 @@
+mod personal;
+use personal::save_personal_skill;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -16,6 +18,8 @@ use crate::{AppState, pick_folder};
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Installation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    personal_name: Option<String>,
     root: PathBuf,
     enabled: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -114,6 +118,7 @@ struct ServerView {
 }
 
 struct Package {
+    personal_revision: Option<String>,
     view: PluginView,
     skills: Vec<Skill>,
     agents: Vec<LocalAgent>,
@@ -142,6 +147,11 @@ const MAX_SKILL: u64 = 48 * 1024;
 const MAX_PACKAGES: usize = 32;
 
 #[tauri::command]
+pub fn save_skill_proposal(state: State<'_, AppState>, draft: harness_core::SkillProposal) -> Result<(), String> {
+    save_personal_skill(&state, &draft)
+}
+
+#[tauri::command]
 pub async fn import_plugin(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -154,6 +164,7 @@ pub async fn import_plugin(
         return Err("The package path must be valid UTF-8.".into());
     }
     let entry = Installation {
+        personal_name: None,
         root,
         enabled: false,
         disabled_servers: BTreeSet::new(),
@@ -318,6 +329,9 @@ pub fn turn_extensions(
                     enabled: entry.enabled && server.enabled,
                 }));
             if entry.enabled {
+                if let (Some(revision), Some(skill)) = (package.personal_revision, package.skills.first()) {
+                    extensions.personal_skill_revisions.insert(skill.id.clone(), revision);
+                }
                 extensions.skills.extend(package.skills);
                 extensions.local_agents.extend(package.agents);
                 extensions.servers.extend(package.servers.into_iter()
@@ -379,7 +393,8 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
     let mut skills = Vec::new();
     let mut local_agents = Vec::new();
     let mut servers = Vec::new();
-    let source = read_optional(root, Path::new(MANIFEST), MAX_FILE)?;
+    let mut personal_revision = None;
+    let source = if entry.personal_name.is_some() { None } else { read_optional(root, Path::new(MANIFEST), MAX_FILE)? };
     if let Some(source) = source {
         let manifest: Manifest = serde_json::from_str(&source)
             .map_err(|error| format!("Invalid plugin manifest: {error}"))?;
@@ -457,7 +472,17 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
         let (meta, instructions) = parse_skill(&text)?;
         view.name = meta.name.clone();
         view.description = Some(meta.description.clone());
-        let (metadata, skill) = make_skill(meta, instructions, &namespace(root, &view.name));
+        let identity = if let Some(name) = &entry.personal_name {
+            if name != &meta.name { return Err("Personal skill name differs from its registration.".into()); }
+            personal_revision = Some(format!("{:x}", Sha256::digest(text.as_bytes())));
+            view.display_name = Some(format!("{} · Personal skill", meta.name));
+            "personal".to_string()
+        } else { namespace(root, &view.name) };
+        let (mut metadata, mut skill) = make_skill(meta, instructions, &identity);
+        if entry.personal_name.is_some() {
+            skill.description = view.description.clone().unwrap_or_default();
+            metadata.description = skill.description.clone();
+        }
         view.skills.push(metadata);
         skills.push(skill);
     }
@@ -465,6 +490,7 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
         server.enabled = !entry.disabled_servers.contains(&server.id);
     }
     Ok(Package {
+        personal_revision,
         view,
         skills,
         agents: local_agents,
@@ -1008,6 +1034,7 @@ mod tests {
         .unwrap();
 
         let mut entry = Installation {
+            personal_name: None,
             root,
             enabled: false,
             disabled_servers: BTreeSet::new(),
@@ -1128,6 +1155,7 @@ mod tests {
         let root = directory.path().canonicalize().unwrap();
         fs::write(root.join("SKILL.md"), SKILL_TEXT).unwrap();
         let package = inspect(&Installation {
+            personal_name: None,
             root: root.clone(),
             enabled: false,
             disabled_servers: BTreeSet::new(),
@@ -1144,6 +1172,7 @@ mod tests {
             std::env::var_os("AGENT_HARNESS_PLUGIN_FIXTURE").expect("plugin fixture path");
         let root = PathBuf::from(directory).canonicalize().unwrap();
         let package = inspect(&Installation {
+            personal_name: None,
             root,
             enabled: true,
             disabled_servers: BTreeSet::new(),

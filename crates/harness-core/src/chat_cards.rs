@@ -18,6 +18,7 @@ pub enum ChatCard {
     Chart(Chart),
     Diagram(diagram::Diagram),
     Instructions(Instructions),
+    SkillProposals(crate::skill_proposals::SkillProposals),
     Quiz(crate::quiz::Quiz),
     Translation(crate::translation::Translation),
     Drafts(crate::message_drafts::Drafts),

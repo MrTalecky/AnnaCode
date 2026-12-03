@@ -127,7 +127,14 @@ export type QuizCard = {
 export type QuizProgress = {
   mode: PracticeMode; question: number; answers: number[]; flashcard: number; flipped: boolean;
 };
-export type ChatCard = QuizCard | TranslationCard | InstructionCard | VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
+export type SkillProposal = {
+  name: string; description: string; instructions: string; target?: string; base_revision?: string;
+};
+export type SkillProposalCard = { kind: 'skill_proposals'; proposals: SkillProposal[] };
+export function skillMarkdown(draft: SkillProposal) {
+  return `---\nname: ${draft.name}\ndescription: ${JSON.stringify(draft.description)}\n---\n\n${draft.instructions.trim()}\n`;
+}
+export type ChatCard = SkillProposalCard | QuizCard | TranslationCard | InstructionCard | VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
 
 export function chartData(card: ChartCard): [string[], (string | number)[][]] {
   if (card.labels) {
@@ -169,6 +176,7 @@ function cardBodyMarkdown(card: ChatCard) {
     ].join('\n'));
     return [card.intro, ...groups].filter(Boolean).join('\n\n');
   }
+  if (card.kind === 'skill_proposals') return card.proposals.map(skillMarkdown).join('\n\n');
   if (card.kind === 'quiz') return [`## ${escape(card.title)}`, ...card.questions.map((q, i) => [
     `${i + 1}. ${escape(q.prompt)}`, ...q.options.map(option => '   - ' + escape(option)),
     '   **' + escape(q.options[q.correct_index]) + '** — ' + escape(q.explanation),

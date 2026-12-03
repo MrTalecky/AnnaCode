@@ -31,7 +31,7 @@ import { Composer, readComposerPreferences, storeComposerPreferences } from './c
 import { SidebarPage } from './sidebar-pages';
 import { Button } from './components/arc/button/button';
 import { EmptyState } from './components/arc/empty-state/empty-state';
-import { actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type AgentEvent, type Artifact, type LiveBrowserStatus } from './desktop';
+import { actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveSkillProposal, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type AgentEvent, type Artifact, type LiveBrowserStatus } from './desktop';
 import { reviewMessage, type DiffComment } from './diff-review';
 import { findHistorySource, pickHistory, type HistoryAnchor, type HistorySource } from './chat-history';
 import { artifactCardsByTurn, conversationMarkdown, mentionsLinks } from './transcript';
@@ -1596,6 +1596,12 @@ function App() {
                   onQuizProgress={chat.archived || entry.kind !== 'chat-card' || entry.card.kind !== 'quiz' ? undefined : progress =>
                     updateChat(chat.id, current => ({ entries: current.entries.map(item =>
                       item.kind === 'chat-card' && item.id === entry.id ? { ...item, quizProgress: progress } : item) }))}
+                  onSaveSkill={incognito || chat.archived || entry.kind !== 'chat-card' || entry.card.kind !== 'skill_proposals' ? undefined : async draft => {
+                    await saveSkillProposal(draft);
+                    updateChat(chat.id, current => ({ entries: current.entries.map(item =>
+                      item.id === entry.id && item.kind === 'chat-card'
+                        ? { ...item, savedSkills: [...new Set([...(item.savedSkills ?? []), draft.name])] } : item) }));
+                  }}
                   onSaveVisual={incognito || chat.archived || entry.kind !== 'chat-card' ? undefined : async (title, html) => {
                     const file = await saveVisualArtifact(chat.id, title, html);
                     append(chat.id, { id: id(), kind: 'artifact', file });

@@ -7,7 +7,7 @@ import { Button } from './components/arc/button/button';
 import { Dialog, DialogContent } from './components/arc/dialog/dialog';
 import { Input } from './components/arc/input/input';
 import { MarkdownReply } from './components/markdown-reply';
-import type { QuizProgress } from './chat-cards';
+import type { QuizProgress, SkillProposal } from './chat-cards';
 import { ChatCardView } from './components/chat-card';
 import { SideQuestionAction, CopyAction, ReplyActions } from './components/reply-actions';
 import type { Artifact } from './desktop';
@@ -407,7 +407,7 @@ function HistorySourceDetails({ source }: { source?: HistorySource }) {
   </div>;
 }
 
-export function ActivityEntry({ entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress }: {
+export function ActivityEntry({ entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
   entry: Entry; pending?: boolean; status?: string; onReview?: (id: string) => void;
   replyActions?: boolean; onSideQuestion?: () => void; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
   onScenarioSaved?: (source: string) => void;
@@ -417,12 +417,13 @@ export function ActivityEntry({ entry, pending = false, status, onReview, onPrev
   onReviewConnector?: (id: string) => void;
   onDismissConnector?: (id: string) => void;
   onVisualFollowUp?: (text: string) => void;
+  onSaveSkill?: (draft: SkillProposal) => Promise<void>;
   onQuizProgress?: (value: QuizProgress) => void;
   onSaveVisual?: (title: string, html: string) => Promise<Artifact>;
 }) {
   if (entry.kind === 'trace') return <ThoughtTrace trace={entry} status={status} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
   if (entry.kind === 'thought') return <ThoughtLine duration={entry.duration} />;
-  if (entry.kind === 'chat-card') return <><ChatCardView progress={entry.quizProgress} onQuizProgress={onQuizProgress} card={entry.card} caption={entry.caption} onFollowUp={onVisualFollowUp} onSave={onSaveVisual} />
+  if (entry.kind === 'chat-card') return <><ChatCardView savedSkills={entry.savedSkills} onSaveSkill={onSaveSkill} progress={entry.quizProgress} onQuizProgress={onQuizProgress} card={entry.card} caption={entry.caption} onFollowUp={onVisualFollowUp} onSave={onSaveVisual} />
     {onSideQuestion && <div className="reply-actions" aria-label="Card actions"><SideQuestionAction onClick={onSideQuestion}/></div>}</>;
   if (entry.kind === 'connector-suggestion') {
     if (entry.dismissed) return null;

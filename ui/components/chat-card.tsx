@@ -1,8 +1,9 @@
 import { useId } from 'react';
 import { ArrowUpRight, CloudSun, MapPin, Pencil } from 'lucide-react';
-import { weatherData, weatherPlace, type ChatCard, type QuizProgress, type DraftCard, type ItineraryCard, type TranslationCard, type VisualCaption, type WeatherCard } from '../chat-cards';
+import { weatherData, weatherPlace, type ChatCard, type QuizProgress, type SkillProposal, type DraftCard, type ItineraryCard, type TranslationCard, type VisualCaption, type WeatherCard } from '../chat-cards';
 import type { Artifact } from '../desktop';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
+import { SkillProposalView } from './skill-proposal-card';
 import { QuizView } from './quiz-card';
 import { VisualCardView } from './visual-card';
 import { CardDataTable } from './card-data-table';
@@ -87,12 +88,14 @@ function Drafts({ card, titleId }: { card: DraftCard; titleId: string }) {
   </>;
 }
 
-export function ChatCardView({ card, caption, onFollowUp, onSave, progress, onQuizProgress }: {
+export function ChatCardView({ card, caption, onFollowUp, onSave, progress, onQuizProgress, savedSkills, onSaveSkill }: {
+  savedSkills?: string[]; onSaveSkill?: (draft: SkillProposal) => Promise<void>;
   progress?: QuizProgress; onQuizProgress?: (value: QuizProgress) => void;
   card: ChatCard; caption?: VisualCaption; onFollowUp?: (text: string) => void;
   onSave?: (title: string, html: string) => Promise<Artifact>;
 }) {
   const titleId = useId();
+  if (card.kind === 'skill_proposals') return <>{card.proposals.map(draft => <SkillProposalView key={draft.name} draft={draft} saved={!!savedSkills?.includes(draft.name)} onSave={onSaveSkill}/>)}</>;
   if (card.kind === 'quiz') return <QuizView card={card} progress={progress} onProgress={onQuizProgress}/>;
   if (card.kind === 'translation') return <Translation card={card} onRevise={onFollowUp}/>;
   if (card.kind === 'images') return <ImageGallery card={card} />;
