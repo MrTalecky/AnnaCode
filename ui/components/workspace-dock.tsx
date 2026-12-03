@@ -1,20 +1,24 @@
 import { GripHorizontal } from 'lucide-react';
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
 
-const names = { files: 'Project tree', git: 'Git', terminal: 'Terminal', reader: 'File reader', browser: 'Browser' };
+const names = { files: 'Project tree', git: 'Git', terminal: 'Terminal', reader: 'File reader', browser: 'Browser', sideChat: 'Side chat' };
 export type DockPane = keyof typeof names;
 const panes = Object.keys(names) as DockPane[];
 type Column = 0 | 1;
 type Layout = { columns: [DockPane[], DockPane[]]; weights: Record<DockPane, number>; split: number };
 const storageKey = 'annacode/workspace-layout/v1';
 const initial: Layout = {
-  columns: [['files', 'git', 'terminal'], ['reader', 'browser']],
-  weights: { files: 1, git: 1, terminal: 1, reader: 1, browser: 1 }, split: .30,
+  columns: [['files', 'git', 'terminal'], ['reader', 'browser', 'sideChat']],
+  weights: { files: 1, git: 1, terminal: 1, reader: 1, browser: 1, sideChat: 1 }, split: .30,
 };
 
 function readLayout(): Layout {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Layout | null;
+    if (saved?.columns?.length === 2 && !saved.columns.flat().includes('sideChat')) {
+      saved.columns[1].push('sideChat');
+      saved.weights.sideChat = 1;
+    }
     if (saved && saved.columns.length === 2 && saved.columns.flat().length === panes.length
       && panes.every(pane => saved.columns.flat().filter(id => id === pane).length === 1
         && Number.isFinite(saved.weights[pane]) && saved.weights[pane] > 0)

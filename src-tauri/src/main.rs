@@ -18,6 +18,7 @@ mod scenario_library;
 mod usage;
 mod voice;
 mod workspace_window;
+mod side_chat;
 
 use harness_core::{
     ContextCheckpoint, Decision, Event, Extensions, HistoryRequest, HistoryResult, Host, Message,
@@ -1546,6 +1547,7 @@ fn main() {
             workspace_window::detach_workspace,
             workspace_window::detached_workspace,
             workspace_window::dock_workspace,
+            side_chat::ask_code_side_chat,
             attachments::pick_attachments,
             attachments::list_project_attachments,
             attachments::attach_project_file,

@@ -14,14 +14,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 export type ProjectPane = "git" | "files" | "terminal";
 export type ReviewChoice = { id: string; title: string };
 
-export function ChangesPanel({ panes, preview, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, initialFile, onDetach, onDock, onSelect, onClose, onRefresh }: {
-  panes?: ProjectPane[]; preview?: ReactNode; project: string; workspace: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
+export function ChangesPanel({ panes, preview, sideChat, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, initialFile, onDetach, onDock, onSelect, onClose, onRefresh }: {
+  panes?: ProjectPane[]; preview?: ReactNode; sideChat?: ReactNode; project: string; workspace: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
   discussion?: DiffDiscussion; initialFile?: string;
   onDetach?: () => void; onDock?: () => void;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
   const fileKey = 'annacode/open-file/' + sessionId;
   const [editorError, setEditorError] = useState('');
+  const [fileActions, setFileActions] = useState<HTMLDivElement | null>(null);
   const [path, setPath] = useState(() => localStorage.getItem(fileKey) ?? initialFile ?? '');
   function openFile(next: string) {
     setPath(next);
@@ -77,11 +78,12 @@ export function ChangesPanel({ panes, preview, project, workspace, consoleAvaila
         <strong>{path.split('/').at(-1)}</strong>
         {path.includes('/') && <span>{path.slice(0, path.lastIndexOf('/'))}</span>}
       </div>
+      <div className="file-actions-slot" ref={setFileActions}/>
       <ProjectEditorMenu location={{sessionId, project, workingPath: workspace, path}} onError={setEditorError}/>
       <Button variant="ghost" size="sm" aria-label="Close document" onClick={() => openFile('')}><X size={15}/></Button>
     </header>
     {editorError && <p className="activity-error" role="alert">{editorError}</p>}
-    <Source key={JSON.stringify([workspace, path])} location={{sessionId, project, path}} workspace={workspace} editable={consoleAvailable} discussion={sourceDiscussion} onSave={onRefresh}/>
+    <Source key={JSON.stringify([workspace, path])} location={{sessionId, project, path}} workspace={workspace} actionsTarget={fileActions} editable={consoleAvailable} discussion={sourceDiscussion} onSave={onRefresh}/>
     {discussion && <LineComments sessionId={sessionId} discussion={{...discussion, comments: discussion.comments.filter(comment =>
       comment.anchor.workspace === workspace && comment.anchor.path === path && !comment.anchor.base)}}/>}
   </aside>;
@@ -99,7 +101,7 @@ export function ChangesPanel({ panes, preview, project, workspace, consoleAvaila
     {!panes && <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
       <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>}
     <WorkspaceDock content={{ files: files || null, git: git || null, terminal: terminal || null,
-      reader: reader || null, browser: preview }}/>
+      reader: reader || null, browser: preview, sideChat }}/>
   </aside>;
 }
 

@@ -62,7 +62,7 @@ function Directory({ location, workspace, selected, select, onError }: {
   })}</ul>;
 }
 
-type SourceProps = { location: Location; workspace: string; editable: boolean; discussion?: SourceDiscussion; onSave: () => void };
+type SourceProps = { location: Location; workspace: string; actionsTarget?: HTMLDivElement | null; editable: boolean; discussion?: SourceDiscussion; onSave: () => void };
 
 export function Source(props: SourceProps) {
   const [source, setSource] = useState(false);
@@ -81,11 +81,11 @@ export function Source(props: SourceProps) {
   return <SourceText {...props}/>;
 }
 
-function SourceText({ location, editable, discussion, onSave }: SourceProps) {
+function SourceText({ location, editable, discussion, onSave, actionsTarget }: SourceProps) {
   const { node, error } = useProjectNode(location);
   if (error) return <p role="alert">{error}</p>;
   if (node?.kind !== 'file') return <span role="status">Loading…</span>;
-  return <DocumentReader location={{...location, workingPath: node.working_path}} text={node.text} editable={editable} discussion={discussion} onSave={onSave}/>;
+  return <DocumentReader location={{...location, workingPath: node.working_path}} text={node.text} editable={editable} discussion={discussion} onSave={onSave} actionsTarget={actionsTarget}/>;
 }
 
 export function ProjectFiles({ sessionId, project, workspace, selected, select }: {

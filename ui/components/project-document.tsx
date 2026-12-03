@@ -1,3 +1,5 @@
+import { Code2, FileText, Pencil } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { useMemo, useRef, useState } from 'react';
 import { RichTextEditor, markdownToHtml, htmlToMarkdown } from './arc/rich-text-editor/rich-text-editor';
@@ -10,7 +12,7 @@ import { documentDraftKey, readDocumentDraft, storeDocumentDraft } from '../docu
 type Location = { project: string; workingPath: string; path: string; sessionId: string };
 type SaveResult = { status: 'saved' } | { status: 'conflict'; current: string | null };
 
-export function DocumentReader({ location, text, editable, discussion, onSave }: { location: Location; text: string; editable: boolean; discussion?: SourceDiscussion; onSave: () => void }) {
+export function DocumentReader({ location, text, editable, discussion, onSave, actionsTarget }: { location: Location; text: string; editable: boolean; discussion?: SourceDiscussion; onSave: () => void; actionsTarget?: HTMLDivElement | null }) {
   const key = documentDraftKey(location.sessionId, location.workingPath, location.path);
   const prior = readDocumentDraft(key);
   const [original, setOriginal] = useState(prior?.original ?? text);
@@ -69,17 +71,26 @@ export function DocumentReader({ location, text, editable, discussion, onSave }:
   }
   const crlf = original.includes('\r\n') && !original.replaceAll('\r\n', '').includes('\n');
 
+  const actions = <div className="document-actions">
+    {editing ? <><button disabled={saving} onClick={discard}>{conflict?.current != null ? 'Discard draft and open disk version' : 'Discard edits'}</button>
+      <button disabled={saving || draft === original || !!conflict} onClick={() => void save()}>Save</button></> :
+      <>{(document || json) && <button className="file-format-action" aria-label={source ? 'Read document' : 'View source'}
+        title={source ? 'Read document' : 'View source'} onClick={() => setSource(!source)}>
+        {source ? <FileText size={14} aria-hidden="true"/> : <Code2 size={14} aria-hidden="true"/>}
+        <span>{source ? 'Read document' : 'View source'}</span>
+      </button>}
+      {editable && <button className="file-format-action" aria-label="Edit" title="Edit" onClick={() => setEditing(true)}>
+        <Pencil size={14} aria-hidden="true"/><span>Edit</span>
+      </button>}</>}
+  </div>;
   return <div className="project-document" onKeyDown={event => {
     if (editing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       void save();
     }
-  }}><div className="document-actions">
-    {editing ? <><button disabled={saving} onClick={discard}>{conflict?.current != null ? 'Discard draft and open disk version' : 'Discard edits'}</button>
-      <button disabled={saving || draft === original || !!conflict} onClick={() => void save()}>Save</button></> :
-      <>{(document || json) && <button onClick={() => setSource(!source)}>{source ? 'Read document' : 'View source'}</button>}
-      {editable && <button onClick={() => setEditing(true)}>Edit</button>}</>}
-  </div>{error && <p className="activity-error" role="alert">{error}</p>}
+  }}>
+    {actionsTarget ? createPortal(actions, actionsTarget) : actions}
+    {error && <p className="activity-error" role="alert">{error}</p>}
   {conflict && <div className="editor-conflict">
     <p role="alert">File changed on disk. Your draft is still open.</p>
     {conflict.current != null && <>
@@ -99,7 +110,7 @@ export function DocumentReader({ location, text, editable, discussion, onSave }:
           disabled={saving} value={draft.replaceAll('\r\n', '\n')}
           onChange={event => change(crlf ? event.target.value.replaceAll('\n', '\r\n') : event.target.value)}/> :
       source || (!document && !json) ? <HighlightedCode title={location.path} language={ext} text={original} discussion={discussion}/> :
-      json ? <JsonViewer data={json.data}/> : <>
+      json ? <JsonViewer className="project-json-viewer" data={json.data} maxHeight="max(215px, calc(100dvh - 180px))"/> : <>
         {front && <details><summary>Document properties</summary><pre>{front}</pre></details>}
         {rich ? <RichTextEditor key={original} aria-label="Document" defaultMarkdown={body} readOnly/> :
           markdown ? <MarkdownReply text={body}/> : <div style={{whiteSpace:'pre-wrap'}}>{body}</div>}

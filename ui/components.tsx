@@ -183,7 +183,7 @@ function recentByDate(chats: Chat[], today: number) {
   return days;
 }
 
-export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, onKeyboardShortcuts, onModelSettings }: {
+export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onNewProjectChat, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, onKeyboardShortcuts, onModelSettings }: {
   chats: Chat[];
   current: Chat;
   view: View;
@@ -192,6 +192,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   hidden: boolean;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onNewProjectChat: (folder: string) => void;
   onSearch: (trigger: HTMLElement) => void;
   onNavigate: (view: View) => void;
   onChatAction: (id: string, action: ChatAction) => void;
@@ -212,6 +213,17 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const today = useToday();
   const groupId = useId();
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
+  const [closedProjects, setClosedProjects] = useState<string[]>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem('annacode/collapsed-code-projects') ?? '[]');
+      return Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
+    } catch { return []; }
+  });
+  function toggleProject(folder: string) {
+    const next = closedProjects.includes(folder) ? closedProjects.filter(item => item !== folder) : [...closedProjects, folder];
+    setClosedProjects(next);
+    localStorage.setItem('annacode/collapsed-code-projects', JSON.stringify(next));
+  }
   const code = current.mode === 'code';
   const navigation = code ? codeNavigation : chatNavigation;
   const conversationLabel = code ? 'Sessions' : 'Chats';
@@ -220,8 +232,18 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     && (!term || [chat.title, chat.folder, chat.group].some(text => text?.toLocaleLowerCase().includes(term))));
   const matches = conversations.filter(chat => !chat.archived);
   const archived = conversations.filter(chat => chat.archived).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
-  const pinned = matches.filter(chat => chat.pinned);
-  const recent = matches.filter(chat => !chat.pinned && !chat.group).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
+  const byProject = new Map<string, Chat[]>();
+  if (code) {
+    const projectChats = [...matches].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || chatActivityAt(b) - chatActivityAt(a));
+    for (const chat of projectChats) {
+      if (!chat.folder) continue;
+      const bucket = byProject.get(chat.folder) ?? [];
+      bucket.push(chat);
+      byProject.set(chat.folder, bucket);
+    }
+  }
+  const pinned = matches.filter(chat => chat.pinned && (!code || !chat.folder));
+  const recent = matches.filter(chat => !chat.pinned && !chat.group && (!code || !chat.folder)).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
   const visible = showAll || term ? recent : recent.filter((chat, index) => index < recentLimit || chat.id === current.id);
   const row = (chat: Chat) => <ConversationRow key={chat.id} chat={chat} selected={view === 'session' && chat.id === current.id}
     status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
@@ -245,8 +267,28 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
           onClick={() => setPinnedOpen(value => !value)}>Pinned <ChevronDown size={13} aria-hidden="true" /></button></h2>
         <div id={`${groupId}-pinned`} hidden={!pinnedOpen}>{pinned.map(row)}</div>
       </div>}
+      {[...byProject].map(([folder, members], index) => {
+        const name = folderName(folder);
+        const section = `${groupId}-project-${index}`;
+        const expanded = !!term || !closedProjects.includes(folder);
+        return <section className="conversation-group code-project-group" key={folder} aria-label={'Code project ' + name}>
+          <div className="conversation-heading">
+            <h2><button className="conversation-toggle" type="button" aria-expanded={expanded} aria-controls={section}
+              title={folder} onClick={() => toggleProject(folder)}>
+              <ChevronRight className="project-chevron" size={13} aria-hidden="true"/>
+              <FolderOpen size={14} aria-hidden="true"/><span>{name}</span>
+            </button></h2>
+            <Button className="code-project-add" variant="ghost" size="sm" aria-label={'New session in ' + name}
+              title={'New session in ' + name} onClick={() => {
+                if (!expanded) toggleProject(folder);
+                onNewProjectChat(folder);
+              }}><Plus size={14} aria-hidden="true"/></Button>
+          </div>
+          <div id={section} className="code-project-sessions" hidden={!expanded}>{members.map(row)}</div>
+        </section>;
+      })}
       {data.groups.map((name, index) => {
-        const members = matches.filter(chat => chat.group === name && !chat.pinned);
+        const members = matches.filter(chat => chat.group === name && !chat.pinned && (!code || !chat.folder));
         if (!members.length) return null;
         const expanded = !!term || !closedGroups.includes(name);
         const section = `${groupId}-group-${index}`;

@@ -2,7 +2,8 @@ import { PanelDivider } from './components/panel-divider';
 import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { SideChat, emptySideThread, type SideThread } from './components/side-chat';
 import { DetachedWorkspace, openWorkspaceWindow, returnWorkspaceWindow, type DockSession } from './components/detached-workspace';
 import { documentDraftKey, readDocumentDraft } from './document-drafts';
 import { MotionConfig, useReducedMotion } from 'motion/react';
@@ -131,6 +132,9 @@ function App() {
     if (changes) localStorage.setItem('annacode/open-project-panes', JSON.stringify(changes));
     else localStorage.removeItem('annacode/open-project-panes');
   }, [changes]);
+  const [sideOpen, setSideOpen] = useState<string>();
+  const [sideThreads, setSideThreads] = useState<Record<string, SideThread>>({});
+  const sidePending = useRef(new Set<string>());
   const [detached, setDetached] = useState<string>();
   const dockTransfer = useRef<string | undefined>(undefined);
   const changesTrigger = useRef<HTMLElement | null>(null);
@@ -307,6 +311,40 @@ function App() {
     try { localStorage.setItem(projectActivityKey, JSON.stringify(projectActivity)); } catch { /* Optional preference. */ }
   }, [projectActivity]);
 
+  const canSideChat = !incognito && view === 'session' && chat.mode === 'code';
+  const sideChatOpen = canSideChat && sideOpen === chat.id;
+  function toggleSideChat() { setSideOpen(value => value === chat.id ? undefined : chat.id); }
+  function updateSideThread(chatId: string, change: (thread: SideThread) => SideThread) {
+    setSideThreads(threads => ({ ...threads, [chatId]: change(threads[chatId] ?? emptySideThread) }));
+  }
+  async function askSideQuestion() {
+    const chatId = chat.id;
+    const thread = sideThreads[chatId] ?? emptySideThread;
+    const question = thread.draft.trim();
+    if (!canSideChat || !question || sidePending.current.has(chatId)) return;
+    if (new TextEncoder().encode(question).length > 8000) {
+      updateSideThread(chatId, current => ({ ...current, error: 'Shorten the side question to 8 KiB.' }));
+      return;
+    }
+    const previous = [];
+    let remaining = 16000;
+    const encoder = new TextEncoder();
+    for (const exchange of thread.exchanges.slice(-8).reverse()) {
+      remaining -= encoder.encode(exchange.question + exchange.answer).length;
+      if (remaining < 0) break;
+      previous.unshift(exchange);
+    }
+    sidePending.current.add(chatId);
+    updateSideThread(chatId, current => ({ ...current, draft: '', pending: question, error: undefined }));
+    try {
+      const answer = await invoke<string>('ask_code_side_chat', {
+        sessionId: chatId, connection: modelConnection(chat), question, previous,
+      });
+      updateSideThread(chatId, current => ({ ...current, pending: undefined, exchanges: [...current.exchanges, { question, answer }] }));
+    } catch (reason) {
+      updateSideThread(chatId, current => ({ ...current, draft: current.draft || question, pending: undefined, error: String(reason) }));
+    } finally { sidePending.current.delete(chatId); }
+  }
   const shortcutsAvailable = !panel && !chatAction && !catalogProjectOpen && (view !== 'session' || !state.permission);
   const searchAvailable = shortcutsAvailable && !incognito;
 
@@ -320,6 +358,9 @@ function App() {
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.repeat || event.isComposing) return;
     const key = event.key.toLowerCase();
+    if ((key === ';' || event.code === 'Semicolon') && !event.shiftKey && shortcutsAvailable && !searchOpen && canSideChat) {
+      event.preventDefault(); toggleSideChat(); return;
+    }
     if ((key === ',' || key === '/') && !event.shiftKey && (shortcutsAvailable || panel === 'settings') && !searchOpen) {
       event.preventDefault();
       if (panel === 'settings') setSettingsTab(key === ',' ? 'appearance' : 'shortcuts');
@@ -1382,7 +1423,10 @@ function App() {
   }
 
   const dockAway = detached === chat.id;
-  const showRightPanel = (!dockAway && changesOpen) || previewPanelOpen;
+  const showRightPanel = (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
+  const sidePane = sideChatOpen ? <SideChat key={chat.id} thread={sideThreads[chat.id] ?? emptySideThread}
+    onDraft={draft => updateSideThread(chat.id, current => ({ ...current, draft }))}
+    onAsk={() => void askSideQuestion()} onClose={() => setSideOpen(undefined)}/> : null;
   async function detachDock() {
     if (!changesOpen || !chat.folder || !changes || dockTransfer.current) return;
     const file = localStorage.getItem('annacode/open-file/' + chat.id) ?? '';
@@ -1438,6 +1482,7 @@ function App() {
       </div> : null;
 
   const combinedDock = chat.mode === 'code' && !!chat.folder && sessionVisible && !incognito;
+  const hasProjectDock = !dockAway && (changesOpen || combinedDock && previewPanelOpen);
   return (
     <ReducedWorkspaceMotion.Provider value={!!reduceMotion}>
     <MotionConfig reducedMotion={workspacePreferences.motion === 'reduced' ? 'always' : 'user'}>
@@ -1460,6 +1505,7 @@ function App() {
         panes={changesOpen ? changes?.panes : []} onPane={toggleProjectPane}
         onWorktree={() => void isolateCodeSession(chat)}
         browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
+        sideChatOpen={sideChatOpen} onSideChat={canSideChat ? toggleSideChat : undefined}
         onDevPreview={() => devPreviewOpen ? setDevPreviewChat(undefined) : openDevPreview(chat.id)}
         onSidebar={toggleSidebar} onHistory={traverseHistory} onSearch={openSearch} onMode={switchMode}
         onChatAction={action => chatMenuAction(chat.id, action)} onChanges={() => changesOpen ? closeChanges() : openChanges()}
@@ -1469,7 +1515,7 @@ function App() {
           void revealProject(chat.worktree ?? chat.folder).catch(error => setMenuError(String(error)));
         }} onExport={() => void saveConversation()}
         onIncognito={empty && view === 'session' ? () => void enterIncognito() : undefined} />
-      <Sidebar chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden} onSelect={chatId => select(chatId, chat.mode)}
+      <Sidebar onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden} onSelect={chatId => select(chatId, chat.mode)}
         onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
         onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}
         onSettings={() => openSettings('appearance')} onKeyboardShortcuts={() => openSettings('shortcuts')}
@@ -1624,7 +1670,8 @@ function App() {
       </div>}
       {showRightPanel && <div className="changes-panel workspace-dock">
       {(!combinedDock || dockAway) && dockPreview}
-      {!dockAway && (changesOpen || combinedDock && previewPanelOpen) && <ChangesPanel preview={combinedDock ? dockPreview : undefined}
+      {!hasProjectDock && sidePane}
+      {hasProjectDock && <ChangesPanel preview={combinedDock ? dockPreview : undefined} sideChat={sidePane}
         onDetach={changesOpen && chat.mode === 'code' && isTauri() && !detached ? () => void detachDock() : undefined}
         panes={chat.mode === "code" ? (changesOpen ? changes?.panes : []) : undefined} key={chat.id} project={chat.folder!} workspace={(chat.worktree ?? chat.folder)!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
         discussion={chat.mode === 'code' ? {

@@ -55,6 +55,12 @@ try {
             return null;
           }
           if(command==='generate_title')return 'Artifact verification';
+          if(command==='ask_code_side_chat') {
+            window.sideRequests ??= [];
+            window.sideRequests.push(args);
+            return 'Side answer for the worktree';
+          }
+          if(command==='open_project') return args.path;
           if(command==='run_turn') {
             window.sentReview={...args.request, sessionId:args.sessionId};
             args.events.onmessage({type:'response_started'});
@@ -98,6 +104,13 @@ try {
         await page.getByRole('button',{name:'Workspace panels'}).click();
         await page.getByRole('menuitemcheckbox',{name,exact:true}).click();
       }
+      const project=page.getByRole('region',{name:'Code project example'});
+      const projectToggle=project.getByRole('button',{name:'example',exact:true});
+      await projectToggle.waitFor();
+      await projectToggle.click();
+      assert.equal(await projectToggle.getAttribute('aria-expanded'),'false');
+      await projectToggle.click();
+      assert.equal(await projectToggle.getAttribute('aria-expanded'),'true');
       await toggle('Project files');
       await panel.getByRole('button',{name:'src',exact:true}).click();
       await panel.getByRole('button',{name:'main.ts',exact:true}).click();
@@ -169,6 +182,17 @@ try {
       assert.equal(await panel.locator('.terminal-pane').isVisible(),true);
       await panel.getByRole('button',{name:'data.json',exact:true}).click();
       await reader.getByText('price',{exact:false}).first().waitFor();
+      assert.equal(await reader.locator('.project-json-viewer').evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
+      const mainTask=page.getByRole('textbox',{name:'Task'});
+      await page.getByRole('button',{name:'Side chat',exact:true}).click();
+      const side=page.getByRole('region',{name:'Code side chat'});
+      await side.getByRole('textbox',{name:'Side question'}).fill('What did we decide in the side pane?');
+      await side.getByRole('button',{name:'Send side question'}).click();
+      await side.getByText('Side answer for the worktree').waitFor();
+      assert.equal(await page.evaluate(()=>window.sideRequests[0].sessionId),chatId);
+      assert.equal(await mainTask.inputValue(),'');
+      assert.equal(await page.locator('.activity-lane').getByText('Side answer for the worktree').count(),0);
+      await side.getByRole('button',{name:'Close side chat'}).click();
       await panel.getByRole('button',{name:'report.html',exact:true}).click();
       const htmlFrame=page.frameLocator('iframe[title="Local HTML preview"]');
       const heading=htmlFrame.getByRole('heading',{name:'Worktree HTML'});
@@ -299,6 +323,10 @@ try {
       await page.reload();
       await newChat.click();
       assert.equal((await saved()).active,second.active);
+      await page.getByRole('button',{name:'New session in example'}).click();
+      await page.waitForFunction(()=>JSON.parse(localStorage.getItem('agent-harness/workbench/v1')).chats.filter(chat=>chat.folder==='/tmp/example').length===2);
+      const projectChildren=await saved();
+      assert.equal(projectChildren.chats.find(chat=>chat.id===projectChildren.active).folder,'/tmp/example');
       console.log(engine+': project panes, side-by-side file preview and empty session reuse passed');
     } finally { await browser.close(); }
   }
