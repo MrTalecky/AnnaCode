@@ -30,6 +30,7 @@ import { findHistorySource, pickHistory, type HistoryAnchor, type HistorySource 
 import { artifactCardsByTurn, conversationMarkdown, mentionsLinks } from './transcript';
 import { ReducedWorkspaceMotion } from './workspace-motion';
 import { applyWorkspaceAppearance, personalContext, readWorkspacePreferences, storeWorkspacePreferences, type WorkspacePreferences } from './workspace-preferences';
+import { suppressedTopicCommand } from './workspace-memory';
 import { writingPreferenceCommand, writingScopes } from './writing-preferences';
 import { chatActivityAt, completedReplies, folderName, greetings, id, modelConnection, newChat, ready, restoreChats, selectComposerModel, sessionWait, storeChats, type Chat, type Entry, type LiveChat, type Mode, type ModeAttention, type QueuedMessage, type SessionWait, type UserEntry, type View } from './sessions';
 import '@fontsource-variable/geist';
@@ -357,12 +358,14 @@ function App() {
 
   function updateWorkspacePreferences(updates: Partial<WorkspacePreferences>) {
     if (updates.referenceHistory !== undefined) referenceHistory.current = updates.referenceHistory;
-    setWorkspacePreferences(current => ({ ...current, ...updates }));
+    const next = { ...readWorkspacePreferences(), ...updates };
+    try { storeWorkspacePreferences(next); } catch { setStorageError(true); }
+    setWorkspacePreferences(next);
   }
 
   useLayoutEffect(() => {
     applyWorkspaceAppearance(workspacePreferences);
-    try { storeWorkspacePreferences(workspacePreferences); } catch { setStorageError(true); }
+
   }, [workspacePreferences]);
 
   function changeAppearance(next: ThemePreference, trigger: HTMLElement) {
@@ -917,23 +920,27 @@ function App() {
     if (chatId === (privateChat?.id ?? active)) followLatest.current = true;
     const updatedAt = Date.now();
     const userEntry: UserEntry = { ...input, kind: 'user', at: updatedAt, model: connection.model, files: files.length ? files : undefined };
-    const preference = !incognito && !files.length && !input.output && !queuedQuestion
-      && (source === 'draft' || source === 'queue') ? writingPreferenceCommand(prompt) : undefined;
-    if (preference) {
+    const canSavePreference = !incognito && !files.length && !input.output && !queuedQuestion && (source === 'draft' || source === 'queue');
+    const preference = canSavePreference ? writingPreferenceCommand(prompt) : undefined;
+    const topic = canSavePreference ? suppressedTopicCommand(prompt) : undefined;
+    if (preference || topic) {
       let saved = false;
+      const russian = preference?.russian ?? /^[а-я]/iu.test(prompt.trim());
+      const scopes = { workEmail: 'рабочих писем', personalEmail: 'личных писем', workMessage: 'рабочих сообщений' };
+      let text = russian ? 'Сохранить настройку не удалось.' : 'The preference could not be saved.';
       try {
-        const preferences = readWorkspacePreferences();
-        const writingPreferences = { ...preferences.writingPreferences, [preference.scope]: preference.preference };
-        storeWorkspacePreferences({ ...preferences, writingPreferences });
-        updateWorkspacePreferences({ writingPreferences });
+        const current = readWorkspacePreferences();
+        const updates = preference
+          ? { writingPreferences: { ...current.writingPreferences, [preference.scope]: preference.preference } }
+          : { suppressedTopics: [...new Set([...current.suppressedTopics, topic!])] };
+        storeWorkspacePreferences({ ...current, ...updates });
+        setWorkspacePreferences({ ...current, ...updates });
         saved = true;
+        text = preference ? russian ? `Сохранил предпочтение для ${scopes[preference.scope]}.` : `Saved for ${writingScopes[preference.scope].toLowerCase()}.`
+          : russian ? 'В заметках рабочего пространства эта тема будет использоваться только при прямом вопросе.' : 'Workspace notes on this topic will be used only for a direct question.';
       } catch {
         setStorageError(true);
       }
-      const scopes = { workEmail: 'рабочих писем', personalEmail: 'личных писем', workMessage: 'рабочих сообщений' };
-      const text = saved
-        ? preference.russian ? `Сохранил предпочтение для ${scopes[preference.scope]}.` : `Saved for ${writingScopes[preference.scope].toLowerCase()}.`
-        : preference.russian ? 'Сохранить предпочтение не удалось.' : 'The preference could not be saved.';
       updateChat(chatId, current => ({
         ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined } : { queued: current.queued?.filter(item => item.id !== input.id) }),
         updatedAt,
@@ -1236,7 +1243,7 @@ function App() {
       const { question: next, prepared } = await runTurn(chatId, connection,
         { id: userEntry.id, prompt, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code' && !!chat.folder,
-          design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(workspacePreferences, prompt),
+          design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(readWorkspacePreferences(), prompt),
           web_search_mode: incognito ? undefined : workspacePreferences.webSearchMode,
           history_reference_off: !incognito && !referenceHistory.current,
           seen_connector_suggestions: incognito ? undefined : chat.entries.flatMap(entry =>

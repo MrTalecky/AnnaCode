@@ -1,3 +1,4 @@
+import { selectWorkspaceNotes } from './workspace-memory';
 import type { WebSearchMode } from './desktop';
 import { writingPreferenceContext, writingPreferenceLimit, writingScopes, type WritingPreferences, type WritingScope } from './writing-preferences';
 
@@ -19,6 +20,7 @@ export type WorkspacePreferences = Choices & {
   writingProfile: string;
   writingPreferences: WritingPreferences;
   memory: string;
+  suppressedTopics: string[];
   useMemory: boolean;
   referenceHistory: boolean;
   webSearchMode?: WebSearchMode;
@@ -26,7 +28,7 @@ export type WorkspacePreferences = Choices & {
 
 const defaults: WorkspacePreferences = {
   fontSize: 'normal', interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
-  profileName: '', preferredName: '', instructions: '', writingProfile: '', writingPreferences: {}, memory: '', useMemory: false, referenceHistory: true,
+  profileName: '', preferredName: '', instructions: '', writingProfile: '', writingPreferences: {}, memory: '', suppressedTopics: [], useMemory: false, referenceHistory: true,
 };
 const key = 'agent-harness/workspace-preferences/v1';
 export const contextLimit = 4000;
@@ -53,6 +55,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
       fontSize: choice('fontSize'), interfaceFont: choice('interfaceFont'), responseFont: choice('responseFont'), transcriptWidth: choice('transcriptWidth'),
       motion: choice('motion'), contrast: choice('contrast'), profileName: copy('profileName', 80), preferredName: copy('preferredName', 80),
       instructions: copy('instructions', contextLimit), writingProfile: copy('writingProfile', writingProfileLimit), writingPreferences,
+      suppressedTopics: Array.isArray(saved.suppressedTopics) ? saved.suppressedTopics.filter((topic: unknown) => typeof topic === 'string' && topic.length <= 80) : [],
       memory: copy('memory', contextLimit), useMemory: saved.useMemory === true,
       referenceHistory: saved.referenceHistory !== false,
     };
@@ -73,12 +76,13 @@ export function applyWorkspaceAppearance(value: WorkspacePreferences) {
   root.dataset.contrast = value.contrast;
 }
 
-export function personalContext({ preferredName, instructions, writingProfile, writingPreferences, memory, useMemory }: WorkspacePreferences, prompt: string) {
+export function personalContext({ preferredName, instructions, writingProfile, writingPreferences, memory, useMemory, suppressedTopics }: WorkspacePreferences, prompt: string) {
+  const notes = useMemory && selectWorkspaceNotes(memory, prompt, suppressedTopics);
   return [
     preferredName.trim() && `Address me as ${preferredName.trim()}.`,
     instructions.trim(),
     writingProfile.trim() && `Writing profile for drafts in my voice only:\n${writingProfile.trim()}`,
     writingPreferenceContext(writingPreferences, prompt),
-    useMemory && memory.trim() && `My workspace memory notes:\n${memory.trim()}`,
+    notes && `My workspace memory notes:\n${notes}`,
   ].filter(Boolean).join('\n\n');
 }

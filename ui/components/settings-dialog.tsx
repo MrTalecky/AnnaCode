@@ -111,11 +111,13 @@ function AssistantPreferences({ preferences, onPreferences }: {
         writingPreferences: { ...preferences.writingPreferences, [scope]: event.currentTarget.value },
       })} />)}
     <h3>Memory</h3>
-    <SettingRow title="Use workspace memory" description="Send the notes below to your selected model in regular conversations.">
+    <SettingRow title="Use workspace memory" description="Include matching workspace notes in regular conversations.">
       <Switch aria-label="Use workspace memory" checked={preferences.useMemory} onCheckedChange={useMemory => onPreferences({ useMemory })} />
     </SettingRow>
-    <Textarea label="Memory notes" description="Write or import the context you want to reuse." maxLength={contextLimit} value={preferences.memory}
+    <Textarea label="Memory notes" description="Use one topic per line. Write “Topic: detail” to match a named topic. Other lines are used for direct personal questions." maxLength={contextLimit} value={preferences.memory}
       onChange={event => onPreferences({ memory: event.currentTarget.value })} />
+    {preferences.suppressedTopics.length > 0 && <div><p>Only on direct request</p>{preferences.suppressedTopics.map(topic =>
+      <Button key={topic} size="sm" variant="secondary" onClick={() => onPreferences({ suppressedTopics: preferences.suppressedTopics.filter(value => value !== topic) })}>Allow topic: {topic}</Button>)}</div>}
     <div className="provider-actions">
       <input hidden ref={file} type="file" accept=".md,.txt,text/markdown,text/plain" onChange={event => void importMemory(event.currentTarget)} />
       <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => file.current?.click()}>Import notes…</Button>
