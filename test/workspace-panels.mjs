@@ -54,10 +54,18 @@ try {
             args.events.onmessage({type:'turn_finished'});
             return {status:'saved',question:null};
           }
-          if(command==='save_project_document'){window.documentText=args.text;return;}
-          if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',text:'{"price":42}'};
-          if(command==='browse_project' && args.path==='src/report.md')return {kind:'file',text:'---\nname: sample\n---\n# Report\n\n| A | B |\n|---|---|\n| 1 | 2 |'};
-          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',text:'const result = 42;'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false]] : [['src',true]]};
+          if(command==='save_project_document'){
+            window.lastSave=args;
+            if(args.path==='src/main.ts') {
+              const current=window.codeText??'const result = 42;\r\n';
+              if(current!==args.original) return {status:'conflict',current};
+              window.codeText=args.text;
+            } else window.documentText=args.text;
+            return {status:'saved'};
+          }
+          if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',working_path:'/tmp/worktree',text:'{"price":42}'};
+          if(command==='browse_project' && args.path==='src/report.md')return {kind:'file',working_path:'/tmp/worktree',text:'---\nname: sample\n---\n# Report\n\n| A | B |\n|---|---|\n| 1 | 2 |'};
+          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',working_path:'/tmp/worktree',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',working_path:'/tmp/worktree',text:window.codeText??'const result = 42;\r\n'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false]] : [['src',true]]};
           if(command==='start_console') { window.shellStarts=(window.shellStarts||0)+1; return; }
           if(command==='close_console') { window.shellCloses=(window.shellCloses||0)+1; return; }
           if(command==='resize_console') { window.shellRows=args.rows; return; }
@@ -96,6 +104,24 @@ try {
       assert.equal(await reasoning.getAttribute('aria-expanded'),'true');
       await page.evaluate(()=>window.finishReview());
       await composer.getByRole('button',{name:'Send',exact:true}).waitFor();
+      await reader.getByRole('button',{name:'Edit',exact:true}).click();
+      const edit=reader.getByRole('textbox',{name:'Edit source'});
+      await edit.fill('const result = 43;\n');
+      await edit.press('Control+s');
+      await reader.getByText('43',{exact:true}).waitFor();
+      const savedSource=await page.evaluate(()=>window.lastSave);
+      assert.equal(savedSource.workingPath,'/tmp/worktree');
+      assert.equal(savedSource.text,'const result = 43;\r\n');
+      await reader.getByRole('button',{name:'Edit',exact:true}).click();
+      await edit.fill('const result = 44;\n');
+      await page.evaluate(()=>{window.codeText='const result = 99;\r\n';});
+      await reader.getByRole('button',{name:'Save',exact:true}).click();
+      await reader.getByRole('alert').getByText('File changed on disk. Your draft is still open.').waitFor();
+      assert.equal(await edit.inputValue(),'const result = 44;\n');
+      await reader.getByRole('button',{name:'Show disk version'}).click();
+      await reader.getByText('99',{exact:true}).waitFor();
+      await reader.getByRole('button',{name:'Discard draft and open disk version'}).click();
+      await reader.getByText('99',{exact:true}).waitFor();
       await toggle('Terminal');
       await panel.locator('.xterm-screen').waitFor();
       await panel.getByRole('button',{name:'README.md',exact:true}).click();

@@ -1701,3 +1701,13 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
   .workbench[data-changes-open]:has(.dock-edge-column) { --changes-width: min(94vw, max(480px, var(--chosen-panel, 78vw))); }
 }
 .activity-timeline .thought-line .rb-thought-line { --tl-font: var(--text-sm) !important; }
+
+.document-page.source-editing { max-width: none; width: 100%; padding: 10px 12px; }
+.document-page.source-editing textarea {
+  display: block; min-height: 34vh; padding: 10px 12px; resize: vertical;
+  font: .9rem/1.6 var(--font-mono, ui-monospace, monospace); tab-size: 4; white-space: pre;
+  overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-control);
+}
+.editor-conflict { margin: 10px 12px; padding: 10px 12px; background: var(--surface-muted); border-radius: var(--radius-control); }
+.editor-conflict p { margin: 0 0 6px; color: var(--danger); }
+.editor-conflict .source-block { margin-top: 8px; max-height: 28vh; overflow: auto; }

@@ -682,7 +682,7 @@ mod tests {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum ProjectNode {
     Folder { entries: Vec<(String, bool)> },
-    File { text: String },
+    File { text: String, working_path: PathBuf },
 }
 
 #[tauri::command]
@@ -690,7 +690,7 @@ pub(super) async fn browse_project(app: tauri::AppHandle, session_id: String, pr
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let root = project_workspace(&state.store.lock().expect("sessions"), &session_id, &project)?.to_owned();
-        let source = if path.as_os_str().is_empty() { root } else { project_file(&root, &path)? };
+        let source = if path.as_os_str().is_empty() { root.clone() } else { project_file(&root, &path)? };
         if source.is_dir() {
             let mut entries = Vec::new();
             for item in fs::read_dir(source).map_err(|e| e.to_string())? {
@@ -708,38 +708,54 @@ pub(super) async fn browse_project(app: tauri::AppHandle, session_id: String, pr
             let mut bytes = Vec::new();
             File::open(source).map_err(|e| e.to_string())?.take(256 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             if bytes.len() > 256 * 1024 || bytes.contains(&0) { return Err("Preview supports text files up to 256 KiB.".into()); }
-            Ok(ProjectNode::File { text: String::from_utf8(bytes).map_err(|_| "This file is not UTF-8 text.")? })
+            Ok(ProjectNode::File { text: String::from_utf8(bytes).map_err(|_| "This file is not UTF-8 text.")?, working_path: root })
         }
     }).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub(super) fn save_project_document(state: tauri::State<'_, AppState>, session_id: String, project: PathBuf, path: PathBuf, original: String, text: String) -> Result<(), String> {
-    let store = state.store.lock().expect("sessions");
-    let root = project_workspace(&store, &session_id, &project)?;
-    store.sessions[&session_id].ensure_unarchived()?;
-    save_document(root, &path, &original, &text)
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(super) enum ProjectSave {
+    Saved,
+    Conflict { current: Option<String> },
 }
 
-fn save_document(root: &Path, path: &Path, original: &str, text: &str) -> Result<(), String> {
+#[tauri::command]
+pub(super) fn save_project_document(state: tauri::State<'_, AppState>, session_id: String, project: PathBuf, working_path: PathBuf, path: PathBuf, original: String, text: String) -> Result<ProjectSave, String> {
+    let store = state.store.lock().expect("sessions");
+    save_session_file(&store, &session_id, &project, &working_path, &path, &original, &text)
+}
+
+pub(super) fn save_session_file(store: &crate::SessionStore, session_id: &str, project: &Path, working_path: &Path, path: &Path, original: &str, text: &str) -> Result<ProjectSave, String> {
+    let root = project_workspace(store, session_id, project)?;
+    if root != working_path { return Err("The session worktree changed. Reopen the file to edit the current worktree.".into()); }
+    store.sessions[session_id].ensure_unarchived()?;
+    save_document(root, path, original, text)
+}
+
+fn save_document(root: &Path, path: &Path, original: &str, text: &str) -> Result<ProjectSave, String> {
     use std::io::Write;
+    const LIMIT: usize = 256 * 1024;
+    if text.len() > LIMIT || original.len() > LIMIT || text.contains('\0') || original.contains('\0') {
+        return Err("Editing supports UTF-8 text files up to 256 KiB.".into());
+    }
     let file = project_file(root, path)?;
-    if !matches!(file.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(), "md" | "markdown" | "mdown" | "txt") {
-        return Err("Only text documents can be edited here.".into());
+    let metadata = fs::metadata(&file).map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.permissions().readonly() {
+        return Err("File is not writable.".into());
     }
-    if text.len() > 256 * 1024 || original.len() > 256 * 1024 || text.contains('\0') {
-        return Err("Document exceeds text preview limits.".into());
-    }
-    let metadata = fs::metadata(&file).map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.permissions().readonly() { return Err("File is not writable.".into()); }
-    let mut temp = tempfile::NamedTempFile::new_in(file.parent().ok_or("Missing folder")?).map_err(|e| e.to_string())?;
-    temp.as_file().set_permissions(metadata.permissions()).map_err(|e| e.to_string())?;
-    temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(file.parent().ok_or("Missing folder")?).map_err(|error| error.to_string())?;
+    temp.as_file().set_permissions(metadata.permissions()).map_err(|error| error.to_string())?;
+    temp.write_all(text.as_bytes()).map_err(|error| error.to_string())?;
     let mut current = Vec::new();
-    File::open(&file).map_err(|e| e.to_string())?.take(256 * 1024 + 1).read_to_end(&mut current).map_err(|e| e.to_string())?;
-    if current != original.as_bytes() { return Err("File changed on disk. Your edits are still open.".into()); }
-    temp.persist(file).map_err(|e| e.to_string())?;
-    Ok(())
+    File::open(project_file(root, path)?).map_err(|error| error.to_string())?
+        .take((LIMIT + 1) as u64).read_to_end(&mut current).map_err(|error| error.to_string())?;
+    if current != original.as_bytes() {
+        let current = if current.len() <= LIMIT && !current.contains(&0) { String::from_utf8(current).ok() } else { None };
+        return Ok(ProjectSave::Conflict { current });
+    }
+    temp.persist(file).map_err(|error| error.to_string())?;
+    Ok(ProjectSave::Saved)
 }
 
 #[cfg(test)]
@@ -752,10 +768,11 @@ mod document_tests {
         let name = Path::new("report.md");
         let file = root.join(name);
         fs::write(&file, "# Original").unwrap();
-        save_document(&root, name, "# Original", "# Edited").unwrap();
+        assert_eq!(save_document(&root, name, "# Original", "# Edited").unwrap(), ProjectSave::Saved);
         assert_eq!(fs::read_to_string(&file).unwrap(), "# Edited");
         fs::write(&file, "# External").unwrap();
-        assert!(save_document(&root, name, "# Edited", "# Retry").is_err());
+        assert_eq!(save_document(&root, name, "# Edited", "# Retry").unwrap(),
+            ProjectSave::Conflict { current: Some("# External".into()) });
         assert_eq!(fs::read_to_string(file).unwrap(), "# External");
     }
 }

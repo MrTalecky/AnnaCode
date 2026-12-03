@@ -1711,6 +1711,25 @@ mod tests {
         let diff_two = Workspace::open(&two).unwrap().diff().await.unwrap();
         assert!(diff_one.patch.contains("+session one") && !diff_one.patch.contains("+session two"));
         assert!(diff_two.patch.contains("+session two") && !diff_two.patch.contains("+session one"));
+        let source = Path::new("source.ts");
+        std::fs::write(one.join(source), "export const value = 1;\n").unwrap();
+        std::fs::write(two.join(source), "export const value = 1;\n").unwrap();
+        {
+            let store = reloaded.store.lock().unwrap();
+            let save = |root: &Path, original, text| {
+                attachments::save_session_file(&store, &first, project.path(), root, source, original, text)
+            };
+            assert!(save(&two, "export const value = 1;\n", "wrong worktree").is_err());
+            assert_eq!(save(&one, "export const value = 1;\n", "export const value = 2;\n").unwrap(),
+                attachments::ProjectSave::Saved);
+            assert_eq!(std::fs::read_to_string(one.join(source)).unwrap(), "export const value = 2;\n");
+            std::fs::write(one.join(source), "export const value = 3;\n").unwrap();
+            assert_eq!(save(&one, "export const value = 2;\n", "export const value = 4;\n").unwrap(),
+                attachments::ProjectSave::Conflict { current: Some("export const value = 3;\n".into()) });
+        }
+        assert!(!repo.join(source).exists());
+        assert_eq!(std::fs::read_to_string(one.join(source)).unwrap(), "export const value = 3;\n");
+        assert_eq!(std::fs::read_to_string(two.join(source)).unwrap(), "export const value = 1;\n");
         assert_eq!(std::fs::read_to_string(repo.join("value.txt")).unwrap(), "local root edit\n");
     }
 

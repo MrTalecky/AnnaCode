@@ -71,7 +71,7 @@ export function ChangesPanel({ panes, preview, project, workspace, consoleAvaila
     <header className="document-tabs"><span className="document-path">{path}</span>
       <Button variant="ghost" size="sm" aria-label="Close document" onClick={() => openFile('')}><X size={15}/></Button>
     </header>
-    <Source key={path} location={{sessionId, project, path}} editable={consoleAvailable} discussion={sourceDiscussion}/>
+    <Source key={JSON.stringify([workspace, path])} location={{sessionId, project, path}} editable={consoleAvailable} discussion={sourceDiscussion} onSave={onRefresh}/>
     {discussion && <LineComments sessionId={sessionId} discussion={{...discussion, comments: discussion.comments.filter(comment =>
       comment.anchor.workspace === workspace && comment.anchor.path === path && !comment.anchor.base)}}/>}
   </aside>;

@@ -1,23 +1,27 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { RichTextEditor, markdownToHtml, htmlToMarkdown } from './arc/rich-text-editor/rich-text-editor';
 import { JsonViewer } from './arc/json-viewer/json-viewer';
 import { HighlightedCode, type SourceDiscussion } from './highlighted-code';
 import { MarkdownReply } from './markdown-reply';
 import { openMessageLink } from '../desktop';
 
-type Location = { project: string; path: string; sessionId: string };
-const drafts = new Map<string, { original: string; text: string }>();
+type Location = { project: string; workingPath: string; path: string; sessionId: string };
+type SaveResult = { status: 'saved' } | { status: 'conflict'; current: string | null };
+const drafts = new Map<string, { original: string; text: string; source: boolean }>();
 
-export function DocumentReader({ location, text, editable, discussion }: { location: Location; text: string; editable: boolean; discussion?: SourceDiscussion }) {
-  const key = JSON.stringify([location.sessionId, location.project, location.path]);
+export function DocumentReader({ location, text, editable, discussion, onSave }: { location: Location; text: string; editable: boolean; discussion?: SourceDiscussion; onSave: () => void }) {
+  const key = JSON.stringify([location.sessionId, location.workingPath, location.path]);
   const prior = drafts.get(key);
   const [original, setOriginal] = useState(prior?.original ?? text);
   const [draft, setDraft] = useState(prior?.text ?? text);
   const [editing, setEditing] = useState(!!prior);
-  const [source, setSource] = useState(false);
+  const [source, setSource] = useState(prior?.source ?? false);
+  const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState<{ current: string | null }>();
+  const [showDisk, setShowDisk] = useState(false);
   const ext = location.path.split('.').at(-1)?.toLowerCase() ?? '';
   const markdown = ['md','markdown','mdown'].includes(ext);
   const document = markdown || ext === 'txt';
@@ -34,34 +38,71 @@ export function DocumentReader({ location, text, editable, discussion }: { locat
   const change = (value: string) => {
     setDraft(value);
     if (value === original) drafts.delete(key);
-    else drafts.set(key, { original, text: value });
+    else drafts.set(key, { original, text: value, source });
   };
   async function save() {
+    if (!editable || inFlight.current || draft === original || conflict) return;
+    inFlight.current = true;
     setSaving(true); setError('');
     try {
-      await invoke('save_project_document', { ...location, original, text: draft });
-      setOriginal(draft); drafts.delete(key); setEditing(false);
+      const result = await invoke<SaveResult>('save_project_document', { ...location, original, text: draft });
+      if (result.status === 'conflict') {
+        setConflict(result);
+        return;
+      }
+      setOriginal(draft);
+      drafts.delete(key);
+      setEditing(false);
+      onSave();
     } catch (e) { setError(String(e)); }
-    finally { setSaving(false); }
+    finally { inFlight.current = false; setSaving(false); }
   }
-  return <><div className="document-actions">
-    {editing ? <><button disabled={saving} onClick={() => { change(original); setEditing(false); setError(''); }}>Discard edits</button>
-      <button disabled={saving || draft === original} onClick={() => void save()}>Save</button></> :
+  function discard() {
+    const next = conflict?.current ?? original;
+    setOriginal(next);
+    setDraft(next);
+    drafts.delete(key);
+    setEditing(false);
+    setConflict(undefined);
+    setShowDisk(false);
+    setError('');
+  }
+  const crlf = original.includes('\r\n') && !original.replaceAll('\r\n', '').includes('\n');
+
+  return <div className="project-document" onKeyDown={event => {
+    if (editing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      void save();
+    }
+  }}><div className="document-actions">
+    {editing ? <><button disabled={saving} onClick={discard}>{conflict?.current != null ? 'Discard draft and open disk version' : 'Discard edits'}</button>
+      <button disabled={saving || draft === original || !!conflict} onClick={() => void save()}>Save</button></> :
       <>{(document || json) && <button onClick={() => setSource(!source)}>{source ? 'Read document' : 'View source'}</button>}
-      {editable && document && <button onClick={() => setEditing(true)}>Edit</button>}</>}
-  </div>{error && <p role="alert">{error}</p>}
-  <article className="document-page" onClick={event => {
+      {editable && <button onClick={() => setEditing(true)}>Edit</button>}</>}
+  </div>{error && <p className="activity-error" role="alert">{error}</p>}
+  {conflict && <div className="editor-conflict">
+    <p role="alert">File changed on disk. Your draft is still open.</p>
+    {conflict.current != null && <>
+      <button type="button" aria-expanded={showDisk} onClick={() => setShowDisk(value => !value)}>
+        {showDisk ? 'Hide disk version' : 'Show disk version'}
+      </button>
+      {showDisk && <HighlightedCode title="Disk version at conflict" language={ext} text={conflict.current}/>}
+    </>}
+  </div>}
+  <article className={editing && !(rich && !source) ? "document-page source-editing" : "document-page"} onClick={event => {
     const anchor = event.target instanceof Element && event.target.closest('a');
     if (anchor && !event.defaultPrevented) { event.preventDefault(); if (/^https?:/i.test(anchor.getAttribute('href') ?? '')) void openMessageLink(anchor.href).catch(e => setError(String(e))); }
   }}>
     {editing ? rich && !source ? <RichTextEditor key="edit" aria-label="Edit document" defaultMarkdown={draft.slice(front.length)}
       readOnly={saving} onChange={value => change(front + value.markdown + (body.match(/\s*$/)?.[0] ?? ''))}/>
-      : <textarea aria-label="Edit source" disabled={saving} value={draft} onChange={e => change(e.target.value)}/> :
+      : <textarea aria-label="Edit source" autoFocus spellCheck={false} autoCapitalize="off" autoCorrect="off"
+          disabled={saving} value={draft.replaceAll('\r\n', '\n')}
+          onChange={event => change(crlf ? event.target.value.replaceAll('\n', '\r\n') : event.target.value)}/> :
       source || (!document && !json) ? <HighlightedCode title={location.path} language={ext} text={original} discussion={discussion}/> :
       json ? <JsonViewer data={json.data}/> : <>
         {front && <details><summary>Document properties</summary><pre>{front}</pre></details>}
         {rich ? <RichTextEditor key={original} aria-label="Document" defaultMarkdown={body} readOnly/> :
           markdown ? <MarkdownReply text={body}/> : <div style={{whiteSpace:'pre-wrap'}}>{body}</div>}
       </>}
-  </article></>;
+  </article></div>;
 }

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SourceDiscussion } from './highlighted-code';
 import { DocumentReader } from './project-document';
 
-type Node = { kind: 'folder'; entries: [string, boolean][] } | { kind: 'file'; text: string };
+type Node = { kind: 'folder'; entries: [string, boolean][] } | { kind: 'file'; text: string; working_path: string };
 
 type Location = { sessionId: string; project: string; path: string };
 
@@ -45,11 +45,11 @@ function Directory({ location, select }: { location: Location; select: (path: st
   })}</ul>;
 }
 
-export function Source({ location, editable, discussion }: { location: Location; editable: boolean; discussion?: SourceDiscussion }) {
+export function Source({ location, editable, discussion, onSave }: { location: Location; editable: boolean; discussion?: SourceDiscussion; onSave: () => void }) {
   const { node, error } = useProjectNode(location);
   if (error) return <p role="alert">{error}</p>;
   if (node?.kind !== 'file') return <span role="status">Loading…</span>;
-  return <DocumentReader location={location} text={node.text} editable={editable} discussion={discussion}/>;
+  return <DocumentReader location={{...location, workingPath: node.working_path}} text={node.text} editable={editable} discussion={discussion} onSave={onSave}/>;
 }
 
 export function ProjectFiles({ sessionId, project, select }: { sessionId: string; project: string; select: (path: string) => void }) {
