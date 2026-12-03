@@ -45,6 +45,7 @@ pub struct Extensions {
     pub selected_agent: Option<String>,
     pub revision: CancellationToken,
     pub chat_only: bool,
+    pub background: bool,
     pub personal_context: String,
     pub design: bool,
     pub output: Option<crate::OutputChoice>,

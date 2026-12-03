@@ -12,7 +12,7 @@ export type BrowserPageEntry = BrowserPage & { id: string; kind: 'browser-page' 
 export type Entry =
   | UserEntry
   | { id: string; kind: 'agent'; text: string; replyTo?: string; complete?: boolean; at?: number; artifactDelivery?: ArtifactDelivery }
-  | { id: string; kind: 'task-start'; text: string; mode: 'start' | 'prepare_only' }
+  | { id: string; kind: 'task-start'; text: string; assumption?: string; mode: 'start' | 'prepare_only' }
   | { id: string; kind: 'agent-message'; text: string; replyTo?: string; at?: number }
   | { id: string; kind: 'chat-card'; card: ChatCard; caption?: VisualCaption; quizProgress?: QuizProgress; savedSkills?: string[] }
   | BrowserPageEntry

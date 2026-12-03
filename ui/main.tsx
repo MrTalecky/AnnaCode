@@ -999,10 +999,14 @@ function App() {
   async function submitTurn(chat: Chat, input: QueuedMessage, source: 'draft' | 'queue' | 'repeat' | 'decision' | 'skip' | 'review', resume = false, reviewWorkspace?: string) {
     const chatId = chat.id;
     const incognito = privateId.current === chatId;
-    const { text: prompt } = input;
+    const backgroundCommand = /^\/background(?:\s+|$)/i;
+    const explicitBackground = !incognito && backgroundCommand.test(input.text);
+    const background = explicitBackground || (!incognito && !chat.connection.chatOnly && chat.skill?.kind !== 'agent' && source === 'queue' && visibleSession.current !== chatId);
+    const prompt = explicitBackground ? input.text.replace(backgroundCommand, '') : input.text;
     const files = incognito ? [] : input.files ?? [];
     if (chat.archived || activeTurns.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || (!prompt.trim() && !files.length) || !chat.connection.model.trim()) return;
     const queuedQuestion = questions[chatId];
+    if (queuedQuestion && source === 'queue') return;
     const recoveredQuestion: Entry | null = queuedQuestion && !chat.entries.some(entry => entry.id === queuedQuestion.id)
       ? { ...queuedQuestion, kind: 'decision' } : null;
     const previousMessage = chat.entries.find(entry => entry.kind === 'user');
@@ -1012,7 +1016,7 @@ function App() {
     if (chatId === (privateChat?.id ?? active)) followLatest.current = true;
     const updatedAt = Date.now();
     const userEntry: UserEntry = { ...input, kind: 'user', at: updatedAt, model: connection.model, files: files.length ? files : undefined };
-    const canSavePreference = !incognito && !files.length && !input.output && !queuedQuestion && (source === 'draft' || source === 'queue');
+    const canSavePreference = !background && !incognito && !files.length && !input.output && !queuedQuestion && (source === 'draft' || source === 'queue');
     const preference = canSavePreference ? writingPreferenceCommand(prompt) : undefined;
     const topic = canSavePreference ? suppressedTopicCommand(prompt) : undefined;
     if (preference || topic) {
@@ -1131,7 +1135,7 @@ function App() {
         case 'task_started':
           record({ id: id(), kind: 'task-start', mode: event.mode, at: elapsed(),
             reason: event.reason, assumption: event.assumption, stopBefore: event.stop_before });
-          append(chatId, { id: id(), kind: 'task-start', mode: event.mode, text: event.text });
+          append(chatId, { id: id(), kind: 'task-start', mode: event.mode, text: event.text, assumption: background ? event.assumption : undefined });
           break;
         case 'progress':
           record({ id: id(), kind: 'progress', text: traceText(event.text), at: elapsed() });
@@ -1297,7 +1301,7 @@ function App() {
             method: event.method, status: event.status, error: event.error });
           break;
         case 'document_updated': {
-          const project = chat.worktree ?? chat.folder ?? `chat:${chatId}`;
+          const project = background ? `chat:${chatId}` : chat.worktree ?? chat.folder ?? `chat:${chatId}`;
           if (visibleSession.current === chatId) {
             setPreview(current => current?.file.project === project && current.file.path === event.path
               ? { ...current, updates: (current.updates ?? 0) + 1 } : current);
@@ -1307,7 +1311,7 @@ function App() {
         case 'chat_artifact_available':
         case 'artifact_available': {
           if (incognito) break;
-          const project = event.type === 'chat_artifact_available' ? `chat:${chatId}` : chat.worktree ?? chat.folder ?? `chat:${chatId}`;
+          const project = background || event.type === 'chat_artifact_available' ? `chat:${chatId}` : chat.worktree ?? chat.folder ?? `chat:${chatId}`;
           const artifactKey = JSON.stringify([project, event.path]);
           if (turnArtifacts.has(artifactKey)) break;
           turnArtifacts.add(artifactKey);
@@ -1334,7 +1338,7 @@ function App() {
     try {
       const preferences = readWorkspacePreferences();
       const { question: next, prepared } = await runTurn(chatId, connection,
-        { id: userEntry.id, prompt, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
+        { id: userEntry.id, prompt, background, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code' && !!chat.folder,
           design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
           withheld_project_topics: incognito ? undefined : withheldTopicWords(prompt, preferences.suppressedTopics),

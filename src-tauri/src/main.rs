@@ -845,6 +845,8 @@ fn respond_chat_history(
 
 #[derive(Deserialize)]
 struct DesktopTurnInput {
+    #[serde(default)]
+    background: bool,
     #[serde(flatten)]
     task: TurnInput,
     #[serde(default)]
@@ -898,6 +900,7 @@ async fn run_turn(
 ) -> Result<TurnCompletion, String> {
     let DesktopTurnInput {
         task: mut request,
+        background,
         incognito: private,
         personal_context,
         withheld_project_topics,
@@ -920,7 +923,7 @@ async fn run_turn(
     if !valid_task_id(&request.id) {
         return Err("Invalid task ID.".into());
     }
-    if private && (request.plan || skill_id.is_some() || selected_agent.is_some() || !attachment_ids.is_empty() || decision.is_some() || review_workspace.is_some()) {
+    if private && (background || request.plan || skill_id.is_some() || selected_agent.is_some() || !attachment_ids.is_empty() || decision.is_some() || review_workspace.is_some()) {
         return Err(
             "Incognito chat is text-only and does not use workspace tools or skills.".into(),
         );
@@ -991,6 +994,9 @@ async fn run_turn(
         }
         let pending = existing.and_then(|session| Message::pending_decision(&session.history));
         let pending_question = pending.is_some();
+        if pending.is_some_and(|d| d.background) && decision.is_none() {
+            return Err("Answer the pending background decision before starting more work.".into());
+        }
         if review_workspace.is_some() && pending_question {
             return Err("Answer the pending question before sending a review comment.".into());
         }
@@ -1042,7 +1048,7 @@ async fn run_turn(
     };
     let output_workspace = if !private
         && !request.plan
-        && (!connection.chat_only && workspace.is_none()
+        && (!connection.chat_only && (workspace.is_none() || background || Message::pending_decision(&turn.messages).is_some_and(|d| d.background))
             || harness_core::wants_web_preview(&request.prompt, &turn.messages, design))
     {
         library::chat_artifact_workspace(&state, &session_id, true)
@@ -1120,6 +1126,7 @@ async fn run_turn(
             Ok(Ok((mut configured, turn))) => {
                 configured.personal_context = personal_context;
                 configured.selected_agent = selected_agent;
+                configured.background = background;
                 configured.design = design;
                 configured.output = output;
                 configured.artifact_workspace = output_workspace.ok().flatten();
@@ -2113,6 +2120,7 @@ mod tests {
                 "preface":"",
                 "decision":{
                     "id":"decision-1",
+                    "background":true,
                     "prompt":"Which format?",
                     "options":[{"label":"JSON","detail":"Simple"},{"label":"SQLite","detail":"Queries"}],
                     "recommendation":0,
@@ -2182,6 +2190,7 @@ mod tests {
         let catalog = SessionCatalog::from(&*store);
         assert_eq!(catalog.questions.len(), 1);
         assert_eq!(catalog.questions["pending"].id, "decision-1");
+        assert!(catalog.questions["pending"].background);
         assert_eq!(
             serde_json::to_value(&catalog.questions["pending"]).unwrap()["suggested_reply"],
             "Use JSON."

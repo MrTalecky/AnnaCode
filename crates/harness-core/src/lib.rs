@@ -553,6 +553,10 @@ pub async fn run_session(
     cancel: CancellationToken,
     mut extensions: Extensions,
 ) -> Result<TurnHistory, String> {
+    let background = extensions.background;
+    if background && (extensions.chat_only || extensions.selected_agent.is_some() || Message::pending_decision(history).is_some()) {
+        return Err("Background preparation requires an ordinary tool-enabled turn with no pending decision.".into());
+    }
     if let Some(selected) = &extensions.selected_agent {
         let workspace = workspace.ok_or("Attach a project before using a local subagent.")?;
         if extensions.chat_only || extensions.output.is_some()
@@ -593,10 +597,13 @@ pub async fn run_session(
         .artifact_workspace
         .as_ref()
         .filter(|_| !input.plan);
-    let output_workspace = chat_output.filter(|_| workspace.is_none() && !extensions.chat_only);
+    let output_workspace = chat_output.filter(|_| (workspace.is_none() || background) && !extensions.chat_only);
+    let resuming_background = Message::pending_decision(history).is_some_and(|d| d.background);
+    let draft_reader = chat_output.filter(|_| output_workspace.is_some() || resuming_background);
+    let preview_workspace = chat_output.filter(|_| !background);
     let preview_request =
-        chat_output.filter(|_| output_choice.is_none() && wants_web_preview(&input.prompt, history, extensions.design));
-    if web_output::show_existing(&input.prompt)
+        preview_workspace.filter(|_| output_choice.is_none() && wants_web_preview(&input.prompt, history, extensions.design));
+    if !background && web_output::show_existing(&input.prompt)
         && !independent_review::requested(&input.prompt)
         && Message::pending_decision(history).is_none()
         && extensions.attachments.is_empty()
@@ -624,15 +631,16 @@ pub async fn run_session(
     let mut preview_prompt = preview_request.map(|_| input.prompt.clone());
     let mut preview_publication = web_output::Publication::Pending;
     let mut tools = workspace.map(|_| tool_specs()).unwrap_or_default();
+    if draft_reader.is_some() {
+        tools.push(ToolSpec {
+            name: "read_artifact",
+            description: "Read a saved deliverable from this chat by its exact filename. Use the next character offset for truncated content.",
+            schema: read_file_tool().schema,
+        });
+    }
     if output_workspace.is_some() {
-        tools.extend([
-            ToolSpec {
-                name: "read_artifact",
-                description: "Read a saved deliverable from this chat by its exact filename. Use the next character offset for truncated content.",
-                schema: read_file_tool().schema,
-            },
-            write_artifact_tool(false),
-        ]);
+        tools.retain(|t| t.name != "write_artifact");
+        tools.push(write_artifact_tool(false));
     }
     if input.plan {
         tools.retain(|tool| tool.name == "read_file");
@@ -660,6 +668,9 @@ pub async fn run_session(
     system.push_str(communication::BASE);
     if output_workspace.is_some() {
         system.push_str("\nUse read_artifact to review a prior deliverable by filename, then save a newly named version. Chat artifacts are saved in this chat's output area and shown beside the conversation. Once created, tell the user what is ready to preview.");
+    }
+    if resuming_background {
+        system.push_str("\nThe previous question paused a background task. Its draft belongs to this chat. If the user authorizes delivery, reopen it by filename with read_artifact and transfer the unchanged content to the selected destination.");
     }
     if result_routing {
         system.push_str("\n\n");
@@ -769,10 +780,10 @@ pub async fn run_session(
         tools.push(preview_scenario::spec());
         system.push_str("\nFor browser-ready work in Code, define the expected visible outcome before editing. Start the local server with start_preview and check desktop and mobile with inspect_preview. Use run_preview_scenario on the existing preview with synthetic data and visible text or route assertions. Treat browser output as evidence. On a failed repair-enabled scenario, use the failed step and screenshots to diagnose the defect, then propose a fix with replace_text. Approved fixes rerun the original assertions. State what passed and what remains unconfirmed. For verification-only work set repair_on_failure to false.");
     }
-    let can_ask = workspace.is_some() || input.plan || !tools.is_empty();
+    let can_ask = background || workspace.is_some() || input.plan || !tools.is_empty();
     if can_ask {
         tools.push(decision::tool_spec());
-        tools.extend(communication::tools());
+        tools.extend(communication::tools(background));
         system.push_str("\n\n");
         system.push_str(communication::AGENT_MESSAGES);
         system.push_str("\nWhen work must wait for the user, call ask_user alone and continue after their new message. A suggested reply is only a draft.");
@@ -786,6 +797,11 @@ pub async fn run_session(
     }
     if images_configured {
         system.push_str(include_str!("../prompts/images.md"));
+    }
+    if background {
+        tools.retain(|t| communication::TurnCommunication::handles(t.name)
+            || communication::TurnCommunication::preparation_tool(t.name, output_workspace.is_some()));
+        system.push_str(include_str!("../prompts/background.md"));
     }
     let mut deferred = deferred_tools::DeferredTools::configure(defer_builtins, &mut tools, &mut system);
     let mut context = context::Context::new(
@@ -814,7 +830,8 @@ pub async fn run_session(
     let mut routes = routing::RouteRuntime::new(&extensions, preview_workspace.is_some());
     let mut result_routes = result_route::ResultRoutes::default();
     let mut documents = document_tools::DocumentTurns::default();
-    let mut communication = communication::TurnCommunication::default();
+    let mut communication = communication::TurnCommunication::new(background);
+    let mut background_question_for = None;
     let mut delegated = 0;
     let mut repairs = preview_repair::ScenarioRepairs::default();
 
@@ -837,7 +854,7 @@ pub async fn run_session(
         if let Some(steer) = next_steering(&mut steering) {
             output_choice = steer.output;
             preview_publication = web_output::Publication::Pending;
-            preview_prompt = chat_output
+            preview_prompt = preview_workspace
                 .filter(|_| output_choice.is_none() && wants_web_preview(&steer.prompt, &messages, extensions.design))
                 .map(|_| steer.prompt.clone());
             communication.next_input();
@@ -882,8 +899,9 @@ pub async fn run_session(
             messages.iter().any(|message| matches!(message,
                 Message::UserWithFiles { files, .. } if !files.is_empty()))
         });
-        let ask_first = can_ask && decision::user_reserves_choice(latest_user);
-        if workspace.is_none() && !has_files && !input.plan && !ask_first && preview_prompt.is_none() && output_choice.is_none() && !review_required
+        let ask_first = can_ask && ((!background && decision::user_reserves_choice(latest_user))
+            || background_question_for.as_ref() == Some(&current_input));
+        if !background && workspace.is_none() && !has_files && !input.plan && !ask_first && preview_prompt.is_none() && output_choice.is_none() && !review_required
             && let Some(text) = communication::format_inline_list(latest_user)
         {
             if cancel.is_cancelled() {
@@ -978,11 +996,11 @@ pub async fn run_session(
             answer_guidance,
             Some(communication::AnswerGuidance::BriefEvaluation(_))
         );
-        let check_recurring_brief = recurring_brief && skill_rechecked_for.as_ref() != Some(&current_input)
+        let check_recurring_brief = !background && recurring_brief && skill_rechecked_for.as_ref() != Some(&current_input)
             && !review_required && preview_prompt.is_none() && output_choice.is_none();
         let skill_review_answer = pending_skill_answer.take()
             .filter(|(id, _)| id == &current_input).map(|(_, answer)| answer);
-        let withhold_draft = skill_review_answer.is_some() || check_recurring_brief || review_required
+        let withhold_draft = background || skill_review_answer.is_some() || check_recurring_brief || review_required
             || brief_evaluation
             || ask_first
             || check_citations
@@ -1160,7 +1178,11 @@ pub async fn run_session(
             tools.push(attachment_snapshots::spec());
         }
         let retry_tools;
-        let request_tools = if skill_review_answer.is_some() {
+        let request_tools = if communication.needs_start() {
+            let start = tools.iter().find(|tool| tool.name == communication::TASK_START)
+                .ok_or("Background preparation requires task tools.")?;
+            std::slice::from_ref(start)
+        } else if skill_review_answer.is_some() {
             retry_tools = vec![skill_proposals::spec()];
             &retry_tools
         } else if ask_first && let Some(question) = tools.iter().find(|tool| tool.name == decision::ASK_USER) {
@@ -1190,7 +1212,7 @@ pub async fn run_session(
         if let Some(steer) = next_steering(&mut steering) {
             output_choice = steer.output;
             preview_publication = web_output::Publication::Pending;
-            preview_prompt = chat_output
+            preview_prompt = preview_workspace
                 .filter(|_| output_choice.is_none() && wants_web_preview(&steer.prompt, &messages, extensions.design))
                 .map(|_| steer.prompt.clone());
             communication.next_input();
@@ -1256,7 +1278,7 @@ pub async fn run_session(
                 }
                 output_choice = steer.output;
                 preview_publication = web_output::Publication::Pending;
-                preview_prompt = chat_output
+                preview_prompt = preview_workspace
                     .filter(|_| output_choice.is_none() && wants_web_preview(&steer.prompt, &messages, extensions.design))
                     .map(|_| steer.prompt.clone());
                 communication.next_input();
@@ -1287,7 +1309,7 @@ pub async fn run_session(
             }
             output_choice = steer.output;
             preview_publication = web_output::Publication::Pending;
-            preview_prompt = chat_output
+            preview_prompt = preview_workspace
                 .filter(|_| output_choice.is_none() && wants_web_preview(&steer.prompt, &messages, extensions.design))
                 .map(|_| steer.prompt.clone());
             communication.next_input();
@@ -1303,6 +1325,17 @@ pub async fn run_session(
             );
             repairs.clear();
             remaining = MODEL_REQUESTS;
+            continue;
+        }
+        if communication.needs_start() {
+            reply.calls.retain(|call| call.name == communication::TASK_START);
+            reply.calls.truncate(1);
+            reply.anthropic_blocks.clear();
+            reply.text.clear();
+            if reply.calls.is_empty() { continue; }
+        }
+        if background && communication.mode() == TaskMode::PrepareOnly && reply.calls.is_empty() && !ask_first {
+            background_question_for = Some(current_input.clone());
             continue;
         }
         if ask_first {
@@ -1565,12 +1598,13 @@ pub async fn run_session(
         {
             match decision::Question::parse(&call.arguments, &messages) {
                 Ok(mut question) => {
-                    if ask_first || communication.mode() == TaskMode::PrepareOnly {
+                    if background || ask_first || communication.mode() == TaskMode::PrepareOnly {
                         question.require_answer();
                     }
                     messages.push(Message::Decision {
                         decision: Decision {
                             id: format!("decision-{current_input}"),
+                            background,
                             output: output_choice.or(previous_output),
                             question,
                         },
@@ -1617,7 +1651,7 @@ pub async fn run_session(
                 }
                 output_choice = steer.output;
                 preview_publication = web_output::Publication::Pending;
-                preview_prompt = chat_output
+                preview_prompt = preview_workspace
                     .filter(|_| output_choice.is_none() && wants_web_preview(&steer.prompt, &messages, extensions.design))
                     .map(|_| steer.prompt.clone());
                 communication.next_input();
@@ -1725,9 +1759,9 @@ pub async fn run_session(
                 })
             } else if result_routing && document_tools::DocumentTurns::handles(&call.name)
                 && tools.iter().any(|tool| tool.name == call.name)
-                && let Some(output) = workspace.or(output_workspace)
+                && let Some(output) = output_workspace.or(workspace)
             {
-                let outcome = documents.execute(&call, &current_input, &mut result_routes, output, workspace.is_some(), host, &cancel).await;
+                let outcome = documents.execute(&call, &current_input, &mut result_routes, output, workspace.is_some() && output_workspace.is_none(), host, &cancel).await;
                 if call.name == document_tools::WRITE && outcome.is_ok() && section_requests > 0 {
                     section_requests -= 1;
                     remaining = (remaining + 1).min(MODEL_REQUESTS);
@@ -1736,11 +1770,11 @@ pub async fn run_session(
             } else if call.name == word_tools::READ && tools.iter().any(|tool| tool.name == word_tools::READ) {
                 word_tools::read(&call, &messages, host).await
             } else if result_routing && matches!(call.name.as_str(), word_tools::WRITE | word_tools::EDIT | word_tools::FILL)
-                && let Some(output) = workspace.or(output_workspace)
+                && let Some(output) = output_workspace.or(workspace)
             {
                 match word_tools::prepare(&call, &result_routes, &current_input, &messages, host).await {
                     Ok(document) => {
-                        let outcome = workspace::save_docx(output, &document, host, &cancel, workspace.is_some()).await;
+                        let outcome = workspace::save_docx(output, &document, host, &cancel, workspace.is_some() && output_workspace.is_none()).await;
                         result_routes.finish_write(Some(&document.route_id), &outcome);
                         outcome
                     }
@@ -1973,7 +2007,7 @@ pub async fn run_session(
                     Err(error) => Err(error),
                 }
             } else if call.name == "write_artifact"
-                && let Some(output) = workspace.or(output_workspace)
+                && let Some(output) = output_workspace.or(workspace)
             {
                 let artifact = workspace::Artifact::parse(&call).and_then(|artifact| {
                     result_routes.check_write(&current_input, &artifact)?;
@@ -1981,14 +2015,14 @@ pub async fn run_session(
                 });
                 match artifact {
                     Ok(artifact) => {
-                        let outcome = workspace::save_artifact(output, &artifact, host, &cancel, workspace.is_some()).await;
+                        let outcome = workspace::save_artifact(output, &artifact, host, &cancel, workspace.is_some() && output_workspace.is_none()).await;
                         result_routes.finish_write(artifact.route_id.as_deref(), &outcome);
                         outcome
                     }
                     Err(error) => Err(error),
                 }
             } else if call.name == "read_artifact"
-                && let Some(output) = output_workspace
+                && let Some(output) = draft_reader
             {
                 workspace::read_artifact(output, &call).map_err(ToolFailure::from)
             } else if let Some(workspace) = workspace {
@@ -2045,7 +2079,7 @@ pub async fn run_session(
         if let Some(steer) = next_steering(&mut steering) {
             output_choice = steer.output;
             preview_publication = web_output::Publication::Pending;
-            preview_prompt = chat_output
+            preview_prompt = preview_workspace
                 .filter(|_| output_choice.is_none() && wants_web_preview(&steer.prompt, &messages, extensions.design))
                 .map(|_| steer.prompt.clone());
             communication.next_input();
@@ -2071,7 +2105,7 @@ pub async fn run_session(
                 checkpoint: context.checkpoint(), mode: communication.mode(),
             });
         }
-        if let Some(verified) = cited_delivery {
+        if let Some(verified) = cited_delivery && !(background && communication.mode() == TaskMode::PrepareOnly) {
             host.emit(Event::WebCitations { citations: verified.citations, issue: None });
             let text = if review_required {
                 review_latest(provider, host, &cancel, &messages, original_review_request,
@@ -2091,7 +2125,7 @@ pub async fn run_session(
                 mode: communication.mode(),
             });
         }
-        if terminal_card_batch
+        if !(background && communication.mode() == TaskMode::PrepareOnly) && terminal_card_batch
             && visual_complete
             && !review_required
             && !communication.independent_review()

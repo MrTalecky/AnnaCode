@@ -7,6 +7,8 @@ pub(crate) const ASK_USER: &str = "ask_user";
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Decision {
     pub id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<OutputChoice>,
     #[serde(flatten)]

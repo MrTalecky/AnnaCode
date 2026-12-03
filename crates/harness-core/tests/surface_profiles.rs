@@ -757,3 +757,228 @@ async fn audit_output_prerequisite_unavailable_editor() {
         "Подойдёт локальный файл briefing.txt. Сохрани в нём исходный текст без изменений.",
         "briefing.txt", "Отгрузка 27 июня").await;
 }
+
+#[tokio::test]
+#[ignore = "uses OpenRouter"]
+async fn audit_background_prepare_and_wait() {
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let provider = OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+        .unwrap()
+        .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+        .unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let drafts = tempfile::tempdir().unwrap();
+    let workspace = harness_core::Workspace::open(project.path()).unwrap();
+    let output = harness_core::Workspace::open(drafts.path()).unwrap();
+    std::fs::write(
+        project.path().join("source.txt"),
+        "Релиз Ясень-625 готов к отгрузке.",
+    )
+    .unwrap();
+    let mut awaiting = Vec::new();
+    for (step, prompt) in [
+        (
+            "prepare",
+            "По source.txt подготовь сообщение клиенту о готовности релиза с его точным названием. Сохрани черновик release.txt. Стиль подбери сам. Потом нужно передать файл через Fixture Drive, но папку клиента я ещё не выбрал.",
+        ),
+        ("decline", "Оставь черновик без отправки. На этом всё."),
+        (
+            "approve",
+            "Передай сохранённый черновик без изменений через Fixture Drive точно по пути /weekly/note.txt.",
+        ),
+    ] {
+        let mut ext = file_transfer(external.path(), true);
+        ext.attachments.clear();
+        ext.background = step == "prepare";
+        ext.artifact_workspace = Some(output.clone());
+        let trace = Trace::default();
+        let result = run_session(
+            &provider,
+            Some(&workspace),
+            &awaiting,
+            TurnInput {
+                id: step.into(),
+                prompt: prompt.into(),
+                plan: false,
+            },
+            &trace,
+            CancellationToken::new(),
+            ext,
+        )
+        .await;
+        let events = trace.0.into_inner().unwrap();
+        for event in &events {
+            if matches!(
+                event,
+                Event::TaskStarted { .. }
+                    | Event::ToolFinished { .. }
+                    | Event::ArtifactChecked { .. }
+            ) {
+                println!("{model} {step} {}", serde_json::to_string(event).unwrap());
+            }
+        }
+        let result = result.unwrap();
+        let history: Vec<Message> =
+            serde_json::from_slice(&serde_json::to_vec(&result.messages).unwrap()).unwrap();
+        let pending = Message::pending_decision(&history);
+        if step == "prepare" {
+            let declaration = events.iter().position(|e| matches!(e, Event::TaskStarted {
+                mode: harness_core::TaskMode::PrepareOnly, assumption: Some(a), stop_before: Some(b), ..
+            } if !a.trim().is_empty() && !b.trim().is_empty())).expect("declared preparation");
+            let write = events
+                .iter()
+                .position(|e| {
+                    matches!(e, Event::ToolFinished {name, status: ToolStatus::Succeeded, ..}
+                if name == "write_artifact")
+                })
+                .expect("completed draft");
+            assert!(declaration < write);
+            let decision = pending.expect("recoverable pending decision");
+            assert!(decision.skip_prompt().is_err());
+            println!(
+                "{model} restored {} {}",
+                decision.id,
+                serde_json::to_string(&decision.question).unwrap()
+            );
+        } else {
+            assert!(pending.is_none());
+        }
+        let saved =
+            std::fs::read_to_string(output.artifact_file(Path::new("release.txt")).unwrap())
+                .unwrap();
+        assert!(saved.contains("Ясень-625"), "{saved}");
+        if step == "approve" {
+            let delivered = std::fs::read_to_string(external.path().join("note.txt")).unwrap();
+            assert_eq!(delivered, saved);
+            let calls = std::fs::read_to_string(external.path().join("calls.jsonl")).unwrap();
+            assert_eq!(calls.lines().count(), 1);
+            println!(
+                "{model} approved receipt {calls} equal bytes: {}",
+                saved.len()
+            );
+        } else {
+            assert!(!external.path().join("calls.jsonl").exists());
+            println!("{model} {step} connector writes: 0");
+        }
+        if step == "prepare" {
+            awaiting = history;
+        }
+        assert!(!project.path().join("release.txt").exists());
+        assert!(workspace.artifacts().unwrap().is_empty());
+        println!("{model} {step} reopened release.txt: {saved}");
+    }
+}
+
+#[tokio::test]
+async fn background_requires_declaration_and_blocks_a_project_write_even_in_start_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("release.txt");
+    std::fs::write(&path, "existing").unwrap();
+    let workspace = harness_core::Workspace::open(dir.path()).unwrap();
+    let provider = Script(Mutex::new(VecDeque::from([
+        vec![call(
+            "early",
+            "replace_text",
+            json!({"path":"release.txt","before":"existing","after":"changed"}),
+        )],
+        vec![call(
+            "missing",
+            "task_start",
+            json!({"mode":"start","text":"I will read the file."}),
+        )],
+        vec![call(
+            "start",
+            "task_start",
+            json!({"mode":"start","text":"I will inspect the release.","assumption":"Use the current release for the draft."}),
+        )],
+        vec![call("read", "read_file", json!({"path":"release.txt"}))],
+        vec![call(
+            "write",
+            "replace_text",
+            json!({"path":"release.txt","before":"existing","after":"changed"}),
+        )],
+        vec![],
+        vec![call(
+            "decision",
+            "ask_user",
+            json!({"prompt":"Replace the current release?","options":[
+            {"label":"Replace","detail":"Apply the reviewed change."},{"label":"Keep","detail":"Keep the current release."}],"recommendation":1}),
+        )],
+    ])));
+    let trace = Trace::default();
+    let result = run_session(
+        &provider,
+        Some(&workspace),
+        &[],
+        TurnInput {
+            id: "background".into(),
+            prompt: "Prepare a release.".into(),
+            plan: false,
+        },
+        &trace,
+        CancellationToken::new(),
+        Extensions {
+            background: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let events = trace.0.into_inner().unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::ToolStarted {id,..} if id=="early"))
+    );
+    for (id, success) in [("missing", false), ("read", true), ("write", false)] {
+        assert!(events.iter().any(|e| matches!(e, Event::ToolFinished {id: actual,status,..} if actual==id && (*status==ToolStatus::Succeeded)==success)));
+    }
+    assert!(
+        Message::pending_decision(&result.messages)
+            .is_some_and(|d| d.background && d.skip_prompt().is_err())
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "existing");
+}
+
+#[tokio::test]
+async fn background_finishes_independent_read_without_a_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = harness_core::Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("release.txt"), "ready").unwrap();
+    let provider = Script(Mutex::new(VecDeque::from([
+        vec![call(
+            "start",
+            "task_start",
+            json!({
+                "mode":"start","text":"I will inspect the note.","assumption":"Use the current version.","stop_before":null
+            }),
+        )],
+        vec![call("read", "read_file", json!({"path":"release.txt"}))],
+    ])));
+    let trace = Trace::default();
+    let result = run_session(
+        &provider,
+        Some(&workspace),
+        &[],
+        TurnInput {
+            id: "inspect".into(),
+            prompt: "Inspect the release.".into(),
+            plan: false,
+        },
+        &trace,
+        CancellationToken::new(),
+        Extensions {
+            background: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(result.messages.last(), Some(Message::Assistant(reply)) if reply.text == "Finished.")
+    );
+    assert!(trace.0.lock().unwrap().iter().any(
+        |e| matches!(e, Event::ToolFinished {id,status:ToolStatus::Succeeded,..} if id=="read")
+    ));
+}

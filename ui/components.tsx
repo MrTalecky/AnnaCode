@@ -456,7 +456,7 @@ export function ActivityEntry({ entry, pending = false, status, onReview, onPrev
     </article>;
   }
   if (entry.kind === 'task-start') {
-    return <p className="task-start" role="status" aria-label={entry.mode === 'prepare_only' ? 'Preparation started' : 'Task started'}>{entry.text}</p>;
+    return <p className="task-start" role="status" aria-label={entry.mode === 'prepare_only' ? 'Preparation started' : 'Task started'}>{entry.text}{entry.assumption && <><br /><strong>Assumption</strong> · {entry.assumption}</>}</p>;
   }
   if (entry.kind === 'agent-message') {
     return <article data-message-id={entry.id} tabIndex={-1} className="message agent" aria-label="Agent update">

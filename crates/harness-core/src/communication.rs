@@ -276,8 +276,8 @@ struct MessageArguments {
     text: String,
 }
 
-pub(crate) fn tools() -> [ToolSpec; 2] {
-    [
+pub(crate) fn tools(background: bool) -> [ToolSpec; 2] {
+    let mut tools = [
         ToolSpec {
             name: TASK_START,
             description: "Announce a useful first step when ready to do it. If work must wait for a user decision, call ask_user directly. Use prepare_only when you can actually inspect or draft before an unresolved irreversible action.",
@@ -298,7 +298,17 @@ pub(crate) fn tools() -> [ToolSpec; 2] {
                 "text":{"type":"string","minLength":1,"maxLength":MESSAGE_LIMIT,"description":format!("Use the user's language. Progress: at most {PROGRESS_LIMIT} characters.")}
             },"required":["channel","text"],"additionalProperties":false}),
         },
-    ]
+    ];
+    if background {
+        let start = &mut tools[0];
+        start.description = "Declare an unattended task before doing any work. Classify the whole task including later steps. Choose prepare_only when a later action needs a decision; start is only for work you can finish unattended.";
+        start.schema["required"] = json!(["mode", "text", "assumption", "stop_before"]);
+        start.schema["properties"]["stop_before"] = json!({
+            "type": ["string", "null"],
+            "description": "Name the pending consequential step and what the user must decide. Use null only if the whole task can finish unattended."
+        });
+    }
+    tools
 }
 
 #[derive(Default)]
@@ -306,11 +316,23 @@ pub(crate) struct TurnCommunication {
     mode: TaskMode,
     started: bool,
     began_operations: bool,
+    background: bool,
     independent_review: bool,
     delivered: HashSet<(Channel, String)>,
 }
 
 impl TurnCommunication {
+    pub(crate) fn new(background: bool) -> Self {
+        Self {
+            background,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn needs_start(&self) -> bool {
+        self.background && !self.started
+    }
+
     pub(crate) fn mode(&self) -> TaskMode {
         self.mode
     }
@@ -330,41 +352,52 @@ impl TurnCommunication {
     }
 
     pub(crate) fn before_action(&mut self, call: &ToolCall, isolated_output: bool) -> bool {
+        if self.needs_start() {
+            return false;
+        }
         self.began_operations = true;
-        self.mode == TaskMode::Start
-            || matches!(
-                call.name.as_str(),
-                "read_file"
-                    | "read_artifact"
-                    | crate::skill_workflow::READ
-                    | crate::skill_workflow::PREPARE
-                    | crate::skill_workflow::OUTLINE
-                    | decision::ASK_USER
-                    | crate::routing::CATALOG
-                    | crate::routing::ROUTE
-                    | crate::routing::WEB_READ
-                    | crate::web_evidence::SUBMIT
-                    | crate::web_search::TOOL
-                    | crate::weather::CURRENT
-                    | crate::chat_cards::CHART
-                    | crate::chat_cards::ITINERARY
-                    | crate::chat_history::SEARCH
-                    | crate::chat_history::READ
-                    | crate::chat_history::RECENT
-                    | crate::result_route::TOOL
-                    | crate::word_tools::READ
-                    | crate::document_tools::VERIFY
-            )
-            || (isolated_output
-                && matches!(
-                    call.name.as_str(),
-                    "write_artifact"
-                        | crate::word_tools::WRITE
-                        | crate::word_tools::EDIT
-                        | crate::word_tools::FILL
-                        | crate::document_tools::CREATE
-                        | crate::document_tools::WRITE
-                ))
+        let allowed = (!self.background && self.mode == TaskMode::Start)
+            || Self::preparation_tool(&call.name, isolated_output);
+        if self.background && !allowed {
+            self.mode = TaskMode::PrepareOnly;
+        }
+        allowed
+    }
+
+    pub(crate) fn preparation_tool(name: &str, isolated_output: bool) -> bool {
+        matches!(
+            name,
+            "read_file"
+                | "read_artifact"
+                | crate::skill_workflow::READ
+                | crate::skill_workflow::PREPARE
+                | crate::skill_workflow::OUTLINE
+                | decision::ASK_USER
+                | crate::routing::CATALOG
+                | crate::routing::ROUTE
+                | crate::routing::WEB_READ
+                | crate::web_evidence::SUBMIT
+                | crate::web_search::TOOL
+                | crate::weather::CURRENT
+                | crate::chat_cards::CHART
+                | crate::chat_cards::ITINERARY
+                | crate::chat_history::SEARCH
+                | crate::chat_history::READ
+                | crate::chat_history::RECENT
+                | crate::result_route::TOOL
+                | crate::attachment_snapshots::READ
+                | crate::word_tools::READ
+                | crate::document_tools::VERIFY
+        ) || (isolated_output
+            && matches!(
+                name,
+                "write_artifact"
+                    | crate::word_tools::WRITE
+                    | crate::word_tools::EDIT
+                    | crate::word_tools::FILL
+                    | crate::document_tools::CREATE
+                    | crate::document_tools::WRITE
+            ))
     }
 
     pub(crate) fn deliver(
@@ -379,7 +412,7 @@ impl TurnCommunication {
             if self.began_operations {
                 return Err("Declare task_start before the first operational tool.".into());
             }
-            let input: StartArguments =
+            let mut input: StartArguments =
                 serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
             validate(&input.text, 360)?;
             for value in [&input.reason, &input.assumption, &input.stop_before]
@@ -388,8 +421,17 @@ impl TurnCommunication {
             {
                 validate(value, 360)?;
             }
+            if self.background && input.stop_before.is_some() {
+                input.mode = TaskMode::PrepareOnly;
+            }
             if self.mode == TaskMode::PrepareOnly && input.mode == TaskMode::Start {
                 return Err("Preparation mode remains active for this run. Ask for the user's decision before proceeding.".into());
+            }
+            if self.background
+                && (input.assumption.is_none()
+                    || (input.mode == TaskMode::PrepareOnly && input.stop_before.is_none()))
+            {
+                return Err("Record a concrete assumption for background work and name stop_before when preparing for a decision.".into());
             }
             self.mode = input.mode;
             self.independent_review |= input.independent_review;
