@@ -2,14 +2,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { useMemo, useState } from 'react';
 import { RichTextEditor, markdownToHtml, htmlToMarkdown } from './arc/rich-text-editor/rich-text-editor';
 import { JsonViewer } from './arc/json-viewer/json-viewer';
-import { HighlightedCode } from './highlighted-code';
+import { HighlightedCode, type SourceDiscussion } from './highlighted-code';
 import { MarkdownReply } from './markdown-reply';
 import { openMessageLink } from '../desktop';
 
 type Location = { project: string; path: string; sessionId: string };
 const drafts = new Map<string, { original: string; text: string }>();
 
-export function DocumentReader({ location, text, editable }: { location: Location; text: string; editable: boolean }) {
+export function DocumentReader({ location, text, editable, discussion }: { location: Location; text: string; editable: boolean; discussion?: SourceDiscussion }) {
   const key = JSON.stringify([location.sessionId, location.project, location.path]);
   const prior = drafts.get(key);
   const [original, setOriginal] = useState(prior?.original ?? text);
@@ -57,7 +57,7 @@ export function DocumentReader({ location, text, editable }: { location: Locatio
     {editing ? rich && !source ? <RichTextEditor key="edit" aria-label="Edit document" defaultMarkdown={draft.slice(front.length)}
       readOnly={saving} onChange={value => change(front + value.markdown + (body.match(/\s*$/)?.[0] ?? ''))}/>
       : <textarea aria-label="Edit source" disabled={saving} value={draft} onChange={e => change(e.target.value)}/> :
-      source || (!document && !json) ? <HighlightedCode title={location.path} language={ext} text={original}/> :
+      source || (!document && !json) ? <HighlightedCode title={location.path} language={ext} text={original} discussion={discussion}/> :
       json ? <JsonViewer data={json.data}/> : <>
         {front && <details><summary>Document properties</summary><pre>{front}</pre></details>}
         {rich ? <RichTextEditor key={original} aria-label="Document" defaultMarkdown={body} readOnly/> :

@@ -34,7 +34,7 @@ export function activityPhases(trace: TraceEntry): Phase[] {
   return phases;
 }
 
-const thinkingLabels = ['Thinking…', 'Considering…', 'Exploring ideas…', 'Putting it together…'];
+const thinkingLabels = ['Thinking…', 'Considering options…', 'Working through it…', 'Putting it together…'];
 
 export function thinkingLabel(duration: number) {
   return thinkingLabels[Math.floor(Math.max(0, duration) / 5000) % thinkingLabels.length];

@@ -1,4 +1,5 @@
 import { CodeBlock, CodeBlockContent, CodeBlockLine, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
+import type { SourceDiscussion } from './highlighted-code';
 import { ProjectFiles, ProjectTerminal, Source } from './project-tools';
 import { GitCompareArrows, MessageSquarePlus, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
@@ -57,8 +58,8 @@ function PaneDivider({ above, below, sizes, change }: {
     }}/>;
 }
 
-export function ChangesPanel({ panes, project, consoleAvailable, sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
-  panes?: ProjectPane[]; project: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
+export function ChangesPanel({ panes, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
+  panes?: ProjectPane[]; project: string; workspace: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
   discussion?: DiffDiscussion;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
@@ -68,27 +69,23 @@ export function ChangesPanel({ panes, project, consoleAvailable, sessionId, sele
   }, [sizes]);
   const visible = paneOrder.filter(key => panes?.includes(key) && (key !== 'terminal' || consoleAvailable));
   const [path, setPath] = useState('');
-  const [reading, setReading] = useState(false);
+  const reading = !!path;
+  const sourceDiscussion: SourceDiscussion | undefined = discussion && !discussion.readOnly ? {
+    add: (line, text, note) => discussion.onAdd({ workspace, path, line, text }, note),
+  } : undefined;
   const [tab, setTab] = useState("changes");
   useEffect(() => { setTab("changes"); }, [selection]);
   const [terminalSession, setTerminalSession] = useState<string>();
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
 
-  return <aside id="workspace-changes" style={{ '--files-grow': sizes.files, '--git-grow': sizes.git, '--terminal-grow': sizes.terminal } as CSSProperties} data-reading={reading || undefined} className="changes-panel tab-reveal" aria-label="Changes"
+  return <div className="workspace-layout" data-reader-open={reading || undefined}><aside id="workspace-changes" style={{ '--files-grow': sizes.files, '--git-grow': sizes.git, '--terminal-grow': sizes.terminal } as CSSProperties} className="changes-panel tab-reveal" aria-label="Changes"
     onKeyDown={event => {
       if (event.key === 'Escape' && !reading && !(event.target instanceof Element && event.target.closest('.terminal-pane')) && !event.defaultPrevented) {
         event.stopPropagation();
         onClose();
       }
     }}>
-    {path && <nav className="document-tabs" aria-label="Workspace views">
-      <button aria-pressed={!reading} onClick={() => setReading(false)}>Workspace</button>
-      <button aria-pressed={reading} title={path} onClick={() => setReading(true)}>{path.split('/').at(-1)}</button>
-      <button aria-label="Close document" onClick={() => { setReading(false); setPath(''); }}><X size={15}/></button>
-    </nav>}
-    {reading && <section className="document-reader" aria-label={path}><div className="document-path">{path}</div>
-      <Source key={path} location={{sessionId, project, path}} editable={consoleAvailable}/></section>}
     <header className="changes-heading">
       <GitCompareArrows size={16} aria-hidden="true" />
       <h2>{panes ? 'Workspace' : 'Changes'}</h2>
@@ -100,7 +97,7 @@ export function ChangesPanel({ panes, project, consoleAvailable, sessionId, sele
       <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>}
     {visible.slice(1).map((below, i) => <PaneDivider key={below} above={visible[i]} below={below} sizes={sizes} change={setSizes}/>)}
     {consoleAvailable && (panes ? panes.includes("terminal") : terminalSession === sessionId) && <div className="terminal-pane" hidden={!panes && tab !== "terminal"}><ProjectTerminal key={sessionId} sessionId={sessionId}/></div>}
-    {(panes ? panes.includes("files") : tab === "files") && <ProjectFiles select={next => {setPath(next); setReading(true);}} key={sessionId + project} sessionId={sessionId} project={project}/>}
+    {(panes ? panes.includes("files") : tab === "files") && <ProjectFiles select={next => {setPath(next);}} key={sessionId + project} sessionId={sessionId} project={project}/>}
     {(panes ? panes.includes("git") : tab === "changes") && <section className="project-git">
     {choices.length > 0 && <label className="changes-source">
       Compare
@@ -127,7 +124,18 @@ export function ChangesPanel({ panes, project, consoleAvailable, sessionId, sele
       </footer>
     </>}
     </section>}
-  </aside>;
+  </aside>
+  {reading && <aside className="document-reader" aria-label="File reader" onKeyDown={event => {
+    if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); setPath(''); }
+  }}>
+    <header className="document-tabs"><span className="document-path">{path}</span>
+      <Button variant="ghost" size="sm" aria-label="Close document" onClick={() => setPath('')}><X size={15}/></Button>
+    </header>
+    <Source key={path} location={{sessionId, project, path}} editable={consoleAvailable} discussion={sourceDiscussion}/>
+    {discussion && <LineComments sessionId={sessionId} discussion={{...discussion, comments: discussion.comments.filter(comment =>
+      comment.anchor.workspace === workspace && comment.anchor.path === path && !comment.anchor.base)}}/>}
+  </aside>}
+  </div>;
 }
 
 type DiffDiscussion = {

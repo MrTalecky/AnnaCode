@@ -1,7 +1,7 @@
 import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from "./shadcn/trace";
 import { Marker, MarkerContent } from "./shadcn/marker";
 import ReasoningStatus from './react-bits/ThoughtLine';
-import { Activity, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
+import { Activity, Brain, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { loadedSchemaNames, toolLabel, toolStatus, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
 import { actionInProgress, actionSummary, activityPhases, thinkingLabel } from '../activity-phases';
@@ -403,9 +403,9 @@ export function ThoughtTrace({ trace, status, onReview, onPreview, onScenarioSav
       const toolCount = steps.filter(step => step.kind === 'tool' || step.kind === 'subagent' || step.kind === 'browser-scenario').length;
       const browserDuration = steps.reduce((total, step) => step.kind === 'tool' && step.browserAt !== undefined && step.finishedAt !== undefined
         ? total + Math.max(0, step.finishedAt - step.browserAt) : total, 0);
-      return <TraceCollapsible className="thought-trace" key={phase.id} data-phase={kind}>
+      return <TraceCollapsible className="thought-trace" key={phase.id} data-phase={kind} data-action={action?.icon}>
         <TraceCollapsibleTrigger className="thought-line" data-working={working || undefined}>
-          {kind === 'context' ? <Marker render={<span/>} variant="separator"><MarkerContent>{label}</MarkerContent></Marker> : kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} elapsed={duration / 1000} collapsible={false} fontSize={14}/> : <>
+          {kind === 'context' ? <Marker render={<span/>} variant="separator"><MarkerContent>{label}</MarkerContent></Marker> : kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} glyph={<Brain size={16}/>} glyphColor="currentColor" elapsed={duration / 1000} collapsible={false} fontSize={14}/> : <>
           {usingBrowser ? <span className="thought-browser-icon" aria-hidden="true"><Globe size={16} /></span> : <Icon size={16} aria-hidden="true" />}
           <span className="thought-label" role={live ? 'status' : undefined}>
             {label}

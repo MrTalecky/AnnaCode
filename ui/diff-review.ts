@@ -90,10 +90,10 @@ export function diffLocation(anchor: DiffLineAnchor) {
 
 export function reviewMessage(comments: DiffComment[]) {
   return [
-    'Review comments from this Code session. Re-read the current source before making changes. The quoted diff lines are snapshots for context.',
+    'Review comments from this Code session. Re-read the current source before making changes. The quoted source lines are snapshots for context.',
     ...comments.map(({ anchor, text }) => [
       diffLocation(anchor) + (anchor.base ? ` · commit ${anchor.base}` : ''),
-      'Diff line: ' + JSON.stringify(anchor.text),
+      'Source line: ' + JSON.stringify(anchor.text),
       text,
     ].join('\n')),
   ].join('\n\n');

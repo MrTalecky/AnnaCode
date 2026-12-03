@@ -3,7 +3,6 @@ import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
 import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
-import { Badge } from './arc/badge/badge';
 import { Button } from './arc/button/button';
 import { Textarea } from './arc/textarea/textarea';
 import { CopyAction } from './reply-actions';
@@ -505,17 +504,12 @@ export function Composer({ chat, live, disabled, storageError, preferences, ques
             }}>
             {voice.phase === 'listening' ? <Square size={14} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
           </Button>
-          {live.status !== 'Ready' && live.status !== 'Thinking' && live.status !== 'Responding' &&
-            <Badge tone={live.running ? 'info' : 'neutral'} size="sm" role="status">{live.status}</Badge>}
-          {live.running && <Button type="button" className="send stop-response" size="sm" variant="ghost"
-            aria-label="Stop" title="Stop response and pause queue" disabled={live.status === 'Stopping'} onClick={onStop}>
-            <SendGlyph busy />
-          </Button>}
-          <Button type="submit" className="send" size="sm"
-            aria-label={live.running ? 'Queue message' : 'Send'}
-            title={live.running ? 'Queue after this response' : preferences.enterSends ? 'Send (Enter)' : 'Send (⌘ / Ctrl + Enter)'}
-            disabled={blocked || (!capturing && (waveform || (!chat.prompt.trim() && (!!question || !files.length))))}>
-            <SendGlyph busy={false} />
+          <Button type={live.running ? 'button' : 'submit'} className="send" size="sm"
+            aria-label={live.running ? 'Stop' : 'Send'}
+            title={live.running ? 'Stop response and pause queue' : preferences.enterSends ? 'Send (Enter)' : 'Send (⌘ / Ctrl + Enter)'}
+            onClick={live.running ? onStop : undefined}
+            disabled={live.running ? live.status === 'Stopping' : blocked || (!capturing && (waveform || (!chat.prompt.trim() && (!!question || !files.length))))}>
+            <SendGlyph busy={live.running} />
           </Button>
         </div>
       </div>

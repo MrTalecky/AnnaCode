@@ -1562,7 +1562,7 @@ function App() {
             window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"], .workspace-toolbar [aria-label="Browser"]')?.focus());
           }} />}
       </div>}
-      {changesOpen && <ChangesPanel panes={chat.mode === "code" ? changes?.panes : undefined} key={chat.id} project={chat.folder!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
+      {changesOpen && <ChangesPanel panes={chat.mode === "code" ? changes?.panes : undefined} key={chat.id} project={chat.folder!} workspace={(chat.worktree ?? chat.folder)!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
         discussion={chat.mode === 'code' ? {
           comments: chat.diffComments ?? [],
           readOnly: !!chat.archived,

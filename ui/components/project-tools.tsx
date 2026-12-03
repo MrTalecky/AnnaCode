@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { ChevronRight, FileText, Folder } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { SourceDiscussion } from './highlighted-code';
 import { DocumentReader } from './project-document';
 
 type Node = { kind: 'folder'; entries: [string, boolean][] } | { kind: 'file'; text: string };
@@ -44,11 +45,11 @@ function Directory({ location, select }: { location: Location; select: (path: st
   })}</ul>;
 }
 
-export function Source({ location, editable }: { location: Location; editable: boolean }) {
+export function Source({ location, editable, discussion }: { location: Location; editable: boolean; discussion?: SourceDiscussion }) {
   const { node, error } = useProjectNode(location);
   if (error) return <p role="alert">{error}</p>;
   if (node?.kind !== 'file') return <span role="status">Loading…</span>;
-  return <DocumentReader location={location} text={node.text} editable={editable}/>;
+  return <DocumentReader location={location} text={node.text} editable={editable} discussion={discussion}/>;
 }
 
 export function ProjectFiles({ sessionId, project, select }: { sessionId: string; project: string; select: (path: string) => void }) {
