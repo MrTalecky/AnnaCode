@@ -1,3 +1,4 @@
+import { CodeBlock, CodeBlockContent, CodeBlockLine, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
 import { ProjectFiles, ProjectTerminal } from './project-tools';
 import { GitCompareArrows, MessageSquarePlus, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -7,10 +8,11 @@ import type { LiveChat } from '../sessions';
 import { Button } from './arc/button/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 
+export type ProjectPane = "git" | "files" | "terminal";
 export type ReviewChoice = { id: string; title: string };
 
-export function ChangesPanel({ project, consoleAvailable, sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
-  project: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
+export function ChangesPanel({ panes, project, consoleAvailable, sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
+  panes?: ProjectPane[]; project: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
   discussion?: DiffDiscussion;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
@@ -22,22 +24,23 @@ export function ChangesPanel({ project, consoleAvailable, sessionId, selection, 
 
   return <aside id="workspace-changes" className="changes-panel tab-reveal" aria-label="Changes"
     onKeyDown={event => {
-      if (event.key === 'Escape' && tab !== 'terminal' && !event.defaultPrevented) {
+      if (event.key === 'Escape' && !(event.target instanceof Element && event.target.closest('.terminal-pane')) && !event.defaultPrevented) {
         event.stopPropagation();
         onClose();
       }
     }}>
     <header className="changes-heading">
       <GitCompareArrows size={16} aria-hidden="true" />
-      <h2>Changes</h2>
+      <h2>{panes ? 'Workspace' : 'Changes'}</h2>
       <Button ref={close} variant="ghost" size="sm" aria-label="Close changes" title="Close changes" onClick={onClose}>
         <X size={16} aria-hidden="true" />
       </Button>
     </header>
-    <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
-      <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>
-    {consoleAvailable && terminalSession === sessionId && <div className="terminal-pane" hidden={tab !== "terminal"}><ProjectTerminal key={sessionId} sessionId={sessionId}/></div>}
-    {tab === "files" ? <ProjectFiles key={sessionId + project} sessionId={sessionId} project={project}/> : tab === "changes" && <>
+    {!panes && <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
+      <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>}
+    {consoleAvailable && (panes ? panes.includes("terminal") : terminalSession === sessionId) && <div className="terminal-pane" hidden={!panes && tab !== "terminal"}><ProjectTerminal key={sessionId} sessionId={sessionId}/></div>}
+    {(panes ? panes.includes("files") : tab === "files") && <ProjectFiles key={sessionId + project} sessionId={sessionId} project={project}/>}
+    {(panes ? panes.includes("git") : tab === "changes") && <section className="project-git">
     {choices.length > 0 && <label className="changes-source">
       Compare
       <select value={selection} onChange={event => onSelect(event.target.value)}>
@@ -62,7 +65,7 @@ export function ChangesPanel({ project, consoleAvailable, sessionId, selection, 
         <Button size="sm" variant="ghost" onClick={onRefresh}><RefreshCw size={14} aria-hidden="true" />Refresh</Button>
       </footer>
     </>}
-    </>}
+    </section>}
   </aside>;
 }
 
@@ -262,10 +265,12 @@ function DiffTabs({ patch, files, renderPatch }: { patch: string; files: ReactNo
       <TabsTrigger value="files">Files</TabsTrigger>
     </TabsList>
     <TabsContent value="patch">
-      {renderPatch ?? (patch ? <pre className="patch" tabIndex={0} aria-label="Git diff">{patch.replace(/\n$/u, '').split('\n').map((line, index) =>
-        <span key={index} className={line.startsWith('+') && !line.startsWith('+++') ? 'added'
-          : line.startsWith('-') && !line.startsWith('---') ? 'removed' : undefined}>{line}{'\n'}</span>
-      )}</pre> : <p className="subtle">No tracked diff. Check Files for untracked changes.</p>)}
+      {patch ? <CodeBlock className="source-block"><CodeBlockHeader><CodeBlockTitle>Git diff</CodeBlockTitle><CodeBlockCopyButton value={patch}/></CodeBlockHeader>
+        {renderPatch ?? <CodeBlockContent aria-label="Git diff">{patch.trimEnd().split('\n').map((line, index) =>
+          <CodeBlockLine key={index} variant={line.startsWith('+') && !line.startsWith('+++') ? 'added'
+            : line.startsWith('-') && !line.startsWith('---') ? 'removed' : 'default'}>{line}</CodeBlockLine>
+        )}</CodeBlockContent>}
+      </CodeBlock> : <p className="subtle">No tracked diff. Check Files for untracked changes.</p>}
     </TabsContent>
     <TabsContent value="files">{files}</TabsContent>
   </Tabs>;

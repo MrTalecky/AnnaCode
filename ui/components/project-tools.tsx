@@ -2,10 +2,10 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import hljs from 'highlight.js/lib/common';
+import { HighlightedCode } from './highlighted-code';
 import { ChevronRight, FileText, Folder } from 'lucide-react';
-import { useEffect, useRef, useState, useMemo } from 'react';
-import { CopyAction } from './reply-actions';
+import { useEffect, useRef, useState } from 'react';
+import { MarkdownReply } from './markdown-reply';
 
 type Node = { kind: 'folder'; entries: [string, boolean][] } | { kind: 'file'; text: string };
 
@@ -47,16 +47,11 @@ function Directory({ location, select }: { location: Location; select: (path: st
 
 function Source({ location }: { location: Location }) {
   const { node, error } = useProjectNode(location);
-  const html = useMemo(() => {
-    if (node?.kind !== 'file') return;
-    const language = location.path.split('.').pop() ?? '';
-    if (hljs.getLanguage(language)) return hljs.highlight(node.text, { language }).value;
-  }, [node, location.path]);
   if (error) return <p role="alert">{error}</p>;
   if (node?.kind !== 'file') return <span role="status">Loading…</span>;
-  return <section className="source-block"><header><strong>{location.path}</strong>
-    <CopyAction label="Copy file contents" getText={() => node.text}/></header>
-    <pre tabIndex={0} dir="ltr">{html !== undefined ? <code dangerouslySetInnerHTML={{ __html: html }}/> : <code>{node.text}</code>}</pre></section>;
+  if (/\.(md|markdown|mdown)$/i.test(location.path)) return <article className="file-document" aria-label={location.path}><MarkdownReply text={node.text}/></article>;
+  return <HighlightedCode text={node.text} title={location.path} language={location.path.split('.').pop()}/>;
+
 }
 
 export function ProjectFiles({ sessionId, project }: { sessionId: string; project: string }) {

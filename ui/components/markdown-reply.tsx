@@ -2,6 +2,7 @@ import { memo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openArtifact, openMessageLink, type Artifact } from '../desktop';
+import { HighlightedCode } from './highlighted-code';
 import { CopyAction } from './reply-actions';
 import { historyAnchor, type HistoryAnchor } from '../chat-history';
 import type { ArtifactDelivery } from '../sessions';
@@ -43,6 +44,12 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 const components: Components = {
   a: MessageLink,
   table: MarkdownTable,
+  pre: ({ node, children }) => {
+    const code = node?.children[0];
+    if (code?.type !== 'element' || code.tagName !== 'code' || !code.children.every(child => child.type === 'text')) return <pre>{children}</pre>;
+    const language = String(code.properties.className ?? '').match(/language-([\w+-]+)/)?.[1];
+    return <HighlightedCode text={code.children.map(child => child.value).join('').replace(/\n$/, '')} title={language || 'Code'} language={language}/>;
+  },
   tr: ({ children, node }) => {
     const cells = node?.children.filter(child => child.type === 'element') ?? [];
     const emphasized = cells.length > 0 && cells.every(cell => {

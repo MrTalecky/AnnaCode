@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import fs from 'node:fs/promises';
+import { chromium, webkit } from 'playwright';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const csp = JSON.parse(await fs.readFile(root+'/src-tauri/tauri.conf.json')).app.security.csp;
+const server = createServer(async (req,res) => {
+  const path = new URL(req.url,'http://localhost').pathname;
+  if (path !== '/' && !path.startsWith('/assets/')) { res.writeHead(404); res.end(); return; }
+  res.setHeader('content-security-policy',csp);
+  res.setHeader('content-type',{'/':'text/html',html:'text/html',js:'text/javascript',css:'text/css',woff2:'font/woff2'}[path.split('.').at(-1)] ?? 'application/octet-stream');
+  try { res.end(await fs.readFile(root+'/dist'+(path==='/'?'/index.html':path))); } catch { res.statusCode=404; res.end(); }
+});
+const origin = await new Promise(resolve => server.listen(0,'127.0.0.1',() => resolve('http://127.0.0.1:'+server.address().port)));
+const chatId = 'a'.repeat(32);
+try {
+  for (const [engine, launch] of [
+    ['Chromium',()=>chromium.launch({channel:process.env.CHROME_CHANNEL})],
+    ['WebKit',()=>webkit.launch()],
+  ]) {
+    const browser = await launch();
+    try {
+      const page = await browser.newPage({viewport:{width:1200,height:850},reducedMotion:'reduce'});
+      page.setDefaultTimeout(7500);
+      await page.addInitScript(({origin,chatId})=>{
+        if (window!==window.top || location.origin!==origin) return;
+        const key = 'agent-harness/workbench/v1';
+        if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
+          id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',prompt:'',preset:'custom',
+          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[],
+        }]}));
+        let callback=0;
+        window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
+          if(command==='session_catalog')return {projects:[],deleted:[],questions:{}};
+          if(command==='list_artifacts')return {files:[],errors:[]};
+          if(command==='list_plugins')return [];
+          if(command==='generate_title')return 'Artifact verification';
+          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',text:'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',text:'const result = 42;'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false]] : [['src',true]]};
+          if(command==='start_console') { window.shellStarts=(window.shellStarts||0)+1; return; }
+          if(command==='close_console') { window.shellCloses=(window.shellCloses||0)+1; return; }
+          if(command==='resize_console') return;
+          throw Error('Unexpected '+command);
+        }};
+      },{origin,chatId});
+      await page.goto(origin);
+      const panel=page.locator('#workspace-changes');
+      async function toggle(name) {
+        await page.getByRole('button',{name:'Workspace panels'}).click();
+        await page.getByRole('menuitemcheckbox',{name,exact:true}).click();
+      }
+      await toggle('Project files');
+      await panel.getByRole('button',{name:'src',exact:true}).click();
+      await panel.getByRole('button',{name:'main.ts',exact:true}).click();
+      await panel.locator('[data-slot=code-block]').getByText('42',{exact:true}).waitFor();
+      const tree = await panel.locator('.project-tree').boundingBox();
+      const file = await panel.locator('[data-slot=code-block]').boundingBox();
+      assert.ok(file.x >= tree.x + tree.width - 1 && Math.abs(file.y-tree.y)<2);
+      await panel.getByRole('button',{name:'README.md',exact:true}).click();
+      await panel.getByRole('heading',{name:'Welcome'}).waitFor();
+      await toggle('Terminal');
+      await panel.locator('.xterm-screen').waitFor();
+      await toggle('Git changes');
+      assert.equal(await panel.getByRole('heading',{name:'Welcome'}).isVisible(),true);
+      assert.equal(await panel.locator('.project-git').isVisible(),true);
+      assert.equal(await page.evaluate(()=>window.shellStarts),1);
+      await toggle('Git changes');
+      await toggle('Terminal');
+      assert.equal(await page.evaluate(()=>window.shellCloses),1);
+      await panel.getByRole('button',{name:'Close changes'}).click();
+      const newChat=page.getByRole('button',{name:'New session',exact:true});
+      await newChat.click();
+      const saved=async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));return page.evaluate(()=>JSON.parse(localStorage.getItem('agent-harness/workbench/v1')));};
+      const first=await saved();
+      assert.equal(first.active,chatId);
+      await newChat.click();
+      assert.equal((await saved()).active,first.active);
+      assert.equal((await saved()).chats.length,first.chats.length);
+      await page.getByRole('textbox',{name:'Task'}).fill('Keep this draft');
+      await newChat.click();
+      const second=await saved();
+      assert.notEqual(second.active,first.active);
+      assert.equal(second.chats.find(c=>c.id===first.active).prompt,'Keep this draft');
+      await page.reload();
+      await newChat.click();
+      assert.equal((await saved()).active,second.active);
+      console.log(engine+': project panes, side-by-side file preview and empty session reuse passed');
+    } finally { await browser.close(); }
+  }
+} finally { await new Promise(resolve=>server.close(resolve)); }

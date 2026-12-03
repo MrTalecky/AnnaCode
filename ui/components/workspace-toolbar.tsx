@@ -1,4 +1,6 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitBranch, GitCompareArrows, Globe, Layers3, MessageSquare, Monitor, PanelLeft, Search } from 'lucide-react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import type { ProjectPane } from './changes-panel';
+import { ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitBranch, GitCompareArrows, Globe, Layers3, MessageSquare, Monitor, PanelRight, PanelLeft, Search } from 'lucide-react';
 import { ChatActionsMenu, type ChatAction, type ChatMenuData } from '../components';
 import type { Chat, Mode, ModeAttention, View } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
@@ -9,8 +11,8 @@ const pageTitles: Record<Exclude<View, 'session'>, string> = {
   plugins: 'Plugins', scheduled: 'Scheduled', customize: 'Customize',
 };
 
-export function WorkspaceToolbar({ chat, data, view, sidebarHidden, canBack, canForward, busy, canExport, exporting, changesOpen, devPreviewOpen, browserOpen, onBrowser, attention, onDevPreview, onWorktree, onSidebar, onHistory, onSearch, onMode, onChatAction, onChanges, onRevealProject, onExport, onIncognito }: {
-  chat: Chat; data: ChatMenuData; view: View; sidebarHidden: boolean; canBack: boolean; canForward: boolean;
+export function WorkspaceToolbar({ panes = [], onPane, chat, data, view, sidebarHidden, canBack, canForward, busy, canExport, exporting, changesOpen, devPreviewOpen, browserOpen, onBrowser, attention, onDevPreview, onWorktree, onSidebar, onHistory, onSearch, onMode, onChatAction, onChanges, onRevealProject, onExport, onIncognito }: {
+  panes?: ProjectPane[]; onPane: (pane: ProjectPane) => void; chat: Chat; data: ChatMenuData; view: View; sidebarHidden: boolean; canBack: boolean; canForward: boolean;
   busy: boolean; canExport: boolean; exporting: boolean;
   changesOpen: boolean; devPreviewOpen: boolean; onDevPreview: () => void; onWorktree: () => void;
   browserOpen?: boolean; onBrowser?: () => void;
@@ -54,19 +56,24 @@ export function WorkspaceToolbar({ chat, data, view, sidebarHidden, canBack, can
           </ChatActionsMenu>
         </h1>
         <div className="header-actions">
-          {onIncognito && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Use incognito"
+          {chat.mode === 'code' ? <Menu.Root><Menu.Trigger asChild>
+            <Button variant="ghost" size="sm" aria-label="Workspace panels" title="Workspace panels"><PanelRight size={18}/></Button>
+          </Menu.Trigger><Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={6}>
+            {chat.folder && (['files','git','terminal'] as const).filter(pane => pane !== 'terminal' || !chat.archived).map(pane =>
+              <Menu.CheckboxItem key={pane} className="chat-context-item" checked={panes.includes(pane)} onCheckedChange={() => onPane(pane)}>
+                {{files:'Project files',git:'Git changes',terminal:'Terminal'}[pane]} <Menu.ItemIndicator aria-hidden="true">✓</Menu.ItemIndicator>
+              </Menu.CheckboxItem>)}
+            {onBrowser && <Menu.CheckboxItem className="chat-context-item" checked={browserOpen} onCheckedChange={onBrowser}>Browser <Menu.ItemIndicator aria-hidden="true">✓</Menu.ItemIndicator></Menu.CheckboxItem>}
+            {chat.folder && !chat.archived && <Menu.CheckboxItem className="chat-context-item" checked={devPreviewOpen} onCheckedChange={onDevPreview}>Live preview <Menu.ItemIndicator aria-hidden="true">✓</Menu.ItemIndicator></Menu.CheckboxItem>}
+            {chat.folder && <Menu.Item className="chat-context-item" onSelect={onRevealProject}>Show project in Finder</Menu.Item>}
+            {chat.worktree && <Menu.Label className="chat-context-item" title={chat.worktree}>Git worktree</Menu.Label>}
+            {chat.folder && !chat.worktree && !chat.archived && !chat.entries.length && <Menu.Item className="chat-context-item" disabled={busy} onSelect={onWorktree}>Create Git worktree</Menu.Item>}
+            {canExport && <Menu.Item className="chat-context-item" disabled={exporting} onSelect={onExport}>Export conversation</Menu.Item>}
+            {onIncognito && <Menu.Item className="chat-context-item" onSelect={onIncognito}>Use incognito</Menu.Item>}
+          </Menu.Content></Menu.Portal></Menu.Root> : <>          {onIncognito && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Use incognito"
             title="Use incognito (⌘/Ctrl+Shift+I)" onClick={onIncognito}><Ghost size={17} aria-hidden="true" /></Button>}
           {chat.folder && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Show project in Folder" title="Show project in Folder" onClick={onRevealProject}>
             <FolderOpen size={16} aria-hidden="true" />
-          </Button>}
-          {chat.folder && chat.mode === 'code' && (chat.worktree
-            ? <span className="toolbar-worktree-label" title={chat.worktree}><GitBranch size={16} aria-hidden="true" />Git worktree</span>
-            : !chat.archived && chat.entries.length === 0 && <Button className="toolbar-icon" variant="ghost" size="sm"
-              aria-label="Create Git worktree" title="Start this session in a separate checkout from committed HEAD"
-              disabled={busy} onClick={onWorktree}><GitBranch size={16} aria-hidden="true" /></Button>)}
-          {chat.folder && chat.mode === 'code' && !chat.archived && <Button className="toolbar-icon" variant="ghost" size="sm"
-            aria-label="Live preview" title="Live preview" aria-expanded={devPreviewOpen} aria-controls={devPreviewOpen ? 'workspace-live-preview' : undefined} onClick={onDevPreview}>
-            <Monitor size={16} aria-hidden="true" />
           </Button>}
           {onBrowser && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Browser" title="Browser"
             aria-expanded={browserOpen} onClick={onBrowser}><Globe size={17} aria-hidden="true" /></Button>}
@@ -74,7 +81,7 @@ export function WorkspaceToolbar({ chat, data, view, sidebarHidden, canBack, can
             <GitCompareArrows size={16} aria-hidden="true" />
           </Button>}
           {canExport && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Export conversation" title="Export conversation"
-            disabled={exporting} onClick={onExport}><Download size={16} aria-hidden="true" /></Button>}
+            disabled={exporting} onClick={onExport}><Download size={16} aria-hidden="true" /></Button>} </>}
         </div>
       </> : sidebarHidden && <span className="toolbar-page-label">{pageTitles[view]}</span>}
     </div>

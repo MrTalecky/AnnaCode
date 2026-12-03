@@ -1,3 +1,4 @@
+@import "./components/shadcn/registry.css";
 :root {
   --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-geist: var(--font-system);
@@ -782,13 +783,13 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 
 .activity-timeline { display: grid; min-width: 0; justify-items: start; }
 .thought-trace { min-width: 0; justify-self: start; width: fit-content; max-width: 100%; }
-.thought-trace:not([data-phase="reasoning"]) > summary > svg:first-child { color: var(--text-secondary); }
+.thought-trace:not([data-phase="reasoning"]) > [data-slot=trace-collapsible-trigger] > svg:first-child { color: var(--text-secondary); }
 .thinking-announcement { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .thought-trace[open] { width: min(100%, 38rem); }
-.thought-trace > summary { width: fit-content; max-width: 100%; min-height: 31px; padding: 4px 2px; border: 0; cursor: pointer; list-style: none; }
-.thought-trace > summary::-webkit-details-marker { display: none; }
-.thought-trace > summary:hover .thought-label { color: var(--foreground); }
-.thought-trace > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.thought-trace > [data-slot=trace-collapsible-trigger] { width: fit-content; max-width: 100%; min-height: 31px; padding: 4px 2px; border: 0; cursor: pointer; list-style: none; }
+.thought-trace > [data-slot=trace-collapsible-trigger]::-webkit-details-marker { display: none; }
+.thought-trace > [data-slot=trace-collapsible-trigger]:hover .thought-label { color: var(--foreground); }
+.thought-trace > [data-slot=trace-collapsible-trigger]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .thought-trace .trace-chevron { color: var(--text-secondary); transition: transform var(--duration-fast) var(--ease-standard); }
 .thought-trace[open] .trace-chevron { transform: rotate(90deg); }
 .trace-steps, .trace-placeholder { margin: 4px 0 2px 15px; padding: 2px 0 2px 12px; border-inline-start: 1px solid var(--border); list-style: none; color: var(--text-secondary); font-size: var(--text-xs); }
@@ -820,7 +821,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .trace-subagent > summary > svg:nth-of-type(2) { color: var(--accent-strong); flex-shrink: 0; }
 .trace-subagent .trace-tool-name { min-width: 0; overflow-wrap: anywhere; }
 .trace-subagent .trace-steps { margin-block: 4px; }
-.thought-trace > summary { flex-wrap: wrap; }
+.thought-trace > [data-slot=trace-collapsible-trigger] { flex-wrap: wrap; }
 
 .workbench[data-changes-open] {
   --changes-width: clamp(310px, 34vw, 540px);
@@ -1597,3 +1598,17 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .project-tree { max-height: 48vh; overflow: auto; }
 .project-tree li > ul { padding-inline-start: 16px; }
 .terminal-pane:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+.workspace-dock { overflow: hidden; }
+.workspace-dock > .changes-panel { position: relative; inset: auto; flex: 1 1 0; width: 100%; min-height: 0; box-shadow: none; }
+.workspace-dock .changes-panel + .changes-panel { border-top: 1px solid var(--border); }
+.workspace-dock .terminal-pane { order: 3; min-height: 100px; }
+.workspace-dock .project-git { display: flex; flex: 1 1 0; min-height: 0; flex-direction: column; overflow: auto; }
+.project-files { display: grid; grid-template-columns: minmax(0,1fr); min-height: 0; }
+.project-files:has(> :nth-child(2)) { grid-template-columns: minmax(85px,30%) minmax(0,1fr); gap: 8px; }
+.project-files > .project-tree { grid-column: 1; overflow: auto; max-height: none; }
+.project-files > :nth-child(2) { grid-column: 2; grid-row: 1; min-width: 0; overflow: auto; }
+.file-document { padding: clamp(10px,2vw,24px); border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow-wrap: anywhere; }
+.file-document .assistant-markdown { line-height: 1.65; }
+.source-block { align-self: start; background: var(--surface); }
+.source-block [data-slot=code-block-content] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

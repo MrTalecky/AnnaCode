@@ -1,3 +1,5 @@
+import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from "./shadcn/trace";
+import { Marker, MarkerContent } from "./shadcn/marker";
 import ReasoningStatus from './react-bits/ThoughtLine';
 import { Activity, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -381,7 +383,7 @@ export function ThoughtTrace({ trace, status, onReview, onPreview, onScenarioSav
     ? !activePhase && (notice || (status === 'Responding' ? undefined : 'Preparing response…'))
     : trace.outcome !== 'complete' && trace.outcome !== 'running' && latest?.kind !== 'response' ? outcomes[trace.outcome] : undefined;
 
-  return <div className="activity-timeline" aria-label="Response activity">
+  return <Trace className="activity-timeline" aria-label="Response activity">
     {phases.map(phase => {
       const { kind, steps } = phase;
       const live = activePhase === phase;
@@ -401,9 +403,9 @@ export function ThoughtTrace({ trace, status, onReview, onPreview, onScenarioSav
       const toolCount = steps.filter(step => step.kind === 'tool' || step.kind === 'subagent' || step.kind === 'browser-scenario').length;
       const browserDuration = steps.reduce((total, step) => step.kind === 'tool' && step.browserAt !== undefined && step.finishedAt !== undefined
         ? total + Math.max(0, step.finishedAt - step.browserAt) : total, 0);
-      return <details className="thought-trace" key={phase.id} data-phase={kind}>
-        <summary className="thought-line" data-working={working || undefined}>
-          {kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} elapsed={duration / 1000} collapsible={false} fontSize={14}/> : <>
+      return <TraceCollapsible className="thought-trace" key={phase.id} data-phase={kind}>
+        <TraceCollapsibleTrigger className="thought-line" data-working={working || undefined}>
+          {kind === 'context' ? <Marker render={<span/>} variant="separator"><MarkerContent>{label}</MarkerContent></Marker> : kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} elapsed={duration / 1000} collapsible={false} fontSize={14}/> : <>
           {usingBrowser ? <span className="thought-browser-icon" aria-hidden="true"><Globe size={16} /></span> : <Icon size={16} aria-hidden="true" />}
           <span className="thought-label" role={live ? 'status' : undefined}>
             {label}
@@ -413,15 +415,16 @@ export function ThoughtTrace({ trace, status, onReview, onPreview, onScenarioSav
           {!live && browserDuration > 0 && <span className="thought-browser-result"><Globe size={13} aria-hidden="true" />
             Browser · {formatDuration(browserDuration)}</span>}
           {((working && kind !== 'reasoning' && duration >= 1000) || kind === 'response') && <span className="thought-timer" aria-hidden="true">{formatDuration(duration)}</span>}
-          <ChevronRight className="trace-chevron" size={14} aria-hidden="true" />
-        </summary>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
         {steps.length > 0 ? <ol className="trace-steps" aria-label={kind === 'reasoning' ? 'Model reasoning' : 'Action details'}>
           {steps.map(step => <li key={step.id}><Step step={step} running={live} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} /></li>)}
         </ol> : <p className="trace-placeholder">No activity was reported.</p>}
-      </details>;
+        </TraceCollapsibleContent>
+      </TraceCollapsible>;
     })}
     {separateStatus && <div className="thought-line" data-working={running && !notice || undefined}>
       <Activity size={16} aria-hidden="true" /><span className="thought-label" role={running ? 'status' : undefined}>{separateStatus}</span>
     </div>}
-  </div>;
+  </Trace>;
 }

@@ -11,7 +11,7 @@ import { DevPreviewPanel } from './components/dev-preview-panel';
 import { BrowserPageCard, BrowserPagePanel, PreviewTabs, type LiveBrowserTab } from './components/browser-pages';
 import { LiveBrowserPanel } from './components/live-browser-panel';
 import { ProjectHub } from './components/project-hub';
-import { ChangesPanel, type ReviewChoice } from './components/changes-panel';
+import { ChangesPanel, type ProjectPane, type ReviewChoice } from './components/changes-panel';
 import { SettingsDialog, type SettingsTab } from './components/settings-dialog';
 import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
 import type { ProjectActivity } from './components/project-catalog';
@@ -110,7 +110,7 @@ function App() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<{ chatId: string; message: string }>();
   const [panel, setPanel] = useState<'settings' | null>(null);
-  const [changes, setChanges] = useState<{ chatId: string; reviewId: string } | null>(null);
+  const [changes, setChanges] = useState<{ chatId: string; reviewId: string; panes: ProjectPane[] } | null>(null);
   const changesTrigger = useRef<HTMLElement | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [settingsRevision, setSettingsRevision] = useState(0);
@@ -149,7 +149,7 @@ function App() {
   const devPreviewOpen = !browserOpen && hasDevPreview && (!hasArtifactPreview || selectedTab === 'live');
   const previewOpen = !browserOpen && !devPreviewOpen && hasArtifactPreview;
   const previewPanelOpen = previewOpen || devPreviewOpen || browserOpen;
-  const changesOpen = !previewPanelOpen && !incognito && view === 'session' && !!chat.folder && changes?.chatId === chat.id;
+  const changesOpen = (chat.mode === "code" || !previewPanelOpen) && !incognito && view === 'session' && !!chat.folder && changes?.chatId === chat.id;
   const reviewChoices: ReviewChoice[] = changesOpen ? chat.entries.flatMap(entry => entry.kind === 'trace'
     ? entry.steps.flatMap(step => step.kind === 'subagent' && step.reviewId
       ? [{ id: step.reviewId, title: step.title }] : []) : []).reverse() : [];
@@ -480,6 +480,15 @@ function App() {
   }
 
   async function createChat(mode: Mode = chat.mode, project?: string, draft = '', design = false) {
+    if (!draft) {
+      const reusable = [chat, ...latestChats.current].find(item =>
+        item.mode === mode && (item.folder === (project ?? null) || (!project && item.id === chat.id)) && !!item.design === design &&
+        !item.archived && !item.entries.length && !item.prompt && !item.attachments?.length &&
+        !item.queued?.length && !item.worktree && !item.renamed && !item.pinned &&
+        !item.skill && !item.group && !item.diffComments?.length && !creating.current.has(item.id) &&
+        !live[item.id]?.running && !questions[item.id] && item.id !== privateId.current);
+      if (reusable) { select(reusable.id, mode); return; }
+    }
     const next = { ...newChat(chat, mode), prompt: draft, design };
     if (project) creating.current.add(next.id);
     setChats(items => [next, ...items]);
@@ -515,7 +524,7 @@ function App() {
 
   function previewFile(file: Artifact) {
     if (!previewOpen) previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setChanges(null);
+    if (chat.mode !== "code") setChanges(null);
     setPreviewTab(undefined);
     setPreview({ file, revision: id(), focus: true });
   }
@@ -526,7 +535,7 @@ function App() {
     previewTrigger.current = null;
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     else if (canPreview && devPreviewChat === chat.id) {
-      document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Live preview"]')?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"]')?.focus({ preventScroll: true });
     }
   }
 
@@ -556,7 +565,7 @@ function App() {
     if (selectedTab === tabId) {
       const next = tabs[Math.min(index, tabs.length - 1)] ?? recentPages.at(-1);
       setPreviewTab(next ? { chatId: chat.id, id: next.id } : undefined);
-      if (!next) window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Browser"]')?.focus());
+      if (!next) window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"], .workspace-toolbar [aria-label="Browser"]')?.focus());
     }
     void actOnBrowser(tabId, { type: 'close' }).catch(problem => setMenuError(String(problem)));
   }
@@ -691,17 +700,23 @@ function App() {
 
   function openDevPreview(chatId: string) {
     setPreviewTab({ chatId, id: 'live' });
-    setChanges(null);
     setDevPreviewChat(chatId);
   }
 
   function openChanges(reviewId = '') {
-    setDevPreviewChat(undefined);
-    setPreview(undefined);
-    setPreviewTab(undefined);
+    if (chat.mode !== "code") { setDevPreviewChat(undefined); setPreview(undefined); setPreviewTab(undefined); }
     if (!changesOpen) changesTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setChanges({ chatId: chat.id, reviewId });
+    setChanges(previous => ({ chatId: chat.id, reviewId, panes: [...new Set<ProjectPane>([...(previous?.chatId === chat.id ? previous.panes : []), 'git'])] }));
     if (!reviewId) void refreshDiff(chat.id);
+  }
+
+  function toggleProjectPane(pane: ProjectPane) {
+    setChanges(previous => {
+      const current = previous?.chatId === chat.id ? previous.panes : [];
+      const panes = current.includes(pane) ? current.filter(value => value !== pane) : [...current, pane];
+      return panes.length ? { chatId: chat.id, reviewId: previous?.chatId === chat.id ? previous.reviewId : '', panes } : null;
+    });
+    if (pane === 'git' && !changes?.panes.includes('git')) void refreshDiff(chat.id);
   }
 
   function closeChanges() {
@@ -709,6 +724,7 @@ function App() {
     const trigger = changesTrigger.current;
     changesTrigger.current = null;
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    else document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"]')?.focus({ preventScroll: true });
   }
 
   async function refreshDiff(chatId: string) {
@@ -1199,7 +1215,7 @@ function App() {
           const file = { project, path: event.path };
           append(chatId, { id: id(), kind: 'artifact', file, turnId: input.id });
           if (visibleSession.current === chatId && opensInArtifactPreview(file)) {
-            setChanges(null);
+            if (chat.mode !== "code") setChanges(null);
             setPreviewTab(undefined);
             setPreview({ file, revision: id(), focus: false });
           }
@@ -1347,6 +1363,7 @@ function App() {
       </header> : <>
       <WorkspaceToolbar chat={chat} data={chatMenu} view={view} sidebarHidden={sidebarHidden} canBack={canBack} canForward={canForward}
         busy={state.running || picking} canExport={canExport} exporting={exporting} changesOpen={changesOpen} devPreviewOpen={devPreviewOpen} attention={attention}
+        panes={changesOpen ? changes?.panes : []} onPane={toggleProjectPane}
         onWorktree={() => void isolateCodeSession(chat)}
         browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
         onDevPreview={() => devPreviewOpen ? setDevPreviewChat(undefined) : openDevPreview(chat.id)}
@@ -1506,6 +1523,7 @@ function App() {
             : document.querySelector<HTMLElement>('.sidebar-account button[aria-haspopup="menu"], .session textarea');
           target?.focus({ preventScroll: true });
         }} />
+      {(changesOpen || previewPanelOpen) && <div className="changes-panel workspace-dock">
       {previewPanelOpen && <div className="changes-panel preview-stack">
         {(recentPages.length > 0 || sessionWebTabs.length > 0 || hasArtifactPreview && hasDevPreview) && <PreviewTabs pages={recentPages} web={sessionWebTabs}
           selected={activeWebTab?.id ?? browserPage?.id ?? (devPreviewOpen ? 'live' : 'artifact')}
@@ -1521,7 +1539,7 @@ function App() {
         onSendFeedback={(text, image) => enqueue(chat, { id: id(), text, files: [image] })}
         onClose={() => {
           setDevPreviewChat(undefined);
-          document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Live preview"]')?.focus({ preventScroll: true });
+          document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"]')?.focus({ preventScroll: true });
         }} onScreenshot={file => previewFile({ ...file, project: chat.worktree ?? file.project })} />}
         {browserPage && <BrowserPagePanel key={browserPage.id} page={browserPage} sessionId={chat.id} focusOnOpen={!!previewTab?.focus}
           onLive={canBrowse ? () => addBrowserTab(browserPage.url) : undefined} onClose={() => {
@@ -1532,10 +1550,10 @@ function App() {
           onTabStatus={status => updateBrowserTab(activeWebTab.id, status)} onNewTab={addBrowserTab}
           onClose={() => {
             setPreviewTab(undefined);
-            window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Browser"]')?.focus());
+            window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"], .workspace-toolbar [aria-label="Browser"]')?.focus());
           }} />}
       </div>}
-      {changesOpen && <ChangesPanel key={chat.id} project={chat.folder!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
+      {changesOpen && <ChangesPanel panes={chat.mode === "code" ? changes?.panes : undefined} key={chat.id} project={chat.folder!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
         discussion={chat.mode === 'code' ? {
           comments: chat.diffComments ?? [],
           readOnly: !!chat.archived,
@@ -1549,6 +1567,7 @@ function App() {
           onSend: comment => sendDiffComment(chat, comment),
         } : undefined}
         onSelect={openChanges} onClose={closeChanges} onRefresh={() => void refreshDiff(chat.id)} />}
+      </div>}
       <ApprovalDialog permission={view === 'session' && !chatAction ? state.permission : null} onDecide={decision} />
       {chatAction && actionChat && (chatAction.action === 'new-group'
         ? <GroupDialog key={actionChat.id} groups={groups} onClose={() => setChatAction(null)} onCreate={name => {
