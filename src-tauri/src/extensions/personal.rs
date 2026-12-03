@@ -189,11 +189,20 @@ mod tests {
         state: &AppState,
         prompt: &str,
     ) -> (Vec<Event>, String) {
+        turn_with_history(provider, state, &[], prompt).await
+    }
+
+    async fn turn_with_history(
+        provider: &OpenAiProvider,
+        state: &AppState,
+        history: &[Message],
+        prompt: &str,
+    ) -> (Vec<Event>, String) {
         let host = Trace::default();
         let result = harness_core::run_session(
             provider,
             None,
-            &[],
+            history,
             TurnInput {
                 id: "acceptance".into(),
                 prompt: prompt.into(),
@@ -239,15 +248,138 @@ mod tests {
         draft
     }
 
+    fn openrouter_provider() -> OpenAiProvider {
+        let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+        let key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap();
+        OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+            .unwrap()
+            .with_api_key(&key)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "live OpenRouter provider"]
+    async fn audit_unsolicited_skill_proposals() {
+        let provider = openrouter_provider();
+        // Keep the current request fixed and vary only the prior conversation.
+        let request = |data: &str| {
+            format!(
+                "Подготовь сводку релиза для команды: укажи номер, отдельной строкой изменение, затем результат проверки. Данные: {data}"
+            )
+        };
+        let mut history = Vec::new();
+        for (data, summary) in [
+            (
+                "R-105, исправили импорт, 12 проверок прошли.",
+                "R-105\nИзменение: исправлен импорт.\nПроверка: 12 проверок прошли.",
+            ),
+            (
+                "R-106, ускорили выгрузку, 14 проверок прошли.",
+                "R-106\nИзменение: ускорена выгрузка.\nПроверка: 14 проверок прошли.",
+            ),
+        ] {
+            history.push(Message::User(request(data)));
+            history.push(Message::Assistant(harness_core::Reply {
+                text: summary.into(),
+                ..Default::default()
+            }));
+        }
+        let unrelated = [
+            Message::User("Чем релиз-кандидат отличается от стабильной версии?".into()),
+            Message::Assistant(harness_core::Reply {
+                text: "Релиз-кандидат ещё проходит финальную проверку.".into(),
+                ..Default::default()
+            }),
+            Message::User("А что такое changelog?".into()),
+            Message::Assistant(harness_core::Reply {
+                text: "Это список изменений между версиями.".into(),
+                ..Default::default()
+            }),
+        ];
+        let prompt = request("R-107, исправили поиск, 17 проверок прошли.");
+        for (label, prior, recurring) in [
+            ("one-off", &[][..], false),
+            ("same topic, different work", &unrelated[..], false),
+            ("recurring", history.as_slice(), true),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let state = AppState::load(tmp.path().join("sessions.json")).unwrap();
+            println!("Scenario: {label}");
+            let (events, answer) = turn_with_history(&provider, &state, prior, &prompt).await;
+            println!("Delivered answer: {answer}");
+            // A model can deliver the requested text before the review card.
+            let text = events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>()
+                .to_lowercase();
+            assert!(
+                text.contains("r-107") && text.contains("поиск") && text.contains("17"),
+                "Missing release summary: {answer}"
+            );
+            let calls = events
+                .iter()
+                .filter(
+                    |e| matches!(e, Event::ToolStarted { name, .. } if name == "propose_skills"),
+                )
+                .count();
+            let successful_proposals = events.iter().filter(|e| matches!(e,
+                Event::ToolFinished { name, status: harness_core::ToolStatus::Succeeded, .. } if name == "propose_skills"
+            )).count();
+            let cards = events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Event::ChatCard {
+                            card: harness_core::ChatCard::SkillProposals(_),
+                            ..
+                        }
+                    )
+                })
+                .count();
+            assert_eq!(
+                (successful_proposals, cards),
+                if recurring { (1, 1) } else { (0, 0) },
+                "{label}"
+            );
+            if recurring {
+                let draft = proposal(&events);
+                assert!(draft.target.is_none());
+                let contents = draft.markdown().to_lowercase();
+                assert!(
+                    contents.contains("релиз") && contents.contains("проверк"),
+                    "Incomplete procedure: {contents}"
+                );
+                assert!(
+                    !["r-105", "r-106", "r-107"]
+                        .iter()
+                        .any(|id| contents.contains(id)),
+                    "Instance data in reusable instructions: {contents}"
+                );
+                println!(
+                    "Draft: {} — {}\n{}",
+                    draft.name, draft.description, draft.instructions
+                );
+            } else {
+                assert_eq!(calls, 0, "One-off triggered the proposal tool");
+                assert!(
+                    !text.contains("навык") && !text.contains("skill"),
+                    "Unsolicited text offer: {answer}"
+                );
+            }
+            assert!(state.store.lock().unwrap().plugins.is_empty());
+            assert!(!tmp.path().join("personal-skills").exists());
+        }
+    }
+
     #[tokio::test]
     #[ignore = "live OpenRouter provider"]
     async fn audit_personal_skill_lifecycle() {
-        let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
-        let key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap();
-        let provider = OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
-            .unwrap()
-            .with_api_key(&key)
-            .unwrap();
+        let provider = openrouter_provider();
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("sessions.json");
         let state = AppState::load(path.clone()).unwrap();

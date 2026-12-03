@@ -62,13 +62,42 @@ impl SkillProposal {
     }
 }
 
+// Prefetch the schema for repeated briefs; the model judges whether a skill is useful.
+// Paraphrased or explicitly requested workflows can still discover it via load_tools.
+pub(crate) fn repeated_brief(history: &[Message], prompt: &str) -> bool {
+    let mut answered = false;
+    for message in history.iter().rev() {
+        match message {
+            Message::Assistant(reply) if reply.calls.is_empty() && !reply.text.is_empty() => {
+                answered = true
+            }
+            Message::User(text) | Message::UserWithFiles { text, .. } => {
+                if answered && text.trim() != prompt.trim() {
+                    let prefix = text
+                        .split_whitespace()
+                        .zip(prompt.split_whitespace())
+                        .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
+                        .take(8)
+                        .count();
+                    if prefix == 8 {
+                        return true;
+                    }
+                }
+                answered = false;
+            }
+            _ => (),
+        }
+    }
+    false
+}
+
 pub(crate) fn spec() -> ToolSpec {
     ToolSpec {
         name: TOOL,
         description: "Show up to three complete skill drafts for the user to review and save. No disk writes. For updates read the current personal skill and provide its target ID. For imported or built-in skills use a new name.",
         schema: json!({"type":"object","additionalProperties":false,"required":["proposals"],"properties":{
             "proposals":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["name","description","instructions"],
-            "properties":{"name":{"type":"string","maxLength":64,"description":"Unique lowercase kebab-case slug."},"description":{"type":"string","maxLength":1024,"description":"When to apply this skill."},"instructions":{"type":"string","description":"Complete replacement Markdown body. Frontmatter is supplied by the harness."},"target":{"type":"string","description":"Exact registered personal skill ID for an update. Omit for a new skill."}}}}
+            "properties":{"name":{"type":"string","maxLength":64,"pattern":"^[a-z0-9]+(-[a-z0-9]+)*$","description":"Unique ASCII slug using lowercase a-z, digits and single hyphens; transliterate if needed."},"description":{"type":"string","maxLength":1024,"description":"When to apply this skill."},"instructions":{"type":"string","description":"Complete reusable Markdown instructions. Use placeholders for changing inputs, including in examples. Leave this task’s identifiers and data out unless the user wants them as permanent defaults. The harness supplies frontmatter."},"target":{"type":"string","description":"Exact registered personal skill ID for an update. Omit for a new skill."}}}}
         }}),
     }
 }
@@ -152,6 +181,21 @@ mod tests {
         async fn approve(&self, _: Permission) -> bool {
             panic!("Displaying drafts requires no permission");
         }
+    }
+
+    #[test]
+    fn prefetches_only_for_a_completed_brief_with_changed_input() {
+        let previous = "Prepare a release summary with the change and its verification. R-1";
+        let next = "Prepare a release summary with the change and its verification. R-2";
+        let mut history = vec![Message::User(previous.into())];
+        assert!(!repeated_brief(&history, next));
+        history.push(Message::Assistant(crate::Reply {
+            text: "R-1 summary".into(),
+            ..Default::default()
+        }));
+        assert!(repeated_brief(&history, next));
+        assert!(!repeated_brief(&history, previous));
+        assert!(!repeated_brief(&history, "What is a release candidate?"));
     }
 
     #[test]
