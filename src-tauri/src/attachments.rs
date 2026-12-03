@@ -713,6 +713,41 @@ pub(super) async fn browse_project(app: tauri::AppHandle, session_id: String, pr
     }).await.map_err(|e| e.to_string())?
 }
 
+pub(super) fn project_preview_bytes(root: &Path, path: &Path) -> Result<Vec<u8>, String> {
+    let source = project_file(root, path)?;
+    if !source.is_file() { return Err("Choose a regular file inside the current project.".into()); }
+    let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+    let limit = match extension.as_str() {
+        "pdf" => 24 * 1024 * 1024,
+        "html" | "htm" => 1024 * 1024,
+        "css" => 256 * 1024,
+        "png" | "jpeg" | "jpg" | "gif" | "webp" | "avif" | "svg" => 2 * 1024 * 1024,
+        _ => return Err("This file type is unavailable in the local preview.".into()),
+    };
+    let mut bytes = Vec::new();
+    File::open(source).map_err(|error| error.to_string())?.take((limit + 1) as u64)
+        .read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() > limit { return Err("This file exceeds the local preview size limit.".into()); }
+    if extension == "pdf" && !bytes.starts_with(b"%PDF-") {
+        return Err("This file does not have a PDF header.".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub(super) async fn read_project_preview(app: tauri::AppHandle, session_id: String, project: PathBuf, working_path: PathBuf, path: PathBuf) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = {
+            let state = app.state::<AppState>();
+            let store = state.store.lock().expect("sessions");
+            let root = project_workspace(&store, &session_id, &project)?;
+            if root != working_path { return Err("The session worktree changed. Reopen the preview.".into()); }
+            root.to_owned()
+        };
+        project_preview_bytes(&root, &path).map(tauri::ipc::Response::new)
+    }).await.map_err(|error| error.to_string())?
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ProjectEditor {

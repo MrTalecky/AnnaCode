@@ -80,7 +80,7 @@ export function ChangesPanel({ panes, preview, project, workspace, consoleAvaila
       <Button variant="ghost" size="sm" aria-label="Close document" onClick={() => openFile('')}><X size={15}/></Button>
     </header>
     {editorError && <p className="activity-error" role="alert">{editorError}</p>}
-    <Source key={JSON.stringify([workspace, path])} location={{sessionId, project, path}} editable={consoleAvailable} discussion={sourceDiscussion} onSave={onRefresh}/>
+    <Source key={JSON.stringify([workspace, path])} location={{sessionId, project, path}} workspace={workspace} editable={consoleAvailable} discussion={sourceDiscussion} onSave={onRefresh}/>
     {discussion && <LineComments sessionId={sessionId} discussion={{...discussion, comments: discussion.comments.filter(comment =>
       comment.anchor.workspace === workspace && comment.anchor.path === path && !comment.anchor.base)}}/>}
   </aside>;

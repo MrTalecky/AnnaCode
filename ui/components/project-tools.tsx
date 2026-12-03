@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { SourceDiscussion } from './highlighted-code';
 import { DocumentReader } from './project-document';
 import { ProjectEditorMenu } from './project-editor-menu';
+import { ProjectHtmlPreview, ProjectPdfPreview } from './project-preview';
+import { Button } from './arc/button/button';
 
 type Node = { kind: 'folder'; entries: [string, boolean][] } | { kind: 'file'; text: string; working_path: string };
 
@@ -60,7 +62,26 @@ function Directory({ location, workspace, selected, select, onError }: {
   })}</ul>;
 }
 
-export function Source({ location, editable, discussion, onSave }: { location: Location; editable: boolean; discussion?: SourceDiscussion; onSave: () => void }) {
+type SourceProps = { location: Location; workspace: string; editable: boolean; discussion?: SourceDiscussion; onSave: () => void };
+
+export function Source(props: SourceProps) {
+  const [source, setSource] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const { location, workspace } = props;
+  const extension = location.path.split('.').at(-1)?.toLowerCase();
+  const nativeLocation = { ...location, workingPath: workspace };
+  if (extension === 'pdf') return <ProjectPdfPreview location={nativeLocation}/>;
+  if (extension === 'html' || extension === 'htm') return <>
+    <div className="document-actions project-preview-actions">
+      {!source && <Button variant="ghost" size="sm" onClick={() => setRevision(value => value + 1)}>Reload preview</Button>}
+      <Button variant="ghost" size="sm" onClick={() => setSource(value => !value)}>{source ? 'Preview HTML' : 'View HTML source'}</Button>
+    </div>
+    {source ? <SourceText {...props}/> : <ProjectHtmlPreview location={nativeLocation} key={revision}/>}
+  </>;
+  return <SourceText {...props}/>;
+}
+
+function SourceText({ location, editable, discussion, onSave }: SourceProps) {
   const { node, error } = useProjectNode(location);
   if (error) return <p role="alert">{error}</p>;
   if (node?.kind !== 'file') return <span role="status">Loading…</span>;

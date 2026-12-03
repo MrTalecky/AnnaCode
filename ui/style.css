@@ -1736,3 +1736,13 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .document-location > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .document-location strong { font-size: var(--text-sm); font-weight: 600; }
 .document-location span { font-size: var(--text-xs); color: var(--text-secondary); direction: rtl; text-align: left; }
+
+.document-reader:has(> .project-html-preview) { display: flex; flex-direction: column; }
+.project-preview-actions { flex-wrap: wrap; flex-shrink: 0; }
+.project-html-preview { display: block; flex: 1 1 0; min-height: 180px; width: 100%; border: 0; background: white; }
+.project-pdf-preview { background: var(--surface-muted); min-height: calc(100% - 42px); }
+.project-pdf-preview nav { display: flex; align-items: center; justify-content: center; gap: 12px;
+  position: sticky; top: 35px; z-index: 1; background: var(--surface); border-block-end: 1px solid var(--border);
+  font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.project-pdf-canvas { padding: 10px; }
+.project-pdf-canvas canvas { display: block; margin-inline: auto; max-width: 100%; height: auto; background: white; }

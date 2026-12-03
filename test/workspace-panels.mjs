@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import fs from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
+import { previewPdf } from './project-preview-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(await fs.readFile(root+'/src-tauri/tauri.conf.json')).app.security.csp;
@@ -10,7 +11,7 @@ const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
   if (path !== '/' && !path.startsWith('/assets/')) { res.writeHead(404); res.end(); return; }
   res.setHeader('content-security-policy',csp);
-  res.setHeader('content-type',{'/':'text/html',html:'text/html',js:'text/javascript',css:'text/css',woff2:'font/woff2'}[path.split('.').at(-1)] ?? 'application/octet-stream');
+  res.setHeader('content-type',{'/':'text/html',html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',woff2:'font/woff2'}[path.split('.').at(-1)] ?? 'application/octet-stream');
   try { res.end(await fs.readFile(root+'/dist'+(path==='/'?'/index.html':path))); } catch { res.statusCode=404; res.end(); }
 });
 const origin = await new Promise(resolve => server.listen(0,'127.0.0.1',() => resolve('http://127.0.0.1:'+server.address().port)));
@@ -24,7 +25,7 @@ try {
     try {
       const page = await browser.newPage({viewport:{width:1200,height:850},reducedMotion:'reduce'});
       page.setDefaultTimeout(7500);
-      await page.addInitScript(({origin,chatId})=>{
+      await page.addInitScript(({origin,chatId,pdf})=>{
         if (window!==window.top || location.origin!==origin) return;
         Object.defineProperty(navigator,'userAgent',{value:'Macintosh fixture'});
         window.isTauri = true;
@@ -54,6 +55,12 @@ try {
             args.events.onmessage({type:'turn_finished'});
             return {status:'saved',question:null};
           }
+          if(command==='read_project_preview'){
+            (window.previewReads??=[]).push(args);
+            const html='<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body class="sample"><h1>Worktree HTML</h1><a href="https://example.test/">External</a><script>document.body.innerText="Scripts ran";<\/script></body></html>';
+            const source=args.path==='src/report.pdf' ? pdf : args.path==='src/style.css' ? '.sample h1 { color: rgb(10, 20, 30) }' : html;
+            return new TextEncoder().encode(source).buffer;
+          }
           if(command==='open_project_in_editor'){
             (window.editorOpens??=[]).push(args);
             return;
@@ -69,13 +76,13 @@ try {
           }
           if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',working_path:'/tmp/worktree',text:'{"price":42}'};
           if(command==='browse_project' && args.path==='src/report.md')return {kind:'file',working_path:'/tmp/worktree',text:'---\nname: sample\n---\n# Report\n\n| A | B |\n|---|---|\n| 1 | 2 |'};
-          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',working_path:'/tmp/worktree',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',working_path:'/tmp/worktree',text:window.codeText??'const result = 42;\r\n'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false],['very-long-source-file-name-that-should-stay-on-a-single-line.ts',false]] : [['src',true]]};
+          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',working_path:'/tmp/worktree',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',working_path:'/tmp/worktree',text:window.codeText??'const result = 42;\r\n'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false],['report.html',false],['report.pdf',false],['very-long-source-file-name-that-should-stay-on-a-single-line.ts',false]] : [['src',true]]};
           if(command==='start_console') { window.shellStarts=(window.shellStarts||0)+1; return; }
           if(command==='close_console') { window.shellCloses=(window.shellCloses||0)+1; return; }
           if(command==='resize_console') { window.shellRows=args.rows; return; }
           throw Error('Unexpected '+command);
         }};
-      },{origin,chatId});
+      },{origin,chatId,pdf:previewPdf()});
       await page.goto(origin);
       const panel=page.locator('#workspace-changes');
       async function toggle(name) {
@@ -153,6 +160,26 @@ try {
       assert.equal(await panel.locator('.terminal-pane').isVisible(),true);
       await panel.getByRole('button',{name:'data.json',exact:true}).click();
       await reader.getByText('price',{exact:false}).first().waitFor();
+      await panel.getByRole('button',{name:'report.html',exact:true}).click();
+      const htmlFrame=page.frameLocator('iframe[title="Local HTML preview"]');
+      const heading=htmlFrame.getByRole('heading',{name:'Worktree HTML'});
+      await heading.waitFor();
+      assert.equal(await heading.evaluate(el=>getComputedStyle(el).color),'rgb(10, 20, 30)');
+      assert.equal(await htmlFrame.locator('a').getAttribute('href'),null);
+      await panel.getByRole('button',{name:'report.pdf',exact:true}).click();
+      const pdfPanel=reader.getByRole('region',{name:'Local PDF preview'});
+      const pdfPage=pdfPanel.getByRole('img',{name:'PDF page 1'});
+      await pdfPage.waitFor({timeout:15000});
+      assert.ok(await pdfPage.evaluate(el=>el.getContext('2d').getImageData(el.width/2,el.height/2,1,1).data[2])>200);
+      await pdfPanel.getByRole('button',{name:'Next PDF page'}).click();
+      const next=pdfPanel.getByRole('img',{name:'PDF page 2'});
+      await next.waitFor();
+      assert.ok(await next.evaluate(el=>el.getContext('2d').getImageData(el.width/2,el.height/2,1,1).data[0])>170);
+      assert.deepEqual(await page.evaluate(()=>window.previewReads.map(({project,workingPath,path})=>[project,workingPath,path])),[
+        ['/tmp/example','/tmp/worktree','src/report.html'],
+        ['/tmp/example','/tmp/worktree','src/style.css'],
+        ['/tmp/example','/tmp/worktree','src/report.pdf'],
+      ]);
       await reader.getByRole('button',{name:'Close document'}).click();
       await toggle('Git changes');
 

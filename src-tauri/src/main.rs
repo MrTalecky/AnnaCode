@@ -1534,6 +1534,7 @@ fn main() {
             attachments::browse_project,
             attachments::save_project_document,
             attachments::open_project_in_editor,
+            attachments::read_project_preview,
             attachments::pick_attachments,
             attachments::list_project_attachments,
             attachments::attach_project_file,
@@ -1712,6 +1713,17 @@ mod tests {
         let diff_two = Workspace::open(&two).unwrap().diff().await.unwrap();
         assert!(diff_one.patch.contains("+session one") && !diff_one.patch.contains("+session two"));
         assert!(diff_two.patch.contains("+session two") && !diff_two.patch.contains("+session one"));
+        let page = Path::new("preview.html");
+        let pdf = Path::new("preview.pdf");
+        std::fs::write(repo.join(page), "<h1>Root</h1>").unwrap();
+        std::fs::write(one.join(page), "<h1>First worktree</h1>").unwrap();
+        std::fs::write(two.join(page), "<h1>Second worktree</h1>").unwrap();
+        std::fs::write(one.join(pdf), "%PDF-1.7\n").unwrap();
+        std::fs::write(two.join(pdf), "not a PDF").unwrap();
+        assert_eq!(attachments::project_preview_bytes(&one, page).unwrap(), b"<h1>First worktree</h1>");
+        assert_eq!(attachments::project_preview_bytes(&one, pdf).unwrap(), b"%PDF-1.7\n");
+        assert!(attachments::project_preview_bytes(&two, pdf).is_err());
+        assert!(attachments::project_preview_bytes(&one, Path::new("../repo/preview.html")).is_err());
         let source = Path::new("source.ts");
         std::fs::write(one.join(source), "export const value = 1;\n").unwrap();
         std::fs::write(two.join(source), "export const value = 1;\n").unwrap();
