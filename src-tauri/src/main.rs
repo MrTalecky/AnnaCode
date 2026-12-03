@@ -1533,6 +1533,7 @@ fn main() {
             project_console::close_console,
             attachments::browse_project,
             attachments::save_project_document,
+            attachments::open_project_in_editor,
             attachments::pick_attachments,
             attachments::list_project_attachments,
             attachments::attach_project_file,
@@ -1716,6 +1717,9 @@ mod tests {
         std::fs::write(two.join(source), "export const value = 1;\n").unwrap();
         {
             let store = reloaded.store.lock().unwrap();
+            assert_eq!(attachments::external_editor_file(&store, &first, project.path(), &one, source).unwrap(), one.join(source));
+            assert!(attachments::external_editor_file(&store, &first, project.path(), &two, source).is_err());
+            assert!(attachments::external_editor_file(&store, &first, project.path(), &one, Path::new("../repo/source.ts")).is_err());
             let save = |root: &Path, original, text| {
                 attachments::save_session_file(&store, &first, project.path(), root, source, original, text)
             };

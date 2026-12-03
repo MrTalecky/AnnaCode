@@ -9,7 +9,7 @@ type Layout = { columns: [DockPane[], DockPane[]]; weights: Record<DockPane, num
 const storageKey = 'annacode/workspace-layout/v1';
 const initial: Layout = {
   columns: [['files', 'git', 'terminal'], ['reader', 'browser']],
-  weights: { files: 1, git: 1, terminal: 1, reader: 1, browser: 1 }, split: .36,
+  weights: { files: 1, git: 1, terminal: 1, reader: 1, browser: 1 }, split: .30,
 };
 
 function readLayout(): Layout {

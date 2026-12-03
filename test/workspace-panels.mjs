@@ -31,12 +31,12 @@ try {
 
         const key = 'agent-harness/workbench/v1';
         if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
-          id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',prompt:'',preset:'custom',
+          id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',worktree:'/tmp/worktree',prompt:'',preset:'custom',
           connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[],
         }]}));
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
-          if(command==='session_catalog')return {projects:[],deleted:[],questions:{}};
+          if(command==='session_catalog')return {projects:[],deleted:[],questions:{},worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return {files:[],errors:[]};
           if(command==='list_plugins')return [];
           if(command==='worktree_diff')return {workspace:'/tmp/example', status:'',patch:''};
@@ -54,6 +54,10 @@ try {
             args.events.onmessage({type:'turn_finished'});
             return {status:'saved',question:null};
           }
+          if(command==='open_project_in_editor'){
+            (window.editorOpens??=[]).push(args);
+            return;
+          }
           if(command==='save_project_document'){
             window.lastSave=args;
             if(args.path==='src/main.ts') {
@@ -65,7 +69,7 @@ try {
           }
           if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',working_path:'/tmp/worktree',text:'{"price":42}'};
           if(command==='browse_project' && args.path==='src/report.md')return {kind:'file',working_path:'/tmp/worktree',text:'---\nname: sample\n---\n# Report\n\n| A | B |\n|---|---|\n| 1 | 2 |'};
-          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',working_path:'/tmp/worktree',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',working_path:'/tmp/worktree',text:window.codeText??'const result = 42;\r\n'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false]] : [['src',true]]};
+          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',working_path:'/tmp/worktree',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',working_path:'/tmp/worktree',text:window.codeText??'const result = 42;\r\n'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false],['very-long-source-file-name-that-should-stay-on-a-single-line.ts',false]] : [['src',true]]};
           if(command==='start_console') { window.shellStarts=(window.shellStarts||0)+1; return; }
           if(command==='close_console') { window.shellCloses=(window.shellCloses||0)+1; return; }
           if(command==='resize_console') { window.shellRows=args.rows; return; }
@@ -82,6 +86,19 @@ try {
       await panel.getByRole('button',{name:'src',exact:true}).click();
       await panel.getByRole('button',{name:'main.ts',exact:true}).click();
       const reader=page.getByRole('complementary',{name:'File reader'});
+      const sourceFile=panel.getByRole('button',{name:'main.ts',exact:true});
+      assert.equal(await sourceFile.getAttribute('aria-current'),'true');
+      await sourceFile.click({button:'right'});
+      await page.getByRole('menuitem',{name:'Visual Studio Code'}).click();
+      await reader.getByRole('button',{name:'Open in external editor'}).click();
+      await page.getByRole('menuitem',{name:'TextEdit'}).click();
+      const requests=await page.evaluate(()=>window.editorOpens);
+      assert.deepEqual(requests.map(({project,workingPath,path,editor})=>[project,workingPath,path,editor]),[
+        ['/tmp/example','/tmp/worktree','src/main.ts','vs_code'],
+        ['/tmp/example','/tmp/worktree','src/main.ts','text_edit'],
+      ]);
+      const fileLabel=panel.getByText('very-long-source-file-name-that-should-stay-on-a-single-line.ts',{exact:true});
+      assert.ok(await fileLabel.evaluate(el=>getComputedStyle(el).whiteSpace==='nowrap' && el.scrollWidth>el.clientWidth));
       await reader.locator('[data-slot=code-block] .hljs-number').getByText('42',{exact:true}).waitFor();
       assert.equal(await reader.locator('[data-numbered=true]').count(),1);
       assert.equal(await panel.locator('.project-tree').isVisible(),true);

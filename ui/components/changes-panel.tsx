@@ -1,5 +1,6 @@
 import { CodeBlock, CodeBlockContent, CodeBlockLine, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
 import type { SourceDiscussion } from './highlighted-code';
+import { ProjectEditorMenu } from './project-editor-menu';
 import { WorkspaceDock } from './workspace-dock';
 import { ProjectFiles, ProjectTerminal, Source } from './project-tools';
 import { GitCompareArrows, MessageSquarePlus, RefreshCw, X } from 'lucide-react';
@@ -19,9 +20,11 @@ export function ChangesPanel({ panes, preview, project, workspace, consoleAvaila
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
   const fileKey = 'annacode/open-file/' + sessionId;
+  const [editorError, setEditorError] = useState('');
   const [path, setPath] = useState(() => localStorage.getItem(fileKey) ?? '');
   function openFile(next: string) {
     setPath(next);
+    setEditorError('');
     if (next) localStorage.setItem(fileKey, next);
     else localStorage.removeItem(fileKey);
   }
@@ -36,7 +39,7 @@ export function ChangesPanel({ panes, preview, project, workspace, consoleAvaila
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
 
   const files = (panes ? panes.includes("files") : tab === "files") &&
-    <ProjectFiles select={openFile} key={sessionId + project} sessionId={sessionId} project={project}/>;
+    <ProjectFiles select={openFile} key={JSON.stringify([sessionId, workspace])} sessionId={sessionId} project={project} workspace={workspace} selected={path}/>;
   const terminal = consoleAvailable && (panes ? panes.includes("terminal") : terminalSession === sessionId && tab === "terminal") &&
     <div className="terminal-pane"><ProjectTerminal key={sessionId} sessionId={sessionId}/></div>;
   const git = (panes ? panes.includes("git") : tab === "changes") && <section className="project-git">
@@ -68,9 +71,15 @@ export function ChangesPanel({ panes, preview, project, workspace, consoleAvaila
   const reader = reading && <aside className="document-reader" aria-label="File reader" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); openFile(''); }
   }}>
-    <header className="document-tabs"><span className="document-path">{path}</span>
+    <header className="document-tabs">
+      <div className="document-location" title={path}>
+        <strong>{path.split('/').at(-1)}</strong>
+        {path.includes('/') && <span>{path.slice(0, path.lastIndexOf('/'))}</span>}
+      </div>
+      <ProjectEditorMenu location={{sessionId, project, workingPath: workspace, path}} onError={setEditorError}/>
       <Button variant="ghost" size="sm" aria-label="Close document" onClick={() => openFile('')}><X size={15}/></Button>
     </header>
+    {editorError && <p className="activity-error" role="alert">{editorError}</p>}
     <Source key={JSON.stringify([workspace, path])} location={{sessionId, project, path}} editable={consoleAvailable} discussion={sourceDiscussion} onSave={onRefresh}/>
     {discussion && <LineComments sessionId={sessionId} discussion={{...discussion, comments: discussion.comments.filter(comment =>
       comment.anchor.workspace === workspace && comment.anchor.path === path && !comment.anchor.base)}}/>}

@@ -713,6 +713,56 @@ pub(super) async fn browse_project(app: tauri::AppHandle, session_id: String, pr
     }).await.map_err(|e| e.to_string())?
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ProjectEditor {
+    VsCode,
+    Cursor,
+    Zed,
+    TextEdit,
+}
+
+pub(super) fn external_editor_file(store: &crate::SessionStore, session_id: &str, project: &Path, working_path: &Path, path: &Path) -> Result<PathBuf, String> {
+    let root = project_workspace(store, session_id, project)?;
+    if root != working_path {
+        return Err("The session worktree changed. Reopen the file from the current worktree.".into());
+    }
+    let file = project_file(root, path)?;
+    if !file.is_file() { return Err("Choose a regular file inside the current project.".into()); }
+    Ok(file)
+}
+
+#[tauri::command]
+pub(super) async fn open_project_in_editor(app: tauri::AppHandle, session_id: String, project: PathBuf, working_path: PathBuf, path: PathBuf, editor: ProjectEditor) -> Result<(), String> {
+    let file = {
+        let state = app.state::<AppState>();
+        let store = state.store.lock().expect("sessions");
+        external_editor_file(&store, &session_id, &project, &working_path, &path)?
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let (bundle, name) = match editor {
+            ProjectEditor::VsCode => ("com.microsoft.VSCode", "Visual Studio Code"),
+            ProjectEditor::Cursor => ("com.todesktop.230313mzl4w4u92", "Cursor"),
+            ProjectEditor::Zed => ("dev.zed.Zed", "Zed"),
+            ProjectEditor::TextEdit => ("com.apple.TextEdit", "TextEdit"),
+        };
+        let status = tokio::process::Command::new("/usr/bin/open")
+            .args(["-b", bundle, "--"])
+            .arg(file)
+            .status().await.map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err(format!("Could not open the file in {name}. Check that the editor is installed."));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = editor;
+        tauri_plugin_opener::open_path(file, None::<&str>).map_err(|error| error.to_string())
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(super) enum ProjectSave {

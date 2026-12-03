@@ -2,10 +2,11 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { ChevronRight, FileText, Folder } from 'lucide-react';
+import { Braces, ChevronRight, FileCode2, FileText, Folder, FolderOpen } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SourceDiscussion } from './highlighted-code';
 import { DocumentReader } from './project-document';
+import { ProjectEditorMenu } from './project-editor-menu';
 
 type Node = { kind: 'folder'; entries: [string, boolean][] } | { kind: 'file'; text: string; working_path: string };
 
@@ -25,7 +26,10 @@ function useProjectNode({ sessionId, project, path }: Location) {
   return result;
 }
 
-function Directory({ location, select }: { location: Location; select: (path: string) => void }) {
+function Directory({ location, workspace, selected, select, onError }: {
+  location: Location; workspace: string; selected: string;
+  select: (path: string) => void; onError: (message: string) => void;
+}) {
   const { node, error } = useProjectNode(location);
   const [open, setOpen] = useState<string[]>([]);
   if (error) return <p role="alert">{error}</p>;
@@ -34,14 +38,25 @@ function Directory({ location, select }: { location: Location; select: (path: st
   return <ul>{node.entries.map(([name, folder]) => {
     const path = location.path ? location.path + '/' + name : name;
     const expanded = open.includes(name);
+    const FolderIcon = expanded ? FolderOpen : Folder;
+    const ext = name.split('.').at(-1)?.toLowerCase();
+    const Icon = /^(jsonc?|toml|ya?ml)$/.test(ext ?? '') ? Braces
+      : /^(ts|tsx|js|jsx|mjs|rs|go|py|rb|sh|css|html|java|swift|cpp|c|h)$/.test(ext ?? '') ? FileCode2 : FileText;
     return <li key={name}>{folder ? <>
-      <button aria-expanded={expanded} onClick={() => setOpen(items => items.includes(name)
-        ? items.filter(item => item !== name) : [...items, name])}>
-        <ChevronRight size={12} style={{ transform: expanded ? 'rotate(90deg)' : undefined }}/>
-        <Folder size={15}/>{name}
+      <button className="project-tree-row" type="button" aria-expanded={expanded} title={name}
+        onClick={() => setOpen(items => items.includes(name) ? items.filter(item => item !== name) : [...items, name])}>
+        <ChevronRight className="tree-chevron" size={12} aria-hidden="true"/>
+        <FolderIcon className="tree-folder" size={14} aria-hidden="true"/>
+        <span className="tree-label">{name}</span>
       </button>
-      {expanded && <Directory location={{ ...location, path }} select={select}/>}
-    </> : <button onClick={() => select(path)}><FileText size={15}/>{name}</button>}</li>;
+      {expanded && <Directory location={{ ...location, path }} workspace={workspace} selected={selected} select={select} onError={onError}/>}
+    </> : <ProjectEditorMenu location={{ ...location, path, workingPath: workspace }} onError={onError}>
+      <button className="project-tree-row" data-current={selected === path || undefined}
+        aria-current={selected === path ? 'true' : undefined} type="button" title={name} onClick={() => select(path)}>
+        <span className="tree-chevron" aria-hidden="true"/><Icon className={Icon === FileText ? 'tree-file' : 'tree-code'} size={14} aria-hidden="true"/>
+        <span className="tree-label">{name}</span>
+      </button>
+    </ProjectEditorMenu>}</li>;
   })}</ul>;
 }
 
@@ -52,9 +67,13 @@ export function Source({ location, editable, discussion, onSave }: { location: L
   return <DocumentReader location={{...location, workingPath: node.working_path}} text={node.text} editable={editable} discussion={discussion} onSave={onSave}/>;
 }
 
-export function ProjectFiles({ sessionId, project, select }: { sessionId: string; project: string; select: (path: string) => void }) {
+export function ProjectFiles({ sessionId, project, workspace, selected, select }: {
+  sessionId: string; project: string; workspace: string; selected: string; select: (path: string) => void;
+}) {
+  const [error, setError] = useState('');
   return <div className="changes-content project-files"><section className="project-tree" aria-label="Project files">
-    <Directory location={{ sessionId, project, path: '' }} select={select}/>
+    {error && <p className="activity-error" role="alert">{error}</p>}
+    <Directory location={{ sessionId, project, path: '' }} workspace={workspace} selected={selected} select={select} onError={setError}/>
   </section></div>;
 }
 

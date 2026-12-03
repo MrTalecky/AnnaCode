@@ -1711,3 +1711,28 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .editor-conflict { margin: 10px 12px; padding: 10px 12px; background: var(--surface-muted); border-radius: var(--radius-control); }
 .editor-conflict p { margin: 0 0 6px; color: var(--danger); }
 .editor-conflict .source-block { margin-top: 8px; max-height: 28vh; overflow: auto; }
+
+.workspace-dock .changes-heading { padding-block: 4px; min-height: 36px; border-block-end: 1px solid var(--border); }
+.workspace-dock .changes-heading h2 { font-size: var(--text-sm); }
+.dock-grip { padding-block: 4px; font-size: var(--text-xs); }
+.dock-tile[data-dock-pane=files] { background: color-mix(in srgb, var(--surface-muted) 50%, var(--surface)); }
+.project-files { padding: 4px 5px 8px; }
+.project-tree ul { margin: 0; min-width: 0; }
+.project-tree li { min-width: 0; }
+.project-tree li > ul { margin-inline-start: 10px; padding-inline-start: 5px; border-inline-start: 1px solid var(--border); }
+.project-tree li .project-tree-row {
+  display: flex; align-items: center; gap: 5px; width: 100%; padding: 2px 6px; min-height: 23px;
+  min-width: 0; text-align: start; font-size: var(--text-sm); line-height: 1.2;
+}
+.project-tree-row .tree-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.tree-chevron { flex: 0 0 12px; color: var(--text-secondary); }
+.project-tree-row[aria-expanded=true] .tree-chevron { transform: rotate(90deg); }
+.project-tree-row svg { flex-shrink: 0; color: var(--text-secondary); }
+.project-tree-row .tree-folder { color: light-dark(#73572b, #d6bb84); }
+.project-tree-row .tree-code { color: light-dark(#286886, #7dcaea); }
+.project-tree-row[data-current] { background: color-mix(in srgb, var(--accent) 15%, var(--surface)); }
+.editor-menu-label { padding: 5px 8px; color: var(--text-secondary); font-size: var(--text-xs); }
+.document-location { display: grid; flex: 1; min-width: 0; gap: 2px; padding-inline-start: 3px; }
+.document-location > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.document-location strong { font-size: var(--text-sm); font-weight: 600; }
+.document-location span { font-size: var(--text-xs); color: var(--text-secondary); direction: rtl; text-align: left; }
