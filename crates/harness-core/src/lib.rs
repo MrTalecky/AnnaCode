@@ -806,6 +806,7 @@ pub async fn run_session(
     }
     let mut skill_drafts_shown_for = None;
     let mut skill_rechecked_for = None;
+    let mut pending_skill_answer: Option<(String, Reply)> = None;
     let mut read_skills = std::collections::HashSet::new();
     let mut extension_runtime = extensions::ExtensionRuntime::default();
     let mut routes = routing::RouteRuntime::new(&extensions, preview_workspace.is_some());
@@ -859,11 +860,11 @@ pub async fn run_session(
         let evidence_instruction = routes.evidence_instruction();
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
-        let recurring_brief = can_propose_skills
-            && skill_drafts_shown_for.as_ref() != Some(&current_input)
-            && skill_proposals::repeated_brief(history, latest_user);
-        if recurring_brief {
-            deferred.automatic(skill_proposals::TOOL, "a previously completed brief has new inputs", &mut tools, latest_user, host);
+        let recurrence = (can_propose_skills && skill_drafts_shown_for.as_ref() != Some(&current_input))
+            .then(|| skill_proposals::recurrence_hint(history, latest_user)).flatten();
+        let recurring_brief = recurrence.is_some();
+        if let Some(reason) = recurrence {
+            deferred.automatic(skill_proposals::TOOL, reason, &mut tools, latest_user, host);
         }
         let verify_history = history_available && chat_history::requires_original(latest_user);
         let history_pending = history_pending_for.as_ref() == Some(&current_input);
@@ -970,8 +971,11 @@ pub async fn run_session(
             answer_guidance,
             Some(communication::AnswerGuidance::BriefEvaluation(_))
         );
-        let check_recurring_brief = recurring_brief && skill_rechecked_for.as_ref() != Some(&current_input);
-        let withhold_draft = check_recurring_brief || review_required
+        let check_recurring_brief = recurring_brief && skill_rechecked_for.as_ref() != Some(&current_input)
+            && !review_required && preview_prompt.is_none() && output_choice.is_none();
+        let skill_review_answer = pending_skill_answer.take()
+            .filter(|(id, _)| id == &current_input).map(|(_, answer)| answer);
+        let withhold_draft = skill_review_answer.is_some() || check_recurring_brief || review_required
             || brief_evaluation
             || ask_first
             || check_citations
@@ -989,9 +993,6 @@ pub async fn run_session(
             system.truncate(base_system_length);
             if recurring_brief {
                 system.push_str(include_str!("../prompts/skill-recurrence.md"));
-                if skill_rechecked_for.as_ref() == Some(&current_input) {
-                    system.push_str("\nBefore sending the final answer, decide whether the repeated instructions would be worth saving. If they would, call propose_skills now; otherwise just answer. Keep identifiers out of the draft.");
-                }
             } else if skill_drafts_shown_for.as_ref() == Some(&current_input) {
                 system.push_str("\nThe skill review card is visible. If the user asked for a distinct result, give that result in the final answer now, using their current data and requested format. Text alongside tool calls can be hidden. The card already explains how to save it; skip commentary about the skill.");
             }
@@ -1138,7 +1139,10 @@ pub async fn run_session(
             }
         }
         let retry_tools;
-        let request_tools = if ask_first && let Some(question) = tools.iter().find(|tool| tool.name == decision::ASK_USER) {
+        let request_tools = if skill_review_answer.is_some() {
+            retry_tools = vec![skill_proposals::spec()];
+            &retry_tools
+        } else if ask_first && let Some(question) = tools.iter().find(|tool| tool.name == decision::ASK_USER) {
             std::slice::from_ref(question)
         } else if history_pending
             && history_retry_for.as_ref() == Some(&current_input)
@@ -1187,6 +1191,12 @@ pub async fn run_session(
         if let Some(output) = output_choice {
             output.annotate_request(request.get_or_insert_with(|| messages.clone()));
         }
+        if let Some(answer) = &skill_review_answer {
+            let review = request.get_or_insert_with(|| messages.clone());
+            let end = answer.text.floor_char_boundary(answer.text.len().min(2048));
+            review.push(Message::Assistant(Reply { text: answer.text[..end].into(), ..Reply::default() }));
+            review.push(Message::User(include_str!("../prompts/skill-review.md").trim().into()));
+        }
         let request = request.as_deref().unwrap_or(&messages);
         if let Some(output) = output_choice
             && output_reported_for.as_ref() != Some(&current_input)
@@ -1209,7 +1219,10 @@ pub async fn run_session(
                     }
                 }
                 ProviderDelta::Reasoning(text) => host.emit(Event::Reasoning { text: text.into() }),
-            }) => Ok(result?),
+            }) => Ok(match result {
+                Err(_) if skill_review_answer.is_some() => Reply::default(),
+                other => other?,
+            }),
         };
         let mut reply = match reply {
             Ok(reply) => reply,
@@ -1287,9 +1300,14 @@ pub async fn run_session(
                 continue;
             }
         }
-        if check_recurring_brief && reply.calls.is_empty() && remaining > 1 {
-            skill_rechecked_for = Some(current_input.clone());
-            continue;
+        // The optional review may only propose a skill. Keep its private reply out of the chat.
+        if let Some(answer) = &skill_review_answer {
+            if matches!(reply.calls.as_slice(), [call] if call.name == skill_proposals::TOOL) {
+                reply.text.clear();
+                reply.anthropic_blocks.clear();
+            } else {
+                reply = answer.clone();
+            }
         }
         if history_pending && reply.calls.is_empty() {
             if let Some(call) = history_read_fallback.take()
@@ -1483,6 +1501,11 @@ pub async fn run_session(
         } else {
             None
         };
+        if check_recurring_brief && reply.calls.is_empty() && !reply.text.is_empty() && remaining > 1 {
+            skill_rechecked_for = Some(current_input.clone());
+            pending_skill_answer = Some((current_input.clone(), reply));
+            continue;
+        }
         if reply.calls.is_empty() {
             if review_required {
                 let draft = preview_text.as_deref().unwrap_or(&reply.text);
@@ -2002,6 +2025,14 @@ pub async fn run_session(
             repairs.clear();
             remaining = MODEL_REQUESTS;
             continue;
+        }
+        if let Some(answer) = skill_review_answer {
+            host.emit(Event::Text { text: answer.text.clone() });
+            messages.push(Message::Assistant(answer));
+            return Ok(TurnHistory {
+                messages: messages.split_off(1), user_message_ids,
+                checkpoint: context.checkpoint(), mode: communication.mode(),
+            });
         }
         if let Some(verified) = cited_delivery {
             host.emit(Event::WebCitations { citations: verified.citations, issue: None });
@@ -3149,7 +3180,7 @@ mod tests {
     #[tokio::test]
     async fn a_repeated_brief_can_still_finish_without_a_skill_card() {
         let answer = |text: &str| Reply { text: text.into(), ..Reply::default() };
-        let provider = ScriptedProvider::new([answer("Initial answer"), answer("Updated estimate")]);
+        let provider = ScriptedProvider::new([answer("Updated estimate"), answer("SKIP")]);
         let host = VisualHost::default();
         let history = [
             Message::User("Please update the estimate for this same invoice. Assume ten units.".into()),
@@ -3164,11 +3195,14 @@ mod tests {
             &host, CancellationToken::new(),
             Extensions { allow_skill_proposals: true, defer_builtin_tools: true, ..Default::default() },
         ).await.unwrap();
-        assert_eq!(provider.requests.lock().unwrap().len(), 2);
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].1, [skill_proposals::TOOL]);
+        assert_eq!(result.messages.len(), history.len() + 2);
         assert!(matches!(result.messages.last(), Some(Message::Assistant(reply)) if reply.text == "Updated estimate"));
         let events = host.0.lock().unwrap();
         assert!(!events.iter().any(|e| matches!(e, Event::ChatCard { .. })));
-        assert!(!events.iter().any(|e| matches!(e, Event::Text { text } if text.contains("Initial answer"))));
+        assert!(!events.iter().any(|e| matches!(e, Event::Text { text } if text.contains("SKIP"))));
     }
 
     #[tokio::test]

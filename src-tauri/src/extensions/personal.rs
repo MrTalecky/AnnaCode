@@ -261,7 +261,7 @@ mod tests {
     #[ignore = "live OpenRouter provider"]
     async fn audit_unsolicited_skill_proposals() {
         let provider = openrouter_provider();
-        // Keep the current request fixed and vary only the prior conversation.
+        // Cross the current request with histories that share either topic or procedure.
         let request = |data: &str| {
             format!(
                 "Подготовь сводку релиза для команды: укажи номер, отдельной строкой изменение, затем результат проверки. Данные: {data}"
@@ -296,16 +296,39 @@ mod tests {
                 ..Default::default()
             }),
         ];
+        let mut paraphrased = history.clone();
+        paraphrased[0] = Message::User("Собери короткую запись о поставке для коллег. Сначала идентификатор, дальше что поменялось и чем проверили. R-105: починили импорт, успешно прошли 12 проверок.".into());
+        paraphrased[2] = Message::User("Для командного журнала распиши выпуск R-106 по трём строкам: версия, суть доработки, итог тестирования. Выгрузка ускорилась, все 14 проверок зелёные.".into());
         let prompt = request("R-107, исправили поиск, 17 проверок прошли.");
-        for (label, prior, recurring) in [
-            ("one-off", &[][..], false),
-            ("same topic, different work", &unrelated[..], false),
-            ("recurring", history.as_slice(), true),
+        let comparison =
+            "На сколько больше проверок прошли в R-106 по сравнению с R-105? Ответь одним числом.";
+
+        for (label, prior, question, recurring) in [
+            ("one-off", &[][..], prompt.as_str(), false),
+            (
+                "same topic, different work",
+                &unrelated[..],
+                prompt.as_str(),
+                false,
+            ),
+            ("recurring", history.as_slice(), prompt.as_str(), true),
+            (
+                "new task after two summaries",
+                paraphrased.as_slice(),
+                comparison,
+                false,
+            ),
+            (
+                "paraphrased procedure",
+                paraphrased.as_slice(),
+                prompt.as_str(),
+                true,
+            ),
         ] {
             let tmp = tempfile::tempdir().unwrap();
             let state = AppState::load(tmp.path().join("sessions.json")).unwrap();
             println!("Scenario: {label}");
-            let (events, answer) = turn_with_history(&provider, &state, prior, &prompt).await;
+            let (events, answer) = turn_with_history(&provider, &state, prior, question).await;
             println!("Delivered answer: {answer}");
             // A model can deliver the requested text before the review card.
             let text = events
@@ -317,8 +340,15 @@ mod tests {
                 .collect::<String>()
                 .to_lowercase();
             assert!(
-                text.contains("r-107") && text.contains("поиск") && text.contains("17"),
-                "Missing release summary: {answer}"
+                if question == comparison {
+                    text.trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '*'))
+                        .eq("2")
+                } else {
+                    ["r-107", "поиск", "17"]
+                        .iter()
+                        .all(|fact| text.contains(fact))
+                },
+                "Missing requested result in {label}: {answer}"
             );
             let calls = events
                 .iter()
@@ -351,7 +381,10 @@ mod tests {
                 assert!(draft.target.is_none());
                 let contents = draft.markdown().to_lowercase();
                 assert!(
-                    contents.contains("релиз") && contents.contains("проверк"),
+                    ["релиз", "выпуск", "верси"]
+                        .iter()
+                        .any(|w| contents.contains(w))
+                        && ["проверк", "тест"].iter().any(|w| contents.contains(w)),
                     "Incomplete procedure: {contents}"
                 );
                 assert!(

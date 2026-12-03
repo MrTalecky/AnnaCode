@@ -62,33 +62,74 @@ impl SkillProposal {
     }
 }
 
-// Prefetch the schema for repeated briefs; the model judges whether a skill is useful.
-// Paraphrased or explicitly requested workflows can still discover it via load_tools.
-pub(crate) fn repeated_brief(history: &[Message], prompt: &str) -> bool {
-    let mut answered = false;
+// A matching brief or two recent results with the same fields can justify exposing
+// the schema. The model still decides whether the new request repeats the work.
+pub(crate) fn recurrence_hint(history: &[Message], prompt: &str) -> Option<&'static str> {
+    let mut answer = None;
+    let mut recent = Vec::with_capacity(2);
     for message in history.iter().rev() {
         match message {
             Message::Assistant(reply) if reply.calls.is_empty() && !reply.text.is_empty() => {
-                answered = true
+                answer.get_or_insert(reply.text.as_str());
             }
             Message::User(text) | Message::UserWithFiles { text, .. } => {
-                if answered && text.trim() != prompt.trim() {
-                    let prefix = text
-                        .split_whitespace()
-                        .zip(prompt.split_whitespace())
-                        .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
-                        .take(8)
-                        .count();
-                    if prefix == 8 {
-                        return true;
-                    }
+                let Some(completed) = answer.take() else {
+                    continue;
+                };
+                if text.trim() == prompt.trim() {
+                    // Resending the same request is not a new instance.
+                    return None;
                 }
-                answered = false;
+                let prefix = text
+                    .split_whitespace()
+                    .zip(prompt.split_whitespace())
+                    .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
+                    .take(8)
+                    .count();
+                if prefix == 8 {
+                    return Some("a previously completed brief has new inputs");
+                }
+                if recent.len() < 2 {
+                    recent.push((text, completed));
+                }
             }
             _ => (),
         }
     }
-    false
+    let [(first, a), (second, b)] = recent.as_slice() else {
+        return None;
+    };
+    if first == second || a == b {
+        return None;
+    }
+    let labels = field_labels(a);
+    if labels.len() >= 2 && labels.intersection(&field_labels(b)).take(2).count() == 2 {
+        return Some("two recent results share named fields; compare the current task");
+    }
+    None
+}
+
+fn field_labels(answer: &str) -> HashSet<String> {
+    answer
+        .lines()
+        .take(32)
+        .filter_map(|line| {
+            let (label, value) = line.split_once(':')?;
+            let label =
+                label.trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '-' | '#'));
+            if value.trim().is_empty()
+                || label.is_empty()
+                || label.len() > 96
+                || label.split_whitespace().count() > 6
+                || !label
+                    .chars()
+                    .all(|c| c.is_alphabetic() || c.is_whitespace() || c == '-')
+            {
+                return None;
+            }
+            Some(label.to_lowercase())
+        })
+        .collect()
 }
 
 pub(crate) fn spec() -> ToolSpec {
@@ -188,14 +229,34 @@ mod tests {
         let previous = "Prepare a release summary with the change and its verification. R-1";
         let next = "Prepare a release summary with the change and its verification. R-2";
         let mut history = vec![Message::User(previous.into())];
-        assert!(!repeated_brief(&history, next));
+        assert!(recurrence_hint(&history, next).is_none());
         history.push(Message::Assistant(crate::Reply {
             text: "R-1 summary".into(),
             ..Default::default()
         }));
-        assert!(repeated_brief(&history, next));
-        assert!(!repeated_brief(&history, previous));
-        assert!(!repeated_brief(&history, "What is a release candidate?"));
+        assert!(recurrence_hint(&history, next).is_some());
+        assert!(recurrence_hint(&history, previous).is_none());
+        assert!(recurrence_hint(&history, "What is a release candidate?").is_none());
+    }
+
+    #[test]
+    fn different_briefs_can_produce_the_same_structured_result() {
+        let answer = |text: &str| {
+            Message::Assistant(crate::Reply {
+                text: text.into(),
+                ..Default::default()
+            })
+        };
+        let mut history = vec![
+            Message::User("First order".into()),
+            answer("Owner: Ada\nDate: Monday"),
+            Message::User("Handle another shipment".into()),
+            answer("**Date:** Friday\n**Owner:** Bo"),
+        ];
+        assert!(recurrence_hint(&history, "Process today's parcel").is_some());
+        history.push(Message::User("How many arrived?".into()));
+        history.push(answer("Two."));
+        assert!(recurrence_hint(&history, "One more parcel").is_none());
     }
 
     #[test]
