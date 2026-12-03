@@ -14,6 +14,7 @@ fn catalog_hint(name: &str) -> Option<&'static str> {
         "show_chart" => "Plot numeric data as a line, bar, or scatter chart.",
         "show_diagram" => "Draw nodes, branches and nested groups.",
         "show_visual" => "Compare choices or explore a setting with a slider.",
+        "show_instructions" => "Show 3–8 ordered instructions. Use text for one or two actions.",
         "show_itinerary" => "Show a plan grouped by day.",
         "search_images" => "Find public images with credits.",
         "start_preview" => "Start a live dev server for this project.",

@@ -17,6 +17,7 @@ const STOP_LIMIT: usize = 12;
 pub enum ChatCard {
     Chart(Chart),
     Diagram(diagram::Diagram),
+    Instructions(Instructions),
     Drafts(crate::message_drafts::Drafts),
     Interactive(InteractiveVisual),
     Images(crate::image_search::ImageGallery),
@@ -129,7 +130,21 @@ struct Stop {
     detail: Option<String>,
 }
 
-pub(crate) fn tools() -> [ToolSpec; 4] {
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Instructions {
+    title: String,
+    steps: Vec<Instruction>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Instruction {
+    action: String,
+    detail: String,
+}
+
+pub(crate) fn tools() -> [ToolSpec; 5] {
     let caption = json!({"type":"object","properties":{
         "lead_in":{"type":"string","maxLength":280,"description":"Optional sentence shown directly before this visual. Explain what to look for when the title and context do not suffice."},
         "takeaway":{"type":"string","maxLength":360,"description":"Optional new insight or implication shown directly after the visual. Omit if it would repeat labels, steps or data."},
@@ -176,6 +191,11 @@ pub(crate) fn tools() -> [ToolSpec; 4] {
             },"required":["title","style","series","caption"],"additionalProperties":false}),
         },
         ToolSpec {
+            name: "show_instructions",
+            description: "Show 3–8 genuine ordered actions. Start each heading with a verb and explain exactly how to perform it. For one or two actions use plain text. Never pad the list or repeat the rendered steps.",
+            schema: json!({"type":"object","properties":{"title":{"type":"string","maxLength":120},"steps":{"type":"array","minItems":3,"maxItems":8,"items":{"type":"object","properties":{"action":{"type":"string","maxLength":120},"detail":{"type":"string","maxLength":600}},"required":["action","detail"],"additionalProperties":false}},"complete":{"type":"boolean"}},"required":["title","steps","complete"],"additionalProperties":false}),
+        },
+        ToolSpec {
             name: ITINERARY,
             description: "Show an ordered itinerary or proposed schedule by day. Use short day labels and actual or proposed times where relevant. It displays the plan in chat and does not book, add calendar events or schedule tasks. Skip repeated listing after showing it.",
             schema: json!({"type":"object","properties":{
@@ -192,7 +212,7 @@ pub(crate) fn tools() -> [ToolSpec; 4] {
 }
 
 pub(crate) fn handles(name: &str) -> bool {
-    is_visual(name) || name == ITINERARY
+    is_visual(name) || matches!(name, ITINERARY | "show_instructions")
 }
 
 pub(crate) fn is_visual(name: &str) -> bool {
@@ -229,6 +249,16 @@ pub(crate) fn show(call: &ToolCall, host: &impl Host, policy: CaptionPolicy) -> 
                 _ => ChatCard::Interactive(interactive(arguments)?),
             };
             (card, caption)
+        }
+        "show_instructions" => {
+            let mut fields: serde_json::Value = serde_json::from_str(&call.arguments).map_err(|_| "Expected instruction fields.")?;
+            let complete = fields.as_object_mut().and_then(|v| v.remove("complete")).and_then(|v| v.as_bool()).ok_or("Set complete.")?;
+            let card: Instructions = serde_json::from_value(fields).map_err(|_| "Supply a title and ordered steps.")?;
+            if !(3..=8).contains(&card.steps.len()) || !line(&card.title, 120)
+                || card.steps.iter().any(|s| !line(&s.action, 120) || !line(&s.detail, 600)) {
+                return Err("Supply 3–8 ordered actions with concise titles and details.".into());
+            }
+            (ChatCard::Instructions(card), VisualCaption { complete, ..Default::default() })
         }
         ITINERARY => (
             ChatCard::Itinerary(itinerary(&call.arguments)?),

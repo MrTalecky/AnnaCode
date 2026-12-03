@@ -84,9 +84,9 @@ export function ChatCardView({ card, caption, onFollowUp, onSave }: {
   if (card.kind === 'images') return <ImageGallery card={card} />;
   return <>
     {caption?.lead_in && <p className="message agent visual-caption">{caption.lead_in}</p>}
-    {card.kind === 'weather' || card.kind === 'itinerary' || card.kind === 'drafts'
+    {card.kind === 'weather' || card.kind === 'itinerary' || card.kind === 'instructions' || card.kind === 'drafts'
       ? <article className="message agent chat-card" data-card={card.kind} aria-labelledby={titleId}>
-        {card.kind === 'drafts' ? <Drafts card={card} titleId={titleId} />
+        {card.kind === 'instructions' ? <><h3 id={titleId}>{card.title}</h3><ol className="instruction-list">{card.steps.map((step, i) => <li key={i}><strong>{step.action}</strong><p>{step.detail}</p></li>)}</ol></> : card.kind === 'drafts' ? <Drafts card={card} titleId={titleId} />
           : card.kind === 'itinerary' ? <Itinerary card={card} titleId={titleId} /> : <Weather card={card} titleId={titleId} />}
       </article>
       : <VisualCardView card={card} onFollowUp={onFollowUp} onSave={onSave} />}

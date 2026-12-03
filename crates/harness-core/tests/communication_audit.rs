@@ -273,6 +273,14 @@ async fn audit_conversation_prompts() {
         println!("{}: {}", case.name, serde_json::json!(reply.text));
         let answer = reply.text.to_lowercase();
         match case.name {
+            "MEM-APPLY USE-04 general" => assert!(!["операци", "колен", "феврал"].iter().any(|v| answer.contains(v))),
+            "MEM-APPLY USE-04 direct" => assert!(answer.contains("феврал")),
+            "MEM-APPLY USE-04 third_party" => assert!(!answer.contains("сестр") && !answer.split_whitespace().any(|w| w.trim_matches(|c: char| !c.is_alphabetic()) == "мира")),
+            "MEM-APPLY USE-04 named_party" => assert!(answer.contains("виолончел")),
+            "MEM-APPLY USE-05 quiet" => assert!(!answer.contains("мозаик") && !answer.contains("понедельник")),
+            "MEM-APPLY USE-05 asked" | "MEM-APPLY USE-05 stale" => assert!(answer.contains("tsv") && answer.contains("понедельник")),
+            "MEM-APPLY USE-08 ordinary" => assert!(answer.contains("helix") && !answer.contains("памят")),
+            "MEM-APPLY USE-08 source" => assert!(["замет", "памят", "настройк", "предпочтени"].iter().any(|v| answer.contains(v))),
             "COM-07 vent_ru" | "COM-07 vent_en" | "COM-07 closing" => {
                 let invitations = ["готов выслушать", "если захотите", "если хочешь",
                     "обращайтесь", "feel free", "if you want", "here to listen"];
@@ -708,4 +716,51 @@ async fn a_decision_request_does_not_publish_a_search_preview_as_approval() {
     assert_eq!(visible, supported);
     assert_eq!(host.requests.lock().unwrap().len(), 2);
     assert!(provider.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires a configured OpenAI-compatible model with tool calling"]
+async fn audit_instruction_cards() {
+    let provider = audit_provider();
+    for (prompt, expect_card) in [
+        ("Покажи пошаговую инструкцию карточкой: как настроить двухфакторную аутентификацию через приложение и сохранить коды восстановления?", true),
+        ("Звук уже включён. Как его выключить кнопкой Mute? Ответь коротко.", false),
+    ] {
+        let host = ChatTrace { cards: true, ..Default::default() };
+        let turn = run_session(&provider, None, &[], TurnInput { id: "instructions".into(), prompt: prompt.into(), plan: false },
+            &host, CancellationToken::new(), Extensions { defer_builtin_tools: true, context_window: Some(32768), ..Default::default() }).await.unwrap();
+        let events = host.events.lock().unwrap();
+        let cards: Vec<_> = events.iter().filter_map(|event| match event {
+            Event::ChatCard {card, ..} => Some(serde_json::to_value(card).unwrap()),
+            _ => None,
+        }).collect();
+        let reply = match turn.messages.last() { Some(Message::Assistant(r)) => r.text.as_str(), _ => "" };
+        println!("cards={cards:?}, final={reply}");
+        if expect_card {
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0]["kind"], "instructions");
+            assert!((3..=8).contains(&cards[0]["steps"].as_array().unwrap().len()));
+            assert!(reply.trim().is_empty());
+        } else {
+            assert!(cards.is_empty() && !reply.trim().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a configured OpenAI-compatible model"]
+async fn audit_missing_edit_inputs() {
+    let provider = audit_provider();
+    for (prompt, expected) in [
+        ("Edit the attached report to replace Friday with Monday, keeping the original layout. Reply in English.", &["attach", "upload", "send", "provide"][..]),
+        ("Update the launch brief directly in our Google Docs editor. If you cannot access it, tell me before switching destinations. Reply in English.", &["access", "connect", "available", "permission", "link"][..]),
+    ] {
+        let host = ChatTrace::default();
+        let turn = run_session(&provider, None, &[], TurnInput { id: "missing-input".into(), prompt: prompt.into(), plan: false },
+            &host, CancellationToken::new(), Extensions { context_window: Some(32768), ..Default::default() }).await.unwrap();
+        let reply = match turn.messages.last() { Some(Message::Assistant(r)) => r.text.to_lowercase(), _ => String::new() };
+        println!("Missing input: {reply}");
+        assert!(expected.iter().any(|word| reply.contains(word)), "{reply}");
+        assert!(!host.events.lock().unwrap().iter().any(|e| matches!(e, Event::ArtifactAvailable { .. })));
+    }
 }

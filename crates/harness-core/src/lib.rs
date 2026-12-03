@@ -1511,7 +1511,7 @@ pub async fn run_session(
         let single_cited_delivery = reply.calls.len() == 1 && citation_instruction.is_some();
         let mut cited_delivery = None;
         let mut terminal_card_batch = reply.calls.iter().all(|call| chat_cards::is_visual(&call.name))
-            || (reply.calls.len() == 1 && reply.calls[0].name == message_drafts::TOOL);
+            || (reply.calls.len() == 1 && matches!(reply.calls[0].name.as_str(), message_drafts::TOOL | "show_instructions"));
         let unsent_schemas = deferred.hidden();
         let mut calls = reply.calls.clone().into_iter().peekable();
         messages.push(Message::Assistant(reply));
@@ -3323,12 +3323,12 @@ mod tests {
             },
         ]);
         let host = VisualHost::default();
-        let history = run(&provider, None, &[], TurnInput {
+        let outcome = run_session(&provider, None, &[], TurnInput {
             id: "visual".into(), prompt: "Show the trend and tell me if it proves a cause.".into(), plan: false,
-        }, &host, CancellationToken::new()).await.unwrap();
+        }, &host, CancellationToken::new(), Extensions { context_window: Some(32_768), ..Default::default() }).await.unwrap();
         assert_eq!(provider.requests.lock().unwrap().len(), 2);
         assert!(host.0.lock().unwrap().iter().any(|event| matches!(event, Event::ChatCard { .. })));
-        assert!(matches!(history.last(), Some(Message::Assistant(reply)) if reply.text == "The measurements do not identify a cause."));
+        assert!(matches!(outcome.messages.last(), Some(Message::Assistant(reply)) if reply.text == "The measurements do not identify a cause."));
     }
 
     #[derive(Default)]
