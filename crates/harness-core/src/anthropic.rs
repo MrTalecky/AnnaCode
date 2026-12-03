@@ -180,7 +180,7 @@ fn encode_request(model: &str, history: &[Message], tools: &[ToolSpec]) -> Resul
         .into_iter()
         .map(|(role, content)| json!({"role":role,"content":content}))
         .collect();
-    let mut request = json!({"model":model,"messages":messages,"stream":true,"max_tokens":4096});
+    let mut request = json!({"model":model,"messages":messages,"stream":true,"max_tokens":4096,"cache_control":{"type":"ephemeral"}});
     if !system.is_empty() {
         request["system"] = json!(system.join("\n\n"));
     }
@@ -354,6 +354,8 @@ mod tests {
         }
         let usage = stream.finish().unwrap().usage;
         assert_eq!(usage.input_tokens, Some(36));
+        assert_eq!(usage.cache_read_tokens, Some(20));
+        assert_eq!(usage.cache_write_tokens, Some(9));
         assert_eq!(usage.output_tokens, Some(5));
     }
 
@@ -384,6 +386,10 @@ mod tests {
             },
         ];
         let payload = encode_request("test", &history, &[]).unwrap();
+        assert_eq!(payload["cache_control"], json!({"type":"ephemeral"}));
+        let first = encode_request("test", &history[..2], &[]).unwrap();
+        assert_eq!(first["system"], payload["system"]);
+        assert_eq!(first["messages"][0], payload["messages"][0]);
         assert_eq!(payload["system"], "Be concise.");
         assert_eq!(
             payload["messages"][1]["content"][1]["input"],

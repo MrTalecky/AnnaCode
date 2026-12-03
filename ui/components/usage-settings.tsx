@@ -12,12 +12,13 @@ type ActivityDay = { date: Date; chat: number; code: number };
 
 type Totals = Pick<UsageTurn, 'attempts' | 'completed' | 'input' | 'output'>;
 
-function summarize(turns: UsageTurn[]): Totals {
-  const sums = { attempts: 0, completed: 0, input: { tokens: 0, responses: 0 }, output: { tokens: 0, responses: 0 } };
+function summarize(turns: UsageTurn[]) {
+  const sums = { cache_read: { tokens: 0, responses: 0 }, cache_write: { tokens: 0, responses: 0 }, attempts: 0, completed: 0, input: { tokens: 0, responses: 0 }, output: { tokens: 0, responses: 0 } };
   for (const turn of turns) {
     sums.attempts += turn.attempts;
     sums.completed += turn.completed;
-    for (const field of ['input', 'output'] as const) {
+    for (const field of ['input', 'output', 'cache_read', 'cache_write'] as const) {
+      if (!turn[field]) continue;
       sums[field].tokens += turn[field].tokens;
       sums[field].responses += turn[field].responses;
     }
@@ -216,6 +217,8 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
     <dl className="usage-summary">
       <div><dt>Recorded requests</dt><dd>{snapshot ? totals.attempts.toLocaleString() : '—'}</dd></div>
       <div><dt>Input tokens</dt><dd>{tokens(totals.input, totals.attempts)}</dd></div>
+      <div><dt>Input read from cache</dt><dd>{tokens(totals.cache_read, totals.attempts)}</dd></div>
+      <div><dt>Input written to cache</dt><dd>{tokens(totals.cache_write, totals.attempts)}</dd></div>
       <div><dt>Output tokens</dt><dd>{tokens(totals.output, totals.attempts)}</dd></div>
     </dl>
     <p className="settings-intro">Requests are counted locally during each turn. Tokens are summed from provider responses that report them. A failed or interrupted request may have no token counts.</p>

@@ -5,6 +5,8 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default)]
 pub struct ResponseUsage {
     pub input_tokens: Option<u64>,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_write_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub rate_limits: Option<RateLimits>,
 }
@@ -75,11 +77,14 @@ impl RateLimits {
 
 impl ResponseUsage {
     pub(crate) fn observe_openai(&mut self, usage: &Value) {
+        self.cache_read_tokens = usage["prompt_tokens_details"]["cached_tokens"].as_u64().or(self.cache_read_tokens);
         self.input_tokens = usage["prompt_tokens"].as_u64().or(self.input_tokens);
         self.output_tokens = usage["completion_tokens"].as_u64().or(self.output_tokens);
     }
 
     pub(crate) fn observe_anthropic(&mut self, usage: &Value) {
+        self.cache_read_tokens = usage["cache_read_input_tokens"].as_u64().or(self.cache_read_tokens);
+        self.cache_write_tokens = usage["cache_creation_input_tokens"].as_u64().or(self.cache_write_tokens);
         let input = usage["input_tokens"].as_u64().and_then(|input| {
             input
                 .checked_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0))?

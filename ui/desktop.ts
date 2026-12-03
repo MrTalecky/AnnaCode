@@ -24,6 +24,8 @@ export type UsageTurn = {
   attempts: number;
   completed: number;
   input: UsageTokens;
+  cache_read?: UsageTokens;
+  cache_write?: UsageTokens;
   output: UsageTokens;
   rate_limits: UsageLimits | null;
 };

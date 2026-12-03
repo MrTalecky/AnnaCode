@@ -73,6 +73,10 @@ pub(crate) struct TurnUsage {
     completed: u64,
     input: TokenCount,
     output: TokenCount,
+    #[serde(default)]
+    cache_read: TokenCount,
+    #[serde(default)]
+    cache_write: TokenCount,
     rate_limits: Option<ObservedLimits>,
 }
 
@@ -85,12 +89,16 @@ impl TurnUsage {
             completed: 0,
             input: TokenCount::default(),
             output: TokenCount::default(),
+            cache_read: TokenCount::default(),
+            cache_write: TokenCount::default(),
             rate_limits: None,
         }
     }
 
     fn complete(&mut self, usage: &ResponseUsage) {
         self.completed += 1;
+        self.cache_read.record(usage.cache_read_tokens);
+        self.cache_write.record(usage.cache_write_tokens);
         self.input.record(usage.input_tokens);
         self.output.record(usage.output_tokens);
         if let Some(values) = &usage.rate_limits {
@@ -225,7 +233,7 @@ mod tests {
         record.complete(&ResponseUsage {
             input_tokens: Some(21),
             output_tokens: Some(0),
-            rate_limits: None,
+            ..ResponseUsage::default()
         });
         record.complete(&ResponseUsage::default());
         let result = state.finish_turn(
