@@ -1746,3 +1746,8 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
   font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .project-pdf-canvas { padding: 10px; }
 .project-pdf-canvas canvas { display: block; margin-inline: auto; max-width: 100%; height: auto; background: white; }
+
+.detached-workspace { display: flex; flex-direction: column; height: 100dvh; min-height: 0; background: var(--surface); }
+.detached-workspace > .workspace-dock { flex: 1 1 0; min-height: 0; width: 100%; }
+.detached-indicator { position: absolute; inset-block-start: 52px; inset-inline-end: 14px; z-index: 4; }
+.workbench[data-changes-open] .detached-indicator { inset-inline-end: calc(var(--changes-width) + 10px); }

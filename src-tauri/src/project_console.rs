@@ -5,9 +5,10 @@ use std::{
     io::{Read, Write},
     sync::Mutex,
 };
-use tauri::{ipc::Channel, State};
+use tauri::{ipc::Channel, State, WebviewWindow};
 
 struct Terminal {
+    owner: String,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -34,6 +35,7 @@ fn size(cols: u16, rows: u16) -> PtySize {
 
 #[tauri::command]
 pub fn start_console(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     terminals: State<'_, Terminals>,
     session_id: String,
@@ -55,7 +57,8 @@ pub fn start_console(
     if terminals.contains_key(&id) || terminals.len() >= 8 {
         return Err("Console unavailable".into());
     }
-    let (terminal, mut reader) = spawn_shell(&root, cols, rows)?;
+    let (mut terminal, mut reader) = spawn_shell(&root, cols, rows)?;
+    terminal.owner = window.label().to_owned();
     terminals.insert(id, terminal);
     std::thread::spawn(move || {
         let mut buf = [0; 8192];
@@ -105,6 +108,10 @@ pub fn close_console(terminals: State<'_, Terminals>, id: String) {
     terminals.0.lock().expect("terminals").remove(&id);
 }
 
+pub(super) fn close_for_window(terminals: &Terminals, owner: &str) {
+    terminals.0.lock().expect("terminals").retain(|_, shell| shell.owner != owner);
+}
+
 fn spawn_shell(
     root: &std::path::Path,
     cols: u16,
@@ -125,6 +132,7 @@ fn spawn_shell(
         .map_err(|e| e.to_string())?;
     Ok((
         Terminal {
+            owner: String::new(),
             master: pty.master,
             writer,
             child,

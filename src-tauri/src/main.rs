@@ -17,6 +17,7 @@ mod providers;
 mod scenario_library;
 mod usage;
 mod voice;
+mod workspace_window;
 
 use harness_core::{
     ContextCheckpoint, Decision, Event, Extensions, HistoryRequest, HistoryResult, Host, Message,
@@ -1496,22 +1497,29 @@ fn main() {
             let directory = app.path().app_data_dir()?;
             app.manage(AppState::load(directory.join("sessions.json"))?);
             app.manage(project_console::Terminals::default());
+            app.manage(workspace_window::DockWindow::default());
             app.manage(voice::VoiceState::new(&directory));
             preview_feedback::create_window(app)?;
             Ok(())
         })
         .on_page_load(|view, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Started
+            if view.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started
                 && let Some(state) = view.try_state::<AppState>()
             {
                 state.incognito.close(None);
+                workspace_window::close_with_main(view.app_handle());
             }
         })
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed)
-                && let Some(state) = window.try_state::<AppState>()
-            {
-                state.incognito.close(None);
+            if !matches!(event, tauri::WindowEvent::Destroyed) { return; }
+            if let Some(terminals) = window.try_state::<project_console::Terminals>() {
+                project_console::close_for_window(&terminals, window.label());
+            }
+            if window.label() == "main" {
+                if let Some(state) = window.try_state::<AppState>() {
+                    state.incognito.close(None);
+                }
+                workspace_window::close_with_main(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1535,6 +1543,9 @@ fn main() {
             attachments::save_project_document,
             attachments::open_project_in_editor,
             attachments::read_project_preview,
+            workspace_window::detach_workspace,
+            workspace_window::detached_workspace,
+            workspace_window::dock_workspace,
             attachments::pick_attachments,
             attachments::list_project_attachments,
             attachments::attach_project_file,

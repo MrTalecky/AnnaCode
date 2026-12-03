@@ -3,7 +3,7 @@ import type { SourceDiscussion } from './highlighted-code';
 import { ProjectEditorMenu } from './project-editor-menu';
 import { WorkspaceDock } from './workspace-dock';
 import { ProjectFiles, ProjectTerminal, Source } from './project-tools';
-import { GitCompareArrows, MessageSquarePlus, RefreshCw, X } from 'lucide-react';
+import { GitCompareArrows, MessageSquarePlus, PanelRightClose, PictureInPicture2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { applyWorktreeReview, readDiffSource, readWorktreeReview, type DiffSource, type WorktreeDiff, type WorktreeReview } from '../desktop';
 import { diffLocation, reviewRows, type DiffComment, type DiffLineAnchor } from '../diff-review';
@@ -14,14 +14,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 export type ProjectPane = "git" | "files" | "terminal";
 export type ReviewChoice = { id: string; title: string };
 
-export function ChangesPanel({ panes, preview, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
+export function ChangesPanel({ panes, preview, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, initialFile, onDetach, onDock, onSelect, onClose, onRefresh }: {
   panes?: ProjectPane[]; preview?: ReactNode; project: string; workspace: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
-  discussion?: DiffDiscussion;
+  discussion?: DiffDiscussion; initialFile?: string;
+  onDetach?: () => void; onDock?: () => void;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
   const fileKey = 'annacode/open-file/' + sessionId;
   const [editorError, setEditorError] = useState('');
-  const [path, setPath] = useState(() => localStorage.getItem(fileKey) ?? '');
+  const [path, setPath] = useState(() => localStorage.getItem(fileKey) ?? initialFile ?? '');
   function openFile(next: string) {
     setPath(next);
     setEditorError('');
@@ -85,10 +86,15 @@ export function ChangesPanel({ panes, preview, project, workspace, consoleAvaila
       comment.anchor.workspace === workspace && comment.anchor.path === path && !comment.anchor.base)}}/>}
   </aside>;
   return <aside id="workspace-changes" className="changes-panel" aria-label="Changes">
-    {(!panes || panes.length > 0) && <header className="changes-heading">
+    {(onDock || !panes || panes.length > 0) && <header className="changes-heading">
       <GitCompareArrows size={16} aria-hidden="true"/>
       <h2>{panes ? 'Workspace' : 'Changes'}</h2>
-      <Button ref={close} variant="ghost" size="sm" aria-label="Close changes" onClick={onClose}><X size={16}/></Button>
+      {onDetach && <Button variant="ghost" size="sm" aria-label="Detach workspace" title="Open workspace in a separate window" onClick={onDetach}>
+        <PictureInPicture2 size={16} aria-hidden="true"/>
+      </Button>}
+      {onDock ? <Button ref={close} variant="ghost" size="sm" aria-label="Return to main window" title="Return to main window" onClick={onDock}>
+        <PanelRightClose size={16} aria-hidden="true"/>
+      </Button> : <Button ref={close} variant="ghost" size="sm" aria-label="Close changes" onClick={onClose}><X size={16}/></Button>}
     </header>}
     {!panes && <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
       <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>}

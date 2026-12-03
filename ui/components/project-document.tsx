@@ -5,14 +5,14 @@ import { JsonViewer } from './arc/json-viewer/json-viewer';
 import { HighlightedCode, type SourceDiscussion } from './highlighted-code';
 import { MarkdownReply } from './markdown-reply';
 import { openMessageLink } from '../desktop';
+import { documentDraftKey, readDocumentDraft, storeDocumentDraft } from '../document-drafts';
 
 type Location = { project: string; workingPath: string; path: string; sessionId: string };
 type SaveResult = { status: 'saved' } | { status: 'conflict'; current: string | null };
-const drafts = new Map<string, { original: string; text: string; source: boolean }>();
 
 export function DocumentReader({ location, text, editable, discussion, onSave }: { location: Location; text: string; editable: boolean; discussion?: SourceDiscussion; onSave: () => void }) {
-  const key = JSON.stringify([location.sessionId, location.workingPath, location.path]);
-  const prior = drafts.get(key);
+  const key = documentDraftKey(location.sessionId, location.workingPath, location.path);
+  const prior = readDocumentDraft(key);
   const [original, setOriginal] = useState(prior?.original ?? text);
   const [draft, setDraft] = useState(prior?.text ?? text);
   const [editing, setEditing] = useState(!!prior);
@@ -37,8 +37,8 @@ export function DocumentReader({ location, text, editable, discussion, onSave }:
     && !/^(?:\s*\|.*\||\s*[-:]+\s*\|)|!\[|^\s*- \[[ xX]\]/m.test(body), [body, markdown]);
   const change = (value: string) => {
     setDraft(value);
-    if (value === original) drafts.delete(key);
-    else drafts.set(key, { original, text: value, source });
+    if (value === original) storeDocumentDraft(key);
+    else storeDocumentDraft(key, { original, text: value, source });
   };
   async function save() {
     if (!editable || inFlight.current || draft === original || conflict) return;
@@ -51,7 +51,7 @@ export function DocumentReader({ location, text, editable, discussion, onSave }:
         return;
       }
       setOriginal(draft);
-      drafts.delete(key);
+      storeDocumentDraft(key);
       setEditing(false);
       onSave();
     } catch (e) { setError(String(e)); }
@@ -61,7 +61,7 @@ export function DocumentReader({ location, text, editable, discussion, onSave }:
     const next = conflict?.current ?? original;
     setOriginal(next);
     setDraft(next);
-    drafts.delete(key);
+    storeDocumentDraft(key);
     setEditing(false);
     setConflict(undefined);
     setShowDisk(false);

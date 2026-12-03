@@ -23,9 +23,10 @@ try {
   ]) {
     const browser = await launch();
     try {
-      const page = await browser.newPage({viewport:{width:1200,height:850},reducedMotion:'reduce'});
+      const context = await browser.newContext({viewport:{width:1200,height:850},reducedMotion:'reduce'});
+      const page = await context.newPage();
       page.setDefaultTimeout(7500);
-      await page.addInitScript(({origin,chatId,pdf})=>{
+      await page.context().addInitScript(({origin,chatId,pdf})=>{
         if (window!==window.top || location.origin!==origin) return;
         Object.defineProperty(navigator,'userAgent',{value:'Macintosh fixture'});
         window.isTauri = true;
@@ -40,6 +41,14 @@ try {
           if(command==='session_catalog')return {projects:[],deleted:[],questions:{},worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return {files:[],errors:[]};
           if(command==='list_plugins')return [];
+          if(command==='detach_workspace'){
+            localStorage.setItem('test/dock-session',JSON.stringify(args.session));
+            const done=event=>{if(event.key==='test/dock-return'){window.removeEventListener('storage',done);args.closed.onmessage(null);}};
+            window.addEventListener('storage',done);
+            return;
+          }
+          if(command==='detached_workspace')return JSON.parse(localStorage.getItem('test/dock-session'));
+          if(command==='dock_workspace'){localStorage.setItem('test/dock-return',String(Date.now()));return;}
           if(command==='worktree_diff')return {workspace:'/tmp/example', status:'',patch:''};
           if(command==='live_browser_surface'){
             if(args.surface) window.browserFrame=args.surface.frame;
@@ -246,6 +255,33 @@ try {
       await toggle('Git changes');
       await toggle('Terminal');
       assert.equal(await page.evaluate(()=>window.shellCloses),1);
+      await panel.getByRole('button',{name:'src',exact:true}).click();
+      await panel.getByRole('button',{name:'README.md',exact:true}).click();
+      await panel.getByRole('button',{name:'main.ts',exact:true}).click();
+      const dockReader=panel.getByRole('complementary',{name:'File reader'});
+      await dockReader.getByRole('button',{name:'Edit',exact:true}).click();
+      await dockReader.getByRole('textbox',{name:'Edit source'}).fill('const result = 101;');
+      const entry=await page.evaluate(()=>localStorage.getItem('annacode/workspace-layout/v1'));
+      await panel.getByRole('button',{name:'Detach workspace'}).click();
+      await page.getByRole('button',{name:'Return workspace'}).waitFor();
+      const dock=await page.context().newPage();
+      await dock.goto(origin+'/#workspace-dock');
+      const detachedEditor=dock.getByRole('textbox',{name:'Edit source'});
+      await detachedEditor.waitFor();
+      assert.equal(await detachedEditor.inputValue(),'const result = 101;');
+      await detachedEditor.fill('const result = 102;');
+      assert.equal(await dock.evaluate(()=>localStorage.getItem('annacode/workspace-layout/v1')),entry);
+      await dock.getByRole('separator',{name:'Workspace columns'}).press('ArrowLeft');
+      const revised=await dock.evaluate(()=>localStorage.getItem('annacode/workspace-layout/v1'));
+      assert.notEqual(revised,entry);
+      await dock.getByRole('button',{name:'src',exact:true}).click();
+      await dock.getByRole('button',{name:'main.ts',exact:true}).click();
+      await dock.getByRole('button',{name:'Return to main window'}).click();
+      await panel.getByRole('complementary',{name:'File reader'}).getByText('main.ts',{exact:true}).first().waitFor();
+      assert.equal(await page.evaluate(()=>localStorage.getItem('annacode/workspace-layout/v1')),revised);
+      assert.equal(await dockReader.getByRole('textbox',{name:'Edit source'}).inputValue(),'const result = 102;');
+      assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('test/dock-session')).sessionId),chatId);
+      await dock.close();
       await panel.getByRole('button',{name:'Close changes'}).click();
       const newChat=page.getByRole('button',{name:'New session',exact:true});
       await newChat.click();

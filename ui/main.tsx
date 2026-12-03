@@ -2,6 +2,9 @@ import { PanelDivider } from './components/panel-divider';
 import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { isTauri } from '@tauri-apps/api/core';
+import { DetachedWorkspace, openWorkspaceWindow, returnWorkspaceWindow, type DockSession } from './components/detached-workspace';
+import { documentDraftKey, readDocumentDraft } from './document-drafts';
 import { MotionConfig, useReducedMotion } from 'motion/react';
 import { ActivityEntry, ApprovalDialog, ChatActionDialog, GroupDialog, Sidebar, type ChatAction } from './components';
 import ArcadePixel from './components/smoothui/arcade-pixel/arcade-pixel';
@@ -128,6 +131,8 @@ function App() {
     if (changes) localStorage.setItem('annacode/open-project-panes', JSON.stringify(changes));
     else localStorage.removeItem('annacode/open-project-panes');
   }, [changes]);
+  const [detached, setDetached] = useState<string>();
+  const dockTransfer = useRef<string | undefined>(undefined);
   const changesTrigger = useRef<HTMLElement | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [settingsRevision, setSettingsRevision] = useState(0);
@@ -1376,6 +1381,32 @@ function App() {
     }
   }
 
+  const dockAway = detached === chat.id;
+  const showRightPanel = (!dockAway && changesOpen) || previewPanelOpen;
+  async function detachDock() {
+    if (!changesOpen || !chat.folder || !changes || dockTransfer.current) return;
+    const file = localStorage.getItem('annacode/open-file/' + chat.id) ?? '';
+    const workspace = chat.worktree ?? chat.folder;
+    const session: DockSession = {
+      sessionId: chat.id, title: chat.title, project: chat.folder, workspace,
+      panes: changes.panes, review: selectedReview, file, archived: !!chat.archived,
+      draft: readDocumentDraft(documentDraftKey(chat.id, workspace, file)),
+    };
+    dockTransfer.current = chat.id;
+    setDetached(chat.id);
+    try {
+      await openWorkspaceWindow(session, () => {
+        dockTransfer.current = undefined;
+        setDetached(undefined);
+        setChanges(changes);
+      });
+    } catch (reason) {
+      dockTransfer.current = undefined;
+      setDetached(undefined);
+      setMenuError(String(reason));
+    }
+  }
+
       const dockPreview = previewPanelOpen ? <div className="changes-panel preview-stack">
         {(recentPages.length > 0 || sessionWebTabs.length > 0 || hasArtifactPreview && hasDevPreview) && <PreviewTabs pages={recentPages} web={sessionWebTabs}
           selected={activeWebTab?.id ?? browserPage?.id ?? (devPreviewOpen ? 'live' : 'artifact')}
@@ -1416,9 +1447,9 @@ function App() {
       event.dataTransfer.dropEffect = 'none';
     }} onDrop={event => {
       if (event.dataTransfer.types.includes('Files')) event.preventDefault();
-    }} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={(changesOpen || previewPanelOpen) || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
+    }} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={showRightPanel || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
       {!sidebarHidden && !incognito && <PanelDivider side="left"/>}
-      {(changesOpen || previewPanelOpen) && <PanelDivider side="right"/>}
+      {showRightPanel && <PanelDivider side="right"/>}
       {incognito ? <header className="incognito-toolbar">
         <h1><Ghost size={17} aria-hidden="true" />Incognito chat</h1>
         <Button type="button" size="sm" variant="ghost" aria-label="Close incognito chat" title="Close incognito (⌘/Ctrl+Shift+I)"
@@ -1586,9 +1617,15 @@ function App() {
             : document.querySelector<HTMLElement>('.sidebar-account button[aria-haspopup="menu"], .session textarea');
           target?.focus({ preventScroll: true });
         }} />
-      {(changesOpen || previewPanelOpen) && <div className="changes-panel workspace-dock">
-      {!combinedDock && dockPreview}
-      {(changesOpen || combinedDock && previewPanelOpen) && <ChangesPanel preview={combinedDock ? dockPreview : undefined}
+      {dockAway && sessionVisible && !incognito && <div className="detached-indicator">
+        <Button size="sm" variant="secondary" onClick={() => void returnWorkspaceWindow().catch(reason => setMenuError(String(reason)))}>
+          Return workspace
+        </Button>
+      </div>}
+      {showRightPanel && <div className="changes-panel workspace-dock">
+      {(!combinedDock || dockAway) && dockPreview}
+      {!dockAway && (changesOpen || combinedDock && previewPanelOpen) && <ChangesPanel preview={combinedDock ? dockPreview : undefined}
+        onDetach={changesOpen && chat.mode === 'code' && isTauri() && !detached ? () => void detachDock() : undefined}
         panes={chat.mode === "code" ? (changesOpen ? changes?.panes : []) : undefined} key={chat.id} project={chat.folder!} workspace={(chat.worktree ?? chat.folder)!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
         discussion={chat.mode === 'code' ? {
           comments: chat.diffComments ?? [],
@@ -1681,4 +1718,4 @@ const initialWorkspacePreferences = readWorkspacePreferences();
 applyWorkspaceAppearance(initialWorkspacePreferences);
 const initialTheme = readTheme();
 applyTheme(initialTheme);
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render((Reflect.get(globalThis, '__annacodeDetachedWorkspace') || location.hash === '#workspace-dock') ? <DetachedWorkspace /> : <App />);
