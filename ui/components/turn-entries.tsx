@@ -1,33 +1,54 @@
-import type { ReactNode } from 'react';
-import { Brain, ChevronRight } from 'lucide-react';
-import { activityPhases } from '../activity-phases';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Brain, FileText, Globe, Paintbrush, Terminal, Wrench } from 'lucide-react';
+import { activityPhases, actionInProgress, thinkingLabel } from '../activity-phases';
 import type { Entry } from '../sessions';
+import ThoughtLine from './react-bits/ThoughtLine';
+import { TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from './shadcn/trace';
+import { TurnSources } from './turn-sources';
 
-export function TurnEntries({ entries, replies, render }: {
-  entries: Entry[]; replies: ReadonlyMap<string, unknown>; render: (entry: Entry) => ReactNode;
-}) {
+function Activity({ entries, render }: { entries: Entry[]; render: (entry: Entry) => ReactNode }) {
+  const trace = entries.findLast(entry => entry.kind === 'trace');
+  const steps = useMemo(() => entries.flatMap(entry => entry.kind === 'trace' ? entry.steps : []), [entries]);
+  const running = trace?.outcome === 'running';
+  const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running) { setOpen(false); return; }
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  const duration = entries.reduce((sum, entry) => {
+    if (entry.kind === 'thought' && !trace) return sum + entry.duration;
+    if (entry.kind !== 'trace') return sum;
+    return sum + activityPhases(entry).reduce((ms, phase) => phase.kind === 'reasoning'
+      ? ms + Math.max(0, (phase.end ?? entry.duration) - phase.at) : ms, 0);
+  }, 0);
+  const action = running && trace ? actionInProgress(trace.steps) : undefined;
+  const label = action?.icon === 'browser' ? 'Exploring…' : action?.live ?? thinkingLabel(now - (trace?.startedAt ?? now));
+  const Icon = !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
+    : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
+  return <>
+    <TraceCollapsible className="finished-activity" open={open} onOpenChange={setOpen}>
+      <TraceCollapsibleTrigger aria-label={running ? label : undefined}>{running
+        ? <ThoughtLine working label={label} glyph={<Icon size={15}/>} collapsible={false} showTimer={false}
+            style={{ '--tl-font': 'var(--text-sm)' } as CSSProperties}/>
+        : <><Brain size={15}/>{duration ? `Thought for ${Math.round(duration / 100) / 10}s` : 'Activity'}</>}
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>{open && entries.map(render)}</TraceCollapsibleContent>
+    </TraceCollapsible>
+    {!running && steps.length > 0 && <TurnSources steps={steps}/>}
+  </>;
+}
+
+export function TurnEntries({ entries, render }: { entries: Entry[]; render: (entry: Entry) => ReactNode }) {
   const output: ReactNode[] = [];
   let turn: Entry[] = [];
   function flush() {
-    const trace = turn.findLast(entry => entry.kind === 'trace');
-    const completed = trace ? trace.outcome === 'complete' || trace.outcome === 'prepared'
-      : turn.some(entry => replies.has(entry.id));
-    const activities = completed ? turn.filter(entry =>
-      ['thought', 'trace', 'tool', 'task-start'].includes(entry.kind)) : [];
-    const duration = activities.reduce((total, entry) => {
-      if (entry.kind === 'thought' && !trace) return total + entry.duration;
-      if (entry.kind !== 'trace') return total;
-      return total + activityPhases(entry).reduce((sum, phase) => phase.kind === 'reasoning'
-        ? sum + Math.max(0, (phase.end ?? entry.duration) - phase.at) : sum, 0);
-    }, 0);
+    const activities = turn.filter(entry => ['thought', 'trace', 'tool', 'task-start'].includes(entry.kind));
     const folded = new Set(activities);
     for (const entry of turn) {
       if (!folded.has(entry)) output.push(render(entry));
-      else if (entry === activities[0]) output.push(
-        <details className="finished-activity" key={'activity-' + entry.id}>
-          <summary><Brain size={15}/>{duration ? `Thought for ${Math.round(duration / 100) / 10}s` : 'Activity'}<ChevronRight size={13}/></summary>
-          <div>{activities.map(render)}</div>
-        </details>);
+      else if (entry === activities[0]) output.push(<Activity key={'activity-' + turn[0].id} entries={activities} render={render}/>);
     }
     turn = [];
   }

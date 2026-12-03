@@ -4,9 +4,10 @@ import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, CircleAlert, FolderOpen, FolderPlus, Folders, KeyRound, Keyboard, ListFilter, MoreHorizontal, Package, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plus, Search, Settings2, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, FolderOpen, FolderPlus, Folders, KeyRound, Keyboard, ListFilter, MoreHorizontal, Package, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plus, Search, Settings2, Trash2 } from 'lucide-react';
 import { Badge } from './components/arc/badge/badge';
 import { Button } from './components/arc/button/button';
+import { Alert } from './components/arc/alert/alert';
 import { Dialog, DialogContent } from './components/arc/dialog/dialog';
 import { Input } from './components/arc/input/input';
 import { MarkdownReply } from './components/markdown-reply';
@@ -478,7 +479,12 @@ export function ActivityEntry({ sessionId, entry, pending = false, status, onRev
   }
   if (entry.kind === 'artifact' || entry.kind === 'browser-page') return null;
   if (entry.kind === 'error') {
-    return <p className="activity-error" role="status"><CircleAlert size={16} aria-hidden="true" /> <span>{entry.text}</span></p>;
+    const text = entry.text.trim();
+    const limit = text.includes('model request limit');
+    const title = limit ? 'Turn request limit reached' : text.split('\n')[0].slice(0, 160) || 'Turn failed';
+    return <Alert className="turn-error" tone="danger" title={title}>{limit
+      ? 'Open activity to review the last operation before continuing.'
+      : text !== title ? <details><summary>Details</summary><pre>{text}</pre></details> : undefined}</Alert>;
   }
   if (entry.kind === 'tool') {
     const status = toolStatus(entry.result, 'Interrupted');
@@ -510,17 +516,24 @@ export function ActivityEntry({ sessionId, entry, pending = false, status, onRev
   </article>;
 }
 
-export function ApprovalDialog({ permission, onDecide }: { permission: Permission | null; onDecide: (allow: boolean) => void }) {
-  return (
-    <Dialog open={!!permission} onOpenChange={open => { if (!open) onDecide(false); }}>
-      <DialogContent title={permission?.title ?? 'Approval'} description="Review the exact action before allowing it."
-        onPointerDownOutside={event => event.preventDefault()} className="permission-dialog">
-        <pre className="permission-details">{permission?.details}</pre>
-        <div className="dialog-actions">
-          <Button variant="secondary" onClick={() => onDecide(false)}>Decline</Button>
-          <Button onClick={() => onDecide(true)}>Allow once</Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
+export function ApprovalDialog({ permission, onDecide }: {
+  permission: Permission | null; onDecide: (allow: boolean, forSession?: boolean) => void;
+}) {
+  if (!permission) return null;
+  return <section key={permission.id} className="inline-approval" role="group" aria-label="Action approval" tabIndex={-1}
+    ref={element => { if (element && !element.dataset.focused) { element.dataset.focused = 'true'; element.focus({ preventScroll: true }); } }}
+    onKeyDown={event => {
+      if (event.key === 'Escape') { event.preventDefault(); onDecide(false); }
+      else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey || event.target === event.currentTarget)) {
+        event.preventDefault(); onDecide(true, event.metaKey || event.ctrlKey);
+      }
+    }}>
+    <strong>{permission.title}</strong>
+    <pre className="permission-details">{permission.details}</pre>
+    <div className="dialog-actions">
+      <Button variant="ghost" onClick={() => onDecide(false)}>Deny <kbd>Esc</kbd></Button>
+      <Button variant="secondary" title="Allow repeats of this exact action in this session" aria-label="Allow for session" onClick={() => onDecide(true, true)}>Allow for session <kbd>⌘ ↵</kbd></Button>
+      <Button aria-label="Allow once" onClick={() => onDecide(true)}>Allow once <kbd>↵</kbd></Button>
+    </div>
+  </section>;
 }

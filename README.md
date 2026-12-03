@@ -35,7 +35,7 @@ Public web search is available on a fresh install with a tool-capable model. Aut
 - **Projects** shows saved folders in a grid. Filter by name or path, sort by name or recently opened, and pin projects to the top. Open a project to see its conversations, shared instructions, project memory, reference files and artifacts. **Show in Folder** opens the local folder in Finder or the system file manager.
 - **Code** has its own sessions and model settings in Customize. Scheduled is the entry point for future automatic runs.
 - **Artifacts** aggregates files from `.agent-harness/artifacts/` in your projects. Use the right pane to preview Word documents, spreadsheets (CSV and XLSX), Markdown, text, JSON, HTML, and supported images, audio and video. Result cards in conversations and the library have **Show in Folder**. The preview also offers **Open original**.
-- **Plugins** manages installed local packages and standalone skills. Search by plugin, connector or skill name and filter by type and enabled status. Expand a row to inspect it or attach one of its skills. In Code, the same page is available from **Customize**.
+- **Plugins** manages installed local packages and standalone skills. Search by plugin, connector or skill name and filter by type and enabled status. Expand a row to inspect it or attach one of its skills. In Code, the same page is available from **Customize**. Under **Connectors**, expand a server and choose **Connect and inspect tools** to view its catalog, estimate the schema size, or disable individual tools.
 
 In Code, choose **New project…** in the sidebar to create a folder and start its first chat. The menu next to each project lets you change its display name, edit its context, archive it, or remove it from the catalog. Restore archived projects from **Projects → Show archived**. Removing a project preserves its conversations, worktrees and files.
 
@@ -51,7 +51,7 @@ Use the globe in the chat or Code toolbar to open a live browser beside the conv
 
 ## Live preview in Code
 
-Attach a project in **Code** and ask the agent to start its development server and check desktop and mobile. The approval dialog shows the executable, arguments, working directory, and local address. The command should serve HTTP on the selected `127.0.0.1` port. For Vite, one example is `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`.
+Attach a project in **Code** and ask the agent to start its development server and check desktop and mobile. The approval inside the chat shows the executable, arguments, working directory, and local address. The command should serve HTTP on the selected `127.0.0.1` port. For Vite, one example is `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`.
 
 **Live preview** opens on the right when the server responds. Switch between Desktop (1365 × 900) and Mobile (390 × 844), reload, open the URL in your browser, or inspect server logs. The server stays up across turns and when the pane is closed. **Stop server**, changing projects, deleting the session, or closing the app ends its process group.
 
@@ -63,7 +63,7 @@ To test a user journey, ask the agent to run a browser scenario on the live prev
 
 Expand the scenario in the activity trace to see which steps are running, passed, failed, or skipped. The browser stops at the first failed step. **View screenshot** opens the failure or final success image in the right pane. Ask the agent to capture every step when you need a full visual record.
 
-When a scenario fails, the agent receives the failed steps and, with an image-capable model, observations from the failure screenshot. The agent can propose focused edits through the normal approval dialog. After approved edits, AnnieCode reruns the original route, device, steps and expectations in a fresh browser. The trace groups the original failure and up to two retries, with the applied before/after snippets and screenshots on each attempt. Ask for verification only to disable automatic repair for a scenario.
+When a scenario fails, the agent receives the failed steps and, with an image-capable model, observations from the failure screenshot. The agent can propose focused edits through the inline approval. After approved edits, AnnieCode reruns the original route, device, steps and expectations in a fresh browser. The trace groups the original failure and up to two retries, with the applied before/after snippets and screenshots on each attempt. Ask for verification only to disable automatic repair for a scenario.
 
 Choose **Save scenario** in a Code trace to save its steps, fixture values, route and viewport in the project. Open **Projects → Saved scenarios** to run it directly or browse the history of runs. Each attempt keeps its step results and screenshot links. Saved reruns use the running project preview or start the previously approved server command in a temporary session. A copied scenario on a new machine can use an approved preview once to remember its local launch command. Definitions and run history live under the project's `.agent-harness/` directory.
 
@@ -168,7 +168,7 @@ For a native macOS window, install an app-specific MCP adapter and declare its t
 }
 ```
 
-The server implements the named tool and handles macOS permissions. AnnieCode discovers the tools for the selected operation and returns any MCP initialization instructions with their schemas. The model can request an action after receiving that result. The approval dialog shows the adapter, tool and arguments.
+The server implements the named tool and handles macOS permissions. AnnieCode discovers the tools for the selected operation and returns any MCP initialization instructions with their schemas. The model can request an action after receiving that result. The approval inside the chat shows the adapter, tool and arguments.
 
 For file connectors, `harnessCapabilities.file_write` can bind an existing MCP writer to its destination argument. For example, `{"tool":"store_file","destination_arg":"path"}` identifies a writer that takes a string path. Include `write` in the connector’s operations when the connection supports writing. AnnieCode checks the discovered schema and the exact path against the selected route before requesting approval. A read-only connection can use the same binding to keep the writer out of discovery. Attaching a copy from another environment leaves its original untouched.
 

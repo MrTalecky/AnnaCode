@@ -314,8 +314,8 @@ export function probeModel(connection: ProviderConnection) {
   return invoke<ModelProbe>('probe_model', { connection });
 }
 
-export function decide(sessionId: string, id: number, allow: boolean) {
-  return invoke<void>('decide', { sessionId, id, allow });
+export function decide(sessionId: string, id: number, allow: boolean, forSession = false) {
+  return invoke<void>('decide', { sessionId, id, allow, forSession });
 }
 
 export function steerTurn(sessionId: string, turnId: string, input: { id: string; text: string; files?: ChatAttachment[]; output?: OutputChoice }, incognito: boolean) {
@@ -408,10 +408,18 @@ export type LocalPlugin = {
   enabled: boolean;
   skills: { id: string; name: string; description: string }[];
   agents: { id: string; name: string; description: string; readFiles: boolean }[];
-  servers: { id: string; transport: 'stdio' | 'http'; label?: string; enabled: boolean;
+  servers: { id: string; transport: 'stdio' | 'http'; disabled_tools?: string[]; label?: string; enabled: boolean;
     profile?: { kind: NonNullable<SourceRoute['capability']>; operations: SourceRoute['operation'][]; aliases: string[] } }[];
   issues: string[];
 };
+
+export type McpToolMetadata = { name: string; description: string; schemaBytes: number };
+export function inspectConnectorTools(folder: string, serverId: string) {
+  return invoke<McpToolMetadata[]>('inspect_connector_tools', { folder, serverId });
+}
+export function setConnectorToolEnabled(folder: string, serverId: string, name: string, enabled: boolean) {
+  return invoke<void>('set_connector_tool_enabled', { folder, serverId, name, enabled });
+}
 
 export function listArtifacts(project?: string) {
   return invoke<{ files: Artifact[]; errors: string[] }>('list_artifacts', { project });
@@ -451,6 +459,10 @@ export function copyVisualImage(width: number, height: number, bytes: Uint8Clamp
 
 export function loadImageThumbnail(url: string) {
   return invoke<string>('load_image_thumbnail', { url });
+}
+
+export function fetchSourceIcon(host: string) {
+  return invoke<string | null>('source_icon', { host });
 }
 
 export function openMessageLink(url: string) {

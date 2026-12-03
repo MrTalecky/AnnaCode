@@ -53,7 +53,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
         <Artifacts revision={artifactRevision} design onPreview={onPreview} /></>;
       break;
     case 'plugins':
-      content = <PluginCatalog key={connector} connector={connector} disableSelection={picking} onUseSkill={onUseSkill} onDeactivate={onDeactivate} />;
+      content = <PluginCatalog project={chat.folder ?? undefined} key={connector} connector={connector} disableSelection={picking} onUseSkill={onUseSkill} onDeactivate={onDeactivate} />;
       break;
     case 'scheduled':
       content = <EmptyState className="page-empty" icon={<CalendarClock size={23} />} title="No scheduled sessions"

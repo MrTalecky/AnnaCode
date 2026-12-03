@@ -51,8 +51,12 @@ try {
             {id:'coffee-trace',kind:'trace',startedAt:1,duration:1500,outcome:'complete',steps:[
               {id:'reason',kind:'reasoning',at:0,text:'Compare prices'},
               {id:'load',kind:'tool',at:1100,name:'load_tools',input:'{}',status:'succeeded',result:'Loaded'},
+              {id:'site',kind:'tool',at:1120,name:'web_read',input:'{}',status:'succeeded',result:'{"url":"https://example.com/docs","content":"Coffee price."}'},
               {id:'draw',kind:'tool',at:1250,name:'show_chart',input:'{}',status:'succeeded',result:'Chart displayed'}]},
-            {id:'coffee',kind:'chat-card',card:{kind:'chart',style:'line',title:'Coffee price',x_label:'Day',y_label:'Price',labels:['Today','Tomorrow'],series:[{name:'Price',values:[100,400],x_values:null}]}}],
+            {id:'coffee',kind:'chat-card',card:{kind:'chart',style:'line',title:'Coffee price',x_label:'Day',y_label:'Price',labels:['Today','Tomorrow'],series:[{name:'Price',values:[100,400],x_values:null}]}},
+            {id:'failed-question',kind:'user',text:'Inspect the unavailable file'},
+            {id:'failed-trace',kind:'trace',startedAt:2,duration:200,outcome:'failed',steps:[{id:'failed-call',kind:'tool',at:1,name:'read_file',input:'{}',status:'failed',result:'Missing file'}]},
+            {id:'failed-alert',kind:'error',text:'Stopped at the model request limit. Use a more focused prompt to continue.'}],
         }]}));
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
@@ -65,7 +69,11 @@ try {
             if(command==='change_project_folder') localStorage.setItem(key,JSON.stringify(args.remove ? [] : ['/tmp/linked']));
             return {instructions:'',memory:'',files:[],folders:JSON.parse(localStorage.getItem(key)||'[]')};
           }
-          if(command==='list_plugins')return [];
+          if(command==='list_plugins')return [{folder:'/tmp/plugin',name:'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
+          if(command==='inspect_connector_tools')return [{name:'lookup',description:'Search docs.',schemaBytes:312}];
+          if(command==='set_connector_tool_enabled'){localStorage.setItem('fixture/disabled',JSON.stringify(args.enabled?[]:[args.name]));return;}
+          if(command==='source_icon')return null;
+          if(command==='decide'){window.approvalDecision=args;return;}
           if(command==='detach_workspace'){
             localStorage.setItem('test/dock-session',JSON.stringify(args.session));
             const done=event=>{if(event.key==='test/dock-return'){window.removeEventListener('storage',done);args.closed.onmessage(null);}};
@@ -95,6 +103,7 @@ try {
             window.sentReview={...args.request, sessionId:args.sessionId};
             args.events.onmessage({type:'response_started'});
             args.events.onmessage({type:'reasoning',text:'Checking source'});
+            window.traceEvent=event=>args.events.onmessage(event);
             await new Promise(resolve=>{window.finishReview=resolve;});
             args.events.onmessage({type:'text',text:'Review received.'});
             args.events.onmessage({type:'turn_finished'});
@@ -130,6 +139,10 @@ try {
         }};
       },{origin,chatId,pdf:previewPdf()});
       await page.goto(origin);
+      await page.getByRole('alert').filter({hasText:'Turn request limit reached'}).waitFor();
+      const failed=page.locator('.finished-activity').last();
+      assert.equal(await failed.locator(':scope > button').getAttribute('aria-expanded'),'false');
+      assert.equal(await failed.locator('[data-phase]').count(),0);
       const panel=page.locator('#workspace-changes');
       async function toggle(name) {
         await page.getByRole('button',{name:'Workspace panels'}).click();
@@ -200,11 +213,15 @@ try {
       await prices.getByRole('button',{name:/Price/}).click();
       await prices.getByRole('cell',{name:'400',exact:true}).waitFor();
       await coffee.locator('summary').getByText('Data',{exact:true}).click();
-      const toggleCoffee=page.locator('.finished-activity > summary').filter({hasText:'Thought for 1.1s'});
-      assert.equal(await page.getByText('Drew a chart',{exact:true}).isVisible(),false);
+      const toggleCoffee=page.locator('.finished-activity > button').filter({hasText:'Thought for 1.1s'});
+      assert.equal(await page.getByText(/drew a chart/i).isVisible(),false);
       await toggleCoffee.click();
-      await page.getByText('Drew a chart',{exact:true}).waitFor();
+      await page.getByText(/drew a chart/i).waitFor();
       await toggleCoffee.click();
+      const sources=page.locator('.turn-sources');
+      await sources.getByRole('button',{name:'1 source'}).click();
+      await sources.getByRole('link',{name:'example.com/docs'}).waitFor();
+      await sources.getByRole('button',{name:'1 source'}).click();
       assert.equal(await page.getByRole('button',{name:'Side chat',exact:true}).count(),0);
       const project=page.getByRole('region',{name:'Code project example'});
       const projectToggle=project.getByRole('button',{name:'example',exact:true});
@@ -248,10 +265,29 @@ try {
       const review=await page.evaluate(()=>window.sentReview);
       assert.equal(review.sessionId,chatId);
       assert.match(review.prompt,/main\.ts:1[\s\S]*Check the return value/);
-      const reasoning=page.locator('[data-phase=reasoning] [data-slot=trace-collapsible-trigger]:visible');
+      const activity=page.locator('.finished-activity').last();
+      assert.equal(await activity.locator(':scope > button').getAttribute('aria-expanded'),'false');
+      assert.equal(await activity.locator('button:visible').count(),1);
+      await page.evaluate(()=>window.traceEvent({type:'tool_started',id:'sketch',name:'show_diagram',input:'{}'}));
+      await activity.locator(':scope > button').getByText('Drawing a diagram…',{exact:true}).first().waitFor();
+      assert.equal(await activity.locator('button:visible').count(),1);
+      await page.evaluate(()=>window.traceEvent({type:'tool_finished',id:'sketch',name:'show_diagram',status:'succeeded',result:'{}'}));
+      await page.evaluate(()=>{
+        window.traceEvent({type:'tool_started',id:'visit',name:'mcp_call',input:'{}'});
+        window.traceEvent({type:'browser_started',id:'visit'});
+      });
+      await activity.getByRole('button',{name:'Exploring…',exact:true}).waitFor();
+      assert.equal(await activity.locator('button:visible').count(),1);
+      await page.evaluate(()=>window.traceEvent({type:'tool_finished',id:'visit',name:'mcp_call',status:'succeeded',result:'{}'}));
+      await activity.locator(':scope > button').click();
+      const reasoning=activity.locator('[data-phase=reasoning] [data-slot=trace-collapsible-trigger]:visible');
       assert.equal(await reasoning.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
       await reasoning.click();
       assert.equal(await reasoning.getAttribute('aria-expanded'),'true');
+      await page.evaluate(()=>window.traceEvent({type:'approval_requested',id:17,permission:{title:'Read document',details:'/tmp/example/readme.md'}}));
+      const approval=page.getByRole('region',{name:'Activity'}).getByRole('group',{name:'Action approval'});
+      await approval.getByRole('button',{name:'Allow for session'}).click();
+      assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:17,allow:true,forSession:true});
       await page.evaluate(()=>window.finishReview());
       await composer.getByRole('button',{name:'Send',exact:true}).waitFor();
       await reader.getByRole('button',{name:'Edit',exact:true}).click();
@@ -289,9 +325,9 @@ try {
       assert.equal(await reader.locator('.project-json-viewer').evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
       const mainTask=page.getByRole('textbox',{name:'Task'});
       const thinking=page.locator('.finished-activity').first();
-      await thinking.locator(':scope > summary').click();
-      assert.equal(await thinking.getAttribute('open'),'');
-      await thinking.locator(':scope > summary').click();
+      await thinking.locator(':scope > button').click();
+      assert.equal(await thinking.locator(':scope > button').getAttribute('aria-expanded'),'true');
+      await thinking.locator(':scope > button').click();
       await page.locator('[data-message-id="r"]').getByRole('button',{name:'Ask in side chat'}).click();
       await page.locator('.side-chat-form .side-anchor').getByText('Inspection finished',{exact:false}).waitFor();
       await page.locator('[data-message-id="coffee-question"]').getByRole('button',{name:'Ask in side chat'}).click();
@@ -483,6 +519,16 @@ try {
       await page.getByRole('dialog').getByRole('button',{name:'Delete project'}).click();
       await created.waitFor({state:'hidden'});
       assert.ok((await saved()).chats.some(c=>c.id===activeProject.active));
+      await page.getByRole('button',{name:'Customize',exact:true}).click();
+      await page.getByRole('button',{name:'Open plugins',exact:true}).click();
+      await page.getByRole('button',{name:'Connectors',exact:true}).click();
+      const directory=page.getByRole('region',{name:'MCP servers'});
+      await directory.locator('summary').click();
+      await directory.getByRole('button',{name:'Connect and inspect tools'}).click();
+      await directory.getByText('approximately 78 schema tokens',{exact:false}).waitFor();
+      const access=directory.getByRole('switch',{name:'Allow tool lookup'});
+      await access.click();
+      assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('fixture/disabled'))),['lookup']);
       console.log(engine+': project panes, side-by-side file preview and empty session reuse passed');
     } finally { await browser.close(); }
   }

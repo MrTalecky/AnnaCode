@@ -1468,12 +1468,13 @@ function App() {
     }
   }
 
-  async function decision(allow: boolean) {
+  async function decision(allow: boolean, forSession = false) {
     if (!state.permission) return;
     const chatId = chat.id;
+    const permission = state.permission;
     updateLive(chatId, { permission: null, status: allow ? 'Executing' : 'Declined' });
     try {
-      await decide(chatId, state.permission.id, allow);
+      await decide(chatId, permission.id, allow, forSession);
     } catch (error) {
       append(chatId, { id: id(), kind: 'error', text: String(error) });
     }
@@ -1632,7 +1633,7 @@ function App() {
           }}>
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
-                <TurnEntries entries={chat.entries} replies={replies} render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
+                <TurnEntries entries={chat.entries} render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
                   selected={entry.id === browserPage?.id} onOpen={() => {
                     if (closedPageTabs.has(entry.id)) setClosedPageTabs(previous => {
                       const next = new Set(previous);
@@ -1682,6 +1683,7 @@ function App() {
                       ? { ...item, steps: item.steps.map(step => step.kind === 'browser-scenario' && step.source === source
                         ? { ...step, saved: true } : step) } : item),
                   }))} />} />
+                <ApprovalDialog permission={state.permission} onDecide={decision} />
                 {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived && !state.running} />}
               </div>
             ) : (
@@ -1793,7 +1795,6 @@ function App() {
         } : undefined}
         onSelect={openChanges} onClose={() => animatePanels(closeChanges)} onRefresh={() => void refreshDiff(chat.id)} />}
       </div>}
-      <ApprovalDialog permission={view === 'session' && !chatAction ? state.permission : null} onDecide={decision} />
       {chatAction && actionChat && (chatAction.action === 'new-group'
         ? <GroupDialog key={actionChat.id} groups={groups} onClose={() => setChatAction(null)} onCreate={name => {
           updateChat(actionChat.id, { group: name });

@@ -3,6 +3,7 @@ import { Check, ChevronDown, ListFilter, MoreHorizontal, Plug, Plus, Search } fr
 import { useEffect, useState } from 'react';
 import { importPlugin, listPlugins, removePlugin, setConnectorEnabled, setPluginEnabled, type LocalPlugin } from '../desktop';
 import type { SelectedSkill } from '../sessions';
+import { McpServers } from './mcp-servers';
 import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { EmptyState } from './arc/empty-state/empty-state';
@@ -26,7 +27,8 @@ function restoreLegacyPlugins(): LegacyPlugin[] {
   }
 }
 
-export function PluginCatalog({ connector, disableSelection, onUseSkill, onDeactivate }: {
+export function PluginCatalog({ project, connector, disableSelection, onUseSkill, onDeactivate }: {
+  project?: string;
   connector?: string;
   disableSelection: boolean; onUseSkill: (skill: SelectedSkill) => void; onDeactivate: (folder: string) => void;
 }) {
@@ -35,7 +37,7 @@ export function PluginCatalog({ connector, disableSelection, onUseSkill, onDeact
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const [kind, setKind] = useState<typeof kinds[number]>('All');
+  const [kind, setKind] = useState<typeof kinds[number]>(connector ? 'Connectors' : 'All');
   const [state, setState] = useState<PluginState>('all');
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
@@ -133,11 +135,11 @@ export function PluginCatalog({ connector, disableSelection, onUseSkill, onDeact
         </DropdownMenu.Content></DropdownMenu.Portal>
       </DropdownMenu.Root>
       <Button type="button" size="sm" onClick={add} aria-label="Add local plugin or skill" disabled={busy || (!plugins && !error)}>
-        <Plus size={15} aria-hidden="true" />Add
+        <Plus size={15} aria-hidden="true" />{kind === 'Connectors' ? 'Add server from package' : 'Add'}
       </Button>
     </div>
     {error && <p className="activity-error" role="alert">{error}</p>}
-    {plugins ? <section className="catalog-group plugin-group tab-reveal" key={kind}>
+    {plugins && kind === 'Connectors' ? <McpServers plugins={matches ?? []} project={project} focused={connector} busy={busy || disableSelection} onToggle={toggleConnector} onEnable={plugin => toggle(plugin, true)}/> : plugins ? <section className="catalog-group plugin-group tab-reveal" key={kind}>
       <div className="plugin-heading"><h2>Installed</h2>
         {matches && matches.length > 4 && !term && <Button type="button" size="sm" variant="ghost" onClick={() => setShowAll(value => !value)}>
           {showAll ? 'Show fewer' : `Show all (${matches.length})`}
