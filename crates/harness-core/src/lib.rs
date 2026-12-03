@@ -18,6 +18,7 @@ mod preview;
 mod preview_repair;
 mod preview_scenario;
 mod public_web;
+mod quiz;
 mod result_route;
 mod routing;
 mod skill_workflow;
@@ -727,6 +728,7 @@ pub async fn run_session(
         tools.extend(chat_cards::tools());
         system.push_str("\n\n");
         system.push_str(include_str!("../prompts/translation.md"));
+        system.push_str(include_str!("../prompts/quiz.md"));
     }
     let images_configured = routing_enabled && cards_available && !extensions.web_search_disabled;
     if images_configured {
@@ -1514,7 +1516,7 @@ pub async fn run_session(
         let single_cited_delivery = reply.calls.len() == 1 && citation_instruction.is_some();
         let mut cited_delivery = None;
         let mut terminal_card_batch = reply.calls.iter().all(|call| chat_cards::is_visual(&call.name))
-            || (reply.calls.len() == 1 && matches!(reply.calls[0].name.as_str(), message_drafts::TOOL | "show_instructions" | translation::TOOL));
+            || (reply.calls.len() == 1 && matches!(reply.calls[0].name.as_str(), message_drafts::TOOL | "show_instructions" | translation::TOOL | quiz::TOOL));
         let unsent_schemas = deferred.hidden();
         let mut calls = reply.calls.clone().into_iter().peekable();
         messages.push(Message::Assistant(reply));
@@ -3136,6 +3138,37 @@ mod tests {
             Event::ChatCard { card: ChatCard::Drafts(_), .. }
         )).count(), 1);
         assert!(events.iter().all(|event| !matches!(event, Event::Text { .. })));
+    }
+
+    #[tokio::test]
+    async fn quiz_repairs_invalid_answer_key_and_continues_unfinished_work() {
+        let answer = |id: &str, name: &str, args: serde_json::Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: args.to_string() }],
+            ..Reply::default()
+        };
+        let mut card = json!({"title":"Practice","complete":false,"questions":[
+            {"prompt":"2 + 3?","options":["5","6"],"correct_index":2,"explanation":"Two plus three equals five."}
+        ]});
+        let invalid = answer("invalid", quiz::TOOL, card.clone());
+        card["questions"][0]["correct_index"] = json!(0);
+        let provider = ScriptedProvider::new([
+            answer("load", deferred_tools::LOAD, json!({"names":[quiz::TOOL]})),
+            invalid, answer("shown", quiz::TOOL, card),
+            Reply { text: "Try counting in pairs.".into(), ..Default::default() },
+        ]);
+        let host = VisualHost::default();
+        let result = run_session(&provider, None, &[], TurnInput {
+            id: "practice".into(), prompt: "Give me one arithmetic quiz question and then a separate study tip.".into(), plan: false,
+        }, &host, CancellationToken::new(), Extensions {
+            defer_builtin_tools: true, ..Default::default()
+        }).await.unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert!(!requests[0].1.contains(&quiz::TOOL));
+        assert!(requests[1].1.contains(&quiz::TOOL));
+        assert!(matches!(result.messages.last(), Some(Message::Assistant(reply)) if reply.text == "Try counting in pairs."));
+        let events = host.0.lock().unwrap();
+        assert!(events.iter().any(|e| matches!(e, Event::ToolFinished { id, status: ToolStatus::Failed, .. } if id == "invalid")));
+        assert_eq!(events.iter().filter(|e| matches!(e, Event::ChatCard { card: ChatCard::Quiz(_), .. })).count(), 1);
     }
 
     #[tokio::test]

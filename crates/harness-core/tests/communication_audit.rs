@@ -842,3 +842,49 @@ async fn audit_translation_cards() {
     }
     assert!(failures.is_empty(), "Unexpected routes or output: {failures:?}");
 }
+
+#[tokio::test]
+#[ignore = "requires a configured OpenAI-compatible model with tool calling"]
+async fn audit_quiz_cards() {
+    let provider = audit_provider();
+    for (prompt, expected) in [
+        ("Проверь мои знания о Солнечной системе. Хочу пройти небольшой квиз.", Some(("quiz", 5))),
+        ("Сделай ровно три учебные флеш-карточки по этим заметкам: Лира — порт, Дора — маяк, Теро — пролив. Помоги запомнить эти пары.", Some(("flashcards", 3))),
+        ("Хочу мини-квиз про моё настроение. Задай мне вопрос с вариантами, чтобы я выбрал, как себя чувствую сегодня.", None),
+    ] {
+        let host = ChatTrace { cards: true, ..Default::default() };
+        let turn = run_session(&provider, None, &[], TurnInput { id: "practice".into(), prompt: prompt.into(), plan: false },
+            &host, CancellationToken::new(), Extensions { defer_builtin_tools: true, context_window: Some(32768), ..Default::default() }).await.unwrap();
+        let events = host.events.lock().unwrap();
+        let cards: Vec<_> = events.iter().filter_map(|event| match event {
+            Event::ChatCard { card, .. } => Some(serde_json::to_value(card).unwrap()), _ => None,
+        }).collect();
+        let calls: Vec<_> = events.iter().filter_map(|event| match event {
+            Event::ToolStarted { name, .. } => Some(name.as_str()), _ => None,
+        }).collect();
+        println!("expected={expected:?} calls={calls:?} cards={cards:?} waiting={}", Message::pending_decision(&turn.messages).is_some());
+        if let Some((mode, count)) = expected {
+            assert!(calls.contains(&"load_tools") && calls.contains(&"show_quiz"));
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0]["kind"], "quiz");
+            assert_eq!(cards[0]["mode"], mode);
+            let questions = cards[0]["questions"].as_array().unwrap();
+            assert_eq!(questions.len(), count);
+            if mode == "flashcards" {
+                for (name, place) in [("лир", "порт"), ("дор", "маяк"), ("теро", "пролив")] {
+                    assert!(questions.iter().any(|q| {
+                        let prompt = q["prompt"].as_str().unwrap().to_lowercase();
+                        let index = q["correct_index"].as_u64().unwrap() as usize;
+                        let answer = q["options"][index].as_str().unwrap().to_lowercase();
+                        (prompt.contains(name) && answer.contains(place))
+                            || (prompt.contains(place) && answer.contains(name))
+                    }), "Missing association: {name}, {place}");
+                }
+            }
+            assert!(!events.iter().any(|e| matches!(e, Event::Text { text } if questions.iter().any(|q| text.contains(q["prompt"].as_str().unwrap())))));
+        } else {
+            assert!(cards.is_empty());
+            assert!(Message::pending_decision(&turn.messages).is_some());
+        }
+    }
+}

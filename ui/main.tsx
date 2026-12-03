@@ -1593,6 +1593,9 @@ function App() {
                     updateChat(chat.id, current => ({ prompt: [current.prompt.trimEnd(), text].filter(Boolean).join('\n\n') }));
                     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Task"]')?.focus());
                   }}
+                  onQuizProgress={chat.archived || entry.kind !== 'chat-card' || entry.card.kind !== 'quiz' ? undefined : progress =>
+                    updateChat(chat.id, current => ({ entries: current.entries.map(item =>
+                      item.kind === 'chat-card' && item.id === entry.id ? { ...item, quizProgress: progress } : item) }))}
                   onSaveVisual={incognito || chat.archived || entry.kind !== 'chat-card' ? undefined : async (title, html) => {
                     const file = await saveVisualArtifact(chat.id, title, html);
                     append(chat.id, { id: id(), kind: 'artifact', file });

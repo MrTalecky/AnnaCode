@@ -116,7 +116,18 @@ export type TranslationCard = {
   pronunciation?: string;
   note?: string;
 };
-export type ChatCard = TranslationCard | InstructionCard | VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
+export type PracticeMode = 'quiz' | 'flashcards';
+export type QuizCard = {
+  kind: 'quiz'; title: string; mode: PracticeMode;
+  questions: {
+    prompt: string; options: string[]; correct_index: number; explanation: string;
+    hint?: string; correct_feedback?: string; incorrect_feedback?: string;
+  }[];
+};
+export type QuizProgress = {
+  mode: PracticeMode; question: number; answers: number[]; flashcard: number; flipped: boolean;
+};
+export type ChatCard = QuizCard | TranslationCard | InstructionCard | VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
 
 export function chartData(card: ChartCard): [string[], (string | number)[][]] {
   if (card.labels) {
@@ -158,6 +169,10 @@ function cardBodyMarkdown(card: ChatCard) {
     ].join('\n'));
     return [card.intro, ...groups].filter(Boolean).join('\n\n');
   }
+  if (card.kind === 'quiz') return [`## ${escape(card.title)}`, ...card.questions.map((q, i) => [
+    `${i + 1}. ${escape(q.prompt)}`, ...q.options.map(option => '   - ' + escape(option)),
+    '   **' + escape(q.options[q.correct_index]) + '** — ' + escape(q.explanation),
+  ].join('\n'))].join('\n\n');
   if (card.kind === 'translation') return [
     '### ' + escape(card.source_language), escape(card.source_text),
     '### ' + escape(card.target_language), escape(card.translation),

@@ -35,6 +35,12 @@ try {
         if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
           id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',worktree:'/tmp/worktree',prompt:'',preset:'custom',
           connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished',complete:true},
+            {id:'practice',kind:'chat-card',card:{kind:'quiz',title:'Orbit practice',mode:'flashcards',questions:[
+              {prompt:'Which planet has prominent rings?',options:['Mars','Saturn'],correct_index:1,
+                explanation:'Saturn has bright rings of ice.',hint:'Think of ice rings.'},
+              {prompt:'Which planet is closest to the Sun?',options:['Mercury','Earth'],correct_index:0,
+                correct_feedback:'Exactly!',explanation:'Mercury has the smallest orbit.'},
+            ]}},
             {id:'translated',kind:'chat-card',card:{kind:'translation',source_language:'English',target_language:'Japanese',source_lang:'en',target_lang:'ja',
               source_text:'Thank you for the invitation.',translation:'お招きありがとうございます。',pronunciation:'Omaneki arigatō gozaimasu.',note:'A polite reply.'}},
             {id:'coffee-question',kind:'user',text:'Chart the price of coffee'},
@@ -114,6 +120,32 @@ try {
         await page.getByRole('button',{name:'Workspace panels'}).click();
         await page.getByRole('menuitemcheckbox',{name,exact:true}).click();
       }
+      const quiz = page.getByRole('article',{name:'Orbit practice'});
+      const quizButton = name => quiz.getByRole('button',{name,exact:true});
+      assert.equal(await quiz.getByRole('tab',{name:'Flashcards'}).getAttribute('aria-selected'),'true');
+      assert.equal(await quiz.getByText('Saturn has bright rings of ice.').isVisible(),false);
+      await quizButton('Reveal answer').click();
+      await quiz.getByRole('status').getByText('Saturn').waitFor();
+      await quizButton('Next').click();
+      assert.equal(await quizButton('Next').isDisabled(),true);
+      await quiz.getByRole('tab',{name:'Quiz',exact:true}).click();
+      await quiz.locator('summary').click();
+      await quiz.getByText('Think of ice rings.',{exact:false}).waitFor();
+      await quizButton('Mars').click();
+      assert.match(await quiz.getByRole('status').innerText(),/Not quite.*Saturn.*rings of ice/s);
+      assert.equal(await quizButton('Saturn').isDisabled(),true);
+      await quizButton('Next question').click();
+      await quizButton('Mercury').click();
+      assert.match(await quiz.getByRole('status').innerText(),/Exactly!.*smallest orbit/s);
+      await quizButton('See score').click();
+      await page.reload();
+      await quiz.getByText('Score · 1 / 2',{exact:true}).waitFor();
+      await quiz.getByRole('tab',{name:'Flashcards'}).click();
+      await quiz.getByText('Card 2 / 2',{exact:true}).waitFor();
+      await quiz.getByRole('tab',{name:'Quiz',exact:true}).click();
+      await quizButton('Try again').click();
+      assert.equal(await quizButton('Mars').isEnabled(),true);
+      assert.equal(await page.evaluate(() => window.sentReview),undefined);
       const translation=page.getByRole('article',{name:'English → Japanese'});
       await translation.getByText('Omaneki arigatō gozaimasu.').waitFor();
       assert.equal(await translation.getByText('お招きありがとうございます。').getAttribute('lang'),'ja');

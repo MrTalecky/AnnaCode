@@ -1,6 +1,6 @@
 import type { DiffComment } from './diff-review';
 import type { TraceEntry } from './activity-trace';
-import type { ChatCard, VisualCaption } from './chat-cards';
+import type { ChatCard, QuizProgress, VisualCaption } from './chat-cards';
 import type { AgentDecision, Artifact, BrowserPage, ChatAttachment, CloudProvider, Connection, ConnectorSuggestion, ModelProfile, OutputChoice, Permission, ProviderConnection, WorktreeDiff } from './desktop';
 
 export type QueuedMessage = { id: string; text: string; files?: ChatAttachment[]; output?: OutputChoice };
@@ -14,7 +14,7 @@ export type Entry =
   | { id: string; kind: 'agent'; text: string; replyTo?: string; complete?: boolean; at?: number; artifactDelivery?: ArtifactDelivery }
   | { id: string; kind: 'task-start'; text: string; mode: 'start' | 'prepare_only' }
   | { id: string; kind: 'agent-message'; text: string; replyTo?: string; at?: number }
-  | { id: string; kind: 'chat-card'; card: ChatCard; caption?: VisualCaption }
+  | { id: string; kind: 'chat-card'; card: ChatCard; caption?: VisualCaption; quizProgress?: QuizProgress }
   | BrowserPageEntry
   | { id: string; kind: 'connector-suggestion'; suggestion: ConnectorSuggestion; dismissed?: boolean }
   | { id: string; kind: 'error'; text: string }

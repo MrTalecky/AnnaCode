@@ -18,6 +18,7 @@ pub enum ChatCard {
     Chart(Chart),
     Diagram(diagram::Diagram),
     Instructions(Instructions),
+    Quiz(crate::quiz::Quiz),
     Translation(crate::translation::Translation),
     Drafts(crate::message_drafts::Drafts),
     Interactive(InteractiveVisual),
@@ -145,7 +146,7 @@ struct Instruction {
     detail: String,
 }
 
-pub(crate) fn tools() -> [ToolSpec; 6] {
+pub(crate) fn tools() -> [ToolSpec; 7] {
     let caption = json!({"type":"object","properties":{
         "lead_in":{"type":"string","maxLength":280,"description":"Optional sentence shown directly before this visual. Explain what to look for when the title and context do not suffice."},
         "takeaway":{"type":"string","maxLength":360,"description":"Optional new insight or implication shown directly after the visual. Omit if it would repeat labels, steps or data."},
@@ -191,6 +192,7 @@ pub(crate) fn tools() -> [ToolSpec; 6] {
                 },"required":["name","values"],"additionalProperties":false}}
             },"required":["title","style","series","caption"],"additionalProperties":false}),
         },
+        crate::quiz::spec(),
         crate::translation::spec(),
         ToolSpec {
             name: "show_instructions",
@@ -214,7 +216,7 @@ pub(crate) fn tools() -> [ToolSpec; 6] {
 }
 
 pub(crate) fn handles(name: &str) -> bool {
-    is_visual(name) || matches!(name, ITINERARY | "show_instructions" | crate::translation::TOOL)
+    is_visual(name) || matches!(name, ITINERARY | "show_instructions" | crate::translation::TOOL | crate::quiz::TOOL)
 }
 
 pub(crate) fn is_visual(name: &str) -> bool {
@@ -251,6 +253,12 @@ pub(crate) fn show(call: &ToolCall, host: &impl Host, policy: CaptionPolicy, pro
                 _ => ChatCard::Interactive(interactive(arguments)?),
             };
             (card, caption)
+        }
+        crate::quiz::TOOL => {
+            let quiz = crate::quiz::parse(&call.arguments)?;
+            let complete = quiz.complete;
+            host.emit(Event::ChatCard { card: ChatCard::Quiz(quiz), caption: None });
+            return Ok(("Practice card delivered. Continue only for other requested work.".into(), complete));
         }
         crate::translation::TOOL => {
             let card = crate::translation::parse(&call.arguments, prompt)?;
