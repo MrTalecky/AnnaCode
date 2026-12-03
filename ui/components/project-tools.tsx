@@ -2,9 +2,10 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Braces, ChevronRight, FileCode2, FileText, Folder, FolderOpen } from 'lucide-react';
+import { ChevronRight, Folder, FolderOpen } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SourceDiscussion } from './highlighted-code';
+import { FileIcon } from '@react-symbols/icons/utils';
 import { DocumentReader } from './project-document';
 import { ProjectEditorMenu } from './project-editor-menu';
 import { ProjectHtmlPreview, ProjectPdfPreview } from './project-preview';
@@ -41,9 +42,6 @@ function Directory({ location, workspace, selected, select, onError }: {
     const path = location.path ? location.path + '/' + name : name;
     const expanded = open.includes(name);
     const FolderIcon = expanded ? FolderOpen : Folder;
-    const ext = name.split('.').at(-1)?.toLowerCase();
-    const Icon = /^(jsonc?|toml|ya?ml)$/.test(ext ?? '') ? Braces
-      : /^(ts|tsx|js|jsx|mjs|rs|go|py|rb|sh|css|html|java|swift|cpp|c|h)$/.test(ext ?? '') ? FileCode2 : FileText;
     return <li key={name}>{folder ? <>
       <button className="project-tree-row" type="button" aria-expanded={expanded} title={name}
         onClick={() => setOpen(items => items.includes(name) ? items.filter(item => item !== name) : [...items, name])}>
@@ -55,7 +53,7 @@ function Directory({ location, workspace, selected, select, onError }: {
     </> : <ProjectEditorMenu location={{ ...location, path, workingPath: workspace }} onError={onError}>
       <button className="project-tree-row" data-current={selected === path || undefined}
         aria-current={selected === path ? 'true' : undefined} type="button" title={name} onClick={() => select(path)}>
-        <span className="tree-chevron" aria-hidden="true"/><Icon className={Icon === FileText ? 'tree-file' : 'tree-code'} size={14} aria-hidden="true"/>
+        <span className="tree-chevron" aria-hidden="true"/><FileIcon fileName={name} autoAssign width={16} height={16} aria-hidden="true"/>
         <span className="tree-label">{name}</span>
       </button>
     </ProjectEditorMenu>}</li>;

@@ -4,16 +4,9 @@ import { weatherData, weatherPlace, type ChatCard, type DraftCard, type Itinerar
 import type { Artifact } from '../desktop';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 import { VisualCardView } from './visual-card';
+import { CardDataTable } from './card-data-table';
 import { ImageGallery } from './image-gallery';
 import { CopyAction } from './reply-actions';
-
-function DataTable({ data: [columns, rows] }: { data: [(string | number)[], (string | number)[][]] }) {
-  return <div className="chat-card-table" tabIndex={0} role="region" aria-label="Data table">
-    <table><thead><tr>{columns.map((column, index) => <th scope="col" key={index}>{column}</th>)}</tr></thead>
-      <tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody>
-    </table>
-  </div>;
-}
 
 function Itinerary({ card, titleId }: { card: ItineraryCard; titleId: string }) {
   return <>
@@ -52,7 +45,7 @@ function Weather({ card, titleId }: { card: WeatherCard; titleId: string }) {
         {card.feels_like !== null && <span>Feels like {card.feels_like} {card.unit}</span>}
       </div>
     </div>
-    {card.forecast.length > 0 && <DataTable data={weatherData(card)} />}
+    {card.forecast.length > 0 && <CardDataTable label="Forecast data" data={weatherData(card)} />}
     <div className="weather-links">
       <a className="weather-source" href={card.source.url} rel="noreferrer" target="_blank">{card.source.name}<ArrowUpRight size={13} aria-hidden="true" /></a>
       <a className="weather-source" href={map} rel="noreferrer" target="_blank"><MapPin size={13} aria-hidden="true" />Open map</a>

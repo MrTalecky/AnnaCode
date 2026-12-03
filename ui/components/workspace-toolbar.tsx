@@ -11,11 +11,11 @@ const pageTitles: Record<Exclude<View, 'session'>, string> = {
   plugins: 'Plugins', scheduled: 'Scheduled', customize: 'Customize',
 };
 
-export function WorkspaceToolbar({ panes = [], onPane, chat, data, view, sidebarHidden, canBack, canForward, busy, canExport, exporting, changesOpen, devPreviewOpen, browserOpen, onBrowser, sideChatOpen, onSideChat, attention, onDevPreview, onWorktree, onSidebar, onHistory, onSearch, onMode, onChatAction, onChanges, onRevealProject, onExport, onIncognito }: {
+export function WorkspaceToolbar({ panes = [], onPane, chat, data, view, sidebarHidden, canBack, canForward, busy, canExport, exporting, changesOpen, devPreviewOpen, browserOpen, onBrowser, attention, onDevPreview, onWorktree, onSidebar, onHistory, onSearch, onMode, onChatAction, onChanges, onRevealProject, onExport, onIncognito }: {
   panes?: ProjectPane[]; onPane: (pane: ProjectPane) => void; chat: Chat; data: ChatMenuData; view: View; sidebarHidden: boolean; canBack: boolean; canForward: boolean;
   busy: boolean; canExport: boolean; exporting: boolean;
   changesOpen: boolean; devPreviewOpen: boolean; onDevPreview: () => void; onWorktree: () => void;
-  browserOpen?: boolean; onBrowser?: () => void; sideChatOpen?: boolean; onSideChat?: () => void;
+  browserOpen?: boolean; onBrowser?: () => void;
   attention: Partial<Record<Mode, ModeAttention>>;
   onSidebar: () => void; onHistory: (direction: -1 | 1) => void; onSearch: (trigger: HTMLElement) => void; onMode: (mode: Mode) => void;
   onChatAction: (action: ChatAction) => void; onChanges: () => void; onRevealProject: () => void; onExport: () => void; onIncognito?: () => void;
@@ -56,8 +56,6 @@ export function WorkspaceToolbar({ panes = [], onPane, chat, data, view, sidebar
           </ChatActionsMenu>
         </h1>
         <div className="header-actions">
-          {onSideChat && <Button variant="ghost" size="sm" aria-label="Side chat" aria-expanded={sideChatOpen}
-            title="Side chat (⌘/Ctrl+;)" onClick={onSideChat}><MessageSquare size={16} aria-hidden="true"/></Button>}
           {chat.mode === 'code' ? <Menu.Root><Menu.Trigger asChild>
             <Button variant="ghost" size="sm" aria-label="Workspace panels" title="Workspace panels"><PanelRight size={18}/></Button>
           </Menu.Trigger><Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={6}>

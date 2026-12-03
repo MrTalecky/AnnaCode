@@ -8,7 +8,7 @@ import { Dialog, DialogContent } from './components/arc/dialog/dialog';
 import { Input } from './components/arc/input/input';
 import { MarkdownReply } from './components/markdown-reply';
 import { ChatCardView } from './components/chat-card';
-import { CopyAction, ReplyActions } from './components/reply-actions';
+import { SideQuestionAction, CopyAction, ReplyActions } from './components/reply-actions';
 import type { Artifact } from './desktop';
 import { ThoughtLine, ThoughtTrace } from './components/thought-line';
 import { toolLabel, toolStatus } from './activity-trace';
@@ -420,7 +420,8 @@ export function ActivityEntry({ entry, pending = false, status, onReview, onPrev
 }) {
   if (entry.kind === 'trace') return <ThoughtTrace trace={entry} status={status} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
   if (entry.kind === 'thought') return <ThoughtLine duration={entry.duration} />;
-  if (entry.kind === 'chat-card') return <ChatCardView card={entry.card} caption={entry.caption} onFollowUp={onVisualFollowUp} onSave={onSaveVisual} />;
+  if (entry.kind === 'chat-card') return <><ChatCardView card={entry.card} caption={entry.caption} onFollowUp={onVisualFollowUp} onSave={onSaveVisual} />
+    {onSideQuestion && <div className="reply-actions" aria-label="Card actions"><SideQuestionAction onClick={onSideQuestion}/></div>}</>;
   if (entry.kind === 'connector-suggestion') {
     if (entry.dismissed) return null;
     const { id, label, operation, purpose } = entry.suggestion;
@@ -487,6 +488,7 @@ export function ActivityEntry({ entry, pending = false, status, onReview, onPrev
     </> : entry.text && <>
       <p>{entry.text}</p>
       {entry.text.trim() && <div className="reply-actions message-actions" role="group" aria-label="Message actions">
+        {onSideQuestion && <SideQuestionAction onClick={onSideQuestion}/>}
         <CopyAction label="Copy message" getText={() => entry.text} />
       </div>}
     </>}

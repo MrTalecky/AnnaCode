@@ -7,6 +7,9 @@ import { plot, visualHtml, visualImageUrl, visualSeriesColors, visualSnapshot } 
 import { layoutDiagram, type DiagramLayout } from '../diagram-layout';
 import { diagramSnapshot } from '../diagram-svg';
 import { DiagramView, useDiagramTheme } from './diagram-view';
+import { LineChart } from './arc/line-chart/line-chart';
+import { Slider } from './arc/slider/slider';
+import { CardDataTable } from './card-data-table';
 import { BarChart } from './arc/bar-chart/bar-chart';
 import { Button } from './arc/button/button';
 import { Dialog, DialogContent, DialogTrigger } from './arc/dialog/dialog';
@@ -19,7 +22,7 @@ function Chart({ card, selection, select }: {
   const panel = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
   const { active, enabled } = selection;
-  const [columns, rows] = chartData(card);
+  const dark = useDiagramTheme(true);
   const pointCount = card.labels?.length ?? Math.max(...enabled.map(index => card.series[index].values.length));
   const selected = Math.min(active, pointCount - 1);
   useLayoutEffect(() => {
@@ -33,6 +36,9 @@ function Chart({ card, selection, select }: {
   }, []);
   const arcBars = card.style === 'bar' && card.series.length === 1 && card.labels?.length === card.series[0].values.length &&
       pointCount > 0 && pointCount <= 48 && card.series[0].values.every(value => Number.isSafeInteger(value) && value >= 0);
+  const labels = card.labels;
+  const arcLines = card.style === 'line' && labels && labels.length >= 2 &&
+    card.series.every(series => series.values.length === labels.length);
   return <div ref={panel} className="visual-chart">
     {card.y_label && <div className="chat-card-meta">{card.y_label}</div>}
     {arcBars
@@ -41,7 +47,14 @@ function Chart({ card, selection, select }: {
           categoryLabel={card.x_label ?? 'Category'} valueLabel={card.y_label ?? 'Value'} data={card.series[0].values.map((value, i) => ({
             key: String(i), value, label: card.labels![i], axisLabel: card.labels![i],
           }))}/>
-      : <img className="visual-plot" src={visualImageUrl(plot(card, width, enabled, selected < 0 ? null : selected))}
+      : arcLines ? <LineChart label={card.title} curve="linear" legend={false}
+          categoryLabel={card.x_label ?? 'Point'} inspectedIndex={selected < 0 ? null : selected}
+          onActiveChange={index => { if (index !== null && index !== active) select({ ...selection, active: index }); }}
+          series={card.series.map((series, index) => ({ key: String(index), label: series.name, color: visualSeriesColors[index] }))}
+          hiddenSeries={card.series.flatMap((_, index) => enabled.includes(index) ? [] : [String(index)])}
+          data={labels.map((label, index) => ({ key: String(index), label, axisLabel: label,
+            values: Object.fromEntries(card.series.map((series, key) => [String(key), series.values[index]])) }))}/>
+      : <img className="visual-plot" src={visualImageUrl(plot(card, width, enabled, selected < 0 ? null : selected, false, dark))}
       alt={`${card.title} · ${card.style} chart`}
       onClick={card.labels ? event => {
         const { left, width } = event.currentTarget.getBoundingClientRect();
@@ -50,10 +63,9 @@ function Chart({ card, selection, select }: {
       } : undefined} />}
     {card.x_label && <div className="chat-card-meta chart-x-label">{card.x_label}</div>}
     <div className="visual-chart-controls">
-      {!arcBars && <label className="visual-slider"><span>Inspect point</span>
-        <input aria-label="Inspect point" type="range" min={0} max={pointCount - 1} step={1} value={Math.max(0, selected)}
-          onChange={event => select({ ...selection, active: Number(event.currentTarget.value) })} />
-      </label>}
+      {!arcBars && pointCount > 1 && <Slider className="point-inspector" label="Inspect point" min={0} max={pointCount - 1}
+        value={Math.max(0, selected)} format={index => labels?.[index] ?? String(index + 1)} showValue={false}
+        onValueChange={active => select({ ...selection, active })}/>}
       {selected >= 0 && <output className="visual-value">
         {card.labels && <strong>{card.labels[selected]}</strong>}
         {enabled.map(index => {
@@ -71,11 +83,7 @@ function Chart({ card, selection, select }: {
         style={{ '--series-color': visualSeriesColors[index] } as CSSProperties}>{series.name}</button>)}
     </div>}
     <details className="chart-values"><summary>Data</summary>
-      <div className="chat-card-table" tabIndex={0} role="region" aria-label="Chart data">
-        <table><thead><tr>{columns.map((column, i) => <th scope="col" key={i}>{column}</th>)}</tr></thead>
-          <tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
-        </table>
-      </div>
+      <CardDataTable data={chartData(card)} label="Chart data"/>
     </details>
   </div>;
 }
@@ -88,13 +96,8 @@ function VisualBody({ card, selection, select }: {
   const slider = card.control === 'slider';
   const selected = Math.max(0, active);
   return <>
-    {slider && <label className="visual-slider">
-      <span>{card.control_label}</span>
-      <input type="range" min={0} max={card.states.length - 1} step={1} value={selected}
-        aria-valuetext={card.states[selected].label}
-        onChange={event => select({ ...selection, active: Number(event.currentTarget.value) })} />
-      <output>{card.states[selected].label}</output>
-    </label>}
+    {slider && card.states.length > 1 && <Slider label={card.control_label} value={selected} max={card.states.length - 1}
+      format={index => card.states[index].label} onValueChange={active => select({ ...selection, active })}/>}
     <div className="visual-options" data-slider={slider || undefined}>
       {card.states.map((state, index) => slider && index !== selected ? null :
         <section key={index} className="visual-option" data-selected={active === index || undefined}>

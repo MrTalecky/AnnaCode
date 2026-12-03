@@ -5,6 +5,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { cardMarkdown } from './chat-cards';
 import { SideChat, emptySideThread, type SideThread } from './components/side-chat';
 import { DetachedWorkspace, openWorkspaceWindow, returnWorkspaceWindow, type DockSession } from './components/detached-workspace';
 import { documentDraftKey, readDocumentDraft } from './document-drafts';
@@ -324,7 +325,10 @@ function App() {
     const thread = sideThreads[chatId] ?? emptySideThread;
     const question = thread.draft.trim();
     if (!canSideChat || !question || sidePending.current.has(chatId)) return;
-    if (new TextEncoder().encode(question).length > 8000) {
+    const anchoredQuestion = (text: string, anchor?: SideThread['anchor']) => anchor
+      ? `Selected message (${anchor.role}):\n> ${anchor.text.replaceAll('\n', '\n> ')}\n\n${text}` : text;
+    const requestQuestion = anchoredQuestion(question, thread.anchor);
+    if (new TextEncoder().encode(requestQuestion).length > 8000) {
       updateSideThread(chatId, current => ({ ...current, error: 'Shorten the side question to 8 KiB.' }));
       return;
     }
@@ -332,17 +336,18 @@ function App() {
     let remaining = 16000;
     const encoder = new TextEncoder();
     for (const exchange of thread.exchanges.slice(-8).reverse()) {
-      remaining -= encoder.encode(exchange.question + exchange.answer).length;
+      const previousQuestion = anchoredQuestion(exchange.question, exchange.anchor);
+      remaining -= encoder.encode(previousQuestion + exchange.answer).length;
       if (remaining < 0) break;
-      previous.unshift(exchange);
+      previous.unshift({ question: previousQuestion, answer: exchange.answer });
     }
     sidePending.current.add(chatId);
     updateSideThread(chatId, current => ({ ...current, draft: '', pending: question, error: undefined }));
     try {
       const answer = await invoke<string>('ask_code_side_chat', {
-        sessionId: chatId, connection: modelConnection(chat), question, previous,
+        sessionId: chatId, connection: modelConnection(chat), question: requestQuestion, previous,
       });
-      updateSideThread(chatId, current => ({ ...current, pending: undefined, exchanges: [...current.exchanges, { question, answer }] }));
+      updateSideThread(chatId, current => ({ ...current, pending: undefined, anchor: current.anchor === thread.anchor ? undefined : current.anchor, exchanges: [...current.exchanges, { question, answer, anchor: thread.anchor }] }));
     } catch (reason) {
       updateSideThread(chatId, current => ({ ...current, draft: current.draft || question, pending: undefined, error: String(reason) }));
     } finally { sidePending.current.delete(chatId); }
@@ -1523,7 +1528,6 @@ function App() {
         panes={changesOpen ? changes?.panes : []} onPane={pane => animatePanels(() => toggleProjectPane(pane))}
         onWorktree={() => void isolateCodeSession(chat)}
         browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
-        sideChatOpen={sideChatOpen} onSideChat={canSideChat ? toggleSideChat : undefined}
         onDevPreview={() => devPreviewOpen ? setDevPreviewChat(undefined) : openDevPreview(chat.id)}
         onSidebar={toggleSidebar} onHistory={traverseHistory} onSearch={openSearch} onMode={switchMode}
         onChatAction={action => chatMenuAction(chat.id, action)} onChanges={() => changesOpen ? closeChanges() : openChanges()}
@@ -1577,8 +1581,10 @@ function App() {
                   }} />
                   : entry.kind === 'artifact' ? <ArtifactCard compact key={entry.id} file={entry.file} onPreview={previewFile}
                   selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
-                  onSideQuestion={canSideChat && entry.kind === 'agent' ? () => {
-                    updateSideThread(chat.id, current => ({ ...current, draft: current.draft || '> ' + entry.text.slice(0, 800).replaceAll('\n', '\n> ') + '\n\n' }));
+                  onSideQuestion={canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
+                    const text = entry.kind === 'chat-card' ? cardMarkdown(entry.card, entry.caption) : entry.text;
+                    const anchor = { id: entry.id, role: entry.kind === 'user' ? 'You' : 'Agent', text: Array.from(text).slice(0, 800).join('') };
+                    updateSideThread(chat.id, current => ({ ...current, anchor }));
                     setSideOpen(chat.id);
                   } : undefined} replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(replies.get(entry.id)!) : undefined} onReview={chat.folder && !incognito ? openChanges : undefined}
                   onPreview={incognito ? undefined : previewFile} onHistoryLink={incognito ? undefined : openHistoryMessage}

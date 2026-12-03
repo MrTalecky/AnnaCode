@@ -3,8 +3,9 @@ import { ArrowUp, X } from 'lucide-react';
 import { Button } from './arc/button/button';
 import { MarkdownReply } from './markdown-reply';
 
-export type SideExchange = { question: string; answer: string };
-export type SideThread = { draft: string; exchanges: SideExchange[]; pending?: string; error?: string };
+export type SideAnchor = { id: string; role: string; text: string };
+export type SideExchange = { anchor?: SideAnchor; question: string; answer: string };
+export type SideThread = { anchor?: SideAnchor; draft: string; exchanges: SideExchange[]; pending?: string; error?: string };
 export const emptySideThread: SideThread = { draft: '', exchanges: [] };
 
 export function SideChat({ thread, onDraft, onAsk, onClose }: {
@@ -22,7 +23,8 @@ export function SideChat({ thread, onDraft, onAsk, onClose }: {
     </header>
     <div className="side-chat-transcript" ref={transcript} role="log" aria-label="Side chat messages">
       {!thread.exchanges.length && !thread.pending && <p className="changes-meta">Ask about this Code session.</p>}
-      {thread.exchanges.map(({ question, answer }, index) => <div key={index} className="side-chat-exchange">
+      {thread.exchanges.map(({ question, answer, anchor }, index) => <div key={index} className="side-chat-exchange">
+        {anchor && <blockquote className="side-anchor"><strong>{anchor.role}</strong>{anchor.text}</blockquote>}
         <p className="side-chat-question">{question}</p>
         <MarkdownReply text={answer}/>
       </div>)}
@@ -30,6 +32,7 @@ export function SideChat({ thread, onDraft, onAsk, onClose }: {
       {thread.error && <p className="activity-error" role="alert">{thread.error}</p>}
     </div>
     <form className="side-chat-form" onSubmit={event => { event.preventDefault(); onAsk(); }}>
+      {thread.anchor && <blockquote className="side-anchor"><strong>{thread.anchor.role}</strong>{thread.anchor.text}</blockquote>}
       <textarea aria-label="Side question" autoFocus placeholder="Ask a side question…" rows={2}
         maxLength={4000} value={thread.draft} onChange={event => onDraft(event.currentTarget.value)}
         onKeyDown={event => {

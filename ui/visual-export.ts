@@ -33,11 +33,11 @@ function wrap(text: string, width: number) {
 
 export type Snapshot = { width: number; height: number; svg: string };
 
-function svg(title: string, width: number, height: number, body: string): Snapshot {
-  return { width, height, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><title>${escape(title)}</title><rect width="100%" height="100%" rx="12" fill="#fff"/><g fill="#24233a" font-family="system-ui, sans-serif">${body}</g></svg>` };
+function svg(title: string, width: number, height: number, body: string, dark = false): Snapshot {
+  return { width, height, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><title>${escape(title)}</title><rect width="100%" height="100%" rx="12" fill="${dark ? '#1d1d21' : '#fff'}"/><g fill="${dark ? '#dedce6' : '#24233a'}" font-family="system-ui, sans-serif">${body}</g></svg>` };
 }
 
-export function plot(card: ChartCard, width: number, enabled: number[], selected: number | null, withTitle = false) {
+export function plot(card: ChartCard, width: number, enabled: number[], selected: number | null, withTitle = false, dark = false) {
   const height = withTitle ? 342 : 246;
   const series = enabled.map(index => ({
     index, points: card.series[index].values.map((y, i) => ({ x: card.series[index].x_values?.[i] ?? i, y })),
@@ -60,6 +60,7 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
   const y = (n: number) => bottom - (bottom - top) * (n - min) / (max - min);
   const line = (x1: number, y1: number, x2: number, y2: number, stroke: string) =>
     `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}"/>`;
+  const axisText = dark ? '#b7b3c7' : '#66647b';
   const content: string[] = [];
   if (withTitle) {
     wrap(card.title, width - 36).slice(0, 2).forEach((text, i) => content.push(label(text, 18, 30 + i * 19, 17, 'font-weight="700"')));
@@ -68,7 +69,7 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
   }
   for (let i = 0; i < 5; i++) {
     const tick = min + (max - min) * i / 4;
-    content.push(line(left, y(tick), right, y(tick), '#e2e1ec'), label(formatAxis(tick), left - 7, y(tick) + 4, 11, 'text-anchor="end" fill="#66647b"'));
+    content.push(line(left, y(tick), right, y(tick), dark ? '#45434e' : '#e2e1ec'), label(formatAxis(tick), left - 7, y(tick) + 4, 11, `text-anchor="end" fill="${axisText}"`));
   }
   const categories = card.labels ?? (xMin === xMax ? [formatAxis(xMin)] : [formatAxis(xMin), formatAxis(xMax)]);
   const every = Math.ceil(categories.length / Math.max(2, Math.floor((right - left) / 67)));
@@ -77,11 +78,11 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
     const at = x(card.labels ? index : index === 0 ? xMin : xMax);
     const chars = Array.from(category);
     const visible = chars.length > 10 ? chars.slice(0, 9).join('') + '…' : category;
-    content.push(label(visible, Math.max(28, Math.min(width - 28, at)), bottom + 20, 11, 'text-anchor="middle" fill="#66647b"'));
+    content.push(label(visible, Math.max(28, Math.min(width - 28, at)), bottom + 20, 11, `text-anchor="middle" fill="${axisText}"`));
   }
   if (selected !== null && card.labels?.[selected]) {
     const at = x(selected);
-    content.push(`<rect x="${at - slot / 2}" y="${top - 4}" width="${slot}" height="${bottom - top + 8}" fill="#ebe5ff" opacity=".8"/>`);
+    content.push(`<rect x="${at - slot / 2}" y="${top - 4}" width="${slot}" height="${bottom - top + 8}" fill="${dark ? '#383049' : '#ebe5ff'}" opacity=".8"/>`);
   }
   for (const [{ index, points }, order] of series.map((item, index) => [item, index] as const)) {
     const color = columns[index];
@@ -106,7 +107,7 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
       content.push(`<circle cx="${xLabel + 4}" cy="${yLabel - 4}" r="3" fill="${color}"/>`, label(name, xLabel + 12, yLabel, 11));
     }
   }
-  return svg(card.title, width, height, content.join(''));
+  return svg(card.title, width, height, content.join(''), dark);
 }
 
 export function visualSnapshot(card: Exclude<VisualCard, DiagramCard>, active: number, enabled?: number[]) {

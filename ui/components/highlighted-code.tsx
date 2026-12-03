@@ -1,13 +1,27 @@
 import { useMemo, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
+import { Button } from './arc/button/button';
+import { Textarea } from './arc/textarea/textarea';
 import hljs from 'highlight.js/lib/common';
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
+import protobuf from 'highlight.js/lib/languages/protobuf';
 import { CodeBlock, CodeBlockContent, CodeBlockLine, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
 
-const aliases: Record<string, string> = { tsx: 'typescript', jsx: 'javascript', mjs: 'javascript', jsonc: 'json', sh: 'bash', zsh: 'bash', yml: 'yaml' };
+hljs.registerLanguage('dockerfile', dockerfile);
+hljs.registerLanguage('protobuf', protobuf);
+
+const aliases: Record<string, string> = { proto: 'protobuf', mk: 'makefile', cjs: 'javascript', cts: 'typescript', mts: 'typescript', tsx: 'typescript', jsx: 'javascript', mjs: 'javascript', jsonc: 'json', sh: 'bash', zsh: 'bash', yml: 'yaml' };
+
+function sourceLanguage(path: string) {
+  const name = path.split('/').at(-1)?.toLowerCase() ?? '';
+  if (/^(dockerfile|containerfile)(\.|$)/.test(name)) return 'dockerfile';
+  if (/^(gnu)?makefile(\.|$)/.test(name)) return 'makefile';
+  const extension = name.split('.').at(-1) ?? '';
+  return aliases[extension] ?? extension;
+}
 
 export function highlightDiffLine(text: string, path: string) {
-  const extension = path.split('.').pop()?.toLowerCase() ?? '';
-  const language = aliases[extension] ?? extension;
+  const language = sourceLanguage(path);
   return hljs.getLanguage(language) ? hljs.highlight(text, { language }).value : undefined;
 }
 
@@ -36,15 +50,16 @@ function highlightedLines(text: string, grammar: string) {
 export function HighlightedCode({ text, title, language = '', discussion }: {
   text: string; title: string; language?: string; discussion?: SourceDiscussion;
 }) {
-  const ext = language.toLowerCase();
+  const grammar = sourceLanguage(title);
+  const lang = hljs.getLanguage(grammar) ? grammar : sourceLanguage(language);
   const lines = useMemo(() => text.replace(/\r?\n$/, '').split(/\r?\n/), [text]);
-  const html = useMemo(() => highlightedLines(text, aliases[ext] ?? ext), [text, ext]);
+  const html = useMemo(() => highlightedLines(text, lang), [text, lang]);
   const [selected, select] = useState<number>();
   const [note, setNote] = useState('');
   return <CodeBlock className="source-block">
     <CodeBlockHeader><CodeBlockTitle>{title}</CodeBlockTitle><CodeBlockCopyButton value={text}/></CodeBlockHeader>
     <CodeBlockContent lineNumbers aria-label="Source code">{lines.map((line, index) =>
-      <CodeBlockLine key={index}>
+      <CodeBlockLine key={index} data-commented={selected === index || undefined}>
         {discussion && <button className="source-comment" type="button" aria-label={'Comment on line ' + (index + 1)}
           aria-expanded={selected === index} onClick={() => { select(selected === index ? undefined : index); setNote(''); }}>
           <MessageSquarePlus size={13}/>
@@ -57,10 +72,10 @@ export function HighlightedCode({ text, title, language = '', discussion }: {
       discussion.add(selected + 1, lines[selected], note.trim());
       select(undefined);
     }}>
-      <label>Comment on line {selected + 1}<textarea aria-label="Source line comment" autoFocus maxLength={2000}
-        value={note} onChange={event => setNote(event.target.value)}/></label>
-      <div className="review-note-actions"><button type="submit" disabled={!note.trim()}>Add comment</button>
-        <button type="button" onClick={() => select(undefined)}>Cancel</button></div>
+      <Textarea label={'Comment on line ' + (selected + 1)} aria-label="Source line comment" autoFocus maxLength={2000}
+        value={note} onChange={event => setNote(event.target.value)}/>
+      <div className="review-note-actions"><Button size="sm" type="submit" disabled={!note.trim()}>Add comment</Button>
+        <Button size="sm" variant="ghost" type="button" onClick={() => select(undefined)}>Cancel</Button></div>
     </form>}
   </CodeBlock>;
 }

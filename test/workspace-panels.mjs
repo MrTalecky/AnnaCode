@@ -34,7 +34,13 @@ try {
         const key = 'agent-harness/workbench/v1';
         if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
           id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',worktree:'/tmp/worktree',prompt:'',preset:'custom',
-          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished',complete:true}],
+          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished',complete:true},
+            {id:'coffee-question',kind:'user',text:'Chart the price of coffee'},
+            {id:'coffee-trace',kind:'trace',startedAt:1,duration:1500,outcome:'complete',steps:[
+              {id:'reason',kind:'reasoning',at:0,text:'Compare prices'},
+              {id:'load',kind:'tool',at:1100,name:'load_tools',input:'{}',status:'succeeded',result:'Loaded'},
+              {id:'draw',kind:'tool',at:1250,name:'show_chart',input:'{}',status:'succeeded',result:'Chart displayed'}]},
+            {id:'coffee',kind:'chat-card',card:{kind:'chart',style:'line',title:'Coffee price',x_label:'Day',y_label:'Price',labels:['Today','Tomorrow'],series:[{name:'Price',values:[100,400],x_values:null}]}}],
         }]}));
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
@@ -89,9 +95,10 @@ try {
             } else window.documentText=args.text;
             return {status:'saved'};
           }
+          if(command==='browse_project' && args.path==='src/Dockerfile.dev')return {kind:'file',working_path:'/tmp/worktree',text:'FROM alpine:latest'};
           if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',working_path:'/tmp/worktree',text:'{"price":42}'};
           if(command==='browse_project' && args.path==='src/report.md')return {kind:'file',working_path:'/tmp/worktree',text:'---\nname: sample\n---\n# Report\n\n| A | B |\n|---|---|\n| 1 | 2 |'};
-          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',working_path:'/tmp/worktree',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',working_path:'/tmp/worktree',text:window.codeText??'const result = 42;\r\n'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false],['report.html',false],['report.pdf',false],['very-long-source-file-name-that-should-stay-on-a-single-line.ts',false]] : [['src',true]]};
+          if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',working_path:'/tmp/worktree',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',working_path:'/tmp/worktree',text:window.codeText??'const result = 42;\r\n'} : {kind:'folder',entries:args.path ? [['Dockerfile.dev',false],['main.ts',false],['README.md',false],['data.json',false],['report.md',false],['report.html',false],['report.pdf',false],['very-long-source-file-name-that-should-stay-on-a-single-line.ts',false]] : [['src',true]]};
           if(command==='start_console') { window.shellStarts=(window.shellStarts||0)+1; return; }
           if(command==='close_console') { window.shellCloses=(window.shellCloses||0)+1; return; }
           if(command==='resize_console') { window.shellRows=args.rows; return; }
@@ -107,6 +114,21 @@ try {
       const chart=page.getByRole('slider',{name:'Builds, explore by day'});
       await chart.press('Home');
       assert.match(await chart.getAttribute('aria-valuetext'),/Mon: 2/);
+      const coffee=page.getByRole('article',{name:'Coffee price'});
+      const inspect=coffee.getByRole('slider',{name:'Inspect point'});
+      await inspect.press('End');
+      assert.match(await coffee.locator('.visual-value').innerText(),/Tomorrow[\s\S]*400/);
+      await coffee.locator('summary').getByText('Data',{exact:true}).click();
+      const prices=coffee.getByRole('region',{name:'Chart data'});
+      await prices.getByRole('button',{name:/Price/}).click();
+      await prices.getByRole('cell',{name:'400',exact:true}).waitFor();
+      await coffee.locator('summary').getByText('Data',{exact:true}).click();
+      const toggleCoffee=page.locator('.finished-activity > summary').filter({hasText:'Thought for 1.1s'});
+      assert.equal(await page.getByText('Drew a chart',{exact:true}).isVisible(),false);
+      await toggleCoffee.click();
+      await page.getByText('Drew a chart',{exact:true}).waitFor();
+      await toggleCoffee.click();
+      assert.equal(await page.getByRole('button',{name:'Side chat',exact:true}).count(),0);
       const project=page.getByRole('region',{name:'Code project example'});
       const projectToggle=project.getByRole('button',{name:'example',exact:true});
       await projectToggle.waitFor();
@@ -116,6 +138,8 @@ try {
       assert.equal(await projectToggle.getAttribute('aria-expanded'),'true');
       await toggle('Project files');
       await panel.getByRole('button',{name:'src',exact:true}).click();
+      await panel.getByRole('button',{name:'Dockerfile.dev',exact:true}).click();
+      await page.locator('.source-block .hljs-keyword').getByText('FROM',{exact:true}).waitFor();
       await panel.getByRole('button',{name:'main.ts',exact:true}).click();
       const reader=page.getByRole('complementary',{name:'File reader'});
       const sourceFile=panel.getByRole('button',{name:'main.ts',exact:true});
@@ -147,7 +171,7 @@ try {
       const review=await page.evaluate(()=>window.sentReview);
       assert.equal(review.sessionId,chatId);
       assert.match(review.prompt,/main\.ts:1[\s\S]*Check the return value/);
-      const reasoning=page.locator('[data-phase=reasoning] [data-slot=trace-collapsible-trigger]');
+      const reasoning=page.locator('[data-phase=reasoning] [data-slot=trace-collapsible-trigger]:visible');
       assert.equal(await reasoning.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
       await reasoning.click();
       assert.equal(await reasoning.getAttribute('aria-expanded'),'true');
@@ -188,15 +212,18 @@ try {
       assert.equal(await reader.locator('.project-json-viewer').evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
       const mainTask=page.getByRole('textbox',{name:'Task'});
       const thinking=page.locator('.finished-activity').first();
-      await thinking.locator('summary').click();
+      await thinking.locator(':scope > summary').click();
       assert.equal(await thinking.getAttribute('open'),'');
-      await thinking.locator('summary').click();
-      await page.getByRole('button',{name:'Ask in side chat'}).first().click();
+      await thinking.locator(':scope > summary').click();
+      await page.locator('[data-message-id="r"]').getByRole('button',{name:'Ask in side chat'}).click();
+      await page.locator('.side-chat-form .side-anchor').getByText('Inspection finished',{exact:false}).waitFor();
+      await page.locator('[data-message-id="coffee-question"]').getByRole('button',{name:'Ask in side chat'}).click();
       const side=page.getByRole('region',{name:'Code side chat'});
       await side.getByRole('textbox',{name:'Side question'}).fill('What did we decide in the side pane?');
       await side.getByRole('button',{name:'Send side question'}).click();
       await side.getByText('Side answer for the worktree').waitFor();
       assert.equal(await page.evaluate(()=>window.sideRequests[0].sessionId),chatId);
+      assert.match(await page.evaluate(()=>window.sideRequests[0].question),/Chart the price of coffee[\s\S]*What did we decide/);
       assert.equal(await mainTask.inputValue(),'');
       assert.equal(await page.locator('.activity-lane').getByText('Side answer for the worktree').count(),0);
       await side.getByRole('button',{name:'Close side chat'}).click();

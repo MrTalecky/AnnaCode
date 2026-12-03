@@ -21,10 +21,14 @@ export function CopyAction({ label, getText }: { label: string; getText: () => s
   </>;
 }
 
+export function SideQuestionAction({ onClick }: { onClick: () => void }) {
+  return <Button size="sm" variant="ghost" type="button" title="Ask in side chat" aria-label="Ask in side chat" onClick={onClick}><MessageSquare size={14}/></Button>;
+}
+
 export function ReplyActions({ text, onSideQuestion, onRepeat }: { text: string; onSideQuestion?: () => void; onRepeat?: () => void }) {
   return <div className="reply-actions" role="group" aria-label="Response actions">
     <CopyAction label="Copy response" getText={() => text} />
-    {onSideQuestion && <Button size="sm" variant="ghost" type="button" title="Ask in side chat" aria-label="Ask in side chat" onClick={onSideQuestion}><MessageSquare size={14}/></Button>}
+    {onSideQuestion && <SideQuestionAction onClick={onSideQuestion}/>}
     {onRepeat && <Button size="sm" variant="ghost" type="button" title="Repeat as a new request" aria-label="Repeat request" onClick={onRepeat}>
       <RotateCw size={14} aria-hidden="true" />
     </Button>}
