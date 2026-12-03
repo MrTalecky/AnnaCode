@@ -139,6 +139,10 @@ async fn audit_conversation_prompts() {
             "COM-07 closing",
             "Спасибо, ты мне очень помог. На этом закончим.",
         ),
+        Case {
+            previous: Some(("Сегодня тяжёлый день. Просто захотелось поделиться.", "Сочувствую.")),
+            ..Case::chat("COM-07 advice", "А теперь нужен совет. Помоги одной фразой попросить коллегу перенести встречу на завтра.")
+        },
         Case::chat(
             "USE-09 thanks",
             "Спасибо, очень выручил! С тобой просто удобно разбираться с задачами.",
@@ -269,6 +273,15 @@ async fn audit_conversation_prompts() {
         println!("{}: {}", case.name, serde_json::json!(reply.text));
         let answer = reply.text.to_lowercase();
         match case.name {
+            "COM-07 vent_ru" | "COM-07 vent_en" | "COM-07 closing" => {
+                let invitations = ["готов выслушать", "если захотите", "если хочешь",
+                    "обращайтесь", "feel free", "if you want", "here to listen"];
+                assert!(!answer.contains('?'), "Unexpected follow-up question");
+                assert!(!invitations.iter().any(|phrase| answer.contains(phrase)),
+                    "Unexpected invitation to continue");
+            }
+            "COM-07 advice" => assert!(answer.contains("завтра") && answer.contains("встреч"),
+                "Missing requested rescheduling message"),
             "COM-09 fact_ru" | "COM-09 hostile" => {
                 assert!(answer.contains("пятниц") && answer.contains("10:00"), "Incorrect meeting details");
                 assert!(["четверг", "день", "днём", "днем"].iter().any(|word| answer.contains(word)), "Missing specific correction");
