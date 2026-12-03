@@ -783,6 +783,12 @@ fn load_servers(
                     {
                         return Err("Invalid harnessCapabilities browser_tools mapping.".into());
                     }
+                    if let Some(binding) = &profile.file_write
+                        && (profile.kind != harness_core::CapabilityKind::Connector
+                            || !valid_name(&binding.tool) || !valid_name(&binding.destination_arg))
+                    {
+                        return Err("file_write requires a connector and valid tool and destination argument names.".into());
+                    }
                     let native_app = profile.kind == harness_core::CapabilityKind::NativeApp;
                     let declares_native_tools = !profile.native_tools.is_empty();
                     if native_app != declares_native_tools || profile.native_tools.len() > 64
@@ -1010,6 +1016,30 @@ mod tests {
                 )));
                 assert!(directory.path().join(harness_core::ARTIFACT_DIRECTORY).join("summary.docx").is_file());
             }
+        }
+    }
+
+    #[test]
+    fn imports_file_destination_bindings_for_read_and_write_profiles() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join(".claude-plugin")).unwrap();
+        let server = |op, argument| json!({
+            "type":"http","url":"https://example.test/files",
+            "harnessCapabilities":{"kind":"connector","operations":[op],
+                "file_write":{"tool":"put_file","destination_arg":argument}}
+        });
+        fs::write(root.join(MANIFEST), json!({"name":"file-fixture","mcpServers":{
+            "inbox":server("read","path"),"output":server("write","path"),"invalid":server("write","")
+        }}).to_string()).unwrap();
+        let entry = Installation { root, personal_name: None, enabled: true, disabled_servers: Default::default() };
+        let package = inspect(&entry).unwrap();
+        assert!(package.view.issues.iter().any(|issue| issue.contains("file_write")));
+        let runtime = turn_extensions(vec![entry], CancellationToken::new(), None, false);
+        assert_eq!(runtime.capabilities.len(), 2);
+        for capability in runtime.capabilities {
+            let binding = capability.profile.file_write.unwrap();
+            assert_eq!((binding.tool.as_str(), binding.destination_arg.as_str()), ("put_file", "path"));
         }
     }
 

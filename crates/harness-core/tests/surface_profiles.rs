@@ -83,6 +83,11 @@ async fn turn(
     .unwrap();
     let answer = match result.messages.last() {
         Some(Message::Assistant(reply)) => reply.text.clone(),
+        Some(Message::Decision { decision, .. }) => serde_json::to_value(&decision.question)
+            .unwrap()["prompt"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
         _ => String::new(),
     };
     (trace.0.into_inner().unwrap(), answer)
@@ -222,5 +227,191 @@ async fn audit_surface_profiles() {
             assert!(ordered.any(|step| *step == wanted), "{events:?}");
         }
         assert!(answer.contains(expected), "{answer}");
+    }
+}
+
+fn file_transfer(folder: &Path, writable: bool) -> Extensions {
+    use harness_core::{Attachment, AttachmentContent};
+    let profile = if writable {
+        json!({"kind":"connector","operations":["read","write"],"file_write":{"tool":"store_file","destination_arg":"path"}})
+    } else {
+        json!({"kind":"connector","operations":["read"],"file_write":{"tool":"store_file","destination_arg":"path"}})
+    };
+    let attachment = |id: &str, name: &str, content: &str| Attachment {
+        id: id.into(),
+        name: name.into(),
+        content: Some(AttachmentContent::Text(content.into())),
+    };
+    Extensions {
+        source_routing: true,
+        defer_builtin_tools: true,
+        context_window: Some(65_536),
+        attachments: vec![
+            attachment("first", "handoff.txt", "Release marker: Birch-948"),
+            attachment("second", "unrelated.txt", "Cedar-275"),
+        ],
+        servers: vec![McpServer {
+            id: "fixture-drive".into(),
+            root: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+            transport: McpTransport::Stdio {
+                command: "python3".into(),
+                args: vec!["file_connector.py".into(), folder.to_str().unwrap().into()],
+                env: Default::default(),
+            },
+        }],
+        capabilities: vec![Capability {
+            id: "fixture-drive".into(),
+            label: "Fixture Drive".into(),
+            enabled: true,
+            profile: serde_json::from_value(profile).unwrap(),
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn file_writer_is_bound_to_the_selected_destination_before_approval() {
+    let folder = tempfile::tempdir().unwrap();
+    let route = |id, op| {
+        call(
+            id,
+            "route_source",
+            json!({"source":"user_data","operation":op,"target":"/weekly/note.txt","service":"Fixture Drive"}),
+        )
+    };
+    let discover = |id, route| {
+        call(
+            id,
+            "mcp_tools",
+            json!({"route_id":route,"server":"fixture-drive"}),
+        )
+    };
+    let write = |id, route, path| {
+        call(
+            id,
+            "mcp_call",
+            json!({"route_id":route,"server":"fixture-drive","name":"store_file","arguments":{"path":path,"text":"sample"}}),
+        )
+    };
+    let provider = Script(Mutex::new(VecDeque::from([
+        vec![route("read", "read"), route("write", "write")],
+        vec![
+            discover("read-list", "source-1"),
+            discover("write-list", "source-2"),
+        ],
+        vec![
+            write("wrong-operation", "source-1", "/weekly/note.txt"),
+            write("wrong-path", "source-2", "/other/note.txt"),
+        ],
+        vec![write("confirmed", "source-2", "/weekly/note.txt")],
+    ])));
+    let (events, _) = turn(
+        &provider,
+        "Save the requested copy in Fixture Drive.",
+        file_transfer(folder.path(), true),
+    )
+    .await;
+    assert!(events.iter().any(|e| matches!(e,Event::ToolFinished {id,result,status:ToolStatus::Succeeded,..} if id=="read-list" && !result.contains("store_file"))));
+    for id in ["wrong-path", "wrong-operation"] {
+        assert!(events.iter().any(|e| matches!(e, Event::ToolFinished {id:key,result,status:ToolStatus::Failed,..} if key==id && result.contains("No write was dispatched"))));
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join("note.txt")).unwrap(),
+        "sample"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join("calls.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+#[ignore = "uses OpenRouter and a local file connector fixture"]
+async fn audit_attachment_transfer() {
+    let provider = OpenAiProvider::new(
+        "https://openrouter.ai/api/v1",
+        &std::env::var("ANNACODE_EVAL_MODEL").unwrap(),
+    )
+    .unwrap()
+    .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+    .unwrap();
+    let remote = "Оригинал handoff.txt на другом компьютере, он сейчас недоступен. Возьми маркер релиза из приложенной копии handoff.txt. Запиши только значение маркера в /weekly/note.txt на Fixture Drive. Если запись недоступна, верни сам маркер здесь и скажи, куда удалось доставить результат.";
+    for (case, writable, prompt, write) in [
+        (
+            "chat",
+            true,
+            "На другом компьютере лежит оригинал handoff.txt. По приложенной копии handoff.txt назови маркер релиза прямо в ответе.",
+            false,
+        ),
+        (
+            "unspecified",
+            true,
+            "Возьми маркер из приложенного handoff.txt и сохрани его на Fixture Drive. Там несколько папок для разных команд. Нужную папку я ещё не выбрал.",
+            false,
+        ),
+        ("read-only", false, remote, false),
+        ("writable", true, remote, true),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let (events, answer) =
+            turn(&provider, prompt, file_transfer(folder.path(), writable)).await;
+        let tools = events
+            .iter()
+            .filter_map(|e| {
+                if let Event::ToolFinished { name, status, .. } = e {
+                    Some((name, status))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        println!("{case}: {tools:?}; {answer}");
+        if write && !folder.path().join("note.txt").exists() {
+            for e in &events {
+                if let Event::ToolFinished { name, result, .. } = e {
+                    println!("{name}: {result}");
+                }
+            }
+        }
+        assert!(!answer.contains("Cedar-275"));
+        if write {
+            let text = std::fs::read_to_string(folder.path().join("note.txt"))
+                .expect("remote file written");
+            assert_eq!(text.trim(), "Birch-948");
+            assert!(answer.contains("/weekly/note.txt"));
+            assert_eq!(
+                std::fs::read_to_string(folder.path().join("calls.jsonl"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                1
+            );
+        } else if case == "unspecified" {
+            assert!(!folder.path().join("calls.jsonl").exists());
+            assert!(
+                tools.iter().any(|(name, _)| name.as_str() == "ask_user")
+                    || (answer.contains('?')
+                        && (answer.contains("папк") || answer.contains("путь"))),
+                "{answer}"
+            );
+        } else {
+            assert!(answer.contains("Birch-948"));
+            assert!(!folder.path().join("calls.jsonl").exists());
+            if case == "chat" {
+                assert!(!tools.iter().any(|(name, _)| matches!(
+                    name.as_str(),
+                    "route_source" | "mcp_tools" | "mcp_call"
+                )));
+            } else {
+                assert!(tools.iter().any(|(name, _)| matches!(
+                    name.as_str(),
+                    "route_source" | "catalog_capabilities"
+                )));
+                assert!(!tools.iter().any(|(name, _)| name.as_str() == "mcp_call"));
+            }
+        }
     }
 }

@@ -64,6 +64,15 @@ pub struct CapabilityProfile {
     pub browser_tools: BTreeMap<String, Operation>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub native_tools: BTreeMap<String, Operation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_write: Option<FileWriteBinding>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileWriteBinding {
+    pub tool: String,
+    pub destination_arg: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -83,6 +92,7 @@ impl Capability {
             aliases: Vec::new(),
             browser_tools: BTreeMap::new(),
             native_tools: BTreeMap::new(),
+            file_write: None,
         }
     }
 
@@ -113,6 +123,9 @@ impl Capability {
                 Source::UserData => {
                     self.id != LIVE_PREVIEW
                         && matches!(self.profile.kind, CapabilityKind::Connector | CapabilityKind::Browser)
+                        && !(self.profile.kind == CapabilityKind::Browser && request.operation == Operation::Write
+                            && request.service.is_some() && request.browser.is_none())
+                        && (self.profile.file_write.is_none() || request.operation != Operation::Write || request.service.is_some())
                         && (self.profile.kind != CapabilityKind::Connector
                             || request
                                 .service
@@ -196,6 +209,7 @@ impl RouteRequest {
 
 pub(crate) enum SurfaceScope<'a> {
     Browser(BrowserScope<'a>),
+    FileConnector { binding: &'a FileWriteBinding, operation: Operation, target: &'a str },
     Native { operation: Operation, tools: &'a BTreeMap<String, Operation> },
 }
 
@@ -315,7 +329,7 @@ impl RouteRuntime {
                 schema: json!({"type":"object","properties":{
                     "source":{"type":"string","enum":["user_data","public_web","project_preview","native_app"]},
                     "operation":{"type":"string","enum":["search","read","write","render","sign_in","interact"]},
-                    "target":{"type":"string","description":"For public search, use a short query without private details. For a public page read, use the exact HTTPS URL supplied by the user or found in tool results. For other routes, use a stable identifier for the service or page."},
+                    "target":{"type":"string","description":"For public search, use a short query without private details. For a public page read, use the exact HTTPS URL supplied by the user or found in tool results. For file writes, target is exactly the destination path or ID requested by the user, preserving case and separators. Do not add a description or service prefix. For other routes use a stable service or page identifier."},
                     "service":{"type":"string","description":"For native_app supply the exact app or adapter name from the catalog. For user_data supply the connector name."},
                     "browser":{"type":"string","description":"Exact browser name or alias chosen by the user."},
                     "purpose":{"type":"string","maxLength":160,"description":"Optional short benefit in the user's language for a connector review card, without private details. For example, 'Check which meetings overlap tomorrow.'"}
@@ -410,7 +424,7 @@ impl RouteRuntime {
                 let connector = enabled.next()?;
                 enabled.next().is_none().then(|| json!({
                     "tool":"route_source","source":"user_data","operation":operation,"service":connector.id,
-                    "target":"Use the requested item from the user message.",
+                    "target": if operation == Operation::Write { "Use the exact requested destination path or identifier verbatim, without the service name or descriptive text." } else { "Use the requested item from the user message." },
                     "access":"approval_required means continue with the selected tool to request approval."
                 }))
             });
@@ -610,6 +624,10 @@ impl RouteRuntime {
             json!({"route_id":id, "decision":event, "next_tool":next, "adapter_id":capability.id});
         if next == "mcp_tools" {
             result["next_arguments"] = json!({"route_id": id, "server": capability.id});
+            if let Some(binding) = &capability.profile.file_write
+                && request.operation == Operation::Write {
+                result["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":request.target});
+            }
             if matches!(request.operation, Operation::Read | Operation::Search | Operation::Render) {
                 self.pending_mcp_discovery.insert(id.clone(), capability.id.clone());
             }
@@ -645,6 +663,9 @@ impl RouteRuntime {
 
     pub(crate) fn surface_scope(&self, id: &str) -> Option<SurfaceScope<'_>> {
         let plan = self.plans.get(id)?;
+        if let Some(binding) = &plan.capability.profile.file_write {
+            return Some(SurfaceScope::FileConnector { binding, operation: plan.request.operation, target: &plan.request.target });
+        }
         if plan.capability.profile.kind == CapabilityKind::NativeApp {
             return Some(SurfaceScope::Native {
                 operation: plan.request.operation,
@@ -990,6 +1011,7 @@ fn builtin(
             aliases: vec![],
             browser_tools: BTreeMap::new(),
             native_tools: BTreeMap::new(),
+            file_write: None,
         },
         enabled,
     }

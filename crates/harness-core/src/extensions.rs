@@ -237,6 +237,13 @@ impl ExtensionRuntime {
                 };
                 let profile = surface_scope.and_then(|_| client.peer_info())
                     .and_then(|info| info.instructions.clone()).filter(|text| !text.trim().is_empty());
+                if let Some(SurfaceScope::FileConnector { binding, operation, .. }) = surface_scope {
+                    result.tools.retain(|tool| {
+                        tool.name != binding.tool || (*operation == Operation::Write
+                            && tool.input_schema.get("properties").and_then(|p| p.get(&binding.destination_arg))
+                                .is_some_and(|schema| schema["type"] == "string"))
+                    });
+                }
                 if let Some(SurfaceScope::Native { operation, tools }) = surface_scope {
                     result.tools.retain(|tool| tools.get(tool.name.as_ref()) == Some(operation));
                 }
@@ -252,6 +259,9 @@ impl ExtensionRuntime {
                     });
                 }
                 let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
+                if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target }) = surface_scope {
+                    receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
+                }
                 if let Some(instructions) = profile {
                     receipt["adapter_instructions"] = Value::String(instructions);
                 }
@@ -269,6 +279,14 @@ impl ExtensionRuntime {
                     cap.id == input.server && matches!(cap.profile.kind, crate::CapabilityKind::Browser | crate::CapabilityKind::NativeApp)
                 ) {
                     return Err("Select a route for this surface before requesting an action.".into());
+                }
+                if let Some(binding) = extensions.capabilities.iter()
+                    .find(|cap| cap.id == input.server).and_then(|cap| cap.profile.file_write.as_ref())
+                    && input.name == binding.tool
+                    && !matches!(surface_scope, Some(SurfaceScope::FileConnector { operation: Operation::Write, target, .. })
+                        if input.arguments.get(&binding.destination_arg).and_then(Value::as_str) == Some(*target))
+                {
+                    return Err("No write was dispatched. The file writer requires a write route for the user's exact destination. If the route target was descriptive or differed from the requested path, select a corrected route, discover the tool again, then use the same destination in the writer arguments.".into());
                 }
                 let browser_target = browser_scope
                     .map(|scope| bind_browser_call(scope, &mut input))
@@ -361,6 +379,11 @@ impl ExtensionRuntime {
                     }
                     (Some(_), Err(error)) if error.status == ToolStatus::Failed
                         && browser_scope.is_some_and(|scope| matches!(scope.operation, Operation::Write | Operation::Interact)) =>
+                    {
+                        Err(ToolFailure::new(ToolStatus::OutcomeUnknown, error.detail))
+                    }
+                    (_, Err(error)) if error.status == ToolStatus::Failed
+                        && matches!(surface_scope, Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, .. }) if binding.tool == key.1) =>
                     {
                         Err(ToolFailure::new(ToolStatus::OutcomeUnknown, error.detail))
                     }
