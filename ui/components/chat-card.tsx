@@ -1,10 +1,11 @@
 import { useId } from 'react';
 import { ArrowUpRight, CloudSun, MapPin } from 'lucide-react';
-import { weatherData, weatherPlace, type ChatCard, type ItineraryCard, type VisualCaption, type WeatherCard } from '../chat-cards';
+import { weatherData, weatherPlace, type ChatCard, type DraftCard, type ItineraryCard, type VisualCaption, type WeatherCard } from '../chat-cards';
 import type { Artifact } from '../desktop';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 import { VisualCardView } from './visual-card';
 import { ImageGallery } from './image-gallery';
+import { CopyAction } from './reply-actions';
 
 function DataTable({ data: [columns, rows] }: { data: [(string | number)[], (string | number)[][]] }) {
   return <div className="chat-card-table" tabIndex={0} role="region" aria-label="Data table">
@@ -59,6 +60,22 @@ function Weather({ card, titleId }: { card: WeatherCard; titleId: string }) {
   </>;
 }
 
+function Drafts({ card, titleId }: { card: DraftCard; titleId: string }) {
+  return <>
+    <h3 id={titleId}>{card.title}</h3>
+    {card.variants.map((variant, index) => <section key={index} className="draft-variant">
+      <div className="draft-variant-header">
+        {variant.label && <h4>{variant.label}</h4>}
+        <CopyAction label={variant.label ? `Copy draft · ${variant.label}` : 'Copy draft'}
+          getText={() => [variant.subject, variant.body].filter(Boolean).join('\n\n')} />
+      </div>
+      {variant.subject && <strong>{variant.subject}</strong>}
+      <p className="draft-variant-body">{variant.body}</p>
+      {variant.tradeoff && <p className="chat-card-meta">{variant.tradeoff}</p>}
+    </section>)}
+  </>;
+}
+
 export function ChatCardView({ card, caption, onFollowUp, onSave }: {
   card: ChatCard; caption?: VisualCaption; onFollowUp?: (text: string) => void;
   onSave?: (title: string, html: string) => Promise<Artifact>;
@@ -67,9 +84,10 @@ export function ChatCardView({ card, caption, onFollowUp, onSave }: {
   if (card.kind === 'images') return <ImageGallery card={card} />;
   return <>
     {caption?.lead_in && <p className="message agent visual-caption">{caption.lead_in}</p>}
-    {card.kind === 'weather' || card.kind === 'itinerary'
+    {card.kind === 'weather' || card.kind === 'itinerary' || card.kind === 'drafts'
       ? <article className="message agent chat-card" data-card={card.kind} aria-labelledby={titleId}>
-        {card.kind === 'itinerary' ? <Itinerary card={card} titleId={titleId} /> : <Weather card={card} titleId={titleId} />}
+        {card.kind === 'drafts' ? <Drafts card={card} titleId={titleId} />
+          : card.kind === 'itinerary' ? <Itinerary card={card} titleId={titleId} /> : <Weather card={card} titleId={titleId} />}
       </article>
       : <VisualCardView card={card} onFollowUp={onFollowUp} onSave={onSave} />}
     {caption?.takeaway && <p className="message agent visual-caption">{caption.takeaway}</p>}

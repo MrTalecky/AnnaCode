@@ -331,6 +331,11 @@ button, input, textarea { font: inherit; }
 .visual-caption { margin: 0; overflow-wrap: anywhere; }
 .chat-card h3 { margin: 0 0 6px; font-size: var(--text-base, 1rem); line-height: 1.35; font-weight: 650; }
 .chat-card-meta { color: var(--text-secondary); font-size: var(--text-xs); }
+.draft-variant { padding-block-start: var(--space-3); overflow-wrap: anywhere; }
+.draft-variant + .draft-variant { margin-block-start: var(--space-4); border-top: 1px solid var(--border); }
+.draft-variant-header { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); }
+.draft-variant-header h4 { flex: 1; margin: 0; font-size: var(--text-sm); }
+.draft-variant-body { margin-block: var(--space-2); white-space: pre-wrap; }
 .chat-card-plot { display: block; width: 100%; height: clamp(145px, 28vw, 240px); }
 .chart-x-label { text-align: center; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 0; list-style: none; font-size: var(--text-xs); }

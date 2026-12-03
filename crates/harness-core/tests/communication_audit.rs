@@ -7,11 +7,18 @@ use harness_core::{
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
-struct ChatTrace(Mutex<Vec<Event>>);
+struct ChatTrace {
+    events: Mutex<Vec<Event>>,
+    cards: bool,
+}
 
 impl Host for ChatTrace {
+    fn chat_cards_available(&self) -> bool {
+        self.cards
+    }
+
     fn emit(&self, event: Event) {
-        self.0.lock().unwrap().push(event);
+        self.events.lock().unwrap().push(event);
     }
 
     async fn approve(&self, _: Permission) -> bool {
@@ -42,9 +49,7 @@ impl Case {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires a local OpenAI-compatible model"]
-async fn audit_conversation_prompts() {
+fn audit_provider() -> OpenAiProvider {
     let model = std::env::var("ANNACODE_EVAL_MODEL").expect("Set ANNACODE_EVAL_MODEL.");
     let port = std::env::var("ANNACODE_EVAL_PORT").map_or(1234, |port| {
         port.parse::<u16>().expect("Use a local provider port.")
@@ -62,6 +67,14 @@ async fn audit_conversation_prompts() {
                 reasoning_effort: None,
             }),
         });
+    println!("Model: {model}");
+    provider
+}
+
+#[tokio::test]
+#[ignore = "requires a local OpenAI-compatible model"]
+async fn audit_conversation_prompts() {
+    let provider = audit_provider();
 
     let health = "My workspace memory notes:\nВ феврале пользователь перенёс операцию на колене.";
     let relative = "My workspace memory notes:\nСестра пользователя Мира играет на виолончели.";
@@ -194,7 +207,6 @@ async fn audit_conversation_prompts() {
             .with_context(editor)
         },
     ];
-    println!("Model: {model}");
     let rule = std::env::var("ANNACODE_EVAL_RULE").unwrap_or_default();
     let mut ran = 0;
     for case in cases
@@ -244,7 +256,7 @@ async fn audit_conversation_prompts() {
             case.name
         );
         assert!(
-            host.0
+            host.events
                 .lock()
                 .unwrap()
                 .iter()
@@ -254,4 +266,106 @@ async fn audit_conversation_prompts() {
         );
     }
     assert!(ran > 0, "No cases match {rule}");
+}
+
+#[tokio::test]
+#[ignore = "requires a local OpenAI-compatible model with tool calling"]
+async fn audit_message_drafts() {
+    let provider = audit_provider();
+    for (name, prompt, cards, expected_variants) in [
+        (
+            "direct_chat_only",
+            "Напиши коллеге одно короткое сообщение о встрече завтра в 10. Тон выбери сам.",
+            false,
+            None,
+        ),
+        (
+            "direct_with_tools",
+            "Напиши коллеге одно короткое сообщение о встрече завтра в 10. Тон выбери сам.",
+            true,
+            None,
+        ),
+        (
+            "email_card",
+            "Напиши одно короткое письмо коллеге о встрече завтра в 10. Покажи черновик карточкой.",
+            true,
+            Some(1),
+        ),
+        (
+            "strategies",
+            "Составь два варианта письма руководителю по плану запуска. Один принимает общее решение, другой просит согласовать паузу для проверки. Покажи варианты карточкой.",
+            true,
+            Some(2),
+        ),
+    ] {
+        let host = ChatTrace {
+            cards,
+            ..ChatTrace::default()
+        };
+        run_session(
+            &provider,
+            None,
+            &[],
+            TurnInput {
+                id: name.into(),
+                prompt: prompt.into(),
+                plan: false,
+            },
+            &host,
+            CancellationToken::new(),
+            Extensions {
+                chat_only: !cards,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+
+        let events = host.events.lock().unwrap();
+        let reply: String = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let cards: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::ChatCard {
+                    card: card @ harness_core::ChatCard::Drafts(_),
+                    ..
+                } => Some(serde_json::to_value(card).unwrap()),
+                _ => None,
+            })
+            .collect();
+        println!(
+            "{name}: {}",
+            serde_json::json!({"reply":reply,"cards":cards})
+        );
+        if let Some(count) = expected_variants {
+            let [card] = cards.as_slice() else {
+                panic!("{name}: expected one draft card")
+            };
+            let variants = card["variants"].as_array().unwrap();
+            assert_eq!(variants.len(), count, "{name}");
+            assert!(
+                variants.iter().all(|variant| {
+                    let body = variant["body"].as_str().unwrap();
+                    !reply.contains(body)
+                        && variant["subject"]
+                            .as_str()
+                            .is_some_and(|subject| !subject.trim().is_empty())
+                }),
+                "{name}: a copied draft or missing email subject"
+            );
+        } else {
+            assert!(cards.is_empty(), "{name}: expected a plain message");
+            let reply = reply.to_lowercase();
+            assert!(
+                reply.contains("10") && !reply.contains("вариант") && !reply.contains("выбери"),
+                "{name}: {reply}"
+            );
+        }
+    }
 }

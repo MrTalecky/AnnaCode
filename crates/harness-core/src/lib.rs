@@ -12,6 +12,7 @@ mod document_tools;
 pub mod documents;
 mod extensions;
 mod image_search;
+mod message_drafts;
 mod openai;
 mod preview;
 mod preview_repair;
@@ -569,6 +570,8 @@ pub async fn run_session(
     let previous_output = Message::pending_decision(history).and_then(|decision| decision.output);
     let mut output_reported_for = None;
     let mut missing_output_retry_for = None;
+    let mut draft_retry_for = None;
+    let mut draft_shown_for = None;
     let mut current_input = input.id.clone();
     let mut user_message_ids = vec![(history.len(), current_input.clone())];
     let chat_output = extensions
@@ -873,10 +876,15 @@ pub async fn run_session(
                 && !extensions.web_search_disabled
                 && web_evidence::asks_for_current_public_fact(latest_user)));
         let russian_reply = latest_user.chars().any(|c| matches!(c, 'А'..='я' | 'ё' | 'Ё'));
-        let short_personal_draft = workspace.is_none() && !input.plan && !has_files && !ask_first
+        let draft_intent = (!input.plan && !has_files && !ask_first
             && output_choice.is_none() && previous_output.is_none() && preview_prompt.is_none()
             && !review_required && !needs_lookup && !communication::refers_to_attachment(latest_user)
-            && communication::requests_short_personal_draft(latest_user);
+            ).then(|| communication::draft_intent(latest_user)).flatten();
+        let explicit_draft_card = draft_intent.is_some() && message_drafts::explicitly_requested(latest_user);
+        let draft_card_available = cards_available
+            && (draft_intent == Some(communication::DraftIntent::Flexible) || explicit_draft_card);
+        let draft_card_required = draft_card_available && explicit_draft_card
+            && draft_shown_for.as_ref() != Some(&current_input);
         let answer_guidance = if ask_first || input.plan || preview_prompt.is_some() || output_choice.is_some() {
             None
         } else {
@@ -929,7 +937,7 @@ pub async fn run_session(
             tools.retain(|tool| tool.name != web_evidence::SUBMIT);
         }
         let brief_evaluation = matches!(answer_guidance, Some(communication::AnswerGuidance::BriefEvaluation(_)));
-        let withhold_draft = review_required || brief_evaluation || ask_first || check_citations || needs_lookup || pending_delivery.is_some() || waiting_for_output || hold_image_draft || hold_visual || card_only || mcp_discovery.is_some();
+        let withhold_draft = review_required || brief_evaluation || ask_first || check_citations || needs_lookup || pending_delivery.is_some() || waiting_for_output || hold_image_draft || hold_visual || card_only || draft_card_available || mcp_discovery.is_some();
         let guides: Vec<_> = deferred.guides(latest_user).collect();
         if let Message::System(system) = &mut messages[0] {
             system.truncate(base_system_length);
@@ -1042,8 +1050,16 @@ pub async fn run_session(
             if requested_document {
                 system.push_str("\nFor the editable document requested here, first call route_result with destination artifact and format docs. This opens the editor. Honor an explicitly requested file format or named external editor.");
             }
-            if short_personal_draft {
-                system.push_str("\nGive the finished draft directly in your regular reply. Follow the writing profile's greeting and sign-off where given, with the current request taking priority.");
+            if let Some(intent) = draft_intent {
+                system.push_str("\n");
+                system.push_str(intent.instruction(russian_reply));
+                if draft_card_required {
+                    system.push_str("\nThe requested deliverable is a draft card. Call show_message_drafts with the full draft and set complete to true if no other work remains. Put all draft text in its fields.");
+                } else if draft_shown_for.as_ref() == Some(&current_input) {
+                    system.push_str("\nThe draft card is visible. Finish only outstanding work and omit its draft text.");
+                } else if draft_card_available {
+                    system.push_str("\nUse show_message_drafts to present copyable strategy choices. A routine draft may be returned directly.");
+                }
             }
             if let Some(guidance) = answer_guidance {
                 system.push_str("\n\n");
@@ -1073,9 +1089,10 @@ pub async fn run_session(
                 .map(|tool| ToolSpec { name: tool.name, description: tool.description, schema: tool.schema.clone() })
                 .collect::<Vec<_>>();
             &retry_tools
-        } else if short_personal_draft {
+        } else if draft_intent.is_some() {
             retry_tools = tools.iter().filter(|tool| !communication::TurnCommunication::handles(tool.name))
                 .map(|tool| ToolSpec { name: tool.name, description: tool.description, schema: tool.schema.clone() })
+                .chain(draft_card_available.then(message_drafts::spec))
                 .collect::<Vec<_>>();
             &retry_tools
         } else {
@@ -1206,6 +1223,12 @@ pub async fn run_session(
                 question_retry_for = Some(current_input.clone());
                 continue;
             }
+        }
+        if draft_card_required && reply.calls.is_empty()
+            && draft_retry_for.as_ref() != Some(&current_input) && remaining > 0
+        {
+            draft_retry_for = Some(current_input.clone());
+            continue;
         }
         if brief_evaluation && reply.calls.is_empty() && !check_citations && !needs_lookup {
             if let Some(condition) = communication::short_condition(&reply.text) {
@@ -1419,7 +1442,8 @@ pub async fn run_session(
         }
         let single_cited_delivery = reply.calls.len() == 1 && citation_instruction.is_some();
         let mut cited_delivery = None;
-        let mut visual_batch = reply.calls.iter().all(|call| chat_cards::is_visual(&call.name));
+        let mut terminal_card_batch = reply.calls.iter().all(|call| chat_cards::is_visual(&call.name))
+            || (reply.calls.len() == 1 && reply.calls[0].name == message_drafts::TOOL);
         let unsent_schemas = deferred.hidden();
         let mut calls = reply.calls.clone().into_iter().peekable();
         messages.push(Message::Assistant(reply));
@@ -1429,7 +1453,7 @@ pub async fn run_session(
         while let Some(call) = calls.next() {
             if let Some(steer) = next_steering(&mut steering) {
                 // Keep all tool call/result pairs valid without running the remaining actions.
-                visual_batch = false;
+                terminal_card_batch = false;
                 for skipped in std::iter::once(call).chain(calls) {
                     messages.push(Message::Tool {
                         id: skipped.id,
@@ -1608,6 +1632,18 @@ pub async fn run_session(
                         "Live preview requires a writable Code session with a project.",
                     ))
                 }
+            } else if call.name == message_drafts::TOOL {
+                if !draft_card_available || draft_shown_for.as_ref() == Some(&current_input) {
+                    Err("A draft card is unavailable or has already been shown for this request.".into())
+                } else {
+                    message_drafts::show(&call, host, draft_intent == Some(communication::DraftIntent::Single))
+                        .map(|(result, complete)| {
+                            draft_shown_for = Some(current_input.clone());
+                            visual_complete = complete;
+                            result
+                        })
+                        .map_err(ToolFailure::from)
+                }
             } else if chat_cards::handles(&call.name) {
                 if cards_available {
                     let policy = chat_cards::CaptionPolicy {
@@ -1775,7 +1811,7 @@ pub async fn run_session(
                 deferred.automatic("replace_text", "preview repair is active", &mut tools, latest, host);
             }
             let (status, result) = tool_result::report(result);
-            visual_batch &= status == ToolStatus::Succeeded;
+            terminal_card_batch &= status == ToolStatus::Succeeded;
             if preview_prompt.is_some() {
                 preview_publication.observe(&call, status);
             }
@@ -1839,7 +1875,7 @@ pub async fn run_session(
                 mode: communication.mode(),
             });
         }
-        if visual_batch
+        if terminal_card_batch
             && visual_complete
             && !review_required
             && !communication.independent_review()
@@ -2960,6 +2996,44 @@ mod tests {
         async fn approve(&self, _: Permission) -> bool {
             panic!("Inline visuals are rendered locally");
         }
+    }
+
+    #[tokio::test]
+    async fn a_finished_message_card_delivers_the_draft_once() {
+        let provider = ScriptedProvider::new([Reply {
+            text: "Hello. We meet at ten.".into(),
+            calls: vec![ToolCall {
+                id: "draft".into(),
+                name: message_drafts::TOOL.into(),
+                arguments: json!({
+                    "title": "Meeting", "channel": "email", "complete": true,
+                    "variants": [{"subject": "Tomorrow's meeting", "body": "Hello. We meet at ten."}],
+                }).to_string(),
+            }],
+            ..Reply::default()
+        }]);
+        let host = VisualHost::default();
+        run(
+            &provider,
+            None,
+            &[],
+            TurnInput {
+                id: "draft".into(),
+                prompt: "Write one short email to confirm tomorrow's meeting at ten. Show it as a card.".into(),
+                plan: false,
+            },
+            &host,
+            CancellationToken::new(),
+        ).await.unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].1.contains(&message_drafts::TOOL));
+        let events = host.0.lock().unwrap();
+        assert_eq!(events.iter().filter(|event| matches!(event,
+            Event::ChatCard { card: ChatCard::Drafts(_), .. }
+        )).count(), 1);
+        assert!(events.iter().all(|event| !matches!(event, Event::Text { .. })));
     }
 
     #[tokio::test]

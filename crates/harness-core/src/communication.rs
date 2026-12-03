@@ -107,18 +107,39 @@ pub(crate) fn refers_to_attachment(prompt: &str) -> bool {
     ].iter().any(|phrase| lower.contains(phrase))
 }
 
-pub(crate) fn requests_short_personal_draft(prompt: &str) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DraftIntent {
+    Single,
+    Flexible,
+}
+
+pub(crate) fn draft_intent(prompt: &str) -> Option<DraftIntent> {
     let prompt = prompt.trim_start().to_lowercase();
     let starts = |verbs: &[&str]| verbs.iter().any(|verb| prompt.starts_with(verb));
     let contains = |terms: &[&str]| terms.iter().any(|term| prompt.contains(term));
-    (starts(&["напиши ", "составь ", "набросай "])
-        && contains(&["от моего имени", "в моём стиле", "в моем стиле"])
-        && contains(&["коротк", "кратк"])
-        && contains(&["письмо", "сообщение", "пост"]))
-        || (starts(&["write ", "draft "])
-            && contains(&["on my behalf", "in my voice"])
-            && contains(&["short ", "brief "])
-            && contains(&["email", "message", "post"]))
+    let russian = starts(&["напиши ", "составь ", "набросай ", "подготовь ", "предложи "])
+        && contains(&["письм", "сообщени", "черновик", "пост", "sms", "slack"]);
+    let english = starts(&["write ", "draft ", "compose ", "suggest "])
+        && contains(&["email", "message", "draft", " post", "sms", "slack"]);
+    if !russian && !english {
+        return None;
+    }
+    let single = contains(&["одно сообщение", "одно короткое", "одно письмо", "один черновик",
+        "один вариант", "one message", "one short", "one draft", "single draft", "single message"])
+        || (!contains(&["вариант", "стратеги", "options", "versions", "approaches"])
+            && contains(&["коротк", "кратк", "short ", "brief "]));
+    Some(if single { DraftIntent::Single } else { DraftIntent::Flexible })
+}
+
+impl DraftIntent {
+    pub(crate) fn instruction(self, russian: bool) -> &'static str {
+        match (self, russian) {
+            (Self::Single, true) => "Отправь единственный готовый черновик. В ответе должен быть только сам текст сообщения. Начни с темы только для письма. Обычное короткое сообщение дай одной репликой. Выбери подходящий тон сам, когда пользователь оставил его на твой выбор.",
+            (Self::Single, false) => "Return one ready-to-use draft. The reply should contain only the message itself. For email include a subject. Choose an appropriate tone when the user delegates it.",
+            (Self::Flexible, true) => "Для обычной просьбы сразу дай один готовый черновик. При высоких ставках, неопределённой цели или конфликте целей предложи два-три подхода, которые меняют возможный исход. Укажи, что даёт каждый подход и какой у него компромисс. Для письма добавь тему, текст для Slack и SMS сделай короче.",
+            (Self::Flexible, false) => "Give one ready-to-use draft for ordinary wording requests. If stakes are high, the goal is ambiguous, or priorities conflict, offer two or three strategies that lead to different outcomes. Explain what each strategy achieves and what it trades off. Include a subject for email. Keep Slack and SMS concise.",
+        }
+    }
 }
 
 pub(crate) fn format_inline_list(prompt: &str) -> Option<String> {

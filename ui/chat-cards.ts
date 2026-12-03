@@ -96,8 +96,15 @@ export type ImageGalleryCard = {
   groups: { label: string; items: SourcedImage[] }[];
 };
 
+export type DraftCard = {
+  kind: 'drafts';
+  title: string;
+  channel: 'email' | 'slack' | 'sms' | 'other';
+  variants: { label?: string | null; subject?: string | null; body: string; tradeoff?: string | null }[];
+};
+
 export type VisualCard = ChartCard | DiagramCard | InteractiveCard;
-export type ChatCard = VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard;
+export type ChatCard = VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
 
 export function chartData(card: ChartCard): [string[], (string | number)[][]] {
   if (card.labels) {
@@ -138,6 +145,12 @@ function cardBodyMarkdown(card: ChatCard) {
       }),
     ].join('\n'));
     return [card.intro, ...groups].filter(Boolean).join('\n\n');
+  }
+  if (card.kind === 'drafts') {
+    return [`## ${escape(card.title)}`, ...card.variants.map(variant =>
+      [variant.label && `### ${escape(variant.label)}`, variant.subject && escape(variant.subject),
+        escape(variant.body), variant.tradeoff && escape(variant.tradeoff)].filter(Boolean).join('\n\n'))]
+      .join('\n\n');
   }
   if (card.kind === 'chart') return `## ${escape(card.title)}\n\n${table(chartData(card))}`;
   if (card.kind === 'diagram') {

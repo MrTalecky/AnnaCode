@@ -17,6 +17,7 @@ const STOP_LIMIT: usize = 12;
 pub enum ChatCard {
     Chart(Chart),
     Diagram(diagram::Diagram),
+    Drafts(crate::message_drafts::Drafts),
     Interactive(InteractiveVisual),
     Images(crate::image_search::ImageGallery),
     Itinerary(Itinerary),
@@ -46,6 +47,10 @@ pub struct VisualCaption {
 }
 
 impl VisualCaption {
+    pub(crate) fn takeaway(text: String) -> Self {
+        Self { takeaway: Some(text), ..Self::default() }
+    }
+
     fn valid(&self) -> bool {
         optional_line(&self.lead_in, 280) && optional_line(&self.takeaway, 360)
     }
