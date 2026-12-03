@@ -13,10 +13,20 @@ export function suppressedTopicCommand(text: string) {
   if (match && words(match[1]).length) return match[1].trim();
 }
 
+function directQuestions(prompt: string) {
+  return (prompt.match(/[^.!?？\n]+[.!?？]?/gu) ?? []).map(part => part.trim()).filter(part =>
+    /[?？]$/u.test(part) || /^(?:tell me|remind me|напомни|расскажи|покажи)\s/iu.test(part));
+}
+
+export function withheldTopicWords(prompt: string, suppressed: string[]) {
+  const asked = directQuestions(prompt).map(part => new Set(words(part)));
+  return suppressed.map(words).filter(topic => topic.length && !asked.some(part => topic.every(word => part.has(word))));
+}
+
 export function selectWorkspaceNotes(notes: string, prompt: string, suppressed: string[]) {
   const query = new Set(words(prompt));
-  const questions = (prompt.match(/[^.!?？\n]+[.!?？]?/gu) ?? []).map(part => part.trim()).filter(part =>
-    /[?？]$/u.test(part) || /^(?:tell me|remind me|напомни|расскажи|покажи)\s/iu.test(part));
+  const withheld = withheldTopicWords(prompt, suppressed);
+  const questions = directQuestions(prompt);
   const personalQuestions = questions.filter(part =>
     /(?:^|\s)(?:my|our|me|мой|мо[яиёе]|моей|моего|моих|наш[аи]?|мне|нас)(?=\s|[?.!,]|$)/iu.test(part)).map(part => words(part));
   const mentioned = (topic: string, tokens: Set<string>) => {
@@ -26,10 +36,7 @@ export function selectWorkspaceNotes(notes: string, prompt: string, suppressed: 
   return notes.split(/\r?\n/u).map(line => line.trim()).filter(line => {
     if (!line) return false;
     const keys = new Set(words(line));
-    for (const topic of suppressed) {
-      const terms = words(topic);
-      if (terms.length && terms.every(word => keys.has(word)) && !questions.some(part => mentioned(topic, new Set(words(part))))) return false;
-    }
+    if (withheld.some(topic => topic.every(word => keys.has(word)))) return false;
     const label = line.match(/^([^:]{1,80}):\s+\S/u)?.[1];
     if (label) return mentioned(label, query);
     // Legacy free-text notes have no declared topic. Require a personal lookup.

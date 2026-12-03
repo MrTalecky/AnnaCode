@@ -30,7 +30,7 @@ import { findHistorySource, pickHistory, type HistoryAnchor, type HistorySource 
 import { artifactCardsByTurn, conversationMarkdown, mentionsLinks } from './transcript';
 import { ReducedWorkspaceMotion } from './workspace-motion';
 import { applyWorkspaceAppearance, personalContext, readWorkspacePreferences, storeWorkspacePreferences, type WorkspacePreferences } from './workspace-preferences';
-import { suppressedTopicCommand } from './workspace-memory';
+import { suppressedTopicCommand, withheldTopicWords } from './workspace-memory';
 import { writingPreferenceCommand, writingScopes } from './writing-preferences';
 import { chatActivityAt, completedReplies, folderName, greetings, id, modelConnection, newChat, ready, restoreChats, selectComposerModel, sessionWait, storeChats, type Chat, type Entry, type LiveChat, type Mode, type ModeAttention, type QueuedMessage, type SessionWait, type UserEntry, type View } from './sessions';
 import '@fontsource-variable/geist';
@@ -1240,10 +1240,12 @@ function App() {
     }
 
     try {
+      const preferences = readWorkspacePreferences();
       const { question: next, prepared } = await runTurn(chatId, connection,
         { id: userEntry.id, prompt, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code' && !!chat.folder,
-          design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(readWorkspacePreferences(), prompt),
+          design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
+          withheld_project_topics: incognito ? undefined : withheldTopicWords(prompt, preferences.suppressedTopics),
           web_search_mode: incognito ? undefined : workspacePreferences.webSearchMode,
           history_reference_off: !incognito && !referenceHistory.current,
           seen_connector_suggestions: incognito ? undefined : chat.entries.flatMap(entry =>

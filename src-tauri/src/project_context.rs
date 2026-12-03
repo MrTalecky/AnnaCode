@@ -78,7 +78,7 @@ impl ProjectContext {
             .collect()
     }
 
-    pub(super) fn model_context(&self, prompt: &str, window: Option<u32>) -> (String, String) {
+    pub(super) fn model_context(&self, prompt: &str, window: Option<u32>, withheld: &[Vec<String>]) -> (String, String) {
         let terms: HashSet<_> = words(prompt).take(100).collect();
         let budget = (window.unwrap_or(8192) as usize / 2).clamp(768, 8192);
         let mut guidance = format!(
@@ -97,7 +97,7 @@ impl ProjectContext {
             }
         }
 
-        guidance.push_str(&self.learned.context(&terms, budget / 2));
+        guidance.push_str(&self.learned.context(&terms, budget / 2, withheld));
 
         let mut excerpts = Vec::new();
         for file in &self.files {
@@ -370,7 +370,7 @@ mod tests {
         let reloaded = AppState::load(storage).unwrap();
         let store = reloaded.store.lock().unwrap();
         let (guidance, references) =
-            store.project_contexts[&project].model_context("Какой код заявки?", Some(4096));
+            store.project_contexts[&project].model_context("Какой код заявки?", Some(4096), &[]);
         assert!(guidance.contains("metric units") && guidance.contains("Warsaw"));
         assert!(references.contains("notes.txt") && references.contains("RX-6317"));
         assert!(edit(&state, &project.join("different"), |_| Ok(())).is_err());

@@ -850,6 +850,8 @@ struct DesktopTurnInput {
     #[serde(default)]
     personal_context: String,
     #[serde(default)]
+    withheld_project_topics: Vec<Vec<String>>,
+    #[serde(default)]
     web_search_mode: Option<harness_core::WebSearchMode>,
     #[serde(default)]
     history_reference_off: bool,
@@ -896,6 +898,7 @@ async fn run_turn(
         task: mut request,
         incognito: private,
         personal_context,
+        withheld_project_topics,
         web_search_mode,
         history_reference_off,
         seen_connector_suggestions,
@@ -1093,7 +1096,7 @@ async fn run_turn(
             }
             if let Some(context) = project_context {
                 (configured.project_guidance, configured.project_references) =
-                    context.model_context(&project_prompt, context_window);
+                    context.model_context(&project_prompt, context_window, &withheld_project_topics);
                 configured.project_files = context.into_files();
             }
             if let Some(root) = attachment_root {

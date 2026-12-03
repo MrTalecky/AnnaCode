@@ -155,11 +155,23 @@ impl ProjectMemory {
         }
     }
 
-    pub(super) fn context(&self, terms: &HashSet<String>, budget: usize) -> String {
+    pub(super) fn context(&self, terms: &HashSet<String>, budget: usize, withheld: &[Vec<String>]) -> String {
         if !self.enabled || self.entries.is_empty() {
             return String::new();
         }
         let mut entries: Vec<_> = self.entries.iter().rev()
+            .filter(|entry| !withheld.iter().any(|topic| {
+                let normalized = format!("{} {}", entry.topic, entry.text).to_lowercase().replace('ё', "е");
+                let mut keys = HashSet::new();
+                for word in normalized.split(|c: char| !c.is_alphanumeric()) {
+                    keys.insert(word);
+                    if word.chars().count() > 4 && word.chars().all(|c| ('а'..='я').contains(&c)) {
+                        if let Some(stem) = ["ами","ями","ой","ей","ом","ем","ы","и","а","я","у","ю","е"]
+                            .iter().find_map(|suffix| word.strip_suffix(suffix)) { keys.insert(stem); }
+                    }
+                }
+                !topic.is_empty() && topic.iter().all(|term| keys.contains(term.as_str()))
+            }))
             .filter(|entry| {
                 let topic: HashSet<_> = project_context::words(&entry.topic).collect();
                 let matches = topic.iter().filter(|word| terms.contains(*word)).count();
@@ -952,7 +964,7 @@ mod tests {
             let store = state.store.lock().unwrap();
             assert!(!store.project_contexts.contains_key(&project));
             let (guidance, _) = project_context::ProjectContext::default()
-                .model_context("Is automatic project memory empty?", None);
+                .model_context("Is automatic project memory empty?", None, &[]);
             assert!(guidance.contains("Automatic project memory is enabled and empty."));
         }
         let (_, job) = state
@@ -1022,11 +1034,15 @@ mod tests {
             let store = reloaded.store.lock().unwrap();
             assert!(store.sessions["two"].history.is_empty());
             let (new_chat, _) = store.project_contexts[&project]
-                .model_context("Which release channel?", Some(4096));
+                .model_context("Which release channel?", Some(4096), &[]);
+            let (hidden, _) = store.project_contexts[&project].model_context(
+                "Which release channel?", Some(4096), &[vec!["beta".to_string()]],
+            );
+            assert!(!hidden.contains("beta channel"));
             assert!(new_chat.contains("beta channel"));
             assert!(!new_chat.contains("stable channel") && !new_chat.contains("RX-6317"));
             let (unrelated, _) = store.project_contexts[&project]
-                .model_context("How does a wireless channel work?", Some(4096));
+                .model_context("How does a wireless channel work?", Some(4096), &[]);
             assert!(!unrelated.contains("beta channel"));
             assert!(!store.project_contexts.contains_key(&other));
         }
@@ -1036,7 +1052,7 @@ mod tests {
         })
         .unwrap();
         let store = reloaded.store.lock().unwrap();
-        let (guidance, _) = store.project_contexts[&project].model_context("release channel", None);
+        let (guidance, _) = store.project_contexts[&project].model_context("release channel", None, &[]);
         assert!(guidance.contains("Automatic project memory is off."));
         assert!(!guidance.contains("beta"));
         assert_eq!(store.project_contexts[&project].learned.entries.len(), 1);
@@ -1264,7 +1280,11 @@ End of notes."#;
                  "text":"Test run RX-6317 passed.", "chat_id":"one", "edited":false}
             ]
         })).unwrap();
-        let context = |prompt| memory.context(&project_context::words(prompt).collect(), 8192);
+        let withheld = [vec!["duplicate".into(), "charge".into()]];
+        let terms = project_context::words("Billing support").collect();
+        assert!(memory.context(&terms, 8192, &withheld).is_empty());
+        assert!(memory.context(&terms, 8192, &[]).contains("duplicate charge"));
+        let context = |prompt| memory.context(&project_context::words(prompt).collect(), 8192, &[]);
         assert!(context("Hello").is_empty());
         assert!(context("How does a support channel work?").is_empty());
         let release = context("Which release channel should we use?");
