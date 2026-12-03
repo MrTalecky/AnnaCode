@@ -1,5 +1,5 @@
 use crate::{
-    Host, Operation, Permission, ToolCall, ToolSpec, ToolStatus, routing::BrowserScope,
+    Host, Operation, Permission, ToolCall, ToolSpec, ToolStatus, routing::{BrowserScope, SurfaceScope},
     tool_result::{ToolFailure, request_approval},
 };
 use process_wrap::tokio::CommandWrap;
@@ -165,23 +165,30 @@ impl Extensions {
 pub(crate) struct ExtensionRuntime {
     clients: HashMap<String, RunningService<RoleClient, ()>>,
     uncertain_calls: HashSet<(String, String)>,
-    discovered_tools: HashMap<String, HashSet<String>>,
+    batch: usize,
+    discovered_tools: HashMap<(String, Option<String>), HashMap<String, usize>>,
 }
 
 #[derive(Deserialize)]
 struct ListRequest {
+    route_id: Option<String>,
     server: String,
     cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct CallRequest {
+    route_id: Option<String>,
     server: String,
     name: String,
     arguments: Map<String, Value>,
 }
 
 impl ExtensionRuntime {
+    pub(crate) fn begin_batch(&mut self) {
+        self.batch += 1;
+    }
+
     pub(crate) fn handles(name: &str) -> bool {
         matches!(name, crate::skill_workflow::READ | crate::skill_workflow::PREPARE | crate::skill_workflow::OUTLINE | MCP_TOOLS | MCP_CALL)
     }
@@ -196,12 +203,16 @@ impl ExtensionRuntime {
         call: &ToolCall,
         host: &impl Host,
         cancel: &CancellationToken,
-        browser_scope: Option<&BrowserScope<'_>>,
+        surface_scope: Option<&SurfaceScope<'_>>,
         awaiting_approval: impl Fn(),
     ) -> Result<String, ToolFailure> {
         if cancel.is_cancelled() || extensions.revision.is_cancelled() {
             return Err(ToolFailure::canceled());
         }
+        let browser_scope = match surface_scope {
+            Some(SurfaceScope::Browser(scope)) => Some(scope),
+            _ => None,
+        };
         match call.name.as_str() {
             MCP_TOOLS => {
                 let input: ListRequest = parse(&call.arguments)?;
@@ -224,6 +235,11 @@ impl ExtensionRuntime {
                     _ = interrupted(cancel, &extensions.revision) => return Err(ToolFailure::canceled()),
                     result = discover(Duration::from_secs(15), || client.list_tools(pagination.clone())) => result?,
                 };
+                let profile = surface_scope.and_then(|_| client.peer_info())
+                    .and_then(|info| info.instructions.clone()).filter(|text| !text.trim().is_empty());
+                if let Some(SurfaceScope::Native { operation, tools }) = surface_scope {
+                    result.tools.retain(|tool| tools.get(tool.name.as_ref()) == Some(operation));
+                }
                 if let Some(scope) = browser_scope {
                     result.tools.retain(|tool| {
                         scope.tools.get(tool.name.as_ref()) == Some(&scope.operation)
@@ -235,14 +251,25 @@ impl ExtensionRuntime {
                             })
                     });
                 }
-                self.discovered_tools
-                    .entry(input.server)
-                    .or_default()
-                    .extend(result.tools.iter().map(|tool| tool.name.to_string()));
-                Ok(bounded_json(&result)?)
+                let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
+                if let Some(instructions) = profile {
+                    receipt["adapter_instructions"] = Value::String(instructions);
+                }
+                let receipt = bounded_json(&receipt)?;
+                let route = surface_scope.and(input.route_id);
+                let discovered = self.discovered_tools.entry((input.server, route)).or_default();
+                for tool in &result.tools {
+                    discovered.entry(tool.name.to_string()).or_insert(self.batch);
+                }
+                Ok(receipt)
             }
             MCP_CALL => {
                 let mut input: CallRequest = parse(&call.arguments)?;
+                if surface_scope.is_none() && extensions.capabilities.iter().any(|cap|
+                    cap.id == input.server && matches!(cap.profile.kind, crate::CapabilityKind::Browser | crate::CapabilityKind::NativeApp)
+                ) {
+                    return Err("Select a route for this surface before requesting an action.".into());
+                }
                 let browser_target = browser_scope
                     .map(|scope| bind_browser_call(scope, &mut input))
                     .transpose()?;
@@ -254,13 +281,15 @@ impl ExtensionRuntime {
                         "An earlier call to this MCP tool in this turn is unresolved. Use a separate read or ask the user to verify its state.",
                     ));
                 }
+                let discovery_key = (key.0.clone(), surface_scope.and(input.route_id));
                 if extensions.source_routing
                     && !self
                         .discovered_tools
-                        .get(&key.0)
-                        .is_some_and(|tools| tools.contains(&key.1))
+                        .get(&discovery_key)
+                        .and_then(|tools| tools.get(&key.1))
+                        .is_some_and(|batch| surface_scope.is_none() || *batch < self.batch)
                 {
-                    return Err("Load this tool's schema with mcp_tools before calling it.".into());
+                    return Err("Read the mcp_tools result for this route before calling the tool in a later response.".into());
                 }
                 let pending = host.mcp_call_pending(&key.0, &key.1);
                 let title = if pending {
@@ -722,7 +751,7 @@ mod tests {
         };
         let host = ReviewHost::default();
         let tools = BTreeMap::from([("navigate".into(), Operation::Render), ("submit_fixture".into(), Operation::Interact)]);
-        let scope = BrowserScope { operation: Operation::Render, public: true, target: "https://example.com/fixture", tools: &tools };
+        let scope = SurfaceScope::Browser(BrowserScope { operation: Operation::Render, public: true, target: "https://example.com/fixture", tools: &tools });
         let cancel = CancellationToken::new();
         let mut runtime = ExtensionRuntime::default();
         let call = |name, url| ToolCall {

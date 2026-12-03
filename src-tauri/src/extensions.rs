@@ -783,6 +783,15 @@ fn load_servers(
                     {
                         return Err("Invalid harnessCapabilities browser_tools mapping.".into());
                     }
+                    let native_app = profile.kind == harness_core::CapabilityKind::NativeApp;
+                    let declares_native_tools = !profile.native_tools.is_empty();
+                    if native_app != declares_native_tools || profile.native_tools.len() > 64
+                        || profile.native_tools.iter().any(|(tool, op)| !valid_name(tool)
+                            || !profile.operations.contains(op)
+                            || matches!(op, harness_core::Operation::SignIn | harness_core::Operation::Weather))
+                    {
+                        return Err("Invalid harnessCapabilities native_tools mapping.".into());
+                    }
                     profile.aliases.push(view.name.clone());
                     if let Some(label) = &view.display_name
                         && !label.trim().is_empty()
@@ -1002,6 +1011,30 @@ mod tests {
                 assert!(directory.path().join(harness_core::ARTIFACT_DIRECTORY).join("summary.docx").is_file());
             }
         }
+    }
+
+    #[test]
+    fn imports_only_native_adapters_with_matching_operation_mappings() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join(".claude-plugin")).unwrap();
+        let server = |operation: &str| json!({
+            "type":"http","url":"https://example.test/mcp",
+            "harnessCapabilities":{"kind":"native_app","aliases":["Notes"],
+                "operations":["read"],"native_tools":{"read_window":operation}}
+        });
+        fs::write(root.join(MANIFEST), json!({"name":"desktop-fixture","mcpServers":{
+            "valid":server("read"),"invalid":server("write")
+        }}).to_string()).unwrap();
+        let entry = Installation { root, personal_name: None, enabled: true, disabled_servers: Default::default() };
+        let package = inspect(&entry).unwrap();
+        assert!(package.view.issues.iter().any(|issue| issue.contains("native_tools")));
+        let runtime = turn_extensions(vec![entry], CancellationToken::new(), None, false);
+        assert_eq!(runtime.servers.len(), 1);
+        let [app] = runtime.capabilities.as_slice() else { panic!("expected one native adapter") };
+        assert_eq!(app.profile.kind, harness_core::CapabilityKind::NativeApp);
+        assert!(app.enabled && app.profile.aliases.iter().any(|alias| alias == "Notes"));
+        assert_eq!(app.profile.native_tools.get("read_window"), Some(&harness_core::Operation::Read));
     }
 
     #[test]

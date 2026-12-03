@@ -1586,6 +1586,7 @@ pub async fn run_session(
                 && serde_json::from_str::<skill_workflow::ReadRequest>(&call.arguments)
                     .is_ok_and(|read| read.for_proposal)
         });
+        extension_runtime.begin_batch();
         let mut calls = reply.calls.clone().into_iter().peekable();
         messages.push(Message::Assistant(reply));
         let mut repair_result = None;
@@ -1918,9 +1919,9 @@ pub async fn run_session(
                     if routing_enabled && extensions::ExtensionRuntime::is_mcp(&call.name) {
                         match routes.mcp(&call) {
                             Ok(id) => {
-                                let browser_scope = routes.browser_scope(&id);
+                                let surface_scope = routes.surface_scope(&id);
                                 let outcome = extension_runtime
-                                    .execute(&extensions, &call, host, &cancel, browser_scope.as_ref(), || {
+                                    .execute(&extensions, &call, host, &cancel, surface_scope.as_ref(), || {
                                         routes.awaiting_approval(&id, host)
                                     })
                                     .await;
@@ -4004,6 +4005,7 @@ mod tests {
                 kind,
                 operations,
                 aliases: vec![],
+                native_tools: Default::default(),
                 browser_tools: Default::default(),
             },
         };
@@ -4156,6 +4158,7 @@ mod tests {
                         kind: CapabilityKind::Browser,
                         operations: vec![Operation::Render],
                         aliases: vec![],
+                        native_tools: Default::default(),
                         browser_tools: [("render_page".into(), Operation::Render)].into(),
                     },
                 }],

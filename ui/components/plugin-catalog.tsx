@@ -214,7 +214,7 @@ function PluginRow({ plugin, focused, busy, kind, disableSelection, onToggle, on
           const enabled = plugin.enabled && server.enabled !== false;
           return <li key={server.id}>
             <span>{label}</span>
-            <small>{[server.profile && { web: 'Web', browser: 'Browser', connector: 'Connector' }[server.profile.kind],
+            <small>{[server.profile && { web: 'Web', browser: 'Browser', connector: 'Connector', native_app: 'Desktop app' }[server.profile.kind],
               server.transport === 'http' ? 'HTTP' : 'Local process',
               !plugin.enabled ? 'Plugin disabled' : enabled ? 'Approval required on use' : 'Off'].filter(Boolean).join(' · ')}</small>
             <Switch aria-label={`Allow ${label} connector`} checked={enabled} disabled={!plugin.enabled || busy || disableSelection}

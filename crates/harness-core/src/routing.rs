@@ -20,6 +20,7 @@ pub enum CapabilityKind {
     Connector,
     Web,
     Browser,
+    NativeApp,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -28,6 +29,7 @@ pub enum Source {
     UserData,
     PublicWeb,
     ProjectPreview,
+    NativeApp,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -60,6 +62,8 @@ pub struct CapabilityProfile {
     pub aliases: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub browser_tools: BTreeMap<String, Operation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub native_tools: BTreeMap<String, Operation>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -78,6 +82,7 @@ impl Capability {
             operations: vec![Operation::Search, Operation::Read, Operation::Write],
             aliases: Vec::new(),
             browser_tools: BTreeMap::new(),
+            native_tools: BTreeMap::new(),
         }
     }
 
@@ -95,15 +100,19 @@ impl Capability {
         request.operation != Operation::Weather
             && self.profile.operations.contains(&request.operation)
             && match request.source {
+                Source::NativeApp => self.profile.kind == CapabilityKind::NativeApp
+                    && request.browser.is_none()
+                    && request.service.as_deref().is_some_and(|name| self.matches(name))
+                    && self.profile.native_tools.values().any(|op| *op == request.operation),
                 Source::ProjectPreview => self.id == LIVE_PREVIEW,
                 Source::PublicWeb => {
                     self.id != LIVE_PREVIEW
                         && request.service.is_none()
-                        && self.profile.kind != CapabilityKind::Connector
+                        && matches!(self.profile.kind, CapabilityKind::Web | CapabilityKind::Browser)
                 }
                 Source::UserData => {
                     self.id != LIVE_PREVIEW
-                        && self.profile.kind != CapabilityKind::Web
+                        && matches!(self.profile.kind, CapabilityKind::Connector | CapabilityKind::Browser)
                         && (self.profile.kind != CapabilityKind::Connector
                             || request
                                 .service
@@ -148,7 +157,9 @@ struct RouteRequest {
 
 impl RouteRequest {
     fn preferred(&self) -> CapabilityKind {
-        if self.browser.is_some()
+        if self.source == Source::NativeApp {
+            CapabilityKind::NativeApp
+        } else if self.browser.is_some()
             || self.source == Source::ProjectPreview
             || matches!(
                 self.operation,
@@ -171,6 +182,7 @@ impl RouteRequest {
                 CapabilityKind::Connector => {
                     "The request concerns user data. A connector can use the service's own access controls."
                 }
+                CapabilityKind::NativeApp => "The request targets a window in the named native application.",
                 CapabilityKind::Web => {
                     "This is a public lookup that does not require rendering or interaction."
                 }
@@ -180,6 +192,11 @@ impl RouteRequest {
             }
         }
     }
+}
+
+pub(crate) enum SurfaceScope<'a> {
+    Browser(BrowserScope<'a>),
+    Native { operation: Operation, tools: &'a BTreeMap<String, Operation> },
 }
 
 pub(crate) struct BrowserScope<'a> {
@@ -296,10 +313,10 @@ impl RouteRuntime {
                 name: ROUTE,
                 description: "Select the required adapter before retrieving data. For a private lookup use source user_data and the named connector as service. Use render and the exact URL for a requested browser. Execute the returned next_tool with the route_id. Approval is requested by the tool.",
                 schema: json!({"type":"object","properties":{
-                    "source":{"type":"string","enum":["user_data","public_web","project_preview"]},
+                    "source":{"type":"string","enum":["user_data","public_web","project_preview","native_app"]},
                     "operation":{"type":"string","enum":["search","read","write","render","sign_in","interact"]},
                     "target":{"type":"string","description":"For public search, use a short query without private details. For a public page read, use the exact HTTPS URL supplied by the user or found in tool results. For other routes, use a stable identifier for the service or page."},
-                    "service":{"type":"string","description":"Connector name, ID or alias for user data."},
+                    "service":{"type":"string","description":"For native_app supply the exact app or adapter name from the catalog. For user_data supply the connector name."},
                     "browser":{"type":"string","description":"Exact browser name or alias chosen by the user."},
                     "purpose":{"type":"string","maxLength":160,"description":"Optional short benefit in the user's language for a connector review card, without private details. For example, 'Check which meetings overlap tomorrow.'"}
                 },"required":["source","operation","target"],"additionalProperties":false}),
@@ -323,6 +340,7 @@ impl RouteRuntime {
             "\nWhen asked to find a public source, check a reference, or verify a current public fact, use route_source with source public_web and operation search. Set target to a short query without private details. Open an exact public URL directly with web_read. If you select a route, execute its next_tool before answering. If results conflict, verify against the authority for the fact."
         });
         system.push_str(include_str!("../prompts/web-research.md"));
+        system.push_str(include_str!("../prompts/surface-selection.md"));
         system.push_str("\nUse separate routes for mixed sources. Preserve any explicitly chosen browser. Use browser routes for rendering, sign-in or interaction.");
         system.push_str(concat!(
             "\nFor an explicit request to read connected private data, use tools before replying. Call catalog_capabilities for the named service and operation, ",
@@ -366,6 +384,7 @@ impl RouteRuntime {
                     || match entry.profile.kind {
                         CapabilityKind::Connector => term.eq_ignore_ascii_case("connector"),
                         CapabilityKind::Web => term.eq_ignore_ascii_case("web"),
+                        CapabilityKind::NativeApp => term.eq_ignore_ascii_case("native_app"),
                         CapabilityKind::Browser => term.eq_ignore_ascii_case("browser"),
                     }
                     || term.is_empty()
@@ -505,7 +524,7 @@ impl RouteRuntime {
                     entry.id.clone(),
                 ))
         });
-        let ambiguous = if request.browser.is_some() {
+        let ambiguous = if request.browser.is_some() || request.source == Source::NativeApp {
             viable.clone().take(2).count() > 1
         } else {
             viable
@@ -531,6 +550,8 @@ impl RouteRuntime {
             };
             let reason = if request.browser.is_some() {
                 "The explicitly selected browser is unavailable or ambiguous. Ask the user before switching browsers."
+            } else if request.source == Source::NativeApp && ambiguous {
+                "Several native adapters match this app. Choose an exact adapter ID."
             } else if ambiguous {
                 "Several connectors match this request. Choose the exact service or connector before accessing the data."
             } else if use_pinned_search {
@@ -622,14 +643,20 @@ impl RouteRuntime {
         Ok(args.route_id)
     }
 
-    pub(crate) fn browser_scope(&self, id: &str) -> Option<BrowserScope<'_>> {
+    pub(crate) fn surface_scope(&self, id: &str) -> Option<SurfaceScope<'_>> {
         let plan = self.plans.get(id)?;
-        (plan.capability.profile.kind == CapabilityKind::Browser).then_some(BrowserScope {
+        if plan.capability.profile.kind == CapabilityKind::NativeApp {
+            return Some(SurfaceScope::Native {
+                operation: plan.request.operation,
+                tools: &plan.capability.profile.native_tools,
+            });
+        }
+        (plan.capability.profile.kind == CapabilityKind::Browser).then_some(SurfaceScope::Browser(BrowserScope {
             operation: plan.request.operation,
             public: plan.request.source == Source::PublicWeb,
             target: &plan.request.target,
             tools: &plan.capability.profile.browser_tools,
-        })
+        }))
     }
 
     pub(crate) fn awaiting_approval(&self, id: &str, host: &impl Host) {
@@ -962,6 +989,7 @@ fn builtin(
             operations,
             aliases: vec![],
             browser_tools: BTreeMap::new(),
+            native_tools: BTreeMap::new(),
         },
         enabled,
     }

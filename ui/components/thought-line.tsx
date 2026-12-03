@@ -265,8 +265,8 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
   }
   if (step.kind === 'source-route') {
     const { source, operation, capability, label, access, reason } = step.decision;
-    const channel = capability ? { connector: 'Connector', web: 'Web', browser: 'Browser' }[capability] : 'Source route';
-    const sourceLabel = { user_data: 'User data', public_web: 'Public web', project_preview: 'Project preview' }[source];
+    const channel = capability ? { connector: 'Connector', web: 'Web', browser: 'Browser', native_app: 'Desktop app' }[capability] : 'Source route';
+    const sourceLabel = { user_data: 'User data', public_web: 'Public web', project_preview: 'Project preview', native_app: 'App window' }[source];
     const operationLabel = { search: 'Search', read: 'Read', write: 'Write', render: 'Render', sign_in: 'Sign in', interact: 'Interact', weather: 'Current weather' }[operation];
     const accessLabel = { available: 'Available', approval_required: 'Approval required', permission_pending: 'Awaiting approval',
       permission_denied: 'Declined', unavailable: 'Unavailable', outcome_unknown: 'Outcome unknown' }[access];

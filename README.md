@@ -150,6 +150,19 @@ Open **Review patch** in a subagent trace or choose its patch from **Changes** i
 
 A browser adapter can expose a public `render` operation through `harnessCapabilities.browser_tools`. For a page card, return `action_url`, `final_url` and an optional `title` in the structured result. Both URLs must satisfy the approved route. A PNG image content block up to 2 MiB in base64 is shown as a screenshot. The activity trace shows when the approved browser call ran. Click a page card to reopen its preview beside the chat, switch between captured pages, or open the live page in the system browser.
 
+For a native macOS window, install an app-specific MCP adapter and declare its tools in the server’s `harnessCapabilities`. For example, a read-only adapter for Notes can declare the following profile.
+
+```json
+{
+  "kind": "native_app",
+  "aliases": ["Notes"],
+  "operations": ["read"],
+  "native_tools": { "read_window": "read" }
+}
+```
+
+The server implements the named tool and handles macOS permissions. AnnaCode discovers the tools for the selected operation and returns any MCP initialization instructions with their schemas. The model can request an action after receiving that result. The approval dialog shows the adapter, tool and arguments.
+
 ## Voice dictation
 
 Click the microphone beside Send to dictate directly into the message field. The first click downloads the 190 MB speech model if needed, and macOS requests microphone permission before recording. Words appear as the local Whisper model recognizes them. Click the microphone again to keep the draft, or press Escape to discard the dictation. Sending during dictation waits for the final words. Each recording lasts up to two minutes and stays in memory during processing. [Whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models)

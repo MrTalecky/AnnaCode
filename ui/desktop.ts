@@ -69,9 +69,9 @@ export function actOnBrowser(id: string, action: LiveBrowserAction) {
 }
 
 export type SourceRoute = {
-  source: 'user_data' | 'public_web' | 'project_preview';
+  source: 'user_data' | 'public_web' | 'project_preview' | 'native_app';
   operation: 'search' | 'read' | 'write' | 'render' | 'sign_in' | 'interact' | 'weather';
-  capability: 'connector' | 'web' | 'browser' | null;
+  capability: 'connector' | 'web' | 'browser' | 'native_app' | null;
   label: string | null;
   access: 'available' | 'approval_required' | 'permission_pending' | 'permission_denied' | 'unavailable' | 'outcome_unknown';
   reason: string;
