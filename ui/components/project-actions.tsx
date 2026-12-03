@@ -7,13 +7,17 @@ import { useState, type ReactNode } from 'react';
 
 export type ProjectAction = 'edit' | 'rename' | 'archive' | 'restore' | 'delete';
 export function ProjectActions({name, archived, select, children}: {name:string; archived?:boolean; children?:ReactNode; select:(action:ProjectAction)=>void}) {
+  const [open, setOpen] = useState(false);
   const actions = [
     ['edit', 'Edit project', Settings2], ['rename', 'Rename project', Pencil],
     archived ? ['restore','Restore project',ArchiveRestore] as const : ['archive','Archive project',Archive] as const,
     ['delete','Delete project',Trash2],
   ] as const;
-  return <DropdownMenu.Root>
-    <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" aria-label={'Manage project '+name}><MoreHorizontal size={15}/></Button></DropdownMenu.Trigger>
+  return <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+    <DropdownMenu.Trigger asChild onClick={event => {
+      // macOS accessibility can activate a button without sending a pointer event.
+      if (event.detail === 0) setOpen(true);
+    }}><Button size="sm" variant="ghost" aria-label={'Manage project '+name}><MoreHorizontal size={15}/></Button></DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" sideOffset={4}>
       {children}
       {actions.map(([action,label,Icon]) => <DropdownMenu.Item key={action} className="chat-context-item" onSelect={() => select(action)}><Icon size={15}/>{label}</DropdownMenu.Item>)}

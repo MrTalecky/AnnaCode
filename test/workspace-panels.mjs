@@ -465,7 +465,7 @@ try {
       await page.getByRole('button',{name:'Manage project Tools demo'}).click();
       await page.getByRole('menuitem',{name:'Restore project'}).click();
       const group=page.getByRole('region',{name:'Code project Tools demo'});
-      await group.getByRole('button',{name:'Manage project Tools demo'}).click();
+      await group.getByRole('button',{name:'Manage project Tools demo'}).evaluate(button=>button.click());
       await page.getByRole('menuitem',{name:'Edit project'}).click();
       await page.getByRole('button',{name:'Add folder…'}).click();
       await page.getByRole('button',{name:'Remove folder /tmp/linked'}).click();
