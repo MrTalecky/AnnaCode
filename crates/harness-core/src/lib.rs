@@ -1,6 +1,7 @@
 mod anthropic;
 mod artifacts;
 mod attachment_snapshots;
+mod background_recovery;
 mod chat_cards;
 mod chat_history;
 mod communication;
@@ -366,6 +367,12 @@ pub struct Permission {
 }
 
 pub trait Host: Send + Sync {
+    fn can_open_local_folder(&self) -> bool {
+        false
+    }
+    fn open_local_folder(&self, _: &str) -> impl Future<Output = Result<String, String>> + Send {
+        std::future::ready(Err("Folder navigation is unavailable.".into()))
+    }
     fn save_browser_screenshot(&self, _png_base64: &str) -> Option<String> {
         None
     }
@@ -554,6 +561,11 @@ pub async fn run_session(
     mut extensions: Extensions,
 ) -> Result<TurnHistory, String> {
     let background = extensions.background;
+    let mut recovered_files = Vec::<String>::new();
+    let mut recovery = extensions
+        .recovery_directory
+        .take()
+        .map(background_recovery::Journal::new);
     if background && (extensions.chat_only || extensions.selected_agent.is_some() || Message::pending_decision(history).is_some()) {
         return Err("Background preparation requires an ordinary tool-enabled turn with no pending decision.".into());
     }
@@ -598,6 +610,9 @@ pub async fn run_session(
         .as_ref()
         .filter(|_| !input.plan);
     let output_workspace = chat_output.filter(|_| (workspace.is_none() || background) && !extensions.chat_only);
+    if recovery.is_some() && (!background || output_workspace.is_none()) {
+        return Err("Background recovery requires a session draft directory.".into());
+    }
     let resuming_background = Message::pending_decision(history).is_some_and(|d| d.background);
     let draft_reader = chat_output.filter(|_| output_workspace.is_some() || resuming_background);
     let preview_workspace = chat_output.filter(|_| !background);
@@ -729,6 +744,12 @@ pub async fn run_session(
             "Its content is a JSON array, for example [{\"name\":\"--accent\",\"label\":\"Accent\",\"values\":[\"#6440a6\",\"#225c4f\"],\"default\":\"#6440a6\"}]. ",
             "Reference the properties in your CSS. Save a separately named variation when creating a revision."
         ));
+    }
+    let can_open_folder =
+        !extensions.chat_only && !background && !input.plan && host.can_open_local_folder();
+    if can_open_folder {
+        tools.push(ToolSpec { name: "open_local_folder", description: "Open an existing local directory in Finder when the user asks to go to or show that folder. Accepts absolute paths and ~/ paths, including paths shown in an attached screenshot.", schema: json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}) });
+        system.push_str("\nUse open_local_folder for a requested local folder, including a folder shown in an image. This native action works independently of the computer-use connector.");
     }
     let routing_enabled = extensions.source_routing && !extensions.chat_only && !input.plan;
     let cards_available = !extensions.chat_only && !input.plan && host.chat_cards_available();
@@ -1249,26 +1270,50 @@ pub async fn run_session(
         }
         host.emit(Event::ResponseStarted);
         let mut partial = String::new();
-        let reply = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err("Turn canceled.".into()),
-            steer = wait_for_steering(&mut steering) => Err(steer),
-            result = provider.complete_streaming(request, request_tools, |delta| match delta {
-                ProviderDelta::Text(text) => {
-                    let end = text.floor_char_boundary(text.len().min((64_usize * 1024).saturating_sub(partial.len())));
-                    partial.push_str(&text[..end]);
-                    if preview_prompt.is_none() && !withhold_draft {
-                        host.emit(Event::Text { text: text.into() });
+        let cached = recovery
+            .as_mut()
+            .map(|log| log.next())
+            .transpose()?
+            .flatten();
+        let replay = cached.is_some();
+        if !replay && !recovered_files.is_empty() {
+            host.emit(Event::Progress {
+                text: format!(
+                    "Resumed background work. Verified previously saved files: {}.",
+                    recovered_files.join(", ")
+                ),
+            });
+            recovered_files.clear();
+        }
+        let reply = if let Some(reply) = cached {
+            Ok(reply)
+        } else {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err("Turn canceled.".into()),
+                steer = wait_for_steering(&mut steering) => Err(steer),
+                result = provider.complete_streaming(request, request_tools, |delta| match delta {
+                    ProviderDelta::Text(text) => {
+                        let end = text.floor_char_boundary(text.len().min((64_usize * 1024).saturating_sub(partial.len())));
+                        partial.push_str(&text[..end]);
+                        if preview_prompt.is_none() && !withhold_draft {
+                            host.emit(Event::Text { text: text.into() });
+                        }
                     }
-                }
-                ProviderDelta::Reasoning(text) => host.emit(Event::Reasoning { text: text.into() }),
-            }) => Ok(match result {
-                Err(_) if skill_review_answer.is_some() => Reply::default(),
-                other => other?,
-            }),
+                    ProviderDelta::Reasoning(text) => host.emit(Event::Reasoning { text: text.into() }),
+                }) => Ok(match result {
+                    Err(_) if skill_review_answer.is_some() => Reply::default(),
+                    other => other?,
+                }),
+            }
         };
         let mut reply = match reply {
-            Ok(reply) => reply,
+            Ok(reply) => {
+                if let Some(log) = recovery.as_ref().filter(|_| !replay) {
+                    log.record(&reply)?;
+                }
+                reply
+            }
             Err(steer) => {
                 if !withhold_draft && !partial.is_empty() {
                     messages.push(Message::Assistant(Reply {
@@ -1640,6 +1685,9 @@ pub async fn run_session(
         let mut visual_complete = false;
 
         while let Some(call) = calls.next() {
+            if let Some(log) = &mut recovery {
+                log.enter(&call)?;
+            }
             if let Some(steer) = next_steering(&mut steering) {
                 // Keep all tool call/result pairs valid without running the remaining actions.
                 terminal_card_batch = false;
@@ -2006,6 +2054,20 @@ pub async fn run_session(
                     }
                     Err(error) => Err(error),
                 }
+            } else if can_open_folder && call.name == "open_local_folder" {
+                match serde_json::from_str::<Value>(&call.arguments)
+                    .ok()
+                    .and_then(|v| v["path"].as_str().map(str::to_owned))
+                {
+                    Some(path) => {
+                        let permission = Permission { title: "Open folder in Finder".into(), details: path.clone() };
+                        match tool_result::request_approval(host, &cancel, permission).await {
+                            Ok(()) => host.open_local_folder(&path).await.map_err(ToolFailure::from),
+                            Err(error) => Err(error),
+                        }
+                    }
+                    None => Err("Supply the directory path.".into()),
+                }
             } else if call.name == "write_artifact"
                 && let Some(output) = output_workspace.or(workspace)
             {
@@ -2015,7 +2077,38 @@ pub async fn run_session(
                 });
                 match artifact {
                     Ok(artifact) => {
-                        let outcome = workspace::save_artifact(output, &artifact, host, &cancel, workspace.is_some() && output_workspace.is_none()).await;
+                        let outcome = if let Some(log) = &recovery {
+                            match log.already_saved(output, &artifact.name, &artifact.content) {
+                                Ok(true) => {
+                                    recovered_files.push(artifact.name.clone());
+                                    Ok(workspace::publish_output(
+                                        &artifact.name,
+                                        format!("{ARTIFACT_DIRECTORY}/{}", artifact.name),
+                                        host,
+                                    ))
+                                }
+                                Ok(false) => {
+                                    let result = workspace::save_artifact(
+                                        output, &artifact, host, &cancel, false,
+                                    )
+                                    .await;
+                                    if result.is_ok() {
+                                        log.written()?;
+                                    }
+                                    result
+                                }
+                                Err(error) => Err(error.into()),
+                            }
+                        } else {
+                            workspace::save_artifact(
+                                output,
+                                &artifact,
+                                host,
+                                &cancel,
+                                workspace.is_some() && output_workspace.is_none(),
+                            )
+                            .await
+                        };
                         result_routes.finish_write(artifact.route_id.as_deref(), &outcome);
                         outcome
                     }
@@ -2024,14 +2117,31 @@ pub async fn run_session(
             } else if call.name == "read_artifact"
                 && let Some(output) = draft_reader
             {
-                workspace::read_artifact(output, &call).map_err(ToolFailure::from)
-            } else if let Some(workspace) = workspace {
-                match workspace::execute(workspace, &call, host, &cancel).await {
-                    Err(error) if call.name == "read_file" => {
-                        workspace::project_reference(&extensions.project_files, &call).ok_or(error)
-                    }
-                    result => result,
+                let read = || workspace::read_artifact(output, &call);
+                if let Some(log) = &recovery {
+                    log.read(read)
+                } else {
+                    read()
                 }
+                .map_err(ToolFailure::from)
+            } else if call.name == "read_file"
+                && let Some(workspace) = workspace
+            {
+                let read = || {
+                    workspace::read_project_file(workspace, &call, &extensions.linked_folders)
+                        .or_else(|error| {
+                            workspace::project_reference(&extensions.project_files, &call)
+                                .ok_or(error)
+                        })
+                };
+                if let Some(log) = &recovery {
+                    log.read(read)
+                } else {
+                    read()
+                }
+                .map_err(ToolFailure::from)
+            } else if let Some(workspace) = workspace {
+                workspace::execute(workspace, &call, host, &cancel).await
             } else {
                 Err(ToolFailure::new(
                     ToolStatus::Unavailable,

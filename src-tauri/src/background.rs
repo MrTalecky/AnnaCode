@@ -48,7 +48,7 @@ fn directory(state: &AppState, session: &str) -> PathBuf {
     state.path.with_file_name("background-turns").join(session)
 }
 
-fn save(path: &Path, data: &impl Serialize) -> Result<(), String> {
+pub(super) fn save(path: &Path, data: &impl Serialize) -> Result<(), String> {
     let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing job directory")?)
         .map_err(err)?;
     serde_json::to_writer(&mut file, data).map_err(err)?;
@@ -127,21 +127,7 @@ pub(super) fn launch(
         session.background_job = Some(job.clone());
         session.active = Some(CancellationToken::new());
         state.save(&store)?;
-        let mut command = Command::new(std::env::current_exe().map_err(err)?);
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command
-            .arg("--background-worker")
-            .arg(&state.path)
-            .arg(&dir)
-            .stdin(Stdio::from(lease))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(err)?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
+        spawn_supervisor(&state.path, &dir, lease)?;
         Ok(())
     })();
     if result.is_err() {
@@ -153,6 +139,67 @@ pub(super) fn launch(
         let _ = fs::remove_dir_all(dir);
     }
     result
+}
+
+fn spawn_supervisor(store_path: &Path, dir: &Path, lease: File) -> Result<(), String> {
+    let mut command = Command::new(std::env::current_exe().map_err(err)?);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
+        .arg("--background-supervisor")
+        .arg(store_path)
+        .arg(dir)
+        .stdin(Stdio::from(lease))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(err)?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+fn allow_restart(dir: &Path) -> Result<bool, String> {
+    if !dir.join("request").is_file()
+        || dir.join("cancel").exists()
+        || dir.join("unreplayable").exists()
+    {
+        return Ok(false);
+    }
+    let count: u32 = match fs::read_to_string(dir.join("restarts")) {
+        Ok(value) => value.parse().map_err(err)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => 0,
+        Err(e) => return Err(err(e)),
+    };
+    if count >= 3 {
+        return Ok(false);
+    }
+    save(&dir.join("restarts"), &(count + 1))?;
+    Ok(true)
+}
+
+pub(super) fn supervise() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(2);
+    let store = args.next().ok_or("Missing session store")?;
+    let dir = PathBuf::from(args.next().ok_or("Missing job directory")?);
+    loop {
+        // Both processes inherit the lease. If the supervisor alone dies, the
+        // desktop cannot start a second worker while the original is alive.
+        let status = Command::new(std::env::current_exe().map_err(err)?)
+            .arg("--background-worker")
+            .arg(&store)
+            .arg(&dir)
+            .status()
+            .map_err(err)?;
+        if status.success() || dir.join("receipt").exists() || !dir.exists() {
+            return Ok(());
+        }
+        if !allow_restart(&dir)? {
+            let failure = Receipt { error: Some("Background work was interrupted. Inspect the last operation before continuing.".into()), ..Default::default() };
+            return save(&dir.join("receipt"), &failure);
+        }
+    }
 }
 
 pub(super) fn worker_main() -> i32 {
@@ -196,7 +243,13 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
         s.active = None;
         s.usage.len()
     };
-    fs::remove_file(dir.join("request")).map_err(err)?;
+    state.recovery_directory = Some(dir.into());
+    if let Ok(attempt) = fs::read_to_string(dir.join("restarts")) {
+        let events = dir.join("events");
+        if events.is_file() {
+            fs::rename(&events, dir.join(format!("events-before-restart-{attempt}"))).map_err(err)?;
+        }
+    }
     let journal = Mutex::new(
         tempfile::NamedTempFile::new_in(dir)
             .map_err(err)?
@@ -270,7 +323,7 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
     })
 }
 
-fn finished(dir: &Path) -> Result<Option<Receipt>, String> {
+fn finished(store_path: &Path, dir: &Path) -> Result<Option<Receipt>, String> {
     let receipt = || -> Result<Receipt, String> {
         serde_json::from_reader(File::open(dir.join("receipt")).map_err(err)?).map_err(err)
     };
@@ -283,6 +336,10 @@ fn finished(dir: &Path) -> Result<Option<Receipt>, String> {
         Err(std::fs::TryLockError::Error(e)) => Err(err(e)),
         Ok(()) if dir.join("receipt").exists() => receipt().map(Some),
         Ok(()) => {
+            if allow_restart(dir)? {
+                spawn_supervisor(store_path, dir, lease)?;
+                return Ok(None);
+            }
             let failure = Receipt {
                 error: Some("Background worker stopped before saving a result.".into()),
                 ..Default::default()
@@ -327,7 +384,7 @@ fn collect(state: &AppState) -> Result<Vec<Update>, String> {
     let mut updates = Vec::new();
     for (id, job) in jobs {
         let dir = directory(state, &id).join(&job.id);
-        let receipt = finished(&dir)?;
+        let receipt = finished(&state.path, &dir)?;
         let mut update = Update {
             session: id.clone(),
             id: job.id.clone(),
@@ -450,10 +507,16 @@ mod tests {
             b"{\"type\":\"progress\",\"text\":\"ready\"}\n{\"type\":",
         )
         .unwrap();
-        assert!(finished(dir).unwrap().is_none());
+        assert!(finished(&dir.join("sessions.json"), dir).unwrap().is_none());
         assert_eq!(events(dir).unwrap().len(), 1);
         drop(lease);
-        assert!(finished(dir).unwrap().unwrap().error.is_some());
+        assert!(
+            finished(&dir.join("sessions.json"), dir)
+                .unwrap()
+                .unwrap()
+                .error
+                .is_some()
+        );
         assert!(dir.join("receipt").exists());
     }
 

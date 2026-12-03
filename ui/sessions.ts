@@ -106,6 +106,7 @@ export type Chat = {
   pinned?: boolean;
   group?: string;
   plan?: boolean;
+  bypassPermissions?: boolean;
   design?: boolean;
   output?: OutputChoice;
   skill?: SelectedSkill;

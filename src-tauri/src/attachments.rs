@@ -443,6 +443,23 @@ pub(super) fn load(root: &Path, id: &str) -> Result<Attachment, String> {
     })
 }
 
+#[tauri::command]
+pub(super) async fn preview_attachment(
+    app: tauri::AppHandle,
+    session_id: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let root = directory(&app.state::<AppState>(), &session_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let content = load(&root, &id)?.content.ok_or("Missing attachment contents")?;
+        Ok(match content {
+            AttachmentContent::Binary { media_type, base64 } => serde_json::json!({"type":media_type,"data":base64.as_ref()}),
+            AttachmentContent::Text(text) | AttachmentContent::Word { excerpt: text, .. } =>
+                serde_json::json!({"type":"text/plain","data":text.chars().take(250).collect::<String>()}),
+        })
+    }).await.map_err(|e| e.to_string())?
+}
+
 pub(super) fn load_turn(
     root: &Path,
     ids: &[String],

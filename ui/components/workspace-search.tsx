@@ -66,12 +66,12 @@ export function WorkspaceSearch({ open, chats, projects, activity, onClose, onCh
     })),
     ...chats.map((chat): Result => ({
       id: `chat:${chat.id}`, title: chat.title,
-      description: [chat.archived && 'Archived', chat.folder ? folderName(chat.folder) : chat.group].filter(Boolean).join(' · '),
+      description: [chat.archived && 'Archived', chat.folder ? activity[chat.folder]?.name || folderName(chat.folder) : chat.group].filter(Boolean).join(' · '),
       keywords: chat.folder ?? undefined, kind: chat.mode === 'code' ? 'Sessions' : 'Chats',
       icon: chat.mode === 'code' ? Code2 : MessageSquare, open: () => onChat(chat), time: chat.updatedAt,
     })),
     ...projects.map((folder): Result => ({
-      id: `project:${folder}`, title: folderName(folder), description: folder, kind: 'Projects',
+      id: `project:${folder}`, title: activity[folder]?.name || folderName(folder), description: folder, kind: 'Projects',
       icon: FolderOpen, open: () => onProject(folder), time: activity[folder]?.openedAt,
     })),
     ...(includeArtifacts ? library?.files ?? [] : []).map((file): Result => ({

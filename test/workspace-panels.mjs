@@ -59,6 +59,12 @@ try {
           if(command==='copy_text'){window.copied=args.text;return;}
           if(command==='session_catalog')return {projects:[],deleted:[],questions:{},worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return {files:[],errors:[]};
+          if(command==='create_project') return '/tmp/'+args.name;
+          if(command==='get_project_context' || command==='change_project_folder'){
+            const key='fixture/folders/'+args.project;
+            if(command==='change_project_folder') localStorage.setItem(key,JSON.stringify(args.remove ? [] : ['/tmp/linked']));
+            return {instructions:'',memory:'',files:[],folders:JSON.parse(localStorage.getItem(key)||'[]')};
+          }
           if(command==='list_plugins')return [];
           if(command==='detach_workspace'){
             localStorage.setItem('test/dock-session',JSON.stringify(args.session));
@@ -437,6 +443,46 @@ try {
       await page.waitForFunction(()=>JSON.parse(localStorage.getItem('agent-harness/workbench/v1')).chats.filter(chat=>chat.folder==='/tmp/example').length===2);
       const projectChildren=await saved();
       assert.equal(projectChildren.chats.find(chat=>chat.id===projectChildren.active).folder,'/tmp/example');
+      await page.getByRole('button',{name:'Manage project example'}).click();
+      await page.getByRole('menuitem',{name:'Rename project'}).click();
+      await page.getByRole('textbox',{name:'Project name'}).fill('Tools demo');
+      await page.getByRole('button',{name:'Save name'}).click();
+      await page.getByRole('region',{name:'Code project Tools demo'}).waitFor();
+      await page.getByRole('button',{name:'Permission mode: Manual'}).click();
+      await page.getByText('Bypass permissions',{exact:true}).last().click();
+      await page.getByRole('button',{name:'Permission mode: Bypass permissions'}).waitFor();
+      await saved();
+      await page.reload();
+      await page.getByRole('button',{name:'Permission mode: Bypass permissions'}).waitFor();
+      await page.getByRole('button',{name:'New project…',exact:true}).click();
+      await page.getByRole('dialog',{name:'New project'}).waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('button',{name:'Manage project Tools demo'}).click();
+      await page.getByRole('menuitem',{name:'Archive project'}).click();
+      await page.getByRole('region',{name:'Code project Tools demo'}).waitFor({state:'hidden'});
+      await page.getByRole('button',{name:'Projects',exact:true}).click();
+      await page.getByRole('button',{name:'Show archived'}).click();
+      await page.getByRole('button',{name:'Manage project Tools demo'}).click();
+      await page.getByRole('menuitem',{name:'Restore project'}).click();
+      const group=page.getByRole('region',{name:'Code project Tools demo'});
+      await group.getByRole('button',{name:'Manage project Tools demo'}).click();
+      await page.getByRole('menuitem',{name:'Edit project'}).click();
+      await page.getByRole('button',{name:'Add folder…'}).click();
+      await page.getByRole('button',{name:'Remove folder /tmp/linked'}).click();
+      await page.getByRole('button',{name:'Remove folder /tmp/linked'}).waitFor({state:'hidden'});
+      await page.getByRole('button',{name:'New project…',exact:true}).click();
+      await page.getByRole('textbox',{name:'Project name'}).fill('Code sandbox');
+      await page.getByRole('button',{name:'Create project',exact:true}).click();
+      const created=page.getByRole('region',{name:'Code project Code sandbox'});
+      await created.waitFor();
+      await page.getByRole('textbox',{name:'Task'}).waitFor();
+      const activeProject=await saved();
+      assert.equal(activeProject.chats.find(c=>c.id===activeProject.active).folder,'/tmp/Code sandbox');
+      await created.getByRole('button',{name:'Manage project Code sandbox'}).click();
+      await page.getByRole('menuitem',{name:'Delete project'}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Delete project'}).click();
+      await created.waitFor({state:'hidden'});
+      assert.ok((await saved()).chats.some(c=>c.id===activeProject.active));
       console.log(engine+': project panes, side-by-side file preview and empty session reuse passed');
     } finally { await browser.close(); }
   }

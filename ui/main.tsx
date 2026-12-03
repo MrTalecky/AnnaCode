@@ -22,6 +22,7 @@ import { LiveBrowserPanel } from './components/live-browser-panel';
 import { ProjectHub } from './components/project-hub';
 import { ChangesPanel, type ProjectPane, type ReviewChoice } from './components/changes-panel';
 import { SettingsDialog, type SettingsTab } from './components/settings-dialog';
+import { ProjectActionDialog, type ProjectAction } from './components/project-actions';
 import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
 import type { ProjectActivity } from './components/project-catalog';
 import { WorkspaceSearch } from './components/workspace-search';
@@ -56,10 +57,10 @@ function readProjectActivity(): ProjectActivity {
     const result: ProjectActivity = Object.create(null);
     for (const [folder, value] of Object.entries(saved ?? {})) {
       if (!value || typeof value !== 'object') continue;
-      const { openedAt, pinned } = value as ProjectActivity[string];
+      const { openedAt, pinned, name, archived, removed } = value as ProjectActivity[string];
       result[folder] = {
         openedAt: typeof openedAt === 'number' && openedAt > 0 && openedAt <= 8.64e15 ? openedAt : undefined,
-        pinned: pinned === true,
+        pinned: pinned === true, name: typeof name === "string" ? name : undefined, archived: archived === true, removed: removed === true,
       };
     }
     return result;
@@ -94,7 +95,8 @@ function App() {
   const [projectActivity, setProjectActivity] = useState(readProjectActivity);
   const [menuError, setMenuError] = useState('');
   const [projectError, setProjectError] = useState('');
-  const [catalogProjectOpen, setCatalogProjectOpen] = useState(false);
+  const [projectAction,setProjectAction] = useState<{folder:string;action:"rename"|"delete"}>();
+  const [catalogProjectOpen, setCatalogProjectOpen] = useState<'hub'|'code'|false>(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchRevision, setSearchRevision] = useState(0);
   const searchTrigger = useRef<HTMLElement | null>(null);
@@ -212,9 +214,15 @@ function App() {
   }
   waitingCode.sort((a, b) => chatActivityAt(b.chat) - chatActivityAt(a.chat));
   const actionChat = chatAction && chats.find(item => item.id === chatAction.id);
-  const projects = [...new Set([...knownProjects, ...chats.flatMap(item => item.folder ? [item.folder] : [])])];
+  const catalogFolders = [...new Set([...knownProjects, ...chats.flatMap(item => item.folder ? [item.folder] : [])])];
   const groups = [...new Set(chats.flatMap(item => item.group ? [item.group] : []))].sort((a, b) => a.localeCompare(b));
-  const chatMenu = { projects, groups };
+  const projects = catalogFolders.filter(folder => !projectActivity[folder]?.removed && !projectActivity[folder]?.archived);
+  const chatMenu = { projects, groups, activity: projectActivity };
+  function manageProject(folder:string, action:ProjectAction) {
+    if (action === 'edit') { openProject(folder); return; }
+    if (action === 'rename' || action === 'delete') { setProjectAction({folder,action}); return; }
+    setProjectActivity(items => ({...items, [folder]: {...items[folder], archived:action === 'archive'}}));
+  }
   const historyLocation = { chatId: chat.id, view, project: selectedProject, connector: selectedConnector };
   const exists = (location: Location) => chats.some(item => item.id === location.chatId);
   const canBack = navigation.back.some(exists);
@@ -313,6 +321,7 @@ function App() {
         setStorageError(true);
       }
     }
+    if (awaitingStorage.current.size) save();
     const timer = window.setTimeout(save, 250);
     window.addEventListener('pagehide', save);
     return () => {
@@ -623,7 +632,7 @@ function App() {
       const folder = await openProjectSession(next.id, project);
       if (folder) {
         updateChat(next.id, item => ({ folder: item.folder ?? folder }));
-        markProjectOpened(folder);
+        setProjectActivity(items => ({...items,[folder]:{...items[folder],archived:false,removed:false,openedAt:Date.now()}}));
       }
     } catch (error) {
       append(next.id, { id: id(), kind: 'error', text: String(error) });
@@ -877,11 +886,11 @@ function App() {
       }
       if (!selected) return false;
       const folder = selected;
-      markProjectOpened(folder);
+      setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], openedAt: Date.now(), removed: false, archived: false } }));
       setKnownProjects(items => items.includes(folder) ? items : [...items, folder]);
       if (isNew) setChats(items => [{ ...target, folder }, ...items]);
       else updateChat(target.id, { folder });
-      if (view === 'projects' || catalogProjectOpen) navigate('projects', chat.id, folder);
+      if (catalogProjectOpen !== 'code' && (view === 'projects' || catalogProjectOpen)) navigate('projects', chat.id, folder);
       else select(target.id, target.mode);
       updateLive(target.id, ready);
       void refreshDiff(target.id);
@@ -1381,7 +1390,7 @@ function App() {
           ? { ...item, ...registerInput(item) } : item), active);
       }
       const completion = await runTurn(chatId, connection,
-        { id: userEntry.id, prompt, background, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
+        { id: userEntry.id, prompt, background, bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code' && !!chat.folder,
           design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
           withheld_project_topics: incognito ? undefined : withheldTopicWords(prompt, preferences.suppressedTopics),
@@ -1590,24 +1599,24 @@ function App() {
           void revealProject(chat.worktree ?? chat.folder).catch(error => setMenuError(String(error)));
         }} onExport={() => void saveConversation()}
         onIncognito={empty && view === 'session' ? () => void enterIncognito() : undefined} />
-      <Sidebar onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden} onSelect={chatId => select(chatId, chat.mode)}
+      <Sidebar activity={projectActivity} onProjectAction={manageProject} onNewProject={() => setCatalogProjectOpen('code')} onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden} onSelect={chatId => select(chatId, chat.mode)}
         onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
         onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}
         onSettings={() => openSettings('appearance')} onKeyboardShortcuts={() => openSettings('shortcuts')}
         onModelSettings={() => openSettings('models')} />
       </>}
       {!sessionVisible ? view === 'projects' && selectedProject ? (
-        <ProjectHub key={selectedProject} project={selectedProject} chats={chats.filter(item => item.folder === selectedProject)}
+        <ProjectHub displayName={projectActivity[selectedProject]?.name} key={selectedProject} project={selectedProject} chats={chats.filter(item => item.folder === selectedProject)}
           busy={picking || loadingCatalog} memoryRevision={artifactRevision} onBack={() => navigate('projects')}
           onNew={() => void createChat(chat.mode, selectedProject)}
           onDesign={() => void createChat('chat', selectedProject, '', true)}
           onChat={item => select(item.id, item.mode)} onHistoryLink={openHistoryMessage} onFiles={() => navigate('artifacts', chat.id, selectedProject)} onScreenshot={previewFile} />
       ) : (
-        <SidebarPage key={view} view={view} projects={projects} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
+        <SidebarPage onProjectAction={manageProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
           project={selectedProject} connector={selectedConnector} onPreview={previewFile}
           onStartDesign={folder => void createChat('chat', folder, '', true)}
           onOpenProject={openProject} onPickProject={openFolderFromProjects}
-          onNewProject={() => { setProjectError(''); setCatalogProjectOpen(true); }} onPinProject={pinProject} onSettings={() => openSettings('models')}
+          onNewProject={() => { setProjectError(''); setCatalogProjectOpen('hub'); }} onPinProject={pinProject} onSettings={() => openSettings('models')}
           onExtensions={() => navigate('plugins')} onUseSkill={skill => {
             updateChat(chat.id, skill.kind === 'agent' ? { skill, output: undefined } : { skill });
             navigate('session');
@@ -1633,7 +1642,7 @@ function App() {
                     setPreviewTab({ chatId: chat.id, id: entry.id, focus: true });
                   }} />
                   : entry.kind === 'artifact' ? <ArtifactCard compact key={entry.id} file={entry.file} onPreview={previewFile}
-                  selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
+                  selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry sessionId={chat.id} key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
                   onSideQuestion={canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
                     const text = entry.kind === 'chat-card' ? cardMarkdown(entry.card, entry.caption) : entry.text;
                     const anchor = { id: entry.id, role: entry.kind === 'user' ? 'You' : 'Agent', text: Array.from(text).slice(0, 800).join('') };
@@ -1718,7 +1727,7 @@ function App() {
           onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer')}
           sources={workspacePreferences} onSourcePreferences={updateWorkspacePreferences}
           onSourceSettings={openSettings} onManagePlugins={() => navigate('plugins')}
-          question={question} onPlan={plan => updateChat(chat.id, { plan })} onOutput={output => updateChat(chat.id, { output })}
+          projectName={chat.folder ? projectActivity[chat.folder]?.name : undefined} question={question} onPlan={mode => updateChat(chat.id, { plan: mode === 'plan', bypassPermissions: mode === 'bypass' })} onOutput={output => updateChat(chat.id, { output })}
           onClearSkill={() => updateChat(chat.id, { skill: undefined })}
           preferences={composerPreferences} onDraft={prompt => updateChat(chat.id, { prompt })}
           showStarterPrompts={showStarterPrompts} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
@@ -1737,9 +1746,16 @@ function App() {
         }}
         onProject={openProject} onArtifact={file => { navigate('artifacts'); previewFile(file); }}
         onPage={navigate} onNew={() => void createChat()} returnFocus={returnSearchFocus} />
-      {catalogProjectOpen && <ProjectDialog projects={projects} current={null} create
+      {projectAction && <ProjectActionDialog key={projectAction.folder} name={projectActivity[projectAction.folder]?.name || folderName(projectAction.folder)} action={projectAction.action}
+        close={()=>setProjectAction(undefined)} save={name=>{
+          const {action,folder}=projectAction;
+          setProjectActivity(items=>({...items,[folder]:action==='delete'?{removed:true}:{...items[folder],name}}));
+          if(action==='delete' && selectedProject===folder) navigate('projects');
+          setProjectAction(undefined);
+        }}/>}
+      {catalogProjectOpen && <ProjectDialog activity={projectActivity} projects={projects} current={null} create
         onClose={() => setCatalogProjectOpen(false)} onCreate={() => undefined}
-        onProject={request => assignProject(newChat(chat), request, true)} />}
+        onProject={request => assignProject(newChat(chat, catalogProjectOpen === 'code' ? 'code' : chat.mode), request, true)} />}
       <SettingsDialog key={settingsRevision} tab={panel === 'settings' && (view !== 'session' || !state.permission) ? settingsTab : null}
         chat={chat} chats={chats} busy={state.running} incognito={incognito} preferences={workspacePreferences} theme={theme} composer={composerPreferences}
         onTab={setSettingsTab} onClose={() => setPanel(null)} onTheme={changeAppearance} onPreferences={updateWorkspacePreferences}
@@ -1786,7 +1802,7 @@ function App() {
         : chatAction.action === 'rename' || chatAction.action === 'delete'
         ? <ChatActionDialog key={actionChat.id} chat={actionChat} action={chatAction.action}
           onClose={() => setChatAction(null)} onConfirm={confirmChatAction} />
-        : <ProjectDialog key={`${actionChat.id}:${chatAction.action}`} projects={projects} current={actionChat.folder} create={chatAction.action === 'create-project'}
+        : <ProjectDialog activity={projectActivity} key={`${actionChat.id}:${chatAction.action}`} projects={projects} current={actionChat.folder} create={chatAction.action === 'create-project'}
           onClose={() => setChatAction(null)} onCreate={() => setChatAction({ id: actionChat.id, action: 'create-project' })}
           onProject={request => assignProject(actionChat, request)} />)}
     </div>

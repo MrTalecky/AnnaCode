@@ -1,5 +1,6 @@
+import type { ProjectActivity } from './project-catalog';
 import { FolderOpen, FolderPlus } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { folderName } from '../sessions';
 import { Button } from './arc/button/button';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
@@ -10,8 +11,9 @@ export type ProjectRequest =
   | { kind: 'folder' }
   | { kind: 'new'; name: string; chooseLocation: boolean };
 
-export function ProjectDialog({ projects, current, create, onClose, onCreate, onProject }: {
+export function ProjectDialog({ projects, activity, current, create, onClose, onCreate, onProject }: {
   projects: string[];
+  activity: ProjectActivity;
   current: string | null;
   create: boolean;
   onClose: () => void;
@@ -20,9 +22,10 @@ export function ProjectDialog({ projects, current, create, onClose, onCreate, on
 }) {
   const [query, setQuery] = useState('');
   const [name, setName] = useState('');
+  const projectName = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const matches = projects.filter(folder => folder.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const matches = projects.filter(folder => [folder,activity[folder]?.name].some(text=>text?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
 
   async function pick(request: ProjectRequest) {
     if (busy) return;
@@ -43,10 +46,15 @@ export function ProjectDialog({ projects, current, create, onClose, onCreate, on
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent title={create ? 'New project' : current ? 'Change project' : 'Add to a project'}
+    <DialogContent onOpenAutoFocus={event => {
+      if (create && projectName.current) {
+        event.preventDefault();
+        projectName.current.focus();
+      }
+    }} title={create ? 'New project' : current ? 'Change project' : 'Add to a project'}
       description={create ? 'Projects get their own folder in AnnieCode. You can also choose another location.' : 'Give this conversation access to a project folder.'}>
       {create ? <form onSubmit={submit}>
-        <Input label="Project name" placeholder="My project" value={name} onChange={event => setName(event.currentTarget.value)} maxLength={100} disabled={busy} />
+        <Input ref={projectName} label="Project name" placeholder="My project" value={name} onChange={event => setName(event.currentTarget.value)} maxLength={100} disabled={busy} />
         {error && <p className="activity-error" role="alert">{error}</p>}
         <div className="dialog-actions">
           <Button type="button" variant="secondary" disabled={busy || !name.trim()}
@@ -59,7 +67,7 @@ export function ProjectDialog({ projects, current, create, onClose, onCreate, on
           {matches.map(folder => <li key={folder}><button type="button" className="catalog-row catalog-button" disabled={busy}
             onClick={() => pick({ kind: 'existing', folder })}>
             <FolderOpen size={17} aria-hidden="true" />
-            <span className="catalog-copy"><strong>{folderName(folder)}</strong><small>{folder}</small></span>
+            <span className="catalog-copy"><strong>{activity[folder]?.name || folderName(folder)}</strong><small>{folder}</small></span>
             {folder === current && <span className="subtle">Current</span>}
           </button></li>)}
         </ul> : <p className="subtle">{projects.length > 0 ? 'No matching projects.' : 'Open an existing folder or create a new project.'}</p>}

@@ -1858,3 +1858,8 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .skill-proposal header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .skill-proposal details { margin-block: var(--space-3); }
 .skill-proposal pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+
+.attachment-tile { display: inline-grid; align-items: start; gap: .3rem; max-width: 12rem; text-align: left; }
+.attachment-tile img { width: auto; height: auto; max-width: 100%; max-height: 6rem; object-fit: contain; border-radius: .35rem; }
+.attachment-tile .attachment-excerpt { white-space: pre-wrap; overflow: hidden; max-height: 4.8rem; padding: .4rem; font-size: .8em; }
+.attachment-tile .attachment-caption { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: .88em; }

@@ -123,6 +123,7 @@ impl Session {
 struct AppState {
     path: PathBuf,
     worker: bool,
+    recovery_directory: Option<PathBuf>,
     model_profiles: model_profiles::ModelProfiles,
     store: Mutex<SessionStore>,
     extensions_revision: Mutex<CancellationToken>,
@@ -186,6 +187,7 @@ impl AppState {
             path,
             model_profiles,
             worker: false,
+            recovery_directory: None,
             store: Mutex::new(store),
             extensions_revision: Mutex::default(),
             incognito: incognito::Incognito::default(),
@@ -272,6 +274,7 @@ struct Approval {
 }
 
 struct DesktopHost<'a> {
+    bypass_permissions: bool,
     events: Channel<Event>,
     approval: Arc<Approval>,
     cancel: CancellationToken,
@@ -287,6 +290,25 @@ impl Host for DesktopHost<'_> {
         library::save_browser_screenshot(state, session, png_base64).ok()
     }
 
+    fn can_open_local_folder(&self) -> bool {
+        cfg!(target_os = "macos") && self.session.is_some_and(|(s, _)| !s.worker)
+    }
+    async fn open_local_folder(&self, path: &str) -> Result<String, String> {
+        let path = if let Some(rest) = path.strip_prefix("~/") {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .ok_or("Missing home directory")?
+                .join(rest)
+        } else {
+            PathBuf::from(path)
+        };
+        if !path.is_absolute() {
+            return Err("Supply an absolute directory path or ~/path.".into());
+        }
+        let folder = Workspace::open(&path)?;
+        tauri_plugin_opener::open_path(folder.path(), Some("Finder")).map_err(|e| e.to_string())?;
+        Ok(format!("Opened {} in Finder.", folder.path().display()))
+    }
     fn chat_cards_available(&self) -> bool {
         true
     }
@@ -428,7 +450,12 @@ impl Host for DesktopHost<'_> {
     }
 
     async fn approve(&self, permission: Permission) -> bool {
-        if self.session.is_some_and(|(state, _)| state.worker) { return false; }
+        if self.session.is_some_and(|(state, _)| state.worker) {
+            return false;
+        }
+        if self.bypass_permissions {
+            return !self.cancel.is_cancelled();
+        }
         let id = self.approval.next_id.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = oneshot::channel();
         *self.approval.pending.lock().expect("approval state") = Some((id, send));
@@ -865,6 +892,8 @@ fn respond_chat_history(
 #[derive(Deserialize, Serialize)]
 struct DesktopTurnInput {
     #[serde(default)]
+    bypass_permissions: bool,
+    #[serde(default)]
     background: bool,
     #[serde(flatten)]
     task: TurnInput,
@@ -931,6 +960,7 @@ async fn execute_turn(
     events: Channel<Event>,
 ) -> Result<TurnCompletion, String> {
     let DesktopTurnInput {
+        bypass_permissions,
         task: mut request,
         background,
         incognito: private,
@@ -973,7 +1003,7 @@ async fn execute_turn(
     let provider = connection.connect(&state.model_profiles)?;
     let context_window = connection.context_limit(&state.model_profiles)?;
     let identity = connection.identity();
-    let metered = usage::Recorder::new(&provider, (!private).then_some(&connection));
+    let metered = usage::Recorder::new(&provider, (!private).then_some(&connection), state.recovery_directory.as_deref())?;
     let cancel = CancellationToken::new();
     let (steering_sender, steering_receiver) = mpsc::channel(1);
     let history = (!state.worker && !private && !connection.chat_only && !history_reference_off)
@@ -1088,6 +1118,7 @@ async fn execute_turn(
         Ok(None)
     };
     let host = DesktopHost {
+        bypass_permissions: bypass_permissions && artifact_tools && !background,
         events,
         approval: approval.clone(),
         cancel: cancel.clone(),
@@ -1138,6 +1169,13 @@ async fn execute_turn(
             if let Some(context) = project_context {
                 (configured.project_guidance, configured.project_references) =
                     context.model_context(&project_prompt, context_window, &withheld_project_topics);
+                for path in &context.folders {
+                    use sha2::{Digest, Sha256};
+                    let digest = format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()));
+                    let alias = format!("linked-folder-{}", &digest[..16]);
+                    configured.project_guidance.push_str(&format!("\nAdditional folder {}. Read its current directory listing or a text file using read_file with {alias}: or {alias}:relative/path.", path.display()));
+                    configured.linked_folders.insert(alias, path.clone());
+                }
                 configured.project_files = context.into_files();
             }
             if let Some(root) = attachment_root {
@@ -1159,6 +1197,7 @@ async fn execute_turn(
                 configured.personal_context = personal_context;
                 configured.selected_agent = selected_agent;
                 configured.background = background;
+                configured.recovery_directory = state.recovery_directory.clone();
                 configured.design = design;
                 configured.output = output;
                 configured.artifact_workspace = output_workspace.ok().flatten();
@@ -1532,6 +1571,15 @@ fn workspace_busy(sessions: &HashMap<String, Session>, workspace: &Path) -> bool
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--background-supervisor"))
+    {
+        std::process::exit(if background::supervise().is_ok() {
+            0
+        } else {
+            1
+        });
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--background-worker")) {
         std::process::exit(background::worker_main());
     }
@@ -1607,6 +1655,7 @@ fn main() {
             workspace_window::dock_workspace,
             side_chat::ask_code_side_chat,
             attachments::pick_attachments,
+            attachments::preview_attachment,
             attachments::list_project_attachments,
             attachments::attach_project_file,
             attachments::store_dropped_attachments,
@@ -1640,6 +1689,7 @@ fn main() {
             project_memory::learn_project_history,
             project_context::get_project_context,
             project_context::save_project_context,
+            project_context::change_project_folder,
             project_context::add_project_references,
             project_context::remove_project_reference,
             library::list_artifacts,
@@ -1966,6 +2016,7 @@ mod tests {
             }
         });
         let host = DesktopHost {
+            bypass_permissions: false,
             events,
             approval: Arc::new(Approval::default()),
             cancel: CancellationToken::new(),

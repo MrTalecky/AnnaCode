@@ -37,6 +37,8 @@ Public web search is available on a fresh install with a tool-capable model. Aut
 - **Artifacts** aggregates files from `.agent-harness/artifacts/` in your projects. Use the right pane to preview Word documents, spreadsheets (CSV and XLSX), Markdown, text, JSON, HTML, and supported images, audio and video. Result cards in conversations and the library have **Show in Folder**. The preview also offers **Open original**.
 - **Plugins** manages installed local packages and standalone skills. Search by plugin, connector or skill name and filter by type and enabled status. Expand a row to inspect it or attach one of its skills. In Code, the same page is available from **Customize**.
 
+In Code, choose **New project…** in the sidebar to create a folder and start its first chat. The menu next to each project lets you change its display name, edit its context, archive it, or remove it from the catalog. Restore archived projects from **Projects → Show archived**. Removing a project preserves its conversations, worktrees and files.
+
 New conversations in Chat and Code can talk to the model immediately. To work with local files, choose an existing project or create a new one. Create project stores the folder in the app data directory under `projects/`. Create in… lets you pick a different location. The active project appears in the conversation header.
 
 Use the title menu, three-dot button or right-click menu to rename a conversation, pin or unpin it, attach a project, create a project, or confirm deletion. The sidebar has collapsible pinned and recent groups and a title and project filter. The toolbar can hide the sidebar, navigate back or forward, or export the conversation to a local Markdown file. The transcript renders Markdown and offers a jump to the latest message.
@@ -68,6 +70,8 @@ Choose **Save scenario** in a Code trace to save its steps, fixture values, rout
 ## Project context and design
 
 Open a project and add **Instructions**, **Manual memory**, or **Reference files**. Manual notes and instructions are maintained by the user. UTF-8 documents and PDFs with selectable text are copied as text into the local project store. The runtime selects bounded excerpts relevant to the current prompt. A tool-capable agent can read an imported document in full using its project reference name. Context applies to attached Chat and Code conversations, including Chat only. A model endpoint receives this context as part of the current request.
+
+Use **Edit project → Additional folders → Add folder…** to link another directory on this Mac. Project chats can list and read its current files. Removing a link revokes that source of context. Code changes use the session’s primary worktree.
 
 **Automatic memory** captures important decisions and concrete results after a project turn is saved. AnnieCode asks that turn's selected model to review a bounded excerpt without tools, and stores the returned notes locally with links to their source chats. Later project turns use the relevant notes. The project panel shows progress and lets you edit or remove individual entries, or pause reading and learning. Edits take precedence over future automatic updates. **Learn from past chats** uses the most recent project chat's model connection to review up to four project chats with up to three recent completed exchanges from each. Standalone and incognito chats do not contribute to any project's memory.
 
@@ -177,6 +181,10 @@ Click the microphone beside Send to dictate directly into the message field. The
 Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or choose **Auto**, **Русский**, or **English** for dictation.
 
 ## Plan and decisions
+
+Choose **Bypass permissions** under the composer to approve enabled foreground tools automatically in that conversation. On macOS, a request to open a local folder can use Finder directly. System permissions and connector availability still apply.
+
+A `/background` turn can continue after the app quits. If the worker dies after saving a draft, its replacement verifies the file before continuing. A completed answer or pending question appears once in the originating chat. Automatic recovery stops when the last operation could have produced an unverified external effect.
 
 Turn on **Plan** in a Code session to explore a task with read-only tools. With a project attached, the agent can inspect files. Turn Plan off when you want it to implement changes under the normal approval rules.
 

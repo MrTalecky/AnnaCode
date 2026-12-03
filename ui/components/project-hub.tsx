@@ -1,13 +1,14 @@
 import type { HistoryAnchor } from '../chat-history';
 import { ArrowLeft, ArrowUpRight, FileText, FolderOpen, MessageSquare, Palette, Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { addProjectReferences, getProjectContext, removeProjectReference, revealProject, saveProjectContext, type Artifact, type ProjectContext } from '../desktop';
+import { changeProjectFolder, addProjectReferences, getProjectContext, removeProjectReference, revealProject, saveProjectContext, type Artifact, type ProjectContext } from '../desktop';
 import { folderName, type Chat } from '../sessions';
 import { Button } from './arc/button/button';
 import { ProjectMemoryPanel } from './project-memory';
 import { ProjectScenarios } from './project-scenarios';
 
-export function ProjectHub({ project, chats, busy, memoryRevision, onBack, onNew, onDesign, onChat, onHistoryLink, onFiles, onScreenshot }: {
+export function ProjectHub({ displayName, project, chats, busy, memoryRevision, onBack, onNew, onDesign, onChat, onHistoryLink, onFiles, onScreenshot }: {
+  displayName?: string;
   project: string;
   chats: Chat[];
   busy: boolean;
@@ -59,7 +60,7 @@ export function ProjectHub({ project, chats, busy, memoryRevision, onBack, onNew
     <div className="section-content project-hub tab-reveal">
       <Button size="sm" variant="ghost" onClick={onBack}><ArrowLeft size={15} />All projects</Button>
       <header className="project-hub-heading">
-        <div><h1>{folderName(project)}</h1><p title={project}>{project}</p></div>
+        <div><h1>{displayName || folderName(project)}</h1><p title={project}>{project}</p></div>
         <Button size="sm" variant="secondary" onClick={() => {
           setError('');
           void revealProject(project).catch(error => setError(String(error)));
@@ -107,6 +108,15 @@ export function ProjectHub({ project, chats, busy, memoryRevision, onBack, onNew
               </form> : <p className="project-context-note">{context[field] || (field === 'instructions'
                 ? 'Add guidelines for conversations in this project.' : 'Save decisions and facts for future conversations.')}</p>}
             </section>)}
+            <section>
+              <div className="project-context-heading"><h3>Additional folders</h3>
+                <Button size="sm" variant="ghost" disabled={saving} onClick={() => void change(() => changeProjectFolder(project))}><Plus size={15}/>Add folder…</Button>
+              </div>
+              {!!context.folders?.length && <ul className="project-references">{context.folders.map(path => <li key={path}>
+                <FolderOpen size={15}/><span title={path}>{path}</span>
+                <Button size="sm" variant="ghost" disabled={saving} aria-label={'Remove folder '+path} onClick={() => void change(() => changeProjectFolder(project,path))}><X size={14}/></Button>
+              </li>)}</ul>}
+            </section>
             {context.learned_memory && <ProjectMemoryPanel project={project} memory={context.learned_memory} chats={chats}
               saving={saving} onChange={change} onChat={onChat} onHistoryLink={onHistoryLink} />}
             <section>

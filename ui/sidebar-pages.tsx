@@ -5,6 +5,7 @@ import { EmptyState } from './components/arc/empty-state/empty-state';
 import { listArtifacts, type Artifact } from './desktop';
 import { ArtifactCard, artifactSource } from './components/artifact-panel';
 import { PluginCatalog } from './components/plugin-catalog';
+import type { ProjectAction } from './components/project-actions';
 import { ProjectCatalog, type ProjectActivity } from './components/project-catalog';
 import { folderName, type Chat, type SelectedSkill, type View } from './sessions';
 
@@ -13,7 +14,7 @@ const titles = {
   plugins: 'Plugins', scheduled: 'Scheduled', customize: 'Customize',
 };
 
-export function SidebarPage({ view, projects, activity, projectError, chat, picking, artifactRevision, onOpenProject, onPickProject, onNewProject, onPinProject, onSettings, onExtensions, onUseSkill, onDeactivate, project, connector, onPreview, onStartDesign }: {
+export function SidebarPage({ view, projects, activity, projectError, chat, picking, artifactRevision, onOpenProject, onPickProject, onNewProject, onPinProject, onProjectAction, onSettings, onExtensions, onUseSkill, onDeactivate, project, connector, onPreview, onStartDesign }: {
   view: Exclude<View, 'session'>;
   projects: string[];
   activity: ProjectActivity;
@@ -28,6 +29,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
   onOpenProject: (project: string) => void;
   onPickProject: () => void;
   onNewProject: () => void;
+  onProjectAction: (folder:string,action:ProjectAction)=>void;
   onPinProject: (project: string) => void;
   onSettings: () => void;
   onExtensions: () => void;
@@ -39,7 +41,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
     case 'projects':
       content = <>
         {projectError && <p className="activity-error" role="alert">{projectError}</p>}
-        <ProjectCatalog projects={projects} activity={activity} busy={picking} onOpen={onOpenProject}
+        <ProjectCatalog onAction={onProjectAction} projects={projects} activity={activity} busy={picking} onOpen={onOpenProject}
           onNew={onNewProject} onPick={onPickProject} onPin={onPinProject} />
       </>;
       break;

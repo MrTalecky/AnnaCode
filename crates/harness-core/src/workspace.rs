@@ -365,6 +365,56 @@ fn read_chunk(text: &str, offset: usize) -> String {
     result
 }
 
+pub(super) fn read_project_file(
+    workspace: &Workspace,
+    call: &ToolCall,
+    linked: &HashMap<String, PathBuf>,
+) -> Result<String, String> {
+    let args: Read = serde_json::from_str(&call.arguments).map_err(|e| e.to_string())?;
+    if let Some((alias, relative)) = args.path.split_once(':')
+        && let Some(root) = linked.get(alias)
+    {
+        let folder = Workspace::open(root)?;
+        if folder.path() != root {
+            return Err("The linked folder moved.".into());
+        }
+        let path = if relative.is_empty() {
+            root.clone()
+        } else {
+            root.join(project_relative_path(relative)?)
+                .canonicalize()
+                .map_err(|e| e.to_string())?
+        };
+        let inside = path
+            .strip_prefix(root)
+            .map_err(|_| "Path is outside the linked folder.")?;
+        if inside
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+        {
+            return Err("Git metadata is unavailable.".into());
+        }
+        if path.is_dir() {
+            let mut names = std::fs::read_dir(path)
+                .map_err(|e| e.to_string())?
+                .filter_map(Result::ok)
+                .filter(|e| !e.file_name().eq_ignore_ascii_case(".git"))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            names.sort();
+            return Ok(read_chunk(&names.join("\n"), args.offset));
+        }
+        return Ok(read_chunk(
+            &read_text(&folder.file(relative)?)?,
+            args.offset,
+        ));
+    }
+    Ok(read_chunk(
+        &read_text(&workspace.file(&args.path)?)?,
+        args.offset,
+    ))
+}
+
 pub(super) fn project_reference(
     files: &HashMap<String, String>,
     call: &ToolCall,
@@ -526,7 +576,7 @@ async fn authorize_save(
     Ok(relative)
 }
 
-fn publish_output(name: &str, relative: String, host: &impl Host) -> String {
+pub(super) fn publish_output(name: &str, relative: String, host: &impl Host) -> String {
     host.emit(Event::ArtifactAvailable { path: name.into() });
     format!("Saved {relative} after passing the file check. Requested a file card.")
 }
@@ -600,6 +650,29 @@ pub(super) async fn execute(
 mod tests {
     use super::*;
     use crate::Event;
+
+    #[test]
+    fn linked_project_folders_read_live_files_within_their_root() {
+        let primary = tempfile::tempdir().unwrap();
+        let linked = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(primary.path()).unwrap();
+        let roots = HashMap::from([("linked-folder-1".into(), linked.path().canonicalize().unwrap())]);
+        let read = |path: &str| read_project_file(&workspace, &ToolCall {
+            id: "read".into(), name: "read_file".into(), arguments: serde_json::json!({"path": path}).to_string(),
+        }, &roots);
+        let file = linked.path().join("notes.txt");
+        std::fs::write(&file, "first").unwrap();
+        assert!(read("linked-folder-1:").unwrap().contains("notes.txt"));
+        assert!(read("linked-folder-1:notes.txt").unwrap().contains("first"));
+        std::fs::write(&file, "updated").unwrap();
+        assert!(read("linked-folder-1:notes.txt").unwrap().contains("updated"));
+        assert!(read("linked-folder-1:../notes.txt").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(primary.path(), linked.path().join("outside")).unwrap();
+            assert!(read("linked-folder-1:outside").is_err());
+        }
+    }
 
     struct Decline;
 

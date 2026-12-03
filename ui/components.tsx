@@ -1,3 +1,6 @@
+import type { ProjectActivity } from './components/project-catalog';
+import { ProjectActions, type ProjectAction } from './components/project-actions';
+import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
@@ -33,7 +36,7 @@ const codeNavigation = [
 export type ChatDialogAction = 'rename' | 'delete';
 export type ChatAction = ChatDialogAction | 'pin' | 'choose-project' | 'create-project' | 'new-group' | 'archive' | 'restore'
   | { kind: 'project'; folder: string } | { kind: 'group'; name?: string };
-export type ChatMenuData = { projects: string[]; groups: string[] };
+export type ChatMenuData = { projects: string[]; groups: string[]; activity?: ProjectActivity };
 
 type MenuProps = { chat: Chat; busy: boolean; data: ChatMenuData; onAction: (action: ChatAction) => void };
 
@@ -56,8 +59,8 @@ function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { co
         <Menu.Item className="chat-context-item" onSelect={() => onAction('create-project')}><FolderPlus size={15} aria-hidden="true" />New project…</Menu.Item>
         {!!data.projects.length && <Menu.Separator className="chat-context-divider" />}
         {data.projects.map(folder => <Menu.Item className="chat-context-item" key={folder} disabled={folder === chat.folder}
-          textValue={folderName(folder)} onSelect={() => onAction({ kind: 'project', folder })}>
-          <span className="chat-menu-name" title={folder}>{folderName(folder)}</span>
+          textValue={data.activity?.[folder]?.name || folderName(folder)} onSelect={() => onAction({ kind: 'project', folder })}>
+          <span className="chat-menu-name" title={folder}>{data.activity?.[folder]?.name || folderName(folder)}</span>
         </Menu.Item>)}
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>
@@ -184,7 +187,7 @@ function recentByDate(chats: Chat[], today: number) {
   return days;
 }
 
-export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onNewProjectChat, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, onKeyboardShortcuts, onModelSettings }: {
+export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onNewProjectChat, onNewProject, onProjectAction, activity, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, onKeyboardShortcuts, onModelSettings }: {
   chats: Chat[];
   current: Chat;
   view: View;
@@ -193,6 +196,9 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   hidden: boolean;
   onSelect: (id: string) => void;
   onNew: () => void;
+  activity: ProjectActivity;
+  onNewProject: () => void;
+  onProjectAction: (folder:string, action:ProjectAction)=>void;
   onNewProjectChat: (folder: string) => void;
   onSearch: (trigger: HTMLElement) => void;
   onNavigate: (view: View) => void;
@@ -230,21 +236,24 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const conversationLabel = code ? 'Sessions' : 'Chats';
   const term = filter.trim().toLocaleLowerCase();
   const conversations = chats.filter(chat => chat.mode === current.mode
-    && (!term || [chat.title, chat.folder, chat.group].some(text => text?.toLocaleLowerCase().includes(term))));
+    && (!term || [chat.title, chat.folder, chat.folder && activity[chat.folder]?.name, chat.group].some(text => text?.toLocaleLowerCase().includes(term))));
   const matches = conversations.filter(chat => !chat.archived);
   const archived = conversations.filter(chat => chat.archived).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
   const byProject = new Map<string, Chat[]>();
   if (code) {
     const projectChats = [...matches].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || chatActivityAt(b) - chatActivityAt(a));
+    for (const folder of data.projects) {
+      if (!term || [folder,activity[folder]?.name].some(v=>v?.toLocaleLowerCase().includes(term))) byProject.set(folder, []);
+    }
     for (const chat of projectChats) {
-      if (!chat.folder) continue;
+      if (!chat.folder || activity[chat.folder]?.archived || activity[chat.folder]?.removed) continue;
       const bucket = byProject.get(chat.folder) ?? [];
       bucket.push(chat);
       byProject.set(chat.folder, bucket);
     }
   }
-  const pinned = matches.filter(chat => chat.pinned && (!code || !chat.folder));
-  const recent = matches.filter(chat => !chat.pinned && !chat.group && (!code || !chat.folder)).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
+  const pinned = matches.filter(chat => chat.pinned && (!code || !chat.folder || activity[chat.folder]?.removed));
+  const recent = matches.filter(chat => !chat.pinned && !chat.group && (!code || !chat.folder || activity[chat.folder]?.removed)).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
   const visible = showAll || term ? recent : recent.filter((chat, index) => index < recentLimit || chat.id === current.id);
   const row = (chat: Chat) => <ConversationRow key={chat.id} chat={chat} selected={view === 'session' && chat.id === current.id}
     status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
@@ -256,6 +265,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         <button className="nav-item sidebar-search" type="button" aria-haspopup="dialog" title="Open workspace search (⌘/Ctrl+K)"
           onClick={event => onSearch(event.currentTarget)}><Search size={16} aria-hidden="true" />Search</button>
         <button className="nav-item new-session" type="button" onClick={onNew}><Plus size={16} aria-hidden="true" />{code ? 'New session' : 'New chat'}</button>
+        {code && <button className="nav-item" type="button" onClick={onNewProject}><FolderPlus size={16}/>New project…</button>}
         {navigation.map(({ view: destination, label, icon: Icon }) => (
           <button key={destination} className="nav-item" type="button" aria-current={view === destination ? 'page' : undefined}
             onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" />{label}</button>
@@ -269,7 +279,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         <div id={`${groupId}-pinned`} hidden={!pinnedOpen}>{pinned.map(row)}</div>
       </div>}
       {[...byProject].map(([folder, members], index) => {
-        const name = folderName(folder);
+        const name = activity[folder]?.name || folderName(folder);
         const section = `${groupId}-project-${index}`;
         const expanded = !!term || !closedProjects.includes(folder);
         return <section className="conversation-group code-project-group" key={folder} aria-label={'Code project ' + name}>
@@ -279,6 +289,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
               <ChevronRight className="project-chevron" size={13} aria-hidden="true"/>
               <FolderOpen size={14} aria-hidden="true"/><span>{name}</span>
             </button></h2>
+            <ProjectActions name={name} select={action => onProjectAction(folder,action)}/>
             <Button className="code-project-add" variant="ghost" size="sm" aria-label={'New session in ' + name}
               title={'New session in ' + name} onClick={() => {
                 if (!expanded) toggleProject(folder);
@@ -289,7 +300,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         </section>;
       })}
       {data.groups.map((name, index) => {
-        const members = matches.filter(chat => chat.group === name && !chat.pinned && (!code || !chat.folder));
+        const members = matches.filter(chat => chat.group === name && !chat.pinned && (!code || !chat.folder || activity[chat.folder]?.removed));
         if (!members.length) return null;
         const expanded = !!term || !closedGroups.includes(name);
         const section = `${groupId}-group-${index}`;
@@ -407,7 +418,8 @@ function HistorySourceDetails({ source }: { source?: HistorySource }) {
   </div>;
 }
 
-export function ActivityEntry({ entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
+export function ActivityEntry({ sessionId, entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
+  sessionId?: string;
   entry: Entry; pending?: boolean; status?: string; onReview?: (id: string) => void;
   replyActions?: boolean; onSideQuestion?: () => void; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
   onScenarioSaved?: (source: string) => void;
@@ -483,7 +495,7 @@ export function ActivityEntry({ entry, pending = false, status, onReview, onPrev
   return <article data-message-id={entry.id} tabIndex={-1} className={'message ' + entry.kind} aria-label={entry.kind === 'user' ? 'You' : 'Agent'}>
     <HistorySourceDetails source={historySource} />
     {entry.kind === 'user' && !!entry.files?.length && <ul className="message-files" aria-label="Attached files">
-      {entry.files.map(file => <li key={file.id}><Paperclip size={13} aria-hidden="true" /><span>{file.name}</span></li>)}
+      {entry.files.map(file => <li key={file.id}><AttachmentTile file={file} sessionId={sessionId}/></li>)}
     </ul>}
     {entry.kind === 'agent' ? <>
       <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />

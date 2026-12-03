@@ -120,14 +120,21 @@ fn now() -> u64 {
 pub(crate) struct Recorder<'a, P> {
     provider: &'a P,
     turn: Option<Mutex<TurnUsage>>,
+    snapshot: Option<std::path::PathBuf>,
 }
 
 impl<'a, P: Provider> Recorder<'a, P> {
-    pub(crate) fn new(provider: &'a P, connection: Option<&Connection>) -> Self {
-        Self {
-            provider,
-            turn: connection.map(|connection| Mutex::new(TurnUsage::new(connection.into()))),
+    pub(crate) fn new(provider: &'a P, connection: Option<&Connection>, job: Option<&std::path::Path>) -> Result<Self, String> {
+        let snapshot = job.map(|dir| dir.join("usage"));
+        let mut turn = connection.map(|connection| TurnUsage::new(connection.into()));
+        if let Some(path) = &snapshot {
+            match std::fs::File::open(path) {
+                Ok(file) => turn = Some(serde_json::from_reader(file).map_err(|e| format!("Invalid saved usage: {e}"))?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
         }
+        Ok(Self { provider, turn: turn.map(Mutex::new), snapshot })
     }
 
     pub(crate) fn finish(self) -> Option<TurnUsage> {
@@ -136,17 +143,17 @@ impl<'a, P: Provider> Recorder<'a, P> {
             .filter(|turn| turn.attempts > 0)
     }
 
-    fn started(&self) {
+    fn update(&self, record: impl FnOnce(&mut TurnUsage)) -> Result<(), String> {
         if let Some(turn) = &self.turn {
-            turn.lock().expect("usage state").attempts += 1;
+            let mut turn = turn.lock().expect("usage state");
+            record(&mut turn);
+            if let Some(path) = &self.snapshot {
+                super::background::save(path, &*turn)?;
+            }
         }
+        Ok(())
     }
 
-    fn received(&self, result: &Result<Reply, String>) {
-        if let (Some(turn), Ok(reply)) = (&self.turn, result) {
-            turn.lock().expect("usage state").complete(&reply.usage);
-        }
-    }
 }
 
 impl<P: Provider> Provider for Recorder<'_, P> {
@@ -156,9 +163,11 @@ impl<P: Provider> Provider for Recorder<'_, P> {
         tools: &[ToolSpec],
         on_text: impl FnMut(&str) + Send,
     ) -> Result<Reply, String> {
-        self.started();
+        self.update(|turn| turn.attempts += 1)?;
         let result = self.provider.complete(history, tools, on_text).await;
-        self.received(&result);
+        if let Ok(reply) = &result {
+            self.update(|turn| turn.complete(&reply.usage))?;
+        }
         result
     }
 
@@ -168,12 +177,14 @@ impl<P: Provider> Provider for Recorder<'_, P> {
         tools: &[ToolSpec],
         on_delta: impl FnMut(ProviderDelta<'_>) + Send,
     ) -> Result<Reply, String> {
-        self.started();
+        self.update(|turn| turn.attempts += 1)?;
         let result = self
             .provider
             .complete_streaming(history, tools, on_delta)
             .await;
-        self.received(&result);
+        if let Ok(reply) = &result {
+            self.update(|turn| turn.complete(&reply.usage))?;
+        }
         result
     }
 }

@@ -1,6 +1,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { AttachmentTile } from './attachment-tile';
 import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
 import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
 import { Button } from './arc/button/button';
@@ -66,7 +67,7 @@ function projectMention(text: string, caret: number) {
   return { start: caret - query.length - 1, end, query };
 }
 
-export function Composer({ chat, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onUseSkill }: {
+export function Composer({ projectName, chat, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onUseSkill }: {
   chat: Chat; live: LiveChat; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -75,7 +76,8 @@ export function Composer({ chat, live, disabled, storageError, preferences, ques
   onSourcePreferences: (updates: Partial<WorkspacePreferences>) => void;
   onSourceSettings: (tab: 'assistant' | 'models', trigger?: HTMLElement) => void;
   onManagePlugins: () => void;
-  onPlan: (plan: boolean) => void; onOutput: (output?: OutputChoice) => void; onClearSkill: () => void;
+  projectName?: string;
+  onPlan: (mode: string) => void; onOutput: (output?: OutputChoice) => void; onClearSkill: () => void;
   showStarterPrompts: boolean;
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
   onDraft: (prompt: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string) => void;
@@ -397,7 +399,7 @@ export function Composer({ chat, live, disabled, storageError, preferences, ques
       </div>}
       {!!files.length && <ul className="composer-files" aria-label="Files to send">
         {files.map(file => <li key={file.id}>
-          <Paperclip size={14} aria-hidden="true" /><span title={file.projectPath ?? file.name}>{file.name}</span>
+          <AttachmentTile file={file} sessionId={chat.id}/>
           <Button type="button" size="sm" variant="ghost" disabled={choosingFiles}
             aria-label={`Remove ${file.name}`} onClick={() => onAttachments(files.filter(item => item.id !== file.id))}>
             <X size={14} aria-hidden="true" />
@@ -519,7 +521,7 @@ export function Composer({ chat, live, disabled, storageError, preferences, ques
         aria-haspopup="dialog" title={chat.folder ?? 'Choose a project or folder'} disabled={disabled || live.running || choosingFiles}
         onClick={() => onProject('choose-project')}>
         <FolderOpen size={15} aria-hidden="true" />
-        <span className="composer-config-name">{chat.folder ? folderName(chat.folder) : 'Project or folder'}</span>
+        <span className="composer-config-name">{chat.folder ? projectName || folderName(chat.folder) : 'Project or folder'}</span>
         <ChevronDown size={13} aria-hidden="true" />
       </button>}
       {!incognito && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) && !question &&
@@ -546,22 +548,26 @@ export function Composer({ chat, live, disabled, storageError, preferences, ques
       <div className="composer-config-model">
         <ComposerModelMenu chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
           onSelect={onModel} onSettings={onModelSettings} />
-        {chat.mode === 'code' && !incognito && !chat.connection.chatOnly && <DropdownMenu.Root>
+        {!incognito && !chat.connection.chatOnly && <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><Button type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
-            aria-label={`Permission mode: ${chat.plan ? 'Plan' : 'Manual'}`} disabled={disabled || live.running}>
+            aria-label={`Permission mode: ${chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}`} disabled={disabled || live.running}>
             {chat.plan ? <ListTodo size={15} aria-hidden="true" /> : <Shield size={15} aria-hidden="true" />}
-            {chat.plan ? 'Plan' : 'Manual'}<ChevronDown size={13} aria-hidden="true" />
+            {chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}<ChevronDown size={13} aria-hidden="true" />
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="end" sideOffset={8}>
-            <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : 'manual'} onValueChange={value => onPlan(value === 'plan')}>
+            <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : chat.bypassPermissions ? 'bypass' : 'manual'} onValueChange={onPlan}>
               <DropdownMenu.RadioItem value="manual" className="chat-context-item permission-mode-option">
                 <span><strong>Manual</strong><small>Ask before edits and commands</small></span>
                 <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
               </DropdownMenu.RadioItem>
-              <DropdownMenu.RadioItem value="plan" className="chat-context-item permission-mode-option">
-                <span><strong>Plan</strong><small>Inspect files and propose a plan</small></span>
+              <DropdownMenu.RadioItem value="bypass" className="chat-context-item permission-mode-option">
+                <span><strong>Bypass permissions</strong><small>Approve enabled tools automatically in this chat</small></span>
                 <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
               </DropdownMenu.RadioItem>
+              {chat.mode === 'code' && <DropdownMenu.RadioItem value="plan" className="chat-context-item permission-mode-option">
+                <span><strong>Plan</strong><small>Inspect files and propose a plan</small></span>
+                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>}
             </DropdownMenu.RadioGroup>
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}

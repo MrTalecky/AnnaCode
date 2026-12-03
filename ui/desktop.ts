@@ -264,7 +264,7 @@ export function respondChatHistory(sessionId: string, turnId: string, requestId:
 export async function runTurn(
   sessionId: string,
   connection: ProviderConnection,
-  request: { id: string; prompt: string; plan: boolean; background?: boolean; design?: boolean; output?: OutputChoice; preview?: boolean; personal_context?: string; withheld_project_topics?: string[][]; web_search_mode?: WebSearchMode; history_reference_off?: boolean; seen_connector_suggestions?: string[]; attachment_ids?: string[]; review_workspace?: string;
+  request: { id: string; prompt: string; plan: boolean; bypass_permissions?: boolean; background?: boolean; design?: boolean; output?: OutputChoice; preview?: boolean; personal_context?: string; withheld_project_topics?: string[][]; web_search_mode?: WebSearchMode; history_reference_off?: boolean; seen_connector_suggestions?: string[]; attachment_ids?: string[]; review_workspace?: string;
     decision?: { id: string; skip: boolean }; selected_agent?: string },
   skillId: string | null,
   onEvent: (event: AgentEvent) => void,
@@ -548,6 +548,7 @@ export type ProjectMemory = {
 };
 
 export type ProjectContext = {
+  folders?: string[];
   instructions: string;
   memory: string;
   learned_memory: ProjectMemory;
@@ -568,6 +569,9 @@ export type ArtifactPreview =
   | { kind: 'media'; media_type: string; data: string }
   | { kind: 'unavailable'; message: string };
 
+export function changeProjectFolder(project: string, remove?: string) {
+  return invoke<ProjectContext | null>('change_project_folder', { project, remove });
+}
 export function getProjectContext(project: string) {
   return invoke<ProjectContext>('get_project_context', { project });
 }

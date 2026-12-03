@@ -22,6 +22,8 @@ const FIELD_LIMIT: usize = 4096;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct ProjectContext {
+    #[serde(default)]
+    pub(super) folders: Vec<PathBuf>,
     instructions: String,
     memory: String,
     files: Vec<Reference>,
@@ -38,6 +40,7 @@ struct Reference {
 
 #[derive(Serialize)]
 pub struct ContextView<'a> {
+    folders: &'a [PathBuf],
     instructions: &'a str,
     memory: &'a str,
     learned_memory: MemoryView<'a>,
@@ -53,6 +56,7 @@ struct ReferenceView<'a> {
 impl ProjectContext {
     fn view(&self, store: &SessionStore, project: &Path) -> Result<serde_json::Value, String> {
         serde_json::to_value(ContextView {
+            folders: &self.folders,
             instructions: &self.instructions,
             memory: &self.memory,
             learned_memory: self.learned.view(
@@ -331,6 +335,47 @@ pub async fn add_project_references(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn change_project_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project: PathBuf,
+    remove: Option<PathBuf>,
+) -> Result<Option<serde_json::Value>, String> {
+    if let Some(path) = remove {
+        return edit(&state, &project, |ctx| {
+            ctx.folders.retain(|p| p != &path);
+            Ok(())
+        })
+        .map(Some);
+    }
+    let (send, receive) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Add folder to project")
+        .pick_folder(move |picked| {
+            let _ = send.send(picked);
+        });
+    let Some(path) = receive.await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| e.to_string())?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if !path.is_dir() || path == project {
+        return Err("Choose another project folder.".into());
+    }
+    edit(&state, &project, |ctx| {
+        if !ctx.folders.contains(&path) {
+            ctx.folders.push(path);
+        }
+        Ok(())
+    })
+    .map(Some)
 }
 
 #[tauri::command]
