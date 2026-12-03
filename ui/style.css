@@ -1628,3 +1628,13 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .document-page textarea { width: 100%; min-height: 55vh; background: var(--surface); color: inherit; }
 .document-page :is(h1,h2,h3) { line-height: 1.25; margin-block: 1.35em .65em; }
 .document-page :is(pre,table) { max-width: 100%; overflow: auto; }
+
+.workspace-dock .project-files { order: 1; flex: var(--files-grow, 1) 1 0; padding-block: 0; }
+.workspace-dock .project-git { order: 3; flex-grow: var(--git-grow, 1); }
+.workspace-dock .terminal-pane:not([hidden]) { order: 5; min-height: 0; flex-grow: var(--terminal-grow, 1); }
+.workspace-dock .project-terminal { min-height: 0; }
+.workspace-split { flex: 0 0 8px; cursor: row-resize; touch-action: none; user-select: none;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat; }
+.workspace-split:hover, .workspace-split:focus-visible { background-color: var(--surface-muted); outline: 1px solid var(--accent); outline-offset: -2px; }
+.workspace-split.before-git { order: 2; }
+.workspace-split.before-terminal { order: 4; }

@@ -43,7 +43,7 @@ try {
           if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',text:'const result = 42;'} : {kind:'folder',entries:args.path ? [['main.ts',false],['README.md',false],['data.json',false],['report.md',false]] : [['src',true]]};
           if(command==='start_console') { window.shellStarts=(window.shellStarts||0)+1; return; }
           if(command==='close_console') { window.shellCloses=(window.shellCloses||0)+1; return; }
-          if(command==='resize_console') return;
+          if(command==='resize_console') { window.shellRows=args.rows; return; }
           throw Error('Unexpected '+command);
         }};
       },{origin,chatId});
@@ -81,6 +81,25 @@ try {
 
       assert.equal(await panel.locator('.project-git').isVisible(),true);
       assert.equal(await page.evaluate(()=>window.shellStarts),1);
+      const divider=panel.getByRole('separator',{name:'Resize git and terminal'});
+      const rect=await divider.boundingBox();
+      const terminal=panel.locator('.terminal-pane');
+      const initialHeight=(await terminal.boundingBox()).height;
+      await page.waitForFunction(()=>window.shellRows>0);
+      await page.waitForTimeout(100);
+      const initialRows=await page.evaluate(()=>window.shellRows);
+      await page.mouse.move(rect.x+12,rect.y+4);
+      await page.mouse.down();
+      await page.mouse.move(rect.x+12,rect.y-50,{steps:5});
+      await page.mouse.up();
+      assert.ok((await terminal.boundingBox()).height > initialHeight+35);
+      await page.waitForFunction(rows=>window.shellRows>rows,initialRows);
+      await divider.press('ArrowDown');
+      assert.ok((await terminal.boundingBox()).height < initialHeight+45);
+      const savedSize=await divider.getAttribute('aria-valuenow');
+      await toggle('Git changes');
+      await toggle('Git changes');
+      assert.equal(await divider.getAttribute('aria-valuenow'),savedSize);
       await toggle('Git changes');
       await toggle('Terminal');
       assert.equal(await page.evaluate(()=>window.shellCloses),1);

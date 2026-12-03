@@ -1,7 +1,7 @@
 import { CodeBlock, CodeBlockContent, CodeBlockLine, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
 import { ProjectFiles, ProjectTerminal, Source } from './project-tools';
 import { GitCompareArrows, MessageSquarePlus, RefreshCw, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { applyWorktreeReview, readDiffSource, readWorktreeReview, type DiffSource, type WorktreeDiff, type WorktreeReview } from '../desktop';
 import { diffLocation, reviewRows, type DiffComment, type DiffLineAnchor } from '../diff-review';
 import type { LiveChat } from '../sessions';
@@ -11,11 +11,62 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 export type ProjectPane = "git" | "files" | "terminal";
 export type ReviewChoice = { id: string; title: string };
 
+const paneOrder: ProjectPane[] = ['files', 'git', 'terminal'];
+const paneSizesKey = 'annacode/workspace-pane-sizes/v1';
+type PaneSizes = Record<ProjectPane, number>;
+
+function loadPaneSizes(): PaneSizes {
+  const defaults = { files: 1, git: 1, terminal: 1 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(paneSizesKey) ?? 'null');
+    if (saved && paneOrder.every(key => Number.isFinite(saved[key]) && saved[key] > 0)) return saved;
+  } catch { /* Use the default layout when storage is unavailable. */ }
+  return defaults;
+}
+
+function PaneDivider({ above, below, sizes, change }: {
+  above: ProjectPane; below: ProjectPane; sizes: PaneSizes; change: (sizes: PaneSizes) => void;
+}) {
+  const drag = useRef<{ y: number; upper: number; total: number } | null>(null);
+  function measure(el: HTMLElement) {
+    const parent = el.parentElement!;
+    const height = (pane: ProjectPane) => parent.querySelector(pane === 'terminal' ? '.terminal-pane' : '.project-' + pane)!.getBoundingClientRect().height;
+    return { upper: height(above), total: height(above) + height(below) };
+  }
+  function adjust(upper: number, total: number) {
+    if (total < 100) return;
+    const fraction = Math.max(48, Math.min(total - 48, upper)) / total;
+    const combined = sizes[above] + sizes[below];
+    change({ ...sizes, [above]: combined * fraction, [below]: combined * (1 - fraction) });
+  }
+  return <div className={'workspace-split before-' + below} role="separator" tabIndex={0}
+    aria-label={'Resize ' + above + ' and ' + below} aria-orientation="horizontal"
+    aria-valuenow={Math.round(100 * sizes[above] / (sizes[above] + sizes[below]))}
+    onPointerDown={e => {
+      if (e.button !== 0) return;
+      drag.current = { ...measure(e.currentTarget), y: e.clientY };
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }} onPointerMove={e => {
+      if (drag.current) adjust(drag.current.upper + e.clientY - drag.current.y, drag.current.total);
+    }} onPointerUp={() => { drag.current = null; }} onLostPointerCapture={() => { drag.current = null; }}
+    onKeyDown={e => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      const { upper, total } = measure(e.currentTarget);
+      adjust(upper + (e.key === 'ArrowUp' ? -24 : 24), total);
+    }}/>;
+}
+
 export function ChangesPanel({ panes, project, consoleAvailable, sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
   panes?: ProjectPane[]; project: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
   discussion?: DiffDiscussion;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
+  const [sizes, setSizes] = useState(loadPaneSizes);
+  useEffect(() => {
+    try { localStorage.setItem(paneSizesKey, JSON.stringify(sizes)); } catch { /* Layout remains usable. */ }
+  }, [sizes]);
+  const visible = paneOrder.filter(key => panes?.includes(key) && (key !== 'terminal' || consoleAvailable));
   const [path, setPath] = useState('');
   const [reading, setReading] = useState(false);
   const [tab, setTab] = useState("changes");
@@ -24,7 +75,7 @@ export function ChangesPanel({ panes, project, consoleAvailable, sessionId, sele
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
 
-  return <aside id="workspace-changes" data-reading={reading || undefined} className="changes-panel tab-reveal" aria-label="Changes"
+  return <aside id="workspace-changes" style={{ '--files-grow': sizes.files, '--git-grow': sizes.git, '--terminal-grow': sizes.terminal } as CSSProperties} data-reading={reading || undefined} className="changes-panel tab-reveal" aria-label="Changes"
     onKeyDown={event => {
       if (event.key === 'Escape' && !reading && !(event.target instanceof Element && event.target.closest('.terminal-pane')) && !event.defaultPrevented) {
         event.stopPropagation();
@@ -47,6 +98,7 @@ export function ChangesPanel({ panes, project, consoleAvailable, sessionId, sele
     </header>
     {!panes && <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
       <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>}
+    {visible.slice(1).map((below, i) => <PaneDivider key={below} above={visible[i]} below={below} sizes={sizes} change={setSizes}/>)}
     {consoleAvailable && (panes ? panes.includes("terminal") : terminalSession === sessionId) && <div className="terminal-pane" hidden={!panes && tab !== "terminal"}><ProjectTerminal key={sessionId} sessionId={sessionId}/></div>}
     {(panes ? panes.includes("files") : tab === "files") && <ProjectFiles select={next => {setPath(next); setReading(true);}} key={sessionId + project} sessionId={sessionId} project={project}/>}
     {(panes ? panes.includes("git") : tab === "changes") && <section className="project-git">
