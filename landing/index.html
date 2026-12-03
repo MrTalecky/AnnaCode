@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="AnnaCode is an open-source coding workspace for macOS. Connect your model, work in your repository, and review what your agent does.">
+<meta name="theme-color" content="#11181a">
+<title>AnnaCode — Open-source coding workspace for macOS</title>
+<style>
+:root{color-scheme:dark;--bg:#11181a;--panel:#172123;--line:#354649;--text:#f3f5ec;--muted:#b4c3bf;--accent:#d9f99a;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.6 system-ui,sans-serif}
+a{color:inherit;text-underline-offset:.25em}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
+.wrap{width:min(72rem,calc(100% - 3rem));margin-inline:auto}
+header,footer{border-block-end:1px solid var(--line)}
+nav,footer .wrap{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding-block:1.2rem}
+.brand{font-family:var(--mono);font-size:1.1rem;font-weight:700;text-decoration:none}
+.mark{color:var(--accent);margin-right:.5rem}
+.hero{display:grid;grid-template-columns:1.08fr 1fr;gap:3rem;align-items:center;padding-block:clamp(4rem,9vw,8rem);min-width:0}
+.label,.caption{font:.875rem/1.5 var(--mono);color:var(--accent)}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(3rem,7vw,6.2rem);line-height:.98;letter-spacing:-.08em;margin-block:1rem 1.5rem}
+h1 span{display:block;color:var(--accent)}
+.intro{max-width:31rem;color:var(--muted);font-size:1.15rem}
+.actions{display:flex;flex-wrap:wrap;gap:.7rem;margin-top:1.7rem}
+.button{display:inline-flex;align-items:center;justify-content:center;min-height:3rem;border:1px solid var(--line);border-radius:.5rem;padding:.55rem 1rem;text-decoration:none;font-weight:650}
+.button.primary{background:var(--accent);color:#15200a;border-color:var(--accent)}
+.button:hover{box-shadow:0 0 0 2px var(--accent)}
+figure{margin:0;border:1px solid var(--line);border-radius:.85rem;overflow:hidden;background:var(--panel);box-shadow:0 1.3rem 4rem #060d0e80;min-width:0}
+figcaption{padding:.8rem 1rem;border-bottom:1px solid var(--line);color:var(--muted);font:.875rem/1.5 var(--mono)}
+.example{display:grid;gap:1rem;padding:clamp(1rem,3vw,1.5rem);font:.9rem/1.6 var(--mono)}
+.prompt{background:#263639;border-radius:.5rem;padding:.8rem}
+.step{padding-left:1rem;border-left:2px solid var(--line);color:var(--muted)}
+.step strong{display:block;color:var(--text)}
+.step.permission{border-color:var(--accent)}
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem;padding-block:2.4rem 3.2rem;border-top:1px solid var(--line)}
+h3{font-size:1.2rem;margin-bottom:.6rem}
+.features p,.start p,footer{color:var(--muted)}
+.start{border:1px solid var(--line);border-radius:.85rem;padding:clamp(1.25rem,4vw,2.4rem);margin-bottom:4rem;background:var(--panel)}
+h2{font-size:clamp(1.8rem,4vw,2.8rem);letter-spacing:-.045em;line-height:1.15;margin-bottom:.75rem}
+pre{overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:.5rem;padding:1rem;margin:1.25rem 0;font:.875rem/1.7 var(--mono)}
+footer{border-block-start:1px solid var(--line);border-block-end:0}
+@media(max-width:50rem){.hero{grid-template-columns:1fr;gap:2.25rem}.features{grid-template-columns:1fr;gap:1.5rem}}
+@media(max-width:26rem){.wrap{width:calc(100% - 2rem)}footer .wrap{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<header><nav class="wrap" aria-label="Main"><a class="brand" href="./"><span class="mark" aria-hidden="true">&gt;_</span>AnnaCode</a><a href="https://github.com/MrTalecky/AnnaCode">GitHub</a></nav></header>
+<main class="wrap">
+<section class="hero" aria-labelledby="title">
+<div>
+<p class="label">OPEN SOURCE · macOS</p>
+<h1 id="title">Your model.<span>Your repo.</span></h1>
+<p class="intro">AnnaCode is a desktop workspace for coding with an AI agent. Bring your own model, give it a project, and review the tools it runs and the changes it makes.</p>
+<div class="actions"><a class="button primary" href="#start">Run on macOS</a><a class="button" href="https://github.com/MrTalecky/AnnaCode">View source</a></div>
+</div>
+<figure>
+<figcaption>AnnaCode · Example coding session</figcaption>
+<div class="example">
+<p class="prompt">Find why the empty state breaks and propose a fix.</p>
+<p class="step"><strong>Inspect project files</strong>Read the component and its tests.</p>
+<p class="step permission"><strong>Permission requested</strong>Apply the patch and run the test.</p>
+<p class="step"><strong>Review changes</strong>Open the Git diff and inspect the tool results.</p>
+</div>
+</figure>
+</section>
+<section class="features" aria-label="Features">
+<article><h3>Choose your model</h3><p>Connect Ollama or LM Studio locally, or use OpenAI, Anthropic, or an OpenAI-compatible endpoint.</p></article>
+<article><h3>Review what runs</h3><p>Respond to permission requests, inspect tool calls in the activity trace, and review the working tree against Git HEAD.</p></article>
+<article><h3>Preview your work</h3><p>Open a live web preview from a Code session and check the page at desktop and mobile sizes.</p></article>
+</section>
+<section class="start" id="start" aria-labelledby="start-title">
+<h2 id="start-title">Run from source on macOS</h2>
+<p>You’ll need Rust, Node.js 22.12 or newer, Xcode Command Line Tools, CMake, and Git.</p>
+<pre tabindex="0" aria-label="Commands to start AnnaCode"><code>git clone https://github.com/MrTalecky/AnnaCode.git
+cd AnnaCode
+npm ci
+CMAKE_POLICY_VERSION_MINIMUM=3.5 MACOSX_DEPLOYMENT_TARGET=11.0 APPLE_SIGNING_IDENTITY=- npm run desktop</code></pre>
+<a href="https://github.com/MrTalecky/AnnaCode#model-connections">Configure a model</a>
+</section>
+</main>
+<footer><div class="wrap"><span>AnnaCode</span><a href="https://github.com/MrTalecky/AnnaCode/blob/main/LICENSE">MIT License</a></div></footer>
+</body>
+</html>
