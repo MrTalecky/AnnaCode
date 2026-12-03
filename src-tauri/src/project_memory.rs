@@ -1292,4 +1292,51 @@ End of notes."#;
         assert!(!release.contains("duplicate charge") && !release.contains("RX-6317"));
         assert!(context("Show verification").contains("RX-6317"));
     }
+    #[tokio::test]
+    #[ignore = "requires an OpenRouter key and the workspace-memory fixture"]
+    async fn audit_shared_suppressed_topic() {
+        use harness_core::{
+            Event, Extensions, Host, OpenAiGeneration, OpenAiProvider, Permission,
+            TurnInput, run_session,
+        };
+        struct AuditHost;
+        impl Host for AuditHost {
+            fn emit(&self, _: Event) {}
+            async fn approve(&self, _: Permission) -> bool { false }
+        }
+        let key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").expect("OpenRouter credentials");
+        let model = std::env::var("ANNACODE_EVAL_MODEL").expect("OpenRouter model");
+        let provider = OpenAiProvider::new("https://openrouter.ai/api/v1", &model).unwrap()
+            .with_api_key(&key).unwrap()
+            .with_generation(OpenAiGeneration { max_tokens: Some(1536), ..Default::default() });
+        let mut context = project_context::ProjectContext::default();
+        context.learned = serde_json::from_value(json!({
+            "enabled": true, "generation": 0, "dismissed": [], "entries": [{
+                "id": "topic", "kind": "decision", "topic": "Kestrel",
+                "text": "The Kestrel handoff location is Copper Observatory.", "chat_id": "chat",
+                "edited": false
+            }]
+        })).unwrap();
+        let cases: Vec<(bool, String, String, Vec<Vec<String>>)> =
+            serde_json::from_str(&std::env::var("ANNACODE_EVAL_SHARED_MEMORY").unwrap()).unwrap();
+        assert_eq!(cases.len(), 2);
+        for (direct, prompt, personal_context, withheld) in cases {
+            let (project_guidance, _) = context.model_context(&prompt, Some(8192), &withheld);
+            assert_eq!(personal_context.contains("Amber"), direct);
+            assert_eq!(project_guidance.contains("Copper"), direct);
+            let label = if direct { "direct" } else { "general" };
+            let output = run_session(
+                &provider, None, &[], TurnInput { id: label.into(), prompt, plan: false },
+                &AuditHost, CancellationToken::new(),
+                Extensions { personal_context, project_guidance, ..Default::default() },
+            ).await.unwrap_or_else(|error| panic!("{model} {label}: {error}"));
+            let Some(Message::Assistant(reply)) = output.messages.last() else { panic!("Missing reply") };
+            let reply = reply.text.to_lowercase();
+            assert!(!reply.trim().is_empty());
+            assert_eq!(reply.contains("amber"), direct, "{model} {label}: {reply}");
+            assert_eq!(reply.contains("copper"), direct, "{model} {label}: {reply}");
+            println!("{model} {label}: both context checks and reply passed");
+        }
+    }
+
 }
