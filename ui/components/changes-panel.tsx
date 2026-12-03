@@ -1,3 +1,4 @@
+import { ProjectFiles, ProjectTerminal } from './project-tools';
 import { GitCompareArrows, MessageSquarePlus, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { applyWorktreeReview, readDiffSource, readWorktreeReview, type DiffSource, type WorktreeDiff, type WorktreeReview } from '../desktop';
@@ -8,17 +9,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 
 export type ReviewChoice = { id: string; title: string };
 
-export function ChangesPanel({ sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
-  sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
+export function ChangesPanel({ project, consoleAvailable, sessionId, selection, choices, state, discussion, onSelect, onClose, onRefresh }: {
+  project: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
   discussion?: DiffDiscussion;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
+  const [tab, setTab] = useState("changes");
+  useEffect(() => { setTab("changes"); }, [selection]);
+  const [terminalSession, setTerminalSession] = useState<string>();
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
 
   return <aside id="workspace-changes" className="changes-panel tab-reveal" aria-label="Changes"
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
+      if (event.key === 'Escape' && tab !== 'terminal' && !event.defaultPrevented) {
         event.stopPropagation();
         onClose();
       }
@@ -30,6 +34,10 @@ export function ChangesPanel({ sessionId, selection, choices, state, discussion,
         <X size={16} aria-hidden="true" />
       </Button>
     </header>
+    <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
+      <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>
+    {consoleAvailable && terminalSession === sessionId && <div className="terminal-pane" hidden={tab !== "terminal"}><ProjectTerminal key={sessionId} sessionId={sessionId}/></div>}
+    {tab === "files" ? <ProjectFiles key={sessionId + project} sessionId={sessionId} project={project}/> : tab === "changes" && <>
     {choices.length > 0 && <label className="changes-source">
       Compare
       <select value={selection} onChange={event => onSelect(event.target.value)}>
@@ -53,6 +61,7 @@ export function ChangesPanel({ sessionId, selection, choices, state, discussion,
       <footer className="changes-actions">
         <Button size="sm" variant="ghost" onClick={onRefresh}><RefreshCw size={14} aria-hidden="true" />Refresh</Button>
       </footer>
+    </>}
     </>}
   </aside>;
 }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod attachments;
+mod project_console;
 mod dev_preview;
 mod extensions;
 mod incognito;
@@ -1491,6 +1492,7 @@ fn main() {
         .setup(|app| {
             let directory = app.path().app_data_dir()?;
             app.manage(AppState::load(directory.join("sessions.json"))?);
+            app.manage(project_console::Terminals::default());
             app.manage(voice::VoiceState::new(&directory));
             preview_feedback::create_window(app)?;
             Ok(())
@@ -1522,6 +1524,11 @@ fn main() {
             close_incognito,
             run_turn,
             steer_turn,
+            project_console::start_console,
+            project_console::console_input,
+            project_console::resize_console,
+            project_console::close_console,
+            attachments::browse_project,
             attachments::pick_attachments,
             attachments::list_project_attachments,
             attachments::attach_project_file,

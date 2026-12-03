@@ -1,3 +1,4 @@
+import { PanelDivider } from './components/panel-divider';
 import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -1337,6 +1338,8 @@ function App() {
     }} onDrop={event => {
       if (event.dataTransfer.types.includes('Files')) event.preventDefault();
     }} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={(changesOpen || previewPanelOpen) || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
+      {!sidebarHidden && !incognito && <PanelDivider side="left"/>}
+      {(changesOpen || previewPanelOpen) && <PanelDivider side="right"/>}
       {incognito ? <header className="incognito-toolbar">
         <h1><Ghost size={17} aria-hidden="true" />Incognito chat</h1>
         <Button type="button" size="sm" variant="ghost" aria-label="Close incognito chat" title="Close incognito (⌘/Ctrl+Shift+I)"
@@ -1532,7 +1535,7 @@ function App() {
             window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Browser"]')?.focus());
           }} />}
       </div>}
-      {changesOpen && <ChangesPanel key={chat.id} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
+      {changesOpen && <ChangesPanel key={chat.id} project={chat.folder!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
         discussion={chat.mode === 'code' ? {
           comments: chat.diffComments ?? [],
           readOnly: !!chat.archived,

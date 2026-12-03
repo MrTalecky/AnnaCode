@@ -2,6 +2,7 @@ import type { WebSearchMode } from './desktop';
 import { writingPreferenceContext, writingPreferenceLimit, writingScopes, type WritingPreferences, type WritingScope } from './writing-preferences';
 
 export const preferenceChoices = {
+  fontSize: [{ value: 'small', label: 'Small' }, { value: 'normal', label: 'Default' }, { value: 'large', label: 'Large' }],
   interfaceFont: [{ value: 'system', label: 'System' }, { value: 'geist', label: 'Geist' }],
   responseFont: [{ value: 'system', label: 'System' }, { value: 'match', label: 'Match interface' }, { value: 'geist', label: 'Geist' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Monospace' }],
   transcriptWidth: [{ value: 'comfortable', label: 'Comfortable' }, { value: 'narrow', label: 'Narrow' }, { value: 'wide', label: 'Wide' }],
@@ -24,7 +25,7 @@ export type WorkspacePreferences = Choices & {
 };
 
 const defaults: WorkspacePreferences = {
-  interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
+  fontSize: 'normal', interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
   profileName: '', preferredName: '', instructions: '', writingProfile: '', writingPreferences: {}, memory: '', useMemory: false, referenceHistory: true,
 };
 const key = 'agent-harness/workspace-preferences/v1';
@@ -49,7 +50,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
     }
     return {
       webSearchMode,
-      interfaceFont: choice('interfaceFont'), responseFont: choice('responseFont'), transcriptWidth: choice('transcriptWidth'),
+      fontSize: choice('fontSize'), interfaceFont: choice('interfaceFont'), responseFont: choice('responseFont'), transcriptWidth: choice('transcriptWidth'),
       motion: choice('motion'), contrast: choice('contrast'), profileName: copy('profileName', 80), preferredName: copy('preferredName', 80),
       instructions: copy('instructions', contextLimit), writingProfile: copy('writingProfile', writingProfileLimit), writingPreferences,
       memory: copy('memory', contextLimit), useMemory: saved.useMemory === true,
@@ -64,6 +65,7 @@ export function storeWorkspacePreferences(value: WorkspacePreferences) {
 
 export function applyWorkspaceAppearance(value: WorkspacePreferences) {
   const root = document.documentElement;
+  root.dataset.fontSize = value.fontSize;
   root.dataset.interfaceFont = value.interfaceFont;
   root.dataset.responseFont = value.responseFont;
   root.dataset.transcriptWidth = value.transcriptWidth;

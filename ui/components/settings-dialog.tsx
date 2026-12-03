@@ -47,7 +47,7 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
   onTheme: (theme: ThemePreference, trigger: HTMLButtonElement) => void; onPreferences: (updates: Partial<WorkspacePreferences>) => void;
 }) {
   const controls = {
-    interfaceFont: 'Interface font', responseFont: 'Chat font', transcriptWidth: 'Transcript width',
+    fontSize: 'Text size', interfaceFont: 'Interface font', responseFont: 'Chat font', transcriptWidth: 'Transcript width',
     motion: 'Motion', contrast: 'Contrast',
   } as const;
   const labels = { motion: 'Controls transitions and animated status indicators.', contrast: 'Makes text and controls easier to distinguish.' };
@@ -58,7 +58,7 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
   </SettingRow>;
   return <><h3>General</h3>
     <SettingRow title="Theme"><AnimatedChoices choices={themes} value={theme} label="Theme" onChange={onTheme} /></SettingRow>
-    {(['interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
+    {(['fontSize', 'interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
     <h3>Accessibility</h3>{(['motion', 'contrast'] as const).map(draw)}
   </>;
 }

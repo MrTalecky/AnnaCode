@@ -677,3 +677,38 @@ mod tests {
         assert!(classify(&[0xFF, 0xFE]).is_err());
     }
 }
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(super) enum ProjectNode {
+    Folder { entries: Vec<(String, bool)> },
+    File { text: String },
+}
+
+#[tauri::command]
+pub(super) async fn browse_project(app: tauri::AppHandle, session_id: String, project: PathBuf, path: PathBuf) -> Result<ProjectNode, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let root = project_workspace(&state.store.lock().expect("sessions"), &session_id, &project)?.to_owned();
+        let source = if path.as_os_str().is_empty() { root } else { project_file(&root, &path)? };
+        if source.is_dir() {
+            let mut entries = Vec::new();
+            for item in fs::read_dir(source).map_err(|e| e.to_string())? {
+                let item = item.map_err(|e| e.to_string())?;
+                let ty = item.file_type().map_err(|e| e.to_string())?;
+                let Some(name) = item.file_name().to_str().map(str::to_owned) else { continue };
+                if (ty.is_file() || ty.is_dir()) && visible_project_entry(&name, ty.is_dir()) {
+                    entries.push((name, ty.is_dir()));
+                }
+            }
+            entries.sort_by(|a,b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            Ok(ProjectNode::Folder { entries })
+        } else {
+            if !source.is_file() { return Err("Choose a regular project file.".into()); }
+            let mut bytes = Vec::new();
+            File::open(source).map_err(|e| e.to_string())?.take(256 * 1024 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            if bytes.len() > 256 * 1024 || bytes.contains(&0) { return Err("Preview supports text files up to 256 KiB.".into()); }
+            Ok(ProjectNode::File { text: String::from_utf8(bytes).map_err(|_| "This file is not UTF-8 text.")? })
+        }
+    }).await.map_err(|e| e.to_string())?
+}

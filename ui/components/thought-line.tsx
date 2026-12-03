@@ -1,3 +1,4 @@
+import ReasoningStatus from './react-bits/ThoughtLine';
 import { Activity, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { loadedSchemaNames, toolLabel, toolStatus, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
@@ -402,15 +403,16 @@ export function ThoughtTrace({ trace, status, onReview, onPreview, onScenarioSav
         ? total + Math.max(0, step.finishedAt - step.browserAt) : total, 0);
       return <details className="thought-trace" key={phase.id} data-phase={kind}>
         <summary className="thought-line" data-working={working || undefined}>
+          {kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} elapsed={duration / 1000} collapsible={false} fontSize={14}/> : <>
           {usingBrowser ? <span className="thought-browser-icon" aria-hidden="true"><Globe size={16} /></span> : <Icon size={16} aria-hidden="true" />}
           <span className="thought-label" role={live ? 'status' : undefined}>
-            {working && kind === 'reasoning' ? <><span className="thinking-announcement">Thinking…</span><span aria-hidden="true">{label}</span></> : label}
-          </span>
+            {label}
+          </span></>}
           {working && action && action.icon === 'tool' && 'detail' in action && <span className="thought-timer">{action.detail}</span>}
           {toolCount > 0 && <span className="thought-timer">{toolCount} {toolCount === 1 ? 'tool call' : 'tool calls'}</span>}
           {!live && browserDuration > 0 && <span className="thought-browser-result"><Globe size={13} aria-hidden="true" />
             Browser · {formatDuration(browserDuration)}</span>}
-          {((working && duration >= 1000) || kind === 'response') && <span className="thought-timer" aria-hidden="true">{formatDuration(duration)}</span>}
+          {((working && kind !== 'reasoning' && duration >= 1000) || kind === 'response') && <span className="thought-timer" aria-hidden="true">{formatDuration(duration)}</span>}
           <ChevronRight className="trace-chevron" size={14} aria-hidden="true" />
         </summary>
         {steps.length > 0 ? <ol className="trace-steps" aria-label={kind === 'reasoning' ? 'Model reasoning' : 'Action details'}>
