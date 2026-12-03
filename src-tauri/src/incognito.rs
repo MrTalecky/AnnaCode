@@ -16,6 +16,11 @@ struct Conversation {
 }
 
 impl Incognito {
+    #[cfg(target_os = "macos")]
+    pub(super) fn is_open(&self) -> bool {
+        self.0.lock().expect("incognito state").is_some()
+    }
+
     pub(super) fn open(&self, id: String) {
         let mut current = self.0.lock().expect("incognito state");
         if let Some(active) = current.take().and_then(|chat| chat.active) {

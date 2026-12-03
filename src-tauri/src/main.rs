@@ -1512,6 +1512,18 @@ fn main() {
             }
         })
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if window.label() == "main"
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && let Some(state) = window.try_state::<AppState>()
+                && !state.incognito.is_open()
+                && state.store.lock().expect("session state").sessions.values().any(|s| s.active.is_some())
+                && window.hide().is_ok()
+            {
+                // Keep the webview and its turn channel alive until the user reopens the app.
+                api.prevent_close();
+                return;
+            }
             if !matches!(event, tauri::WindowEvent::Destroyed) { return; }
             if let Some(terminals) = window.try_state::<project_console::Terminals>() {
                 project_console::close_for_window(&terminals, window.label());
@@ -1611,6 +1623,14 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building AnnaCode")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Reopen { .. })
+                && let Some(window) = app.get_webview_window("main")
+                && matches!(window.is_visible(), Ok(false))
+            {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
             if matches!(event, tauri::RunEvent::Exit)
                 && let Some(state) = app.try_state::<AppState>()
             {
