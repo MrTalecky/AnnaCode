@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod attachments;
+mod background;
 mod project_console;
 mod dev_preview;
 mod extensions;
@@ -42,6 +43,10 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Default, Deserialize, Serialize)]
 struct Session {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background_job: Option<background::Job>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    delivered_jobs: BTreeSet<String>,
     workspace: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worktree: Option<PathBuf>,
@@ -117,6 +122,7 @@ impl Session {
 
 struct AppState {
     path: PathBuf,
+    worker: bool,
     model_profiles: model_profiles::ModelProfiles,
     store: Mutex<SessionStore>,
     extensions_revision: Mutex<CancellationToken>,
@@ -162,6 +168,11 @@ impl AppState {
             Err(error) if error.kind() == ErrorKind::NotFound => SessionStore::default(),
             Err(error) => return Err(error.into()),
         };
+        for session in store.sessions.values_mut() {
+            if session.background_job.as_ref().is_some_and(|job| !job.applied) {
+                session.active = Some(CancellationToken::new());
+            }
+        }
         store.projects.extend(
             store
                 .sessions
@@ -174,6 +185,7 @@ impl AppState {
         Ok(Self {
             path,
             model_profiles,
+            worker: false,
             store: Mutex::new(store),
             extensions_revision: Mutex::default(),
             incognito: incognito::Incognito::default(),
@@ -183,6 +195,7 @@ impl AppState {
     }
 
     fn save(&self, store: &SessionStore) -> Result<(), String> {
+        if self.worker { return Ok(()); }
         let directory = self
             .path
             .parent()
@@ -242,7 +255,10 @@ impl AppState {
         Some(ReviewStore::new(directory))
     }
 
-    fn invalidate_extensions(&self) {
+    fn invalidate_extensions(&self, store: &SessionStore) {
+        for (id, session) in &store.sessions {
+            background::request_stop(self, id, session);
+        }
         let revision =
             std::mem::take(&mut *self.extensions_revision.lock().expect("extension state"));
         revision.cancel();
@@ -412,6 +428,7 @@ impl Host for DesktopHost<'_> {
     }
 
     async fn approve(&self, permission: Permission) -> bool {
+        if self.session.is_some_and(|(state, _)| state.worker) { return false; }
         let id = self.approval.next_id.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = oneshot::channel();
         *self.approval.pending.lock().expect("approval state") = Some((id, send));
@@ -775,6 +792,7 @@ impl AppState {
             reviews.clear()?;
         }
         library::clear_chat_artifacts(self, session_id)?;
+        background::clear(self, session_id)?;
         attachments::clear(self, session_id)
     }
 }
@@ -782,6 +800,7 @@ impl AppState {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum TurnCompletion {
+    Detached,
     Saved { question: Option<Decision>, prepared: bool },
     Failed { error: String },
 }
@@ -843,7 +862,7 @@ fn respond_chat_history(
         .map_err(|_| "The history request is no longer active.".into())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct DesktopTurnInput {
     #[serde(default)]
     background: bool,
@@ -873,7 +892,7 @@ struct DesktopTurnInput {
     selected_agent: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct DecisionResponse {
     id: String,
     #[serde(default)]
@@ -896,6 +915,19 @@ async fn run_turn(
     connection: providers::Connection,
     request: DesktopTurnInput,
     skill_id: Option<String>,
+    events: Channel<Event>,
+) -> Result<TurnCompletion, String> {
+    if request.background {
+        background::launch(&state, session_id, connection, request, skill_id)?;
+        events.send(Event::TurnFinished).map_err(|e| e.to_string())?;
+        return Ok(TurnCompletion::Detached);
+    }
+    execute_turn(Some(app), &state, session_id, connection, request, skill_id, events).await
+}
+
+async fn execute_turn(
+    app: Option<tauri::AppHandle>, state: &AppState, session_id: String,
+    connection: providers::Connection, request: DesktopTurnInput, skill_id: Option<String>,
     events: Channel<Event>,
 ) -> Result<TurnCompletion, String> {
     let DesktopTurnInput {
@@ -944,7 +976,7 @@ async fn run_turn(
     let metered = usage::Recorder::new(&provider, (!private).then_some(&connection));
     let cancel = CancellationToken::new();
     let (steering_sender, steering_receiver) = mpsc::channel(1);
-    let history = (!private && !connection.chat_only && !history_reference_off)
+    let history = (!state.worker && !private && !connection.chat_only && !history_reference_off)
         .then(|| Arc::new(HistoryBridge::default()));
     let steering = ActiveSteering {
         turn_id: request.id.clone(),
@@ -1190,7 +1222,7 @@ async fn run_turn(
     };
     let completion = match completed {
         Ok((question, job)) => {
-            if let Some(job) = job {
+            if let (Some(job), Some(app)) = (job, app) {
                 tauri::async_runtime::spawn(job.run(app, provider));
             }
             TurnCompletion::Saved { question, prepared }
@@ -1395,6 +1427,7 @@ fn cancel_turn(state: State<'_, AppState>, session_id: String, incognito: Option
         state.incognito.cancel(&session_id);
         return;
     }
+    background::cancel(&state, &session_id);
     if let Some(cancel) = state
         .store
         .lock()
@@ -1499,6 +1532,9 @@ fn workspace_busy(sessions: &HashMap<String, Session>, workspace: &Path) -> bool
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--background-worker")) {
+        std::process::exit(background::worker_main());
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -1525,7 +1561,7 @@ fn main() {
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && let Some(state) = window.try_state::<AppState>()
                 && !state.incognito.is_open()
-                && state.store.lock().expect("session state").sessions.values().any(|s| s.active.is_some())
+                && state.store.lock().expect("session state").sessions.values().any(|s| s.active.is_some() && s.background_job.as_ref().is_none_or(|j| j.applied))
                 && window.hide().is_ok()
             {
                 // Keep the webview and its turn channel alive until the user reopens the app.
@@ -1550,6 +1586,8 @@ fn main() {
             create_project,
             create_code_worktree,
             session_catalog,
+            background::background_updates,
+            background::ack_background,
             set_code_session_archived,
             delete_session,
             open_incognito,
@@ -1630,7 +1668,7 @@ fn main() {
             voice::stop_dictation
         ])
         .build(tauri::generate_context!())
-        .expect("error while building AnnaCode")
+        .expect("error while building AnnieCode")
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Reopen { .. })

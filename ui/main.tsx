@@ -1,3 +1,5 @@
+import { applyBackground } from './background';
+import { backgroundUpdates, acknowledgeBackground } from './desktop';
 import { TurnEntries } from './components/turn-entries';
 import { PanelDivider } from './components/panel-divider';
 import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
@@ -236,8 +238,37 @@ function App() {
     return () => systemTheme.removeEventListener('change', sync);
   }, [theme]);
 
+  const backgroundVersions = useRef(new Map<string, string>());
+  const awaitingStorage = useRef(new Map<string, string>());
+  const reconnect = useEffectEvent(async () => {
+    const jobs = await backgroundUpdates();
+    for (const job of jobs ?? []) {
+      const version = job.events.length + ':' + job.done;
+      if (backgroundVersions.current.get(job.id) === version) continue;
+      backgroundVersions.current.set(job.id, version);
+      if (job.done) {
+        awaitingStorage.current.set(job.session, job.id);
+        if (activeTurns.current.get(job.session) === job.id) activeTurns.current.delete(job.session);
+        if (job.question) setQuestions(items => ({ ...items, [job.session]: job.question }));
+      } else {
+        activeTurns.current.set(job.session, job.id);
+      }
+      updateLive(job.session, { running: !job.done, status: job.done ? 'Ready' : 'Working in background' });
+      setChats(items => items.map(item => item.id === job.session
+        ? applyBackground(item, job, visibleSession.current === job.session) : item));
+    }
+    for (const id of backgroundVersions.current.keys()) {
+      if (!jobs?.some(job => job.id === id)) backgroundVersions.current.delete(id);
+    }
+  });
   useEffect(() => {
     let current = true;
+    let timer: number;
+    async function poll() {
+      try { await reconnect(); } catch (error) { if (current && liveBrowserAvailable()) setMenuError(String(error)); }
+      finally { if (current) timer = window.setTimeout(poll, 1000); }
+    }
+    const firstPoll = isTauri() ? poll() : Promise.resolve();
     sessionCatalog().then(({ projects, deleted, questions, worktrees, archived }) => {
       if (!current) return;
       setKnownProjects(items => [...new Set([...items, ...projects])]);
@@ -263,14 +294,20 @@ function App() {
         return kept.length ? kept : [replacement];
       });
       setActive(id => removed.has(id) ? next.id : id);
-    }).catch(() => undefined).finally(() => { if (current) setLoadingCatalog(false); });
-    return () => { current = false; };
+    }).catch(() => undefined).finally(async () => { await firstPoll; if (current) setLoadingCatalog(false); });
+    return () => { current = false; window.clearTimeout(timer); };
   }, [initial]);
 
   useEffect(() => {
     function save() {
       try {
         storeChats(chats, active);
+        for (const [session, turn] of awaitingStorage.current) {
+          if (!chats.find(c => c.id === session)?.entries.some(e => e.kind === 'trace' && e.id === 'background-' + turn && e.outcome !== 'running' && e.outcome !== 'interrupted')) continue;
+          void acknowledgeBackground(session, turn).then(() => {
+            if (awaitingStorage.current.get(session) === turn) awaitingStorage.current.delete(session);
+          }).catch(() => backgroundVersions.current.delete(turn));
+        }
         setStorageError(false);
       } catch {
         setStorageError(true);
@@ -1047,9 +1084,10 @@ function App() {
       return saved;
     }
     const started = performance.now();
-    let trace: TraceEntry = { id: id(), kind: 'trace', startedAt: updatedAt, duration: 0, outcome: 'running', steps: [] };
+    let trace: TraceEntry = { id: background ? 'background-' + input.id : id(), kind: 'trace', startedAt: updatedAt, duration: 0, outcome: 'running', steps: [] };
     const initialTrace = trace;
-    updateChat(chatId, current => ({
+    let detached = false;
+    const registerInput = (current: Chat): Partial<Chat> => ({
       ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined } : {}),
       ...(source === 'queue' ? { queued: current.queued?.filter(item => item.id !== input.id) } : {}),
       ...(resume ? { queuePaused: false } : {}),
@@ -1057,7 +1095,8 @@ function App() {
       title: first ? Array.from((prompt.trim() || files.map(file => file.name).join(', ')).replace(/\s+/gu, ' ')).slice(0, 60).join('') : current.title,
       titlePending: first || current.titlePending,
       entries: [...current.entries, ...(recoveredQuestion ? [recoveredQuestion] : []), userEntry, initialTrace],
-    }));
+    });
+    updateChat(chatId, registerInput);
     updateLive(chatId, { running: true, status: 'Preparing response' });
 
     const isCurrent = () => !incognito || privateId.current === chatId;
@@ -1337,7 +1376,11 @@ function App() {
 
     try {
       const preferences = readWorkspacePreferences();
-      const { question: next, prepared } = await runTurn(chatId, connection,
+      if (background) {
+        storeChats(latestChats.current.map(item => item.id === chatId && !item.entries.some(e => e.id === input.id)
+          ? { ...item, ...registerInput(item) } : item), active);
+      }
+      const completion = await runTurn(chatId, connection,
         { id: userEntry.id, prompt, background, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code' && !!chat.folder,
           design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
@@ -1352,6 +1395,12 @@ function App() {
           decision: queuedQuestion ? { id: queuedQuestion.id, skip: source === 'skip' } : undefined },
         incognito || chat.skill?.kind === 'agent' ? null : chat.skill?.id ?? null,
         receive, incognito);
+      if (completion.status === 'detached') {
+        detached = true;
+        updateLive(chatId, { status: 'Working in background' });
+        return true;
+      }
+      const { question: next, prepared } = completion;
       if (!isCurrent()) return;
       if (next) record({ id: next.id, kind: 'question', at: elapsed() });
       updateTrace(trace.steps, next ? 'waiting' : prepared ? 'prepared' : 'complete');
@@ -1400,9 +1449,9 @@ function App() {
         return { queued: [...unsaved, ...(current.queued ?? [])], queuePaused: true };
       });
     } finally {
-      activeTurns.current.delete(chatId);
+      if (!detached) activeTurns.current.delete(chatId);
       steerRequests.current.delete(chatId);
-      if (isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined });
+      if (!detached && isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined });
       if (!incognito) {
         if (chat.folder) void refreshDiff(chatId);
         setArtifactRevision(revision => revision + 1);
@@ -1631,7 +1680,7 @@ function App() {
                 <EmptyState key={chat.id} className="workspace-empty" title={greeting}
                   titleContent={<ArcadePixel key={chat.id} text={greeting} animate={reduceMotion ? 'none' : 'type'}
                     speed={1.8} pixelSize={2.5} gap={0.6} palette={['transparent', 'var(--greeting-pixel)']} />}
-                  description={chat.design && !incognito ? chat.folder ? 'Describe a prototype to create in ' + folderName(chat.folder) + '.' : 'Describe a prototype to preview beside this chat.' : incognito ? 'This chat is cleared when you close it and stays out of AnnaCode history and search.' : chat.folder ? 'Tell me what you’re building, fixing, or figuring out.' : 'Start a conversation, or add a project to work with files.'}
+                  description={chat.design && !incognito ? chat.folder ? 'Describe a prototype to create in ' + folderName(chat.folder) + '.' : 'Describe a prototype to preview beside this chat.' : incognito ? 'This chat is cleared when you close it and stays out of AnnieCode history and search.' : chat.folder ? 'Tell me what you’re building, fixing, or figuring out.' : 'Start a conversation, or add a project to work with files.'}
                   icon={incognito ? <Ghost size={24} aria-hidden="true" /> : <Waypoints size={24} aria-hidden="true" />}
                   action={incognito || chat.archived || chat.folder ? undefined : <>
                     <Button variant="secondary" onClick={() => chatMenuAction(chat.id, 'choose-project')} disabled={picking}>

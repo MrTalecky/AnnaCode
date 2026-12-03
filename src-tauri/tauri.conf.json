@@ -1,11 +1,11 @@
 {
-  "productName": "AnnaCode",
+  "productName": "AnnieCode",
   "version": "0.1.0",
   "identifier": "com.mrtalecky.agentharness",
   "build": { "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
   "app": {
     "windows": [{
-      "title": "AnnaCode",
+      "title": "AnnieCode",
       "create": false,
       "dragDropEnabled": false,
       "width": 1250,

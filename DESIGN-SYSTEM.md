@@ -1,4 +1,4 @@
-# AnnaCode design system
+# AnnieCode design system
 
 ## Visual foundation
 
@@ -6,7 +6,7 @@ UIArc supplies the foundations, components and motion. The workbench defaults to
 
 ## Upcoming P0 states
 
-The [macOS roadmap](MACOS-V1-ROADMAP.md) tracks navigation, composer controls, usage, artifacts, and decisions within the [macOS release plan](MACOS-V1-ROADMAP.md#интерфейсные-референсы-перед-реализацией). Build these flows with the AnnaCode components and visual tokens described here.
+The [macOS roadmap](MACOS-V1-ROADMAP.md) tracks navigation, composer controls, usage, artifacts, and decisions within the [macOS release plan](MACOS-V1-ROADMAP.md#интерфейсные-референсы-перед-реализацией). Build these flows with the AnnieCode components and visual tokens described here.
 
 The [P0 implementation backlog](CLAUDE-CODE-HARNESS.md#ближайший-бэклог-p0) defines these planned interaction states.
 

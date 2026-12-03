@@ -35,7 +35,7 @@ export function WorkspaceToolbar({ panes = [], onPane, chat, data, view, sidebar
   });
   return <header className="workspace-toolbar">
     <div className="toolbar-navigation">
-      <span className="brand-mark" role="img" aria-label="AnnaCode" title="AnnaCode"><Layers3 size={15} aria-hidden="true" /></span>
+      <span className="brand-mark" role="img" aria-label="AnnieCode" title="AnnieCode"><Layers3 size={15} aria-hidden="true" /></span>
       <Button className="toolbar-icon" size="sm" variant="ghost" type="button" aria-label={sidebarLabel} title={sidebarLabel}
         aria-controls="workspace-sidebar" aria-expanded={!sidebarHidden} onClick={onSidebar}>
         <PanelLeft size={16} aria-hidden="true" />

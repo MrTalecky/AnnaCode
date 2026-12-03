@@ -44,7 +44,7 @@ export function ProjectDialog({ projects, current, create, onClose, onCreate, on
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent title={create ? 'New project' : current ? 'Change project' : 'Add to a project'}
-      description={create ? 'Projects get their own folder in AnnaCode. You can also choose another location.' : 'Give this conversation access to a project folder.'}>
+      description={create ? 'Projects get their own folder in AnnieCode. You can also choose another location.' : 'Give this conversation access to a project folder.'}>
       {create ? <form onSubmit={submit}>
         <Input label="Project name" placeholder="My project" value={name} onChange={event => setName(event.currentTarget.value)} maxLength={100} disabled={busy} />
         {error && <p className="activity-error" role="alert">{error}</p>}

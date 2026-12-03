@@ -234,7 +234,7 @@ pub fn set_plugin_enabled(
         return Err(error);
     }
     if !enabled {
-        state.invalidate_extensions();
+        state.invalidate_extensions(&store);
     }
     Ok(())
 }
@@ -277,7 +277,7 @@ fn update_connector(state: &AppState, folder: &str, server_id: &str, enabled: bo
         return Err(error);
     }
     if !enabled {
-        state.invalidate_extensions();
+        state.invalidate_extensions(&store);
     }
     Ok(())
 }
@@ -296,7 +296,7 @@ pub fn remove_plugin(state: State<'_, AppState>, folder: String) -> Result<(), S
         return Err(error);
     }
     if entry.enabled {
-        state.invalidate_extensions();
+        state.invalidate_extensions(&store);
     }
     Ok(())
 }

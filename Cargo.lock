@@ -84,7 +84,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "annacode"
+name = "anniecode"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",

@@ -113,7 +113,7 @@ pub struct SearchAttempt {
     pub skipped: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WebSearchMode {
     Automatic,

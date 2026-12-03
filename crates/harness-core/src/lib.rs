@@ -430,7 +430,7 @@ pub trait Host: Send + Sync {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct TurnInput {
     pub id: String,
     pub prompt: String,

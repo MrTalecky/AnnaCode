@@ -8,7 +8,7 @@ use tauri::State;
 
 use crate::{AppState, model_profiles::{ModelProfile, ModelProfiles, ProfileView}};
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CloudProvider {
     Openai,
@@ -73,7 +73,7 @@ fn custom_account(base_url: &str) -> Result<String, String> {
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Connection {
     pub base_url: String,

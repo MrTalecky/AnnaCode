@@ -277,7 +277,7 @@ export async function runTurn(
     else onEvent(event);
   });
   const [completion] = await Promise.all([
-    invoke<{ status: 'saved'; question: AgentDecision | null; prepared: boolean } | { status: 'failed'; error: string }>(
+    invoke<{ status: 'saved'; question: AgentDecision | null; prepared: boolean } | { status: 'failed'; error: string } | {status:'detached'; question?: never; prepared?: never}>(
       'run_turn', { sessionId, connection, request: { ...request, incognito }, skillId, events },
     ),
     finished,
@@ -604,3 +604,11 @@ export function exportArtifact(file: Artifact) {
 export function openArtifact(file: Artifact) {
   return invoke<void>('open_artifact', file);
 }
+
+export type BackgroundUpdate = {
+  session: string; id: string; prompt: string; events: AgentEvent[];
+  done: boolean; answer: string | null; error: string | null; question: AgentDecision | null;
+};
+export const backgroundUpdates = () => invoke<BackgroundUpdate[]>('background_updates');
+export const acknowledgeBackground = (sessionId: string, turnId: string) =>
+  invoke<void>('ack_background', { sessionId, turnId });
