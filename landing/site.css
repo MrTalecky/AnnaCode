@@ -83,3 +83,25 @@ footer { margin-top: 70px; border-top: 1px solid var(--line); border-bottom: 0; 
   .details, .install { margin-top: 48px; }
 }
 @media (prefers-reduced-motion: reduce) { :root { scroll-behavior: auto; } }
+
+:root {
+  --bg: #111014;
+  --panel: #1b1920;
+  --ink: #f7f4fb;
+  --muted: #bbb5c6;
+  --line: #383340;
+  --accent: #c9afff;
+}
+body { background: radial-gradient(ellipse at 75% 16%, #231935 0, transparent 47%), var(--bg); }
+.mark { border-radius: 7px; background: #2b2041; }
+.hero { padding-top: 64px; }
+h1 { font-size: 7.6rem; }
+.primary:hover { background: #e2d2ff; }
+.window-head { background: #25212c; }
+.workspace { box-shadow: 0 22px 80px #08070a91; }
+.capture { margin: 0; padding: 14px; }
+.capture a { display: block; border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
+.capture img { display: block; width: 100%; height: auto; }
+.capture figcaption { padding: 11px 2px 0; color: var(--muted); font: .78rem/1.5 var(--mono); }
+@media (max-width: 740px) { h1 { font-size: 5.25rem; } .hero { padding-top: 48px; } }
+@media (max-width: 480px) { h1 { font-size: 3.9rem; } .capture { padding: 8px; } }

@@ -3,54 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="AnnieCode is an open-source coding agent harness for macOS. Run parallel sessions and preview your project with the model you choose.">
-<meta name="theme-color" content="#161813">
-<title>AnnieCode — Open-source coding workspace for Mac</title>
+<meta name="description" content="AnnaCode is an open-source coding agent harness for macOS. Run parallel sessions and preview your project with the model you choose.">
+<meta name="theme-color" content="#111014">
+<title>AnnaCode — Open-source coding workspace for Mac</title>
 <link rel="stylesheet" href="site.css">
 <script src="site.js" defer></script>
 </head>
 <body>
 <header class="wrap"><nav aria-label="Main navigation">
-<a class="brand" href="./"><span class="mark" aria-hidden="true">&gt;_</span>AnnieCode</a>
-<div class="navlinks"><a href="#workspace">Workspace</a><a href="#install">Install</a><a href="https://github.com/MrTalecky/AnnieCode">GitHub ↗</a></div>
+<a class="brand" href="./"><span class="mark" aria-hidden="true">&gt;_</span>AnnaCode</a>
+<div class="navlinks"><a href="#workspace">Workspace</a><a href="#install">Install</a><a href="https://github.com/MrTalecky/AnnaCode">GitHub ↗</a></div>
 </nav></header>
 <main class="wrap">
 <section class="hero" aria-labelledby="title">
-<p class="platform">OPEN SOURCE <span> / </span> MACOS</p>
-<h1 id="title">AnnieCode<span>.</span></h1>
+<p class="platform">MIT LICENSE <span> / </span> MACOS</p>
+<h1 id="title">AnnaCode<span>.</span></h1>
 <p class="tagline">A desktop workspace for coding agents.</p>
 <p class="intro">Run two coding sessions side by side, preview your changes, and use the model you choose.</p>
-<div class="actions"><a class="button primary" href="https://github.com/MrTalecky/AnnieCode/releases/download/v0.1.0/AnnieCode_0.1.0_arm64-local.dmg">Download for Mac <span aria-hidden="true">↓</span></a><a class="button" href="https://github.com/MrTalecky/AnnieCode">View source ↗</a></div>
-<a class="release" href="https://github.com/MrTalecky/AnnieCode/releases/tag/v0.1.0">v0.1.0 preview · Apple Silicon · First-launch instructions ↗</a>
+<div class="actions"><a class="button primary" href="https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.0/AnnieCode_0.1.0_arm64-local.dmg">Download for Mac <span aria-hidden="true">↓</span></a><a class="button" href="https://github.com/MrTalecky/AnnaCode">View source ↗</a></div>
+<a class="release" href="https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.0">v0.1.0 preview · Apple Silicon · First-launch instructions ↗</a>
 </section>
 <section class="workspace" id="workspace" aria-label="Explore the workspace">
-<div class="window-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Workspace example</span></div>
-<div class="tabs" role="tablist" aria-label="Workspace examples">
+<div class="window-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>AnnaCode workspace</span></div>
+<div class="tabs" role="tablist" aria-label="AnnaCode workspaces">
 <button type="button" id="tab-split" role="tab" aria-selected="true" aria-controls="split">Split sessions</button>
 <button type="button" id="tab-preview" role="tab" aria-selected="false" tabindex="-1" aria-controls="preview">Live Preview</button>
 <button type="button" id="tab-agents" role="tab" aria-selected="false" tabindex="-1" aria-controls="agents">Agents &amp; Git</button>
 </div>
 <div id="split" role="tabpanel" aria-labelledby="tab-split">
-<div class="panes"><article><div class="pane-title"><span>web</span><strong>Build the project page</strong></div><p class="prompt">Use the current layout and add an empty state.</p><p>I found the shared layout. I’ll reuse it for the project page.</p><div class="input">Ask about this project…</div></article>
-<article><div class="pane-title"><span>api</span><strong>Review the tests</strong></div><p class="prompt">Check how the API handles an empty project.</p><p>The empty response is covered. I’ll check the permission test next.</p><div class="input">Ask about this project…</div></article></div>
+<figure class="capture"><a href="images/split.png"><img src="images/split.png" width="1440" height="800" alt="Two AnnaCode sessions side by side, each with its own project, transcript, and composer"></a><figcaption>Two projects. Two composers. One window.</figcaption></figure>
 </div>
 <div id="preview" role="tabpanel" aria-labelledby="tab-preview" hidden>
-<div class="demo-body"><p class="code-line">← &nbsp; → &nbsp; ↻ <span>localhost:5173/projects</span></p><h2>Preview your local app.</h2><p>Open routes in separate tabs with their own history. Check desktop and mobile layouts and point your agent at a specific element.</p></div>
+<figure class="capture"><a href="images/preview.png"><img src="images/preview.png" width="1440" height="800" alt="AnnaCode showing the Code conversation and a local web project in Live Preview"></a><figcaption>Inspect your local site alongside the conversation.</figcaption></figure>
 </div>
 <div id="agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
 <div class="demo-body"><p class="code-line">main <span>→ feature/project-page</span></p><h2>Delegate, then review the patch.</h2><p>Send independent edits to agents in Git worktrees. Inspect their changes alongside the conversation and apply the files you select.</p></div>
 </div>
 <noscript><p class="no-script">Live Preview supports local routes and separate tab histories. Agents can work in Git worktrees and return patches for review.</p></noscript>
 </section>
-<section class="details" aria-labelledby="tools-title"><div><p class="platform">THE HARNESS</p><h2 id="tools-title">Your tools.<br>Your models.</h2></div><dl>
+<section class="details" aria-labelledby="tools-title"><div><p class="platform">WORKSPACE</p><h2 id="tools-title">Your tools.<br>Your models.</h2></div><dl>
 <div><dt>Choose a provider</dt><dd>Connect Ollama, LM Studio, OpenAI, Anthropic, or an OpenAI-compatible endpoint.</dd></div>
 <div><dt>Keep the project in view</dt><dd>Open the browser, terminal, file tree, or Git changes alongside a session.</dd></div>
 <div><dt>Extend the workspace</dt><dd>Bring skills, local agent definitions, and MCP tools into Code.</dd></div>
 </dl></section>
-<section class="install" id="install" aria-labelledby="install-title"><p class="platform">GET STARTED</p><h2 id="install-title">Install on macOS.</h2><p>Download the Apple Silicon preview or build AnnieCode from source.</p><pre><code>git clone https://github.com/MrTalecky/AnnieCode.git
-cd AnnieCode
-sh scripts/install-macos.sh --open</code></pre><a href="https://github.com/MrTalecky/AnnieCode#install-on-macos">Build requirements and agent instructions ↗</a></section>
+<section class="install" id="install" aria-labelledby="install-title"><p class="platform">INSTALL</p><h2 id="install-title">Install on macOS.</h2><p>Download the Apple Silicon preview or build AnnaCode from source.</p><pre><code>git clone https://github.com/MrTalecky/AnnaCode.git
+cd AnnaCode
+sh scripts/install-macos.sh --open</code></pre><a href="https://github.com/MrTalecky/AnnaCode#install-on-macos">Build requirements and agent instructions ↗</a></section>
 </main>
-<footer class="wrap"><a class="brand" href="./">AnnieCode</a><a href="https://github.com/MrTalecky/AnnieCode/blob/main/LICENSE">MIT License ↗</a></footer>
+<footer class="wrap"><a class="brand" href="./">AnnaCode</a><a href="https://github.com/MrTalecky/AnnaCode/blob/main/LICENSE">MIT License ↗</a></footer>
 </body>
 </html>
