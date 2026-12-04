@@ -2,7 +2,7 @@
 
 ## Visual foundation
 
-UIArc supplies the foundations, components and motion. The workbench defaults to the system appearance, with light and dark overrides in the user menu. It uses regular-weight system typography with bundled Geist as a fallback and keeps the violet accent. A softly tinted sidebar holds Chat and Code navigation and the main pane gives the active conversation or catalog the rest of the window. [UIArc introduction](https://uiarc.dev/docs/introduction), [UIArc theming](https://uiarc.dev/docs/theming)
+UIArc supplies the foundations, components and motion. The workbench defaults to the system appearance, with light and dark overrides in the user menu. It uses regular-weight system typography with bundled Geist as a fallback and keeps the violet accent. A neutral sidebar holds Chat and Code navigation and the main pane gives the active conversation or catalog the rest of the window. [UIArc introduction](https://uiarc.dev/docs/introduction), [UIArc theming](https://uiarc.dev/docs/theming)
 
 ## Upcoming P0 states
 
@@ -23,6 +23,7 @@ An explicit website-design request opens the ready preview. Implementation sourc
 
 | Surface | Components and states |
 | --- | --- |
+| Chat sidebar | New and Search are the first navigation rows. Recent chats use a flat list, with optional per-date grouping under Filter chats. Neutral dots mark idle chats. Activity keeps its status color, and the active row uses a quiet accent edge. |
 | Workspace toolbar | A compact row gives access to the sidebar toggle, back and forward history, and direct Chat and Code buttons. The conversation title opens its actions. Project, diff and local Markdown export controls appear when available. |
 | Sidebar | Search opens the workspace palette from above New chat or New session. Recent conversations are grouped by local date. Pinned conversations and named groups have their own sections. A title and project filter and an expanded recent list help find older sessions. Status dots indicate active work, waiting and unviewed results. |
 | Code start screen | Pending questions and approvals appear in a list above Code activity. Each row opens the requesting session at the question or approval. The inactive mode also signals pending decisions and new results. |

@@ -1,6 +1,6 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import type { ProjectPane } from './changes-panel';
-import { ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitBranch, GitCompareArrows, Globe, Layers3, MessageSquare, Monitor, PanelRight, PanelLeft, Search } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitBranch, GitCompareArrows, Globe, Layers3, MessagesSquare, Monitor, PanelRight, PanelLeft, Search } from 'lucide-react';
 import { ChatActionsMenu, type ChatAction, type ChatMenuData } from '../components';
 import type { Chat, Mode, ModeAttention, View } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
@@ -23,7 +23,7 @@ export function WorkspaceToolbar({ panes = [], onPane, chat, data, view, sidebar
   const sidebarLabel = sidebarHidden ? 'Show sidebar' : 'Hide sidebar';
   const chatVisible = view === 'session';
   const modes = ([
-    { value: 'chat', name: 'Chat', Icon: MessageSquare },
+    { value: 'chat', name: 'Chat', Icon: MessagesSquare },
     { value: 'code', name: 'Code', Icon: Code2 },
   ] as const).map(({ value, name, Icon }) => {
     const indicator = chat.mode === value ? undefined : attention[value];

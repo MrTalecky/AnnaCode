@@ -576,6 +576,47 @@ try {
       await sendChoice.click();
       await page.getByText('Choice received.').waitFor();
       assert.equal(await page.evaluate(()=>window.sentDecision.prompt),'3. Plan only');
+      await page.addInitScript(() => {
+        if (window !== window.top || sessionStorage.getItem('sidebar-fixture-ready')) return;
+        sessionStorage.setItem('sidebar-fixture-ready', 'true');
+        const key = 'agent-harness/workbench/v1';
+        const state = JSON.parse(localStorage.getItem(key));
+        const active = 'b'.repeat(32);
+        const item = (id, title, ago, pinned = false) => ({
+          id, title, pinned, mode:'chat', greeting:0, folder:null, prompt:'', preset:'custom',
+          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},
+          updatedAt:Date.now() - ago, entries:[{id:'sample-'+id,kind:'user',text:'Sidebar fixture'}],
+        });
+        state.active = active;
+        state.chats.push(item(active,'Recent chat',0), item('c'.repeat(32),'Earlier chat',360000000),
+          item('d'.repeat(32),'Pinned chat',360000000,true));
+        localStorage.setItem(key,JSON.stringify(state));
+      });
+      await page.reload();
+      const sidebar=page.getByRole('complementary',{name:'Workspace sidebar'});
+      const nav=sidebar.getByRole('navigation',{name:'Chat navigation'});
+      await nav.getByRole('button',{name:'New chat'}).waitFor();
+      assert.deepEqual(await nav.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label') ?? node.textContent.trim().replace(/⌘K$/, ''))),
+        ['New chat','Search','Projects','Artifacts','Plugins','Design']);
+      const recentChat=sidebar.getByRole('button',{name:'Recent chat',exact:true});
+      await recentChat.waitFor();
+      assert.equal(await recentChat.getAttribute('aria-current'),'page');
+      assert.equal(await sidebar.locator('.conversation-date').count(),0);
+      const filterChats=sidebar.getByRole('button',{name:'Filter chats'});
+      await filterChats.click();
+      const groupByDate=sidebar.getByRole('button',{name:'Group by date'});
+      await groupByDate.click();
+      assert.equal(await sidebar.locator('.conversation-date').count(),2);
+      await page.reload();
+      await recentChat.waitFor();
+      assert.equal(await sidebar.locator('.conversation-date').count(),2);
+      await filterChats.click();
+      await sidebar.getByRole('searchbox',{name:'Search chats'}).fill('earlier');
+      await sidebar.getByRole('button',{name:'Earlier chat',exact:true}).waitFor();
+      assert.equal(await recentChat.count(),0);
+      await sidebar.getByRole('searchbox',{name:'Search chats'}).press('Escape');
+      await recentChat.waitFor();
+      assert.equal(await sidebar.getByRole('button',{name:/Dispatch/}).count(),0);
       console.log(engine+': decision, project panes, side-by-side file preview and empty session reuse passed');
     } finally { await browser.close(); }
   }

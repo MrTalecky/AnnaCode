@@ -4,7 +4,7 @@ import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, FolderOpen, FolderPlus, Folders, KeyRound, Keyboard, ListFilter, MoreHorizontal, Package, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plus, Search, Settings2, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, FolderClosed, FolderOpen, FolderPlus, Folders, KeyRound, Keyboard, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings2, Trash2 } from 'lucide-react';
 import { Badge } from './components/arc/badge/badge';
 import { Button } from './components/arc/button/button';
 import { Alert } from './components/arc/alert/alert';
@@ -23,10 +23,10 @@ import type { AgentDecision, Permission } from './desktop';
 import { historyAuthor, type HistoryAnchor, type HistorySource } from './chat-history';
 
 const chatNavigation = [
-  { view: 'projects', label: 'Projects', icon: FolderOpen },
-  { view: 'artifacts', label: 'Artifacts', icon: Package },
+  { view: 'projects', label: 'Projects', icon: FolderClosed },
+  { view: 'artifacts', label: 'Artifacts', icon: PanelsTopLeft },
+  { view: 'plugins', label: 'Plugins', icon: Plug2 },
   { view: 'design', label: 'Design', icon: Palette },
-  { view: 'plugins', label: 'Plugins', icon: Plug },
 ] as const;
 const codeNavigation = [
   ...chatNavigation.filter(item => item.view !== 'plugins'),
@@ -89,7 +89,7 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
 }) {
   const label = `Actions for ${chat.title}`;
   const wait = chat.archived ? undefined : sessionWait(question, status);
-  const dot = wait ? 'waiting' : selected ? 'active' : status?.running ? 'working' : chat.unreadResult ? 'unread' : 'idle';
+  const dot = wait ? 'waiting' : status?.running ? 'working' : chat.unreadResult ? 'unread' : 'idle';
   const activity = wait ? (wait.kind === 'approval' ? 'Awaiting approval' : 'Waiting for your answer')
     : status?.running ? 'Working' : chat.unreadResult ? 'New result' : undefined;
   return <div className="chat-row" data-current={selected || undefined}>
@@ -142,7 +142,7 @@ export function GroupDialog({ groups, onClose, onCreate }: { groups: string[]; o
   </Dialog>;
 }
 
-const recentLimit = 12;
+const chatDateGroupingKey = 'annacode/sidebar-group-chats-by-date';
 
 function localDay(date: Date, offset = 0) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset).getTime();
@@ -218,6 +218,9 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const [filterOpen, setFilterOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [chatGroupedByDate, setChatGroupedByDate] = useState(() => {
+    try { return localStorage.getItem(chatDateGroupingKey) === 'true'; } catch { return false; }
+  });
   const today = useToday();
   const groupId = useId();
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
@@ -234,7 +237,9 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   }
   const code = current.mode === 'code';
   const navigation = code ? codeNavigation : chatNavigation;
-  const conversationLabel = code ? 'Sessions' : 'Chats';
+  const conversationLabel = code ? 'Sessions' : 'Chats and tasks';
+  const recentLimit = code ? 12 : 24;
+  const shortcut = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
   const term = filter.trim().toLocaleLowerCase();
   const conversations = chats.filter(chat => chat.mode === current.mode
     && (!term || [chat.title, chat.folder, chat.folder && activity[chat.folder]?.name, chat.group].some(text => text?.toLocaleLowerCase().includes(term))));
@@ -263,20 +268,25 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   return <aside id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={hidden}>
     <div className="sidebar-actions">
       <nav className="sidebar-nav" aria-label={code ? 'Code navigation' : 'Chat navigation'}>
-        <button className="nav-item sidebar-search" type="button" aria-haspopup="dialog" title="Open workspace search (⌘/Ctrl+K)"
-          onClick={event => onSearch(event.currentTarget)}><Search size={16} aria-hidden="true" />Search</button>
-        <button className="nav-item new-session" type="button" onClick={onNew}><Plus size={16} aria-hidden="true" />{code ? 'New session' : 'New chat'}</button>
-        {code && <button className="nav-item" type="button" onClick={onNewProject}><FolderPlus size={16}/>New project…</button>}
+        <button className="nav-item new-session" type="button" aria-label={code ? 'New session' : 'New chat'}
+          aria-keyshortcuts="Meta+N Control+N" onClick={onNew}>
+          <Plus size={16} aria-hidden="true" /><span>{code ? 'New session' : 'New'}</span><kbd aria-hidden="true">{shortcut}N</kbd>
+        </button>
+        <button className="nav-item sidebar-search" type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
+          title="Open workspace search (⌘/Ctrl+K)" onClick={event => onSearch(event.currentTarget)}>
+          <Search size={16} aria-hidden="true" /><span>Search</span><kbd aria-hidden="true">{shortcut}K</kbd>
+        </button>
+        {code && <button className="nav-item" type="button" onClick={onNewProject}><FolderPlus size={16} aria-hidden="true"/><span>New project…</span></button>}
         {navigation.map(({ view: destination, label, icon: Icon }) => (
           <button key={destination} className="nav-item" type="button" aria-current={view === destination ? 'page' : undefined}
-            onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" />{label}</button>
+            onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>
         ))}
       </nav>
     </div>
     <nav className="chat-list" aria-label={conversationLabel}>
       {pinned.length > 0 && <div className="conversation-group">
         <h2><button className="conversation-toggle" type="button" aria-expanded={pinnedOpen} aria-controls={`${groupId}-pinned`}
-          onClick={() => setPinnedOpen(value => !value)}>Pinned <ChevronDown size={13} aria-hidden="true" /></button></h2>
+          onClick={() => setPinnedOpen(value => !value)}>Pinned <ChevronDown className="conversation-chevron" size={13} aria-hidden="true" /></button></h2>
         <div id={`${groupId}-pinned`} hidden={!pinnedOpen}>{pinned.map(row)}</div>
       </div>}
       {[...byProject].map(([folder, members], index) => {
@@ -308,7 +318,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         return <div className="conversation-group" key={name}>
           <h2><button className="conversation-toggle" type="button" aria-expanded={expanded} aria-controls={section}
             onClick={() => setClosedGroups(items => items.includes(name) ? items.filter(item => item !== name) : [...items, name])}>
-            <Folders size={14} aria-hidden="true" /><span>{name}</span><ChevronDown size={13} aria-hidden="true" />
+            <Folders size={14} aria-hidden="true" /><span>{name}</span><ChevronDown className="conversation-chevron" size={13} aria-hidden="true" />
           </button></h2>
           <div id={section} hidden={!expanded}>{members.map(row)}</div>
         </div>;
@@ -317,33 +327,40 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         <div className="conversation-heading">
           <h2><button className="conversation-toggle" type="button" aria-expanded={recentOpen} aria-controls={`${groupId}-recent`}
             onClick={() => setRecentOpen(value => !value)}>
-            {conversationLabel} <ChevronDown size={13} aria-hidden="true" />
+            <span title={conversationLabel}>{conversationLabel}</span><ChevronDown className="conversation-chevron" size={13} aria-hidden="true" />
           </button></h2>
-          <Button variant="ghost" size="sm" className="list-filter" aria-label={`Filter ${conversationLabel.toLowerCase()}`}
-            title={`Filter ${conversationLabel.toLowerCase()}`} aria-expanded={filterOpen} onClick={() => {
+          <Button variant="ghost" size="sm" className="list-filter" aria-label={`Filter ${code ? 'sessions' : 'chats'}`}
+            title={`Filter ${code ? 'sessions' : 'chats'}`} aria-expanded={filterOpen} onClick={() => {
               if (filterOpen) setFilter('');
               setFilterOpen(value => !value);
             }}><ListFilter size={15} aria-hidden="true" /></Button>
         </div>
-        {filterOpen && <div className="chat-filter"><Input type="search" autoFocus label={`Search ${conversationLabel.toLowerCase()}`}
-          placeholder="Title or project" value={filter} onChange={event => {
-            setFilter(event.currentTarget.value);
-            setPinnedOpen(true);
-            setRecentOpen(true);
-          }}
-          onKeyDown={event => { if (event.key === 'Escape') { setFilter(''); setFilterOpen(false); } }} /></div>}
+        {filterOpen && <div className="chat-filter">
+          <Input type="search" autoFocus label={code ? 'Search sessions' : 'Search chats'}
+            placeholder="Title or project" value={filter} onChange={event => {
+              setFilter(event.currentTarget.value);
+              setPinnedOpen(true);
+              setRecentOpen(true);
+            }}
+            onKeyDown={event => { if (event.key === 'Escape') { setFilter(''); setFilterOpen(false); } }} />
+          {!code && <Button variant="ghost" size="sm" aria-pressed={chatGroupedByDate} onClick={() => {
+            const next = !chatGroupedByDate;
+            setChatGroupedByDate(next);
+            try { localStorage.setItem(chatDateGroupingKey, String(next)); } catch { /* Optional preference. */ }
+          }}><CalendarClock size={14} aria-hidden="true"/>Group by date</Button>}
+        </div>}
         {term && !conversations.length && <p className="sidebar-empty">No matches</p>}
         <div id={`${groupId}-recent`} hidden={!recentOpen}>
-          {[...recentByDate(visible, today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
+          {code || chatGroupedByDate ? [...recentByDate(visible, today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
             <h3 id={`${groupId}-${day}`}>{bucket.label}</h3>
             {bucket.chats.map(row)}
-          </section>)}
+          </section>) : visible.map(row)}
         </div>
       </div>
       {code && archived.length > 0 && <div className="conversation-group">
         <h2><button className="conversation-toggle" type="button" aria-expanded={archiveOpen || !!term}
           aria-controls={`${groupId}-archive`} onClick={() => setArchiveOpen(value => !value)}>
-          <Archive size={14} aria-hidden="true" /><span>Archived sessions</span><ChevronDown size={13} aria-hidden="true" />
+          <Archive size={14} aria-hidden="true" /><span>Archived sessions</span><ChevronDown className="conversation-chevron" size={13} aria-hidden="true" />
         </button></h2>
         <div id={`${groupId}-archive`} hidden={!archiveOpen && !term}>{archived.map(row)}</div>
       </div>}
@@ -355,7 +372,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         </button>}
     </div>
     <footer className="sidebar-account">
-      <UserMenu user={{ name: profileName.trim() || 'Local workspace', email: 'On this device' }} showName align="start"
+      <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', email: 'On this device' }} showName align="start"
         theme={theme} onThemeChange={onThemeChange}
         items={[
           { label: 'Settings', icon: <Settings2 size={16} aria-hidden="true" />, keys: ['⌘', ','], onSelect: onSettings },
