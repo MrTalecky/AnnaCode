@@ -63,7 +63,8 @@ try {
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
           if(command==='copy_text'){window.copied=args.text;return;}
-          if(command==='session_catalog')return {projects:[],deleted:[],questions:{},worktrees:{[chatId]:'/tmp/worktree'}};
+          if(command==='background_updates')return [];
+          if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return {files:[],errors:[]};
           if(command==='create_project') return '/tmp/'+args.name;
           if(command==='get_project_context' || command==='change_project_folder'){
@@ -102,6 +103,11 @@ try {
           }
           if(command==='open_project') return args.path;
           if(command==='run_turn') {
+            if (args.request.decision?.id==='decision-fixture') {
+              window.sentDecision=args.request;
+              args.events.onmessage({type:'text',text:'Choice received.'});
+              return {status:'saved',question:null};
+            }
             window.sentReview={...args.request, sessionId:args.sessionId};
             args.events.onmessage({type:'response_started'});
             args.events.onmessage({type:'reasoning',text:'Checking source'});
@@ -536,7 +542,41 @@ try {
       const access=directory.getByRole('switch',{name:'Allow tool lookup'});
       await access.click();
       assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('fixture/disabled'))),['lookup']);
-      console.log(engine+': project panes, side-by-side file preview and empty session reuse passed');
+      await page.evaluate(()=>{
+        const state=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+        sessionStorage.setItem('fixture/questions',JSON.stringify({[state.active]:{
+          id:'decision-fixture',prompt:'Which test environment should we use?',recommendation:0,options:[
+            {label:'Separate worktree',detail:'Create an isolated checkout with its own test results.'},
+            {label:'Shared test server',detail:'The team must authorize access before tests start.'},
+            {label:'Plan only',detail:'Record next steps without running tests.'}],
+        }}));
+      });
+      await page.reload();
+      const decision=page.getByRole('region',{name:'Which test environment should we use?'});
+      const sendChoice=decision.getByRole('button',{name:'Send choice'});
+      const recommended=decision.getByRole('radio',{name:'Separate worktree Recommended'});
+      const serverOption=decision.getByRole('radio',{name:'Shared test server'});
+      await recommended.waitFor();
+      assert.equal(await recommended.getAttribute('aria-checked'),'false');
+      assert.equal(await sendChoice.isDisabled(),true);
+      assert.equal(await decision.getByText('The team must authorize access before tests start.').count(),0);
+      await recommended.click();
+      await recommended.press('ArrowDown');
+      assert.equal(await serverOption.getAttribute('aria-checked'),'true');
+      await decision.getByText('The team must authorize access before tests start.').waitFor();
+      assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
+      await serverOption.press('3');
+      assert.equal(await decision.getByRole('radio',{name:'Plan only'}).getAttribute('aria-checked'),'true');
+      await decision.getByRole('button',{name:'Reply later'}).click();
+      await serverOption.waitFor({state:'hidden'});
+      await decision.getByRole('button',{name:'Show options'}).click();
+      await decision.getByText('Record next steps without running tests.').waitFor();
+      await decision.getByRole('button',{name:'Write my own answer'}).click();
+      assert.equal(await page.getByRole('textbox',{name:'Task'}).evaluate(el=>el===document.activeElement),true);
+      await sendChoice.click();
+      await page.getByText('Choice received.').waitFor();
+      assert.equal(await page.evaluate(()=>window.sentDecision.prompt),'3. Plan only');
+      console.log(engine+': decision, project panes, side-by-side file preview and empty session reuse passed');
     } finally { await browser.close(); }
   }
 } finally { await new Promise(resolve=>server.close(resolve)); }

@@ -1,6 +1,9 @@
+import { Radio } from '@base-ui/react/radio';
+import { RadioGroup } from '@base-ui/react/radio-group';
 import { ArrowRight, ChevronDown, Pencil } from 'lucide-react';
 import { useId, useState, type KeyboardEvent } from 'react';
 import type { AgentDecision } from '../desktop';
+import { Badge } from './arc/badge/badge';
 import { Button } from './arc/button/button';
 
 export function DecisionPanel({ question, disabled, sending, onChoose, onWrite }: {
@@ -8,41 +11,46 @@ export function DecisionPanel({ question, disabled, sending, onChoose, onWrite }
   onChoose: (choice: number | 'skip') => void; onWrite: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
+  const [selected, setSelected] = useState<number | null>(null);
   const heading = useId();
   const choices = useId();
+  const detail = selected === null ? undefined : question.options[selected]?.detail;
 
   function chooseByNumber(event: KeyboardEvent<HTMLElement>) {
     if (!expanded || disabled || event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const option = Number(event.key) - 1;
     if (!/^[1-4]$/.test(event.key) || option >= question.options.length) return;
     event.preventDefault();
-    onChoose(option);
+    setSelected(option);
   }
 
   return <section className="composer-decision" aria-labelledby={heading} data-message-id={question.id} tabIndex={-1} onKeyDown={chooseByNumber}>
     <header className="composer-decision-heading">
       <h2 id={heading}>{question.prompt}</h2>
-      <Button type="button" size="sm" variant="ghost" aria-expanded={expanded} aria-controls={choices}
+      <Button type="button" size="sm" variant="ghost" aria-label={expanded ? 'Reply later' : 'Show options'} title={expanded ? 'Reply later' : 'Show options'}
+        aria-expanded={expanded} aria-controls={choices}
         onClick={() => setExpanded(current => !current)}>
-        {expanded ? 'Reply later' : 'Show options'}<ChevronDown size={14} aria-hidden="true" />
+        <span className="composer-decision-toggle-label">{expanded ? 'Reply later' : 'Show options'}</span><ChevronDown size={14} aria-hidden="true" />
       </Button>
     </header>
     <div id={choices} hidden={!expanded}>
-      <ol className="composer-decision-options">
-        {question.options.map((option, index) => <li key={index}>
-          <button type="button" className="composer-decision-option" aria-keyshortcuts={String(index + 1)}
-            data-recommended={index === question.recommendation || undefined} disabled={disabled} onClick={() => onChoose(index)}>
-            <kbd aria-hidden="true">{index + 1}</kbd>
-            <span className="composer-decision-copy">
-              <span className="composer-decision-label"><strong>{option.label}</strong>
-                {index === question.recommendation && <span className="composer-decision-recommendation">Recommended</span>}
-              </span>
-              <small>{option.detail}</small>
+      <RadioGroup className="composer-decision-options" aria-labelledby={heading} disabled={disabled}
+        value={selected} onValueChange={setSelected}>
+        {question.options.map((option, index) => {
+          const label = `${choices}-option-${index}`;
+          const recommended = index === question.recommendation;
+          return <Radio.Root key={index} value={index} className="composer-decision-option"
+            aria-labelledby={recommended ? `${label} ${label}-badge` : label} aria-keyshortcuts={String(index + 1)}>
+            <span className="composer-decision-radio" aria-hidden="true"><Radio.Indicator /></span>
+            <span className="composer-decision-label">
+              <span id={label}>{option.label}</span>
+              {recommended && <Badge id={`${label}-badge`} size="sm">Recommended</Badge>}
             </span>
-            <ArrowRight size={15} aria-hidden="true" />
-          </button>
-        </li>)}
-      </ol>
+            <kbd aria-hidden="true">{index + 1}</kbd>
+          </Radio.Root>;
+        })}
+      </RadioGroup>
+      <div className="composer-decision-detail" role="status">{detail && <p>{detail}</p>}</div>
       <footer className="composer-decision-actions">
         <Button type="button" size="sm" variant="ghost" onClick={onWrite} disabled={disabled}>
           <Pencil size={14} aria-hidden="true" />Write my own answer
@@ -50,7 +58,10 @@ export function DecisionPanel({ question, disabled, sending, onChoose, onWrite }
         {question.can_skip && <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onChoose('skip')}>
           Use a default
         </Button>}
-        {sending && <span role="status">Sending answer…</span>}
+        <Button className="composer-decision-send" type="button" size="sm" loading={sending}
+          disabled={disabled || selected === null} onClick={() => { if (selected !== null) onChoose(selected); }}>
+          {sending ? 'Sending…' : 'Send choice'}<ArrowRight size={14} aria-hidden="true" />
+        </Button>
       </footer>
     </div>
   </section>;
