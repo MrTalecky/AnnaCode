@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { AttachmentTile } from './attachment-tile';
 import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
@@ -67,7 +67,7 @@ function projectMention(text: string, caret: number) {
   return { start: caret - query.length - 1, end, query };
 }
 
-export function Composer({ projectName, chat, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onUseSkill }: {
+export function Composer({ projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onUseSkill }: {
   chat: Chat; live: LiveChat; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -77,6 +77,7 @@ export function Composer({ projectName, chat, live, disabled, storageError, pref
   onSourceSettings: (tab: 'assistant' | 'models', trigger?: HTMLElement) => void;
   onManagePlugins: () => void;
   projectName?: string;
+  codeHome?: boolean;
   onPlan: (mode: string) => void; onOutput: (output?: OutputChoice) => void; onClearSkill: () => void;
   showStarterPrompts: boolean;
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
@@ -331,9 +332,21 @@ export function Composer({ projectName, chat, live, disabled, storageError, pref
     : voice.phase === 'listening' ? 'Listening…'
     : 'Finishing dictation…';
 
+  const projectButton = onProject && <button type="button" className="composer-config-button composer-project-button"
+    aria-haspopup="dialog" title={chat.folder ?? 'Choose a project or folder'} disabled={disabled || live.running || choosingFiles}
+    onClick={() => onProject('choose-project')}>
+    <FolderOpen size={15} aria-hidden="true" />
+    <span className="composer-config-name">{chat.folder ? projectName || folderName(chat.folder) : codeHome ? 'Choose project' : 'Project or folder'}</span>
+    <ChevronDown size={13} aria-hidden="true" />
+  </button>;
+
   return <form ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
     if (event.key === 'Escape' && waveform) { event.preventDefault(); voice.cancel(); editor.current?.focus(); }
   }}>
+    {codeHome && projectButton && <div className="code-composer-context" role="group" aria-label="Project context">
+      {projectButton}
+      {chat.worktree && <span className="code-worktree-indicator" title={chat.worktree}><GitBranch size={13} aria-hidden="true" />Worktree</span>}
+    </div>}
     {!!chat.queued?.length && <section className="composer-queue" aria-label="Queued messages">
       <header className="composer-queue-heading">
         <span><Clock3 size={14} aria-hidden="true" />{chat.queued.length} queued</span>
@@ -517,13 +530,7 @@ export function Composer({ projectName, chat, live, disabled, storageError, pref
       </div>
     </div>
     <div className="composer-config" role="group" aria-label="Session setup">
-      {onProject && <button type="button" className="composer-config-button composer-project-button"
-        aria-haspopup="dialog" title={chat.folder ?? 'Choose a project or folder'} disabled={disabled || live.running || choosingFiles}
-        onClick={() => onProject('choose-project')}>
-        <FolderOpen size={15} aria-hidden="true" />
-        <span className="composer-config-name">{chat.folder ? projectName || folderName(chat.folder) : 'Project or folder'}</span>
-        <ChevronDown size={13} aria-hidden="true" />
-      </button>}
+      {!codeHome && projectButton}
       {!incognito && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) && !question &&
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><button type="button" className="composer-config-button"

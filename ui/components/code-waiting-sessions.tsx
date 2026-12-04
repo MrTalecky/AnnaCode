@@ -18,8 +18,10 @@ export function CodeWaitingSessions({ sessions, onOpen }: {
         return <li key={chat.id}>
           <button type="button" className="code-waiting-item" onClick={() => onOpen(chat, wait.questionId)}>
             <span className="code-waiting-copy">
-              <span className="code-waiting-status">{wait.kind === 'approval' ? 'Needs approval' : 'Needs input'}</span>
-              <strong>{chat.title}</strong>
+              <span className="code-waiting-label">
+                <strong>{chat.title}</strong>
+                <span className="code-waiting-status">{wait.kind === 'approval' ? 'Needs approval' : 'Needs input'}</span>
+              </span>
               <span className="code-waiting-detail">{wait.text}</span>
             </span>
             <span className="code-waiting-meta">

@@ -28,10 +28,9 @@ const chatNavigation = [
   { view: 'plugins', label: 'Plugins', icon: Plug2 },
   { view: 'design', label: 'Design', icon: Palette },
 ] as const;
-const codeNavigation = [
+const codeDestinations = [
   ...chatNavigation.filter(item => item.view !== 'plugins'),
   { view: 'scheduled', label: 'Scheduled', icon: CalendarClock },
-  { view: 'customize', label: 'Customize', icon: Settings2 },
 ] as const;
 
 export type ChatDialogAction = 'rename' | 'delete';
@@ -213,11 +212,15 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   onKeyboardShortcuts: () => void;
 }) {
   const [pinnedOpen, setPinnedOpen] = useState(true);
+  const [projectsOpen, setProjectsOpen] = useState(true);
   const [recentOpen, setRecentOpen] = useState(true);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [codeGroupedByDate, setCodeGroupedByDate] = useState(() => {
+    try { return localStorage.getItem('annacode/group-code-sessions-by-date') === 'true'; } catch { return false; }
+  });
   const [chatGroupedByDate, setChatGroupedByDate] = useState(() => {
     try { return localStorage.getItem(chatDateGroupingKey) === 'true'; } catch { return false; }
   });
@@ -236,8 +239,8 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     localStorage.setItem('annacode/collapsed-code-projects', JSON.stringify(next));
   }
   const code = current.mode === 'code';
-  const navigation = code ? codeNavigation : chatNavigation;
-  const conversationLabel = code ? 'Sessions' : 'Chats and tasks';
+  const groupedByDate = code ? codeGroupedByDate : chatGroupedByDate;
+  const conversationLabel = code ? 'Recent sessions' : 'Chats and tasks';
   const recentLimit = code ? 12 : 24;
   const shortcut = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
   const term = filter.trim().toLocaleLowerCase();
@@ -265,7 +268,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
     onAction={action => onChatAction(chat.id, action)} />;
 
-  return <aside id="workspace-sidebar" className="sidebar" aria-label="Workspace sidebar" hidden={hidden}>
+  return <aside id="workspace-sidebar" className="sidebar" data-mode={code ? "code" : undefined} aria-label="Workspace sidebar" hidden={hidden}>
     <div className="sidebar-actions">
       <nav className="sidebar-nav" aria-label={code ? 'Code navigation' : 'Chat navigation'}>
         <button className="nav-item new-session" type="button" aria-label={code ? 'New session' : 'New chat'}
@@ -276,40 +279,69 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
           title="Open workspace search (⌘/Ctrl+K)" onClick={event => onSearch(event.currentTarget)}>
           <Search size={16} aria-hidden="true" /><span>Search</span><kbd aria-hidden="true">{shortcut}K</kbd>
         </button>
-        {code && <button className="nav-item" type="button" onClick={onNewProject}><FolderPlus size={16} aria-hidden="true"/><span>New project…</span></button>}
-        {navigation.map(({ view: destination, label, icon: Icon }) => (
+        {code ? <>
+          <button className="nav-item" type="button" aria-current={view === 'customize' ? 'page' : undefined}
+            onClick={() => onNavigate('customize')}><Settings2 size={16} aria-hidden="true" /><span>Customize</span></button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button className="nav-item code-more" type="button" aria-current={codeDestinations.some(item => item.view === view) ? 'page' : undefined}>
+                <MoreHorizontal size={16} aria-hidden="true" /><span>More</span><ChevronDown size={13} aria-hidden="true" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="start" sideOffset={4}>
+              {codeDestinations.map(({ view: destination, label, icon: Icon }) =>
+                <DropdownMenu.Item key={destination} className="chat-context-item" aria-current={view === destination ? 'page' : undefined} onSelect={() => onNavigate(destination)}>
+                  <Icon size={15} aria-hidden="true" />{label}
+                </DropdownMenu.Item>)}
+            </DropdownMenu.Content></DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        </> : chatNavigation.map(({ view: destination, label, icon: Icon }) => (
           <button key={destination} className="nav-item" type="button" aria-current={view === destination ? 'page' : undefined}
             onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>
         ))}
       </nav>
     </div>
-    <nav className="chat-list" aria-label={conversationLabel}>
+    <nav className="chat-list" aria-label={code ? "Sessions" : conversationLabel}>
       {pinned.length > 0 && <div className="conversation-group">
         <h2><button className="conversation-toggle" type="button" aria-expanded={pinnedOpen} aria-controls={`${groupId}-pinned`}
           onClick={() => setPinnedOpen(value => !value)}>Pinned <ChevronDown className="conversation-chevron" size={13} aria-hidden="true" /></button></h2>
         <div id={`${groupId}-pinned`} hidden={!pinnedOpen}>{pinned.map(row)}</div>
       </div>}
-      {[...byProject].map(([folder, members], index) => {
-        const name = activity[folder]?.name || folderName(folder);
-        const section = `${groupId}-project-${index}`;
-        const expanded = !!term || !closedProjects.includes(folder);
-        return <section className="conversation-group code-project-group" key={folder} aria-label={'Code project ' + name}>
-          <div className="conversation-heading">
-            <h2><button className="conversation-toggle" type="button" aria-expanded={expanded} aria-controls={section}
-              title={folder} onClick={() => toggleProject(folder)}>
-              <ChevronRight className="project-chevron" size={13} aria-hidden="true"/>
-              <FolderOpen size={14} aria-hidden="true"/><span>{name}</span>
-            </button></h2>
-            <ProjectActions name={name} select={action => onProjectAction(folder,action)}/>
-            <Button className="code-project-add" variant="ghost" size="sm" aria-label={'New session in ' + name}
-              title={'New session in ' + name} onClick={() => {
-                if (!expanded) toggleProject(folder);
-                onNewProjectChat(folder);
-              }}><Plus size={14} aria-hidden="true"/></Button>
-          </div>
-          <div id={section} className="code-project-sessions" hidden={!expanded}>{members.map(row)}</div>
-        </section>;
-      })}
+      {code && <section className="conversation-group code-project-list" aria-label="Code projects">
+        <div className="conversation-heading">
+          <h2><button className="conversation-toggle" type="button" aria-expanded={projectsOpen || !!term} aria-controls={`${groupId}-projects`}
+            onClick={() => setProjectsOpen(open => !open)}>Projects <ChevronDown className="conversation-chevron" size={13} aria-hidden="true" /></button></h2>
+          <Button className="list-filter" variant="ghost" size="sm" aria-label="New project" title="New project" onClick={() => {
+            setProjectsOpen(true);
+            onNewProject();
+          }}>
+            <Plus size={16} aria-hidden="true" />
+          </Button>
+        </div>
+        <div id={`${groupId}-projects`} hidden={!projectsOpen && !term}>
+          {[...byProject].map(([folder, members], index) => {
+            const name = activity[folder]?.name || folderName(folder);
+            const section = `${groupId}-project-${index}`;
+            const expanded = !!term || !closedProjects.includes(folder);
+            return <section className="code-project-group" key={folder} aria-label={'Code project ' + name}>
+              <div className="conversation-heading">
+                <h2><button className="conversation-toggle" type="button" aria-expanded={expanded} aria-controls={section}
+                  title={folder} onClick={() => toggleProject(folder)}>
+                  <ChevronRight className="project-chevron" size={13} aria-hidden="true"/>
+                  <FolderOpen size={14} aria-hidden="true"/><span>{name}</span>
+                </button></h2>
+                <ProjectActions name={name} select={action => onProjectAction(folder,action)}/>
+                <Button className="code-project-add" variant="ghost" size="sm" aria-label={'New session in ' + name}
+                  title={'New session in ' + name} onClick={() => {
+                    if (!expanded) toggleProject(folder);
+                    onNewProjectChat(folder);
+                  }}><Plus size={14} aria-hidden="true"/></Button>
+              </div>
+              <div id={section} className="code-project-sessions" hidden={!expanded}>{members.map(row)}</div>
+            </section>;
+          })}
+        </div>
+      </section>}
       {data.groups.map((name, index) => {
         const members = matches.filter(chat => chat.group === name && !chat.pinned && (!code || !chat.folder || activity[chat.folder]?.removed));
         if (!members.length) return null;
@@ -343,15 +375,16 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
               setRecentOpen(true);
             }}
             onKeyDown={event => { if (event.key === 'Escape') { setFilter(''); setFilterOpen(false); } }} />
-          {!code && <Button variant="ghost" size="sm" aria-pressed={chatGroupedByDate} onClick={() => {
-            const next = !chatGroupedByDate;
-            setChatGroupedByDate(next);
-            try { localStorage.setItem(chatDateGroupingKey, String(next)); } catch { /* Optional preference. */ }
-          }}><CalendarClock size={14} aria-hidden="true"/>Group by date</Button>}
+          <Button variant="ghost" size="sm" aria-pressed={groupedByDate} onClick={() => {
+            const next = !groupedByDate;
+            if (code) setCodeGroupedByDate(next);
+            else setChatGroupedByDate(next);
+            try { localStorage.setItem(code ? 'annacode/group-code-sessions-by-date' : chatDateGroupingKey, String(next)); } catch { /* Optional preference. */ }
+          }}><CalendarClock size={14} aria-hidden="true"/>Group by date</Button>
         </div>}
         {term && !conversations.length && <p className="sidebar-empty">No matches</p>}
         <div id={`${groupId}-recent`} hidden={!recentOpen}>
-          {code || chatGroupedByDate ? [...recentByDate(visible, today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
+          {groupedByDate ? [...recentByDate(visible, today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
             <h3 id={`${groupId}-${day}`}>{bucket.label}</h3>
             {bucket.chats.map(row)}
           </section>) : visible.map(row)}

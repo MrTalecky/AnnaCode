@@ -7,7 +7,7 @@ type Range = 'all' | '30' | '7';
 type ActivityView = 'activity' | 'models';
 
 const ranges = [{ value: 'all', label: 'All' }, { value: '30', label: '30d' }, { value: '7', label: '7d' }] as const;
-const views = [{ value: 'activity', label: 'Activity' }, { value: 'models', label: 'Models' }] as const;
+const views = [{ value: 'activity', label: 'Overview' }, { value: 'models', label: 'Models' }] as const;
 
 export function CodeActivity({ chats }: { chats: Chat[] }) {
   const [range, setRange] = useState<Range>('all');
@@ -35,16 +35,18 @@ export function CodeActivity({ chats }: { chats: Chat[] }) {
   return <section className="code-activity" aria-label="Code activity">
     <header className="code-activity-header">
       <h2>Code activity</h2>
-      <AnimatedChoices label="Code activity range" choices={ranges} value={range} onChange={setRange} />
+      <div className="code-activity-controls">
+        <AnimatedChoices label="Code activity view" choices={views} value={view} onChange={setView} />
+        <AnimatedChoices label="Code activity range" choices={ranges} value={range} onChange={setRange} />
+      </div>
     </header>
-    <AnimatedChoices label="Code activity view" choices={views} value={view} onChange={setView} />
     {view === 'activity' ? <>
       <dl className="code-activity-metrics">
         <div><dt>Sessions</dt><dd>{sessionCount.toLocaleString()}</dd></div>
-        <div><dt>Messages sent</dt><dd>{filtered.length.toLocaleString()}</dd></div>
+        <div><dt>Messages</dt><dd>{filtered.length.toLocaleString()}</dd></div>
         <div><dt>Active days</dt><dd>{counts.size.toLocaleString()}</dd></div>
       </dl>
-      <ActivityHeatmap days={days} period={period} label={`Code messages in ${period}`}
+      <ActivityHeatmap className="code-heatmap" days={days} period={period} label={`Code messages in ${period}`}
         unit={{ one: 'message', other: 'messages' }} weekStartsOn={1} />
     </> : orderedModels.length ? <ul className="code-activity-models">
       {orderedModels.map(([model, count]) => <li key={model}><span>{model}</span><strong>{count.toLocaleString()}</strong></li>)}

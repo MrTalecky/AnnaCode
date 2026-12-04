@@ -2,7 +2,7 @@ import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground } from './desktop';
 import { TurnEntries } from './components/turn-entries';
 import { PanelDivider } from './components/panel-divider';
-import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
+import { Archive, ArrowDown, Code2, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -200,6 +200,8 @@ function App() {
   const replies = completedReplies(chat.entries);
   const artifactCards = artifactCardsByTurn(chat.entries);
   const empty = chat.entries.length === 0 && !recoveredQuestion;
+  const codeHome = empty && !incognito && !chat.archived && chat.mode === 'code';
+  const codeGreeting = workspacePreferences.profileName.trim() ? "What’s next, " + workspacePreferences.profileName.trim() + '?' : 'What are we working on?';
   const showStarterPrompts = empty && !incognito && chat.mode === 'chat' && !chat.design;
   const greeting = incognito ? 'You’re incognito' : chat.design ? 'What are we designing?' : greetings[chat.greeting];
   const attention: Partial<Record<Mode, ModeAttention>> = {};
@@ -1630,7 +1632,7 @@ function App() {
             navigate('session');
           }}
           onDeactivate={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))} />
-      ) : <main className="session" data-empty={empty || undefined}>
+      ) : <main className="session" data-empty={empty || undefined} data-code-home={codeHome || undefined}>
         <div className="transcript-shell">
           {exportError?.chatId === chat.id && <p className="activity-error export-error" role="status">{exportError.message}</p>}
           <div className="transcript" ref={transcript} role="region" aria-label="Activity" tabIndex={0} onScroll={event => {
@@ -1695,7 +1697,10 @@ function App() {
               </div>
             ) : (
               <div className="empty-lane tab-reveal" key={chat.id}>
-                <EmptyState key={chat.id} className="workspace-empty" title={greeting}
+                {codeHome ? <header className="code-home-heading">
+                  <span className="code-home-mark"><Code2 size={21} aria-hidden="true" /></span>
+                  <h1>{codeGreeting}</h1>
+                </header> : <EmptyState key={chat.id} className="workspace-empty" title={greeting}
                   titleContent={<ArcadePixel key={chat.id} text={greeting} animate={reduceMotion ? 'none' : 'type'}
                     speed={1.8} pixelSize={2.5} gap={0.6} palette={['transparent', 'var(--greeting-pixel)']} />}
                   description={chat.design && !incognito ? chat.folder ? 'Describe a prototype to create in ' + folderName(chat.folder) + '.' : 'Describe a prototype to preview beside this chat.' : incognito ? 'This chat is cleared when you close it and stays out of AnnieCode history and search.' : chat.folder ? 'Tell me what you’re building, fixing, or figuring out.' : 'Start a conversation, or add a project to work with files.'}
@@ -1707,8 +1712,8 @@ function App() {
                     <Button variant="ghost" onClick={() => chatMenuAction(chat.id, 'create-project')} disabled={picking}>
                       <FolderPlus size={15} aria-hidden="true" />New project
                     </Button>
-                  </>} />
-                {!incognito && !chat.archived && chat.mode === 'code' && <>
+                  </>} />}
+                {codeHome && <>
                   <CodeWaitingSessions sessions={waitingCode} onOpen={(target, questionId) => {
                     select(target.id, target.mode);
                     if (questionId) setMessageJump({ chatId: target.id, messageId: questionId });
@@ -1731,7 +1736,7 @@ function App() {
           <span><Archive size={16} aria-hidden="true" />Archived session</span>
           <Button size="sm" variant="secondary" disabled={loadingCatalog || picking}
             onClick={() => chatMenuAction(chat.id, 'restore')}>Restore session</Button>
-        </div> : <Composer key={chat.id} chat={chat} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
+        </div> : <Composer key={chat.id} chat={chat} codeHome={codeHome} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
           connections={incognito ? [] : chats}
           onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer')}
           sources={workspacePreferences} onSourcePreferences={updateWorkspacePreferences}
