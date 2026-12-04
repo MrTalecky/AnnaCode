@@ -14,10 +14,15 @@ export function DecisionPanel({ question, disabled, sending, onChoose, onWrite }
   const [selected, setSelected] = useState<number | null>(null);
   const heading = useId();
   const choices = useId();
-  const detail = selected === null ? undefined : question.options[selected]?.detail;
 
   function chooseByNumber(event: KeyboardEvent<HTMLElement>) {
-    if (!expanded || disabled || event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!expanded || disabled || event.repeat || event.nativeEvent.isComposing || event.altKey || event.shiftKey) return;
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && selected !== null) {
+      event.preventDefault();
+      onChoose(selected);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) return;
     const option = Number(event.key) - 1;
     if (!/^[1-4]$/.test(event.key) || option >= question.options.length) return;
     event.preventDefault();
@@ -40,17 +45,18 @@ export function DecisionPanel({ question, disabled, sending, onChoose, onWrite }
           const label = `${choices}-option-${index}`;
           const recommended = index === question.recommendation;
           return <Radio.Root key={index} value={index} className="composer-decision-option"
-            aria-labelledby={recommended ? `${label} ${label}-badge` : label} aria-keyshortcuts={String(index + 1)}>
-            <span className="composer-decision-radio" aria-hidden="true"><Radio.Indicator /></span>
+            aria-labelledby={recommended ? `${label} ${label}-badge` : label}
+            aria-describedby={option.detail ? `${label}-detail` : undefined} aria-keyshortcuts={String(index + 1)}>
             <span className="composer-decision-label">
               <span id={label}>{option.label}</span>
               {recommended && <Badge id={`${label}-badge`} size="sm">Recommended</Badge>}
+              {option.detail && <span className="composer-decision-detail" id={`${label}-detail`}>{option.detail}</span>}
             </span>
             <kbd aria-hidden="true">{index + 1}</kbd>
+            <span className="composer-decision-radio" aria-hidden="true"><Radio.Indicator /></span>
           </Radio.Root>;
         })}
       </RadioGroup>
-      <div className="composer-decision-detail" role="status">{detail && <p>{detail}</p>}</div>
       <footer className="composer-decision-actions">
         <Button type="button" size="sm" variant="ghost" onClick={onWrite} disabled={disabled}>
           <Pencil size={14} aria-hidden="true" />Write my own answer

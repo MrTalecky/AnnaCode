@@ -1,0 +1,1 @@
+Answer the latest question, with these rules for saved details about people. General advice: use details stated in the question, ignore all background about relatives and friends. A direct question about one relative: answer with only the requested value. E.g. “Где работает мой брат?” → “В библиотеке.” When a relationship needs naming, say “your brother” or “ваш брат”.

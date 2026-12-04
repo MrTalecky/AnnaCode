@@ -15,16 +15,24 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 export type ProjectPane = "git" | "files" | "terminal";
 export type ReviewChoice = { id: string; title: string };
 
-export function ChangesPanel({ panes, preview, sideChat, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, initialFile, onDetach, onDock, onSelect, onClose, onRefresh }: {
+export function ChangesPanel({ panes, preview, sideChat, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, initialFile, fileRequest, onFileRequest, onDetach, onDock, onSelect, onClose, onCloseTerminal, onCloseSideChat, onRefresh }: {
   panes?: ProjectPane[]; preview?: ReactNode; sideChat?: ReactNode; project: string; workspace: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
-  discussion?: DiffDiscussion; initialFile?: string;
+  discussion?: DiffDiscussion; initialFile?: string; fileRequest?: { path: string }; onFileRequest?: (request: { path: string }) => void;
   onDetach?: () => void; onDock?: () => void;
+  onCloseTerminal?: () => void; onCloseSideChat?: () => void;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
 }) {
   const fileKey = 'annacode/open-file/' + sessionId;
   const [editorError, setEditorError] = useState('');
   const [fileActions, setFileActions] = useState<HTMLDivElement | null>(null);
-  const [path, setPath] = useState(() => localStorage.getItem(fileKey) ?? initialFile ?? '');
+  const [path, setPath] = useState(() => fileRequest?.path ?? localStorage.getItem(fileKey) ?? initialFile ?? '');
+  useEffect(() => {
+    if (!fileRequest) return;
+    setPath(fileRequest.path);
+    setEditorError('');
+    localStorage.setItem(fileKey, fileRequest.path);
+    onFileRequest?.(fileRequest);
+  }, [fileKey, fileRequest, onFileRequest]);
   function openFile(next: string) {
     setPath(next);
     setEditorError('');
@@ -106,7 +114,7 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
     {!panes && <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
       <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>}
     <WorkspaceDock content={{ files: files || null, git: git || null, terminal: terminal || null,
-      reader: reader || null, browser: preview, sideChat }}/>
+      reader: reader || null, browser: preview, sideChat }} onClose={{ terminal: onCloseTerminal, sideChat: onCloseSideChat }}/>
   </aside>;
 }
 

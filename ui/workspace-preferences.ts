@@ -1,6 +1,6 @@
 import { selectWorkspaceNotes } from './workspace-memory';
 import type { WebSearchMode } from './desktop';
-import { writingPreferenceContext, writingPreferenceLimit, writingScopes, type WritingPreferences, type WritingScope } from './writing-preferences';
+import { writingContext, writingPreferenceLimit, writingScopes, type WritingPreferences, type WritingScope } from './writing-preferences';
 
 export const preferenceChoices = {
   fontSize: [{ value: 'extra-small', label: 'Extra small' }, { value: 'small', label: 'Compact (default)' }, { value: 'normal', label: 'Standard' }, { value: 'large', label: 'Large' }, { value: 'extra-large', label: 'Extra large' }],
@@ -81,8 +81,7 @@ export function personalContext({ preferredName, instructions, writingProfile, w
   return [
     preferredName.trim() && `Address me as ${preferredName.trim()}.`,
     instructions.trim(),
-    writingProfile.trim() && `Writing profile for drafts in my voice only:\n${writingProfile.trim()}`,
-    writingPreferenceContext(writingPreferences, prompt),
+    ...writingContext(writingProfile, writingPreferences, prompt),
     notes && `My workspace memory notes:\n${notes}`,
   ].filter(Boolean).join('\n\n');
 }

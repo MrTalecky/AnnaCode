@@ -1,5 +1,7 @@
-import { GripHorizontal } from 'lucide-react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { GripVertical, ListTree, PanelTop, Terminal, X } from 'lucide-react';
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { Button } from './arc/button/button';
 
 const names = { files: 'Project tree', git: 'Git', terminal: 'Terminal', reader: 'File reader', browser: 'Browser', sideChat: 'Side chat' };
 export type DockPane = keyof typeof names;
@@ -40,11 +42,14 @@ function capture(event: PointerEvent<HTMLElement>) {
   return true;
 }
 
-export function WorkspaceDock({ content }: { content: Partial<Record<DockPane, ReactNode>> }) {
+export function WorkspaceDock({ content, onClose }: {
+  content: Partial<Record<DockPane, ReactNode>>; onClose?: Partial<Record<DockPane, () => void>>;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState(readLayout);
   const [moving, setMoving] = useState<DockPane>();
   const [target, setTarget] = useState<Drop>();
+  const [layoutMenu, setLayoutMenu] = useState<DockPane>();
   const visible = layout.columns.map(col => col.filter(pane => content[pane] != null));
   const split = visible.every(col => col.length);
   const bounds = (pane: DockPane) => root.current?.querySelector<HTMLElement>('[data-dock-pane="' + pane + '"]')?.getBoundingClientRect();
@@ -116,16 +121,21 @@ export function WorkspaceDock({ content }: { content: Partial<Record<DockPane, R
       const item = positions.get(pane);
       if (!item) return null;
       const { left, width, top, height, next } = item;
-      return <section key={pane} className="dock-tile" data-dock-pane={pane} style={{
+      const column: Column = layout.columns[0].includes(pane) ? 0 : 1;
+      const previous = visible[column][visible[column].indexOf(pane) - 1];
+      const close = onClose?.[pane];
+      return <section key={pane} className="dock-tile" data-dock-pane={pane} aria-label={pane === 'sideChat' ? 'Code side chat' : undefined} style={{
         left: left + '%', width: width + '%', top: top + '%', height: height + '%',
       }}>
+        <header className="dock-tile-heading">
         <button type="button" className="dock-grip" title="Drag to arrange. Arrow keys move this panel."
           aria-label={'Move ' + names[pane]}
           onPointerDown={event => {
             if (capture(event)) pointer.current = { x: event.clientX, y: event.clientY };
           }} onPointerMove={event => {
             const start = pointer.current;
-            if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5 && !moving) return;
+            if (!event.currentTarget.hasPointerCapture(event.pointerId) || !start
+              || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5 && !moving) return;
             setMoving(pane);
             setTarget(locate(pane, event.clientX, event.clientY));
           }} onPointerUp={event => {
@@ -136,7 +146,27 @@ export function WorkspaceDock({ content }: { content: Partial<Record<DockPane, R
           onKeyDown={event => {
             if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
             event.preventDefault(); shift(pane, event.key);
-          }}><GripHorizontal size={13}/>{names[pane]}</button>
+          }}><GripVertical size={13} aria-hidden="true" />{pane === 'terminal' && <Terminal size={14} aria-hidden="true" />}
+          {pane === 'files' && <ListTree size={14} aria-hidden="true" />}
+          <span>{pane === 'files' ? 'Files' : names[pane]}</span></button>
+        {close && <>
+          <Menu.Root open={layoutMenu === pane} onOpenChange={open => setLayoutMenu(open ? pane : undefined)}>
+            <Menu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="dock-pane-action"
+              aria-label={`${names[pane]} layout`} title="Panel layout" onClick={event => {
+                // Accessibility activation can dispatch a click without a preceding pointer event.
+                if (event.detail === 0) setLayoutMenu(pane);
+              }}><PanelTop size={14} aria-hidden="true" /></Button></Menu.Trigger>
+            <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={4}>
+              <Menu.Item className="chat-context-item" disabled={column === 0} onSelect={() => shift(pane, 'ArrowLeft')}>Move to left column</Menu.Item>
+              <Menu.Item className="chat-context-item" disabled={column === 1} onSelect={() => shift(pane, 'ArrowRight')}>Move to right column</Menu.Item>
+              <Menu.Item className="chat-context-item" disabled={!previous} onSelect={() => shift(pane, 'ArrowUp')}>Move up</Menu.Item>
+              <Menu.Item className="chat-context-item" disabled={!next} onSelect={() => shift(pane, 'ArrowDown')}>Move down</Menu.Item>
+            </Menu.Content></Menu.Portal>
+          </Menu.Root>
+          <Button type="button" size="sm" variant="ghost" className="dock-pane-action" aria-label={`Close ${names[pane].toLowerCase()}`}
+            title={`Close ${names[pane].toLowerCase()}`} onClick={close}><X size={15} aria-hidden="true" /></Button>
+        </>}
+        </header>
         <div className="dock-tile-content">{content[pane]}</div>
         {next && <div role="separator" aria-label={'Resize ' + pane + ' and ' + next} aria-orientation="horizontal"
           aria-valuenow={Math.round(100 * layout.weights[pane] / (layout.weights[pane] + layout.weights[next]))}

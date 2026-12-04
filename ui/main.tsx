@@ -2,7 +2,7 @@ import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground } from './desktop';
 import { TurnEntries } from './components/turn-entries';
 import { PanelDivider } from './components/panel-divider';
-import { Archive, ArrowDown, Code2, FolderOpen, FolderPlus, Ghost, GitCompareArrows, Play, Waypoints, X } from 'lucide-react';
+import { Archive, ArrowDown, Code2, FolderOpen, FolderPlus, Ghost, Play, Waypoints, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -26,6 +26,7 @@ import { ProjectActionDialog, type ProjectAction } from './components/project-ac
 import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
 import type { ProjectActivity } from './components/project-catalog';
 import { WorkspaceSearch } from './components/workspace-search';
+import { SessionLayout, SessionSplitPicker, readSplitPair, splitPairKey, type SplitPair } from './components/session-split';
 import { addScenarioEvent, addSubagentEvent, fileAction, isEmptyReplyError, recordReasoning, scenarioAttempt, traceText, type BrowserScenarioActivity, type SubagentActivity, type TraceEntry, type TraceOutcome, type TraceStep } from './activity-trace';
 import { CodeWorkspaceMenu, WorkspaceToolbar } from './components/workspace-toolbar';
 import { CodeActivity } from './components/code-activity';
@@ -101,7 +102,7 @@ function App() {
   const [searchRevision, setSearchRevision] = useState(0);
   const searchTrigger = useRef<HTMLElement | null>(null);
   const searchMessage = useRef<HistoryAnchor | undefined>(undefined);
-  const [chatAction, setChatAction] = useState<{ id: string; action: Exclude<Extract<ChatAction, string>, 'pin' | 'archive' | 'restore'> } | null>(null);
+  const [chatAction, setChatAction] = useState<{ id: string; action: Exclude<Extract<ChatAction, string>, 'pin' | 'archive' | 'restore' | 'open-in-split'> } | null>(null);
   const [picking, setPicking] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [artifactRevision, setArtifactRevision] = useState(0);
@@ -118,12 +119,16 @@ function App() {
     ? { [restoredBrowser.chatId]: [{ id: restoredBrowser.id, initialUrl: null, title: 'New tab' }] } : {});
   const [closedPageTabs, setClosedPageTabs] = useState<Set<string>>(() => new Set());
   const visibleSession = useRef<string | undefined>(undefined);
+  const visibleSplitSession = useRef<string | undefined>(undefined);
+  const [splitPair, setSplitPair] = useState<SplitPair | undefined>(readSplitPair);
+  const [splitPickerFor, setSplitPickerFor] = useState<string>();
   const [devPreviewChat, setDevPreviewChat] = useState<string>();
   const visibleCodeSession = useRef<string | undefined>(undefined);
   const previewTrigger = useRef<HTMLElement | null>(null);
   const [sidebarHidden, setSidebarHidden] = useState(readSidebarPreference);
   const [navigation, setNavigation] = useState<{ back: Location[]; forward: Location[] }>({ back: [], forward: [] });
   const [showLatest, setShowLatest] = useState(false);
+  const [showSplitLatest, setShowSplitLatest] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<{ chatId: string; message: string }>();
   const [panel, setPanel] = useState<'settings' | null>(null);
@@ -142,11 +147,16 @@ function App() {
   const [sideOpen, setSideOpen] = useState<string>();
   const [sideThreads, setSideThreads] = useState<Record<string, SideThread>>({});
   const sidePending = useRef(new Set<string>());
+  const [fileRequest, setFileRequest] = useState<{ chatId: string; path: string }>();
+  const consumeFileRequest = useCallback((request: { path: string }) => {
+    setFileRequest(current => current === request ? undefined : current);
+  }, []);
   const [detached, setDetached] = useState<string>();
   const dockTransfer = useRef<string | undefined>(undefined);
   const changesTrigger = useRef<HTMLElement | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [settingsRevision, setSettingsRevision] = useState(0);
+  const [settingsSession, setSettingsSession] = useState<string>();
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const [workspacePreferences, setWorkspacePreferences] = useState(initialWorkspacePreferences);
   const referenceHistory = useRef(workspacePreferences.referenceHistory);
@@ -159,6 +169,9 @@ function App() {
   const steerRequests = useRef(new Map<string, QueuedMessage>());
   const titleRequests = useRef(new Set<string>());
   const transcript = useRef<HTMLDivElement>(null);
+  const splitTranscript = useRef<HTMLDivElement>(null);
+  const splitFollowLatest = useRef(true);
+  const lastSplitSession = useRef<string | undefined>(undefined);
   const followLatest = useRef(true);
   const scrollPositions = useRef(new Map<string, number>());
   const restorePosition = useRef<number | undefined>(undefined);
@@ -167,6 +180,11 @@ function App() {
   const chat = privateChat ?? chats.find(item => item.id === active) ?? chats[0];
   const sessionVisible = incognito || view === 'session';
   const state = live[chat.id] ?? ready;
+  const splitChat = !incognito && view === 'session' && chat.mode === 'code' && !chat.archived && splitPair?.primary === chat.id
+    ? chats.find(item => item.id === splitPair.secondary && item.mode === 'code' && !item.archived) : undefined;
+  const splitId = splitChat?.id;
+  const splitPickerPrimary = !incognito && view === 'session' && splitPickerFor === chat.id ? chat : undefined;
+  const configuredChat = incognito ? chat : chats.find(item => item.id === settingsSession) ?? chat;
   const hasArtifactPreview = !incognito && !!preview;
   const canPreview = !incognito && !chat.archived && view === 'session' && chat.mode === 'code' && !!chat.folder;
   const hasDevPreview = canPreview && devPreviewChat === chat.id;
@@ -197,13 +215,8 @@ function App() {
   const question = questions[chat.id];
   const recoveredQuestion: Entry | null = question && !chat.entries.some(entry => entry.id === question.id)
     ? { ...question, kind: 'decision' } : null;
-  const replies = completedReplies(chat.entries);
-  const artifactCards = artifactCardsByTurn(chat.entries);
   const empty = chat.entries.length === 0 && !recoveredQuestion;
-  const codeHome = empty && !incognito && !chat.archived && chat.mode === 'code';
   const codeGreeting = workspacePreferences.profileName.trim() ? "What’s next, " + workspacePreferences.profileName.trim() + '?' : 'What are we working on?';
-  const showStarterPrompts = empty && !incognito && chat.mode === 'chat' && !chat.design;
-  const greeting = incognito ? 'You’re incognito' : chat.design ? 'What are we designing?' : greetings[chat.greeting];
   const attention: Partial<Record<Mode, ModeAttention>> = {};
   const waitingCode: { chat: Chat; wait: SessionWait }[] = [];
   for (const item of chats) {
@@ -233,13 +246,22 @@ function App() {
 
   useLayoutEffect(() => {
     visibleSession.current = !incognito && view === 'session' ? chat.id : undefined;
+    visibleSplitSession.current = splitId;
     visibleCodeSession.current = canPreview ? chat.id : undefined;
-  }, [canPreview, chat.id, incognito, view]);
+  }, [canPreview, chat.id, incognito, splitId, view]);
 
   useEffect(() => {
-    if (incognito || view !== 'session' || !chat.unreadResult) return;
-    setChats(items => items.map(item => item.id === chat.id ? { ...item, unreadResult: undefined } : item));
-  }, [chat.id, chat.unreadResult, incognito, view]);
+    try {
+      if (splitPair) localStorage.setItem(splitPairKey, JSON.stringify(splitPair));
+      else localStorage.removeItem(splitPairKey);
+    } catch { /* The active split works without local storage. */ }
+  }, [splitPair]);
+
+  useEffect(() => {
+    if (incognito || view !== 'session' || !(chat.unreadResult || splitChat?.unreadResult)) return;
+    setChats(items => items.map(item => item.unreadResult && (item.id === chat.id || item.id === splitId)
+      ? { ...item, unreadResult: undefined } : item));
+  }, [chat.id, chat.unreadResult, incognito, splitChat?.unreadResult, splitId, view]);
 
   useEffect(() => {
     if (theme !== 'system') return;
@@ -265,7 +287,7 @@ function App() {
       }
       updateLive(job.session, { running: !job.done, status: job.done ? 'Ready' : 'Working in background' });
       setChats(items => items.map(item => item.id === job.session
-        ? applyBackground(item, job, visibleSession.current === job.session) : item));
+        ? applyBackground(item, job, isSessionVisible(job.session)) : item));
     }
     for (const id of backgroundVersions.current.keys()) {
       if (!jobs?.some(job => job.id === id)) backgroundVersions.current.delete(id);
@@ -360,6 +382,28 @@ function App() {
     setShowLatest(above);
   }, [chat.id, chat.entries, chat.queued, question, view, sidebarHidden, messageJump]);
 
+  const splitQuestion = splitId ? questions[splitId] : undefined;
+  useLayoutEffect(() => {
+    const element = splitTranscript.current;
+    if (!element || !splitId) { lastSplitSession.current = undefined; return; }
+    if (lastSplitSession.current !== splitId) {
+      lastSplitSession.current = splitId;
+      const previous = scrollPositions.current.get(splitId);
+      splitFollowLatest.current = previous === undefined;
+      if (previous !== undefined) element.scrollTop = previous;
+    }
+    if (messageJump?.chatId === splitId) {
+      const selector = '[data-message-id="' + CSS.escape(messageJump.messageId) + '"]';
+      const message = element.querySelector<HTMLElement>(selector)
+        ?? element.closest('.session')?.querySelector<HTMLElement>('.composer-decision' + selector);
+      message?.scrollIntoView({ block: 'center' });
+      message?.focus({ preventScroll: true });
+      setMessageJump(undefined);
+    } else if (splitFollowLatest.current) element.scrollTop = element.scrollHeight;
+    splitFollowLatest.current = !isAboveLatest(element);
+    setShowSplitLatest(!splitFollowLatest.current);
+  }, [splitId, splitChat?.entries, splitChat?.queued, splitQuestion, messageJump]);
+
   useEffect(() => {
     try { localStorage.setItem(projectActivityKey, JSON.stringify(projectActivity)); } catch { /* Optional preference. */ }
   }, [projectActivity]);
@@ -402,7 +446,7 @@ function App() {
       updateSideThread(chatId, current => ({ ...current, draft: current.draft || question, pending: undefined, error: String(reason) }));
     } finally { sidePending.current.delete(chatId); }
   }
-  const shortcutsAvailable = !panel && !chatAction && !catalogProjectOpen && (view !== 'session' || !state.permission);
+  const shortcutsAvailable = !panel && !chatAction && !catalogProjectOpen && !splitPickerFor && (view !== 'session' || !state.permission);
   const searchAvailable = shortcutsAvailable && !incognito;
 
   const openSearch = useCallback((trigger?: HTMLElement) => {
@@ -493,9 +537,10 @@ function App() {
     setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], pinned: !items[folder]?.pinned } }));
   }
 
-  function openSettings(tab: SettingsTab, trigger?: HTMLElement) {
+  function openSettings(tab: SettingsTab, trigger?: HTMLElement, sessionId = chat.id) {
     settingsTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setSettingsTab(tab);
+    setSettingsSession(sessionId);
     setSettingsRevision(revision => revision + 1);
     setPanel('settings');
   }
@@ -582,6 +627,30 @@ function App() {
     updateChat(chatId, item => ({ entries: [...item.entries, entry] }));
   }
 
+  function isSessionVisible(chatId: string) {
+    return visibleSession.current === chatId || visibleSplitSession.current === chatId;
+  }
+
+  function focusSessionInput(chatId: string) {
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(`[data-session-pane="${CSS.escape(chatId)}"] textarea[aria-label="Task"]`)?.focus({ preventScroll: true });
+    });
+  }
+
+  function openSplit(secondary: string) {
+    if (incognito || view !== 'session' || chat.mode !== 'code' || chat.archived || chat.id === secondary
+      || !chats.some(item => item.id === secondary && item.mode === 'code' && !item.archived)) return;
+    setSplitPair({ primary: chat.id, secondary });
+    setSplitPickerFor(undefined);
+    focusSessionInput(secondary);
+  }
+
+  function closeSplit(keep: Chat) {
+    setSplitPair(undefined);
+    if (keep.id !== chat.id) select(keep.id, keep.mode);
+    focusSessionInput(keep.id);
+  }
+
   function showLocation(location: Location) {
     if (view === 'session' && transcript.current) {
       if (followLatest.current) scrollPositions.current.delete(chat.id);
@@ -590,6 +659,7 @@ function App() {
     restorePosition.current = location.view === 'session' ? scrollPositions.current.get(location.chatId) : undefined;
     followLatest.current = restorePosition.current === undefined;
     setPanel(null);
+    setSplitPickerFor(undefined);
     setPreview(undefined);
     setPreviewTab(undefined);
     previewTrigger.current = null;
@@ -629,7 +699,7 @@ function App() {
     if (incognito || !target) return false;
     const source = findHistorySource(target, anchor.messageId);
     if (!source) return false;
-    select(target.id, target.mode);
+    if (target.id !== splitId) select(target.id, target.mode);
     setHistorySource(source);
     setMessageJump(anchor);
     return true;
@@ -796,6 +866,13 @@ function App() {
 
   function chatMenuAction(chatId: string, action: ChatAction) {
     setMenuError('');
+    if (action === 'open-in-split') {
+      const target = chats.find(item => item.id === chatId && item.mode === 'code' && !item.archived);
+      if (!target || incognito) return;
+      if (view === 'session' && chat.mode === 'code' && !chat.archived && target.id !== chat.id) openSplit(target.id);
+      else { select(target.id, target.mode); setSplitPickerFor(target.id); }
+      return;
+    }
     if (action === 'archive' || action === 'restore') {
       const target = chats.find(item => item.id === chatId);
       if (target) void changeCodeArchive(target, action === 'archive');
@@ -883,6 +960,26 @@ function App() {
     if (!reviewId) void refreshDiff(chat.id);
   }
 
+  function openProjectLink(target: Chat, path: string) {
+    if (detached === target.id) {
+      void returnWorkspaceWindow().then(() => showProjectLink(target, path)).catch(reason => setMenuError(String(reason)));
+    } else {
+      showProjectLink(target, path);
+    }
+  }
+
+  function showProjectLink(target: Chat, path: string) {
+    if (target.id !== chat.id) {
+      setSplitPair({ primary: target.id, secondary: chat.id });
+      select(target.id, target.mode);
+    }
+    setFileRequest({ chatId: target.id, path });
+    setChanges(previous => ({
+      chatId: target.id, reviewId: previous?.chatId === target.id ? previous.reviewId : '',
+      panes: [...new Set<ProjectPane>([...(previous?.chatId === target.id ? previous.panes : []), 'files'])],
+    }));
+  }
+
   function toggleProjectPane(pane: ProjectPane) {
     setChanges(previous => {
       const current = previous?.chatId === chat.id ? previous.panes : [];
@@ -894,6 +991,7 @@ function App() {
 
   function closeChanges() {
     setChanges(null);
+    setFileRequest(undefined);
     const trigger = changesTrigger.current;
     changesTrigger.current = null;
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
@@ -973,9 +1071,17 @@ function App() {
     }));
   }
 
-  function sendDraft(text: string) {
+  function workspaceHasTurn(target: Chat) {
+    const workspace = target.connection.chatOnly ? undefined : target.worktree ?? target.folder;
+    return !!workspace && latestChats.current.some(candidate => candidate.id !== target.id && !candidate.connection.chatOnly
+      && (candidate.worktree ?? candidate.folder) === workspace && activeTurns.current.has(candidate.id));
+  }
+
+  function sendDraft(chat: Chat, text: string) {
+    const question = questions[chat.id];
+    const incognito = privateId.current === chat.id;
     const sideCommand = text.trim().match(/^\/(?:btw|side)(?:\s+([\s\S]+))?$/u);
-    if (sideCommand && canSideChat && !chat.attachments?.length) {
+    if (sideCommand && chat.id === active && canSideChat && !chat.attachments?.length) {
       if (sideCommand[1]) updateSideThread(chat.id, current => ({ ...current, draft: sideCommand[1] }));
       setSideOpen(chat.id);
       updateChat(chat.id, { prompt: '' });
@@ -985,12 +1091,13 @@ function App() {
     if (creating.current.has(chat.id) || loadingCatalog || picking || (!text.trim() && (question || !files?.length)) || !chat.connection.model.trim()) return;
     const output = !incognito && !question && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) ? chat.output : undefined;
     const input = { id: id(), text, files, output };
-    if (activeTurns.current.has(chat.id) || (chat.queued?.length && !chat.queuePaused && !question)) {
+    if (activeTurns.current.has(chat.id) || (!question && (workspaceHasTurn(chat) || (chat.queued?.length && !chat.queuePaused)))) {
       enqueue(chat, input, true);
     } else void submitTurn(chat, input, 'draft');
   }
 
-  function answerQuestion(questionId: string, choice: number | 'skip') {
+  function answerQuestion(chat: Chat, questionId: string, choice: number | 'skip') {
+    const question = questions[chat.id];
     if (question?.id !== questionId) return;
     if (choice === 'skip') {
       if (question.can_skip) void submitTurn(chat, { id: id(), text: 'Use a reversible default.' }, 'skip');
@@ -1000,14 +1107,14 @@ function App() {
     if (option) void submitTurn(chat, { id: id(), text: `${choice + 1}. ${option.label}` }, 'decision');
   }
 
-  function repeatRequest(prompt: UserEntry) {
-    if (question || loadingCatalog || picking || creating.current.has(chat.id) || !chat.connection.model.trim()) return;
+  function repeatRequest(chat: Chat, prompt: UserEntry) {
+    if (questions[chat.id] || loadingCatalog || picking || creating.current.has(chat.id) || !chat.connection.model.trim()) return;
     const input = { id: id(), text: prompt.text, files: prompt.files, output: prompt.output };
-    if (activeTurns.current.has(chat.id) || chat.queued?.length) enqueue(chat, input);
+    if (activeTurns.current.has(chat.id) || workspaceHasTurn(chat) || chat.queued?.length) enqueue(chat, input);
     else void submitTurn(chat, input, 'repeat');
   }
 
-  function updateQueued(input: QueuedMessage, edit: boolean) {
+  function updateQueued(chat: Chat, input: QueuedMessage, edit: boolean) {
     if (steerRequests.current.get(chat.id)?.id === input.id) return;
     updateChat(chat.id, current => {
       if (edit && (current.prompt.trim() || current.attachments?.length)) return {};
@@ -1018,13 +1125,15 @@ function App() {
     });
   }
 
-  async function sendNow() {
+  async function sendNow(chat: Chat) {
     const input = chat.queued?.[0];
     const chatId = chat.id;
+    const incognito = privateId.current === chatId;
     if (!input || questions[chatId] || steerRequests.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || !chat.connection.model.trim()) return;
     const turnId = activeTurns.current.get(chatId);
     if (turnId === input.id) return;
     if (!turnId) {
+      if (workspaceHasTurn(chat)) { updateChat(chatId, { queuePaused: false }); return; }
       void submitTurn(chat, input, 'queue', true);
       return;
     }
@@ -1050,7 +1159,7 @@ function App() {
       const first = target.queued?.[0];
       if (!first || target.archived || target.queuePaused || questions[target.id] || activeTurns.current.has(target.id)
         || creating.current.has(target.id) || !target.connection.model.trim()) continue;
-      if (target.folder && chats.some(candidate => candidate.folder === target.folder && activeTurns.current.has(candidate.id))) continue;
+      if (workspaceHasTurn(target)) continue;
       void submitTurn(target, first, 'queue');
     }
   });
@@ -1086,7 +1195,7 @@ function App() {
     const incognito = privateId.current === chatId;
     const backgroundCommand = /^\/background(?:\s+|$)/i;
     const explicitBackground = !incognito && backgroundCommand.test(input.text);
-    const background = explicitBackground || (!incognito && !chat.connection.chatOnly && chat.skill?.kind !== 'agent' && source === 'queue' && visibleSession.current !== chatId);
+    const background = explicitBackground || (!incognito && !chat.connection.chatOnly && chat.skill?.kind !== 'agent' && source === 'queue' && !isSessionVisible(chatId));
     const prompt = explicitBackground ? input.text.replace(backgroundCommand, '') : input.text;
     const files = incognito ? [] : input.files ?? [];
     if (chat.archived || activeTurns.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || (!prompt.trim() && !files.length) || !chat.connection.model.trim()) return;
@@ -1099,6 +1208,7 @@ function App() {
     const connection = modelConnection(chat);
     activeTurns.current.set(chatId, input.id);
     if (chatId === (privateChat?.id ?? active)) followLatest.current = true;
+    if (chatId === visibleSplitSession.current) splitFollowLatest.current = true;
     const updatedAt = Date.now();
     const userEntry: UserEntry = { ...input, kind: 'user', at: updatedAt, model: connection.model, files: files.length ? files : undefined };
     const canSavePreference = !background && !incognito && !files.length && !input.output && !queuedQuestion && (source === 'draft' || source === 'queue');
@@ -1464,7 +1574,7 @@ function App() {
       if (next) append(chatId, { ...next, kind: 'decision' });
       const completed = response;
       const finishedAt = Date.now();
-      const finishedInBackground = !incognito && !next && visibleSession.current !== chatId;
+      const finishedInBackground = !incognito && !next && !isSessionVisible(chatId);
       updateChat(chatId, current => ({
         updatedAt: finishedAt,
         unreadResult: finishedInBackground || current.unreadResult,
@@ -1516,10 +1626,9 @@ function App() {
     }
   }
 
-  async function decision(allow: boolean, forSession = false) {
-    if (!state.permission) return;
-    const chatId = chat.id;
-    const permission = state.permission;
+  async function decision(chatId: string, allow: boolean, forSession = false) {
+    const permission = live[chatId]?.permission;
+    if (!permission) return;
     updateLive(chatId, { permission: null, status: allow ? 'Executing' : 'Declined' });
     try {
       await decide(chatId, permission.id, allow, forSession);
@@ -1528,8 +1637,8 @@ function App() {
     }
   }
 
-  async function stop() {
-    const chatId = chat.id;
+  async function stop(chatId: string) {
+    const incognito = privateId.current === chatId;
     updateChat(chatId, { queuePaused: true });
     updateLive(chatId, { status: 'Stopping' });
     try {
@@ -1558,9 +1667,6 @@ function App() {
 
   const dockAway = detached === chat.id;
   const showRightPanel = (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
-  const sidePane = sideChatOpen ? <SideChat key={chat.id} thread={sideThreads[chat.id] ?? emptySideThread}
-    onDraft={draft => updateSideThread(chat.id, current => ({ ...current, draft }))}
-    onAsk={() => void askSideQuestion()} onClose={() => animatePanels(() => setSideOpen(undefined))}/> : null;
   async function detachDock() {
     if (!changesOpen || !chat.folder || !changes || dockTransfer.current) return;
     const file = localStorage.getItem('annacode/open-file/' + chat.id) ?? '';
@@ -1576,7 +1682,7 @@ function App() {
       await openWorkspaceWindow(session, () => {
         dockTransfer.current = undefined;
         setDetached(undefined);
-        setChanges(changes);
+        setChanges(current => current?.chatId === chat.id ? current : changes);
       });
     } catch (reason) {
       dockTransfer.current = undefined;
@@ -1639,75 +1745,43 @@ function App() {
 
   const combinedDock = chat.mode === 'code' && !!chat.folder && sessionVisible && !incognito;
   const hasProjectDock = !dockAway && (changesOpen || combinedDock && previewPanelOpen);
-  return (
-    <ReducedWorkspaceMotion.Provider value={!!reduceMotion}>
-    <MotionConfig reducedMotion={workspacePreferences.motion === 'reduced' ? 'always' : 'user'}>
-    <div className="workbench" onDragOver={event => {
-      if (!event.dataTransfer.types.includes('Files')) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'none';
-    }} onDrop={event => {
-      if (event.dataTransfer.types.includes('Files')) event.preventDefault();
-    }} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={showRightPanel || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
-      {!sidebarHidden && !incognito && <PanelDivider side="left"/>}
-      {showRightPanel && <PanelDivider side="right"/>}
-      {incognito ? <header className="incognito-toolbar">
-        <h1><Ghost size={17} aria-hidden="true" />Incognito chat</h1>
-        <Button type="button" size="sm" variant="ghost" aria-label="Close incognito chat" title="Close incognito (⌘/Ctrl+Shift+I)"
-          onClick={leaveIncognito}><X size={18} aria-hidden="true" /></Button>
-      </header> : <>
-      <WorkspaceToolbar chat={chat} data={chatMenu} onOpenProject={openProject}
-        codeActions={<>
-          {chat.folder && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Toggle diff" title="Toggle diff (⌘/Ctrl+Shift+D)"
-            aria-pressed={projectPanes.includes('git')} onClick={() => codePanels.onPane('git')}><GitCompareArrows size={17} aria-hidden="true" /></Button>}
-          {canPreview && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Toggle preview" title="Toggle preview (⌘/Ctrl+Shift+P)"
-            aria-pressed={devPreviewOpen} onClick={toggleDevPreview}><Play size={16} aria-hidden="true" />
-            {devPreviewOpen && state.previewActive && <span className="code-preview-indicator" title="Development server running" />}
-          </Button>}
-          <CodeWorkspaceMenu {...codePanels} />
-        </>} view={view} sidebarHidden={sidebarHidden} canBack={canBack} canForward={canForward}
-        busy={state.running || picking} canExport={canExport} exporting={exporting} changesOpen={changesOpen} attention={attention}
-        browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
-        onSidebar={toggleSidebar} onHistory={traverseHistory} onSearch={openSearch} onMode={switchMode}
-        onChatAction={action => chatMenuAction(chat.id, action)} onChanges={() => changesOpen ? closeChanges() : openChanges()}
-        onRevealProject={revealCurrentProject} onExport={codePanels.onExport}
-        onIncognito={offerIncognito} />
-      <Sidebar activity={projectActivity} onProjectAction={manageProject} onNewProject={() => setCatalogProjectOpen('code')} onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden} onSelect={chatId => select(chatId, chat.mode)}
-        onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
-        onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}
-        onSettings={() => openSettings('appearance')} onKeyboardShortcuts={() => openSettings('shortcuts')}
-        onModelSettings={() => openSettings('models')} />
-      </>}
-      {!sessionVisible ? view === 'projects' && selectedProject ? (
-        <ProjectHub displayName={projectActivity[selectedProject]?.name} key={selectedProject} project={selectedProject} chats={chats.filter(item => item.folder === selectedProject)}
-          busy={picking || loadingCatalog} memoryRevision={artifactRevision} onBack={() => navigate('projects')}
-          onNew={() => void createChat(chat.mode, selectedProject)}
-          onDesign={() => void createChat('chat', selectedProject, '', true)}
-          onChat={item => select(item.id, item.mode)} onHistoryLink={openHistoryMessage} onFiles={() => navigate('artifacts', chat.id, selectedProject)} onScreenshot={previewFile} />
-      ) : (
-        <SidebarPage onProjectAction={manageProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
-          project={selectedProject} connector={selectedConnector} onPreview={previewFile}
-          onStartDesign={folder => void createChat('chat', folder, '', true)}
-          onStartArtifact={output => void createChat('chat', selectedProject, '', output === 'design', output)}
-          onOpenProject={openProject} onPickProject={openFolderFromProjects}
-          onNewProject={() => { setProjectError(''); setCatalogProjectOpen('hub'); }} onPinProject={pinProject} onSettings={() => openSettings('models')}
-          onExtensions={() => navigate('plugins')} onUseSkill={skill => {
-            updateChat(chat.id, skill.kind === 'agent' ? { skill, output: undefined } : { skill });
-            navigate('session');
-          }}
-          onDeactivate={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))} />
-      ) : <main className="session" data-empty={empty || undefined} data-code-home={codeHome || undefined} data-session-mode={chat.mode}>
+  const closeSidePane = () => animatePanels(() => setSideOpen(undefined));
+  const sidePane = sideChatOpen ? <SideChat key={chat.id} thread={sideThreads[chat.id] ?? emptySideThread}
+    onDraft={draft => updateSideThread(chat.id, current => ({ ...current, draft }))}
+    onAsk={() => void askSideQuestion()} onClose={hasProjectDock ? undefined : closeSidePane}/> : null;
+  function renderSession(chat: Chat, primary: boolean) {
+    const state = live[chat.id] ?? ready;
+    const question = questions[chat.id];
+    const recoveredQuestion: Entry | null = question && !chat.entries.some(entry => entry.id === question.id)
+      ? { ...question, kind: 'decision' } : null;
+    const incognito = privateChat?.id === chat.id;
+    const empty = chat.entries.length === 0 && !recoveredQuestion;
+    const codeHome = empty && !splitChat && !incognito && !chat.archived && chat.mode === 'code';
+    const showStarterPrompts = empty && !incognito && chat.mode === 'chat' && !chat.design;
+    const greeting = incognito ? 'You’re incognito' : chat.design ? 'What are we designing?' : greetings[chat.greeting];
+    const sessionTranscript = primary ? transcript : splitTranscript;
+    const replies = completedReplies(chat.entries);
+    const artifactCards = artifactCardsByTurn(chat.entries);
+    return <section className="session" data-empty={empty || undefined} data-code-home={codeHome || undefined} data-session-mode={chat.mode}>
         <div className="transcript-shell">
           {exportError?.chatId === chat.id && <p className="activity-error export-error" role="status">{exportError.message}</p>}
-          <div className="transcript" ref={transcript} role="region" aria-label="Activity" tabIndex={0} onScroll={event => {
+          <div className="transcript" ref={sessionTranscript} role="region" aria-label="Activity" tabIndex={0} onScroll={event => {
             const above = isAboveLatest(event.currentTarget);
-            followLatest.current = !above;
-            setShowLatest(above);
+            if (primary) {
+              followLatest.current = !above;
+              setShowLatest(above);
+            } else {
+              splitFollowLatest.current = !above;
+              setShowSplitLatest(above);
+              if (above) scrollPositions.current.set(chat.id, event.currentTarget.scrollTop);
+              else scrollPositions.current.delete(chat.id);
+            }
           }}>
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
                 <TurnEntries code={chat.mode === "code"} entries={chat.entries} render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
-                  selected={entry.id === browserPage?.id} onOpen={() => {
+                  selected={primary && entry.id === browserPage?.id} onOpen={() => {
+                    if (!primary) closeSplit(chat);
                     if (closedPageTabs.has(entry.id)) setClosedPageTabs(previous => {
                       const next = new Set(previous);
                       next.delete(entry.id);
@@ -1717,17 +1791,18 @@ function App() {
                   }} />
                   : entry.kind === 'artifact' ? <ArtifactCard compact key={entry.id} file={entry.file} onPreview={previewFile}
                   selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
-                  onSideQuestion={canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
+                  onSideQuestion={primary && canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
                     const text = entry.kind === 'chat-card' ? cardMarkdown(entry.card, entry.caption) : entry.text;
                     const anchor = { id: entry.id, role: entry.kind === 'user' ? 'You' : 'Agent', text: Array.from(text).slice(0, 800).join('') };
                     updateSideThread(chat.id, current => ({ ...current, anchor }));
                     setSideOpen(chat.id);
-                  } : undefined} replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(replies.get(entry.id)!) : undefined} onReview={chat.folder && !incognito ? openChanges : undefined}
+                  } : undefined} replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(chat, replies.get(entry.id)!) : undefined} onReview={primary && chat.folder && !incognito ? openChanges : undefined}
                   onPreview={incognito ? undefined : previewFile} onHistoryLink={incognito ? undefined : openHistoryMessage}
+                  onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? path => openProjectLink(chat, path) : undefined}
                   historySource={historySource?.chat_id === chat.id && historySource.message_id === entry.id ? historySource : undefined}
                   onVisualFollowUp={chat.archived ? undefined : text => {
                     updateChat(chat.id, current => ({ prompt: [current.prompt.trimEnd(), text].filter(Boolean).join('\n\n') }));
-                    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Task"]')?.focus());
+                    focusSessionInput(chat.id);
                   }}
                   onQuizProgress={chat.archived || entry.kind !== 'chat-card' || entry.card.kind !== 'quiz' ? undefined : progress =>
                     updateChat(chat.id, current => ({ entries: current.entries.map(item =>
@@ -1756,12 +1831,13 @@ function App() {
                       ? { ...item, steps: item.steps.map(step => step.kind === 'browser-scenario' && step.source === source
                         ? { ...step, saved: true } : step) } : item),
                   }))} />} />
-                <ApprovalDialog permission={state.permission} onDecide={decision} />
+                <ApprovalDialog permission={state.permission} onDecide={(allow, forSession) => void decision(chat.id, allow, forSession)} />
                 {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived && !state.running} />}
               </div>
             ) : (
               <div className="empty-lane tab-reveal" key={chat.id}>
-                {codeHome ? <header className="code-home-heading">
+                {splitChat ? <p className="split-empty-session">Start this Code session</p>
+                  : codeHome ? <header className="code-home-heading">
                   <span className="code-home-mark"><Code2 size={21} aria-hidden="true" /></span>
                   <h1>{codeGreeting}</h1>
                 </header> : <EmptyState key={chat.id} className="workspace-empty" title={greeting}
@@ -1787,9 +1863,9 @@ function App() {
               </div>
             )}
           </div>
-          {showLatest && <Button className="jump-latest" type="button" size="sm" variant="secondary" aria-label="Jump to latest message"
+          {(primary ? showLatest : showSplitLatest) && <Button className="jump-latest" type="button" size="sm" variant="secondary" aria-label="Jump to latest message"
             title="Jump to latest message" onClick={() => {
-              const element = transcript.current;
+              const element = sessionTranscript.current;
               if (!element) return;
               element.focus({ preventScroll: true });
               element.scrollTo({ top: element.scrollHeight,
@@ -1800,22 +1876,88 @@ function App() {
           <span><Archive size={16} aria-hidden="true" />Archived session</span>
           <Button size="sm" variant="secondary" disabled={loadingCatalog || picking}
             onClick={() => chatMenuAction(chat.id, 'restore')}>Restore session</Button>
-        </div> : <Composer key={chat.id} chat={chat} codeHome={codeHome} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
+        </div> : <Composer key={chat.id} focusOnMount={primary && !splitChat} chat={chat} codeHome={codeHome} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
           connections={incognito ? [] : chats}
-          onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer')}
+          onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer', undefined, chat.id)}
           sources={workspacePreferences} onSourcePreferences={updateWorkspacePreferences}
-          onSourceSettings={openSettings} onManagePlugins={() => navigate('plugins')}
+          onSourceSettings={(tab, trigger) => openSettings(tab, trigger, chat.id)} onManagePlugins={() => navigate('plugins')}
           projectName={chat.folder ? projectActivity[chat.folder]?.name : undefined} question={question} onPlan={mode => updateChat(chat.id, { plan: mode === 'plan', bypassPermissions: mode === 'bypass' })} onOutput={output => updateChat(chat.id, { output })}
           onClearSkill={() => updateChat(chat.id, { skill: undefined })}
           preferences={composerPreferences} onDraft={prompt => updateChat(chat.id, { prompt })}
           showStarterPrompts={showStarterPrompts} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
-          onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={sendDraft} onAnswer={answerQuestion} onSendNow={sendNow} onQueued={updateQueued}
-          onStop={stop} onModel={model => updateChat(chat.id, current => selectComposerModel(current, model))}
-          onModelSettings={trigger => openSettings('models', trigger)} />}
+          onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={text => sendDraft(chat, text)}
+          onAnswer={(questionId, choice) => answerQuestion(chat, questionId, choice)} onSendNow={() => void sendNow(chat)}
+          onQueued={(input, edit) => updateQueued(chat, input, edit)}
+          onStop={() => void stop(chat.id)} onModel={model => updateChat(chat.id, current => selectComposerModel(current, model))}
+          onModelSettings={trigger => openSettings('models', trigger, chat.id)} />}
         {incognito && <p className="incognito-note">Messages go to the selected model. Its provider’s data policies apply.</p>}
-      </main>}
+      </section>;
+  }
+
+  return (
+    <ReducedWorkspaceMotion.Provider value={!!reduceMotion}>
+    <MotionConfig reducedMotion={workspacePreferences.motion === 'reduced' ? 'always' : 'user'}>
+    <div className="workbench" onDragOver={event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'none';
+    }} onDrop={event => {
+      if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+    }} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={showRightPanel || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
+      {!sidebarHidden && !incognito && <PanelDivider side="left"/>}
+      {showRightPanel && <PanelDivider side="right"/>}
+      {incognito ? <header className="incognito-toolbar">
+        <h1><Ghost size={17} aria-hidden="true" />Incognito chat</h1>
+        <Button type="button" size="sm" variant="ghost" aria-label="Close incognito chat" title="Close incognito (⌘/Ctrl+Shift+I)"
+          onClick={leaveIncognito}><X size={18} aria-hidden="true" /></Button>
+      </header> : <>
+      <WorkspaceToolbar chat={chat} data={chatMenu} onOpenProject={openProject}
+        codeActions={<>
+          {canPreview && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Toggle preview" title="Toggle preview (⌘/Ctrl+Shift+P)"
+            aria-pressed={devPreviewOpen} onClick={toggleDevPreview}><Play size={16} aria-hidden="true" />
+            {devPreviewOpen && state.previewActive && <span className="code-preview-indicator" title="Development server running" />}
+          </Button>}
+          <CodeWorkspaceMenu {...codePanels} onSplit={chat.archived ? undefined : () => setSplitPickerFor(chat.id)} splitOpen={!!splitChat} />
+        </>} view={view} sidebarHidden={sidebarHidden} canBack={canBack} canForward={canForward}
+        busy={state.running || picking} canExport={canExport} exporting={exporting} changesOpen={changesOpen} attention={attention}
+        browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
+        onSidebar={toggleSidebar} onHistory={traverseHistory} onSearch={openSearch} onMode={switchMode}
+        onChatAction={action => chatMenuAction(chat.id, action)} onChanges={() => changesOpen ? closeChanges() : openChanges()}
+        onRevealProject={revealCurrentProject} onExport={codePanels.onExport}
+        onIncognito={offerIncognito} />
+      <Sidebar activity={projectActivity} onProjectAction={manageProject} onNewProject={() => setCatalogProjectOpen('code')} onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden}
+        onSelect={chatId => chatId === splitId ? focusSessionInput(chatId) : select(chatId, chat.mode)}
+        onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
+        onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}
+        onSettings={() => openSettings('appearance')} onKeyboardShortcuts={() => openSettings('shortcuts')}
+        onModelSettings={() => openSettings('models')} />
+      </>}
+      {!sessionVisible ? view === 'projects' && selectedProject ? (
+        <ProjectHub displayName={projectActivity[selectedProject]?.name} key={selectedProject} project={selectedProject} chats={chats.filter(item => item.folder === selectedProject)}
+          busy={picking || loadingCatalog} memoryRevision={artifactRevision} onBack={() => navigate('projects')}
+          onNew={() => void createChat(chat.mode, selectedProject)}
+          onDesign={() => void createChat('chat', selectedProject, '', true)}
+          onChat={item => select(item.id, item.mode)} onHistoryLink={openHistoryMessage} onFiles={() => navigate('artifacts', chat.id, selectedProject)} onScreenshot={previewFile} />
+      ) : (
+        <SidebarPage onProjectAction={manageProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
+          project={selectedProject} connector={selectedConnector} onPreview={previewFile}
+          onStartDesign={folder => void createChat('chat', folder, '', true)}
+          onStartArtifact={output => void createChat('chat', selectedProject, '', output === 'design', output)}
+          onOpenProject={openProject} onPickProject={openFolderFromProjects}
+          onNewProject={() => { setProjectError(''); setCatalogProjectOpen('hub'); }} onPinProject={pinProject} onSettings={() => openSettings('models')}
+          onExtensions={() => navigate('plugins')} onUseSkill={skill => {
+            updateChat(chat.id, skill.kind === 'agent' ? { skill, output: undefined } : { skill });
+            navigate('session');
+          }}
+          onDeactivate={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))} />
+      ) : <SessionLayout primary={{ chat, project: chat.folder ? projectActivity[chat.folder]?.name || folderName(chat.folder) : undefined,
+          content: renderSession(chat, true) }}
+        secondary={splitChat ? { chat: splitChat, project: splitChat.folder ? projectActivity[splitChat.folder]?.name || folderName(splitChat.folder) : undefined,
+          content: renderSession(splitChat, false) } : undefined} onClose={closeSplit} />}
       {menuError && <p className="activity-error incognito-error" role="alert">{menuError}</p>}
       {privateError && <p className="activity-error incognito-error" role="alert">{privateError}</p>}
+      {splitPickerPrimary && <SessionSplitPicker key={splitPickerPrimary.id} primary={splitPickerPrimary} chats={chats}
+        activity={projectActivity} onSelect={openSplit} onClose={() => setSplitPickerFor(undefined)} />}
       <WorkspaceSearch key={searchRevision} open={searchOpen && searchAvailable} chats={chats} projects={projects} activity={projectActivity}
         onClose={() => setSearchOpen(false)} onChat={target => select(target.id, target.mode)} onMessage={anchor => {
           const opened = openHistoryMessage(anchor);
@@ -1835,9 +1977,9 @@ function App() {
         onClose={() => setCatalogProjectOpen(false)} onCreate={() => undefined}
         onProject={request => assignProject(newChat(chat, catalogProjectOpen === 'code' ? 'code' : chat.mode), request, true)} />}
       <SettingsDialog key={settingsRevision} tab={panel === 'settings' && (view !== 'session' || !state.permission) ? settingsTab : null}
-        chat={chat} chats={chats} busy={state.running} incognito={incognito} preferences={workspacePreferences} theme={theme} composer={composerPreferences}
+        chat={configuredChat} chats={chats} busy={!!live[configuredChat.id]?.running} incognito={incognito} preferences={workspacePreferences} theme={theme} composer={composerPreferences}
         onTab={setSettingsTab} onClose={() => setPanel(null)} onTheme={changeAppearance} onPreferences={updateWorkspacePreferences}
-        onComposer={value => { setComposerPreferences(value); storeComposerPreferences(value); }} onModel={updates => updateChat(chat.id, updates)}
+        onComposer={value => { setComposerPreferences(value); storeComposerPreferences(value); }} onModel={updates => updateChat(configuredChat.id, updates)}
         onPlugins={() => { setPanel(null); navigate('plugins'); }} onIncognito={() => { setPanel(null); void enterIncognito(); }}
         onRestoreFocus={() => {
           const trigger = settingsTrigger.current;
@@ -1855,6 +1997,8 @@ function App() {
       {(!combinedDock || dockAway) && dockPreview}
       {!hasProjectDock && sidePane}
       {hasProjectDock && <ChangesPanel preview={combinedDock ? dockPreview : undefined} sideChat={sidePane}
+        fileRequest={fileRequest?.chatId === chat.id ? fileRequest : undefined} onFileRequest={consumeFileRequest}
+        onCloseSideChat={closeSidePane} onCloseTerminal={() => animatePanels(() => toggleProjectPane('terminal'))}
         onDetach={changesOpen && chat.mode === 'code' && isTauri() && !detached ? () => void detachDock() : undefined}
         panes={chat.mode === "code" ? (changesOpen ? changes?.panes : []) : undefined} key={chat.id} project={chat.folder!} workspace={(chat.worktree ?? chat.folder)!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
         discussion={chat.mode === 'code' ? {

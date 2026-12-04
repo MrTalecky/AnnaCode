@@ -1,7 +1,7 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { ProjectPane } from './changes-panel';
-import { Activity, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, Layers3, MessagesSquare, ListTodo, PanelRight, PanelLeft, Play, Search, Terminal } from 'lucide-react';
+import { Activity, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, Layers3, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
 import { ChatActionsMenu, type ChatAction, type ChatMenuData } from '../components';
 import { folderName, type Chat, type Mode, type ModeAttention, type View } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
@@ -22,6 +22,8 @@ type CodeWorkspaceMenuProps = {
   browserOpen: boolean;
   canExport: boolean;
   exporting: boolean;
+  onSplit?: () => void;
+  splitOpen?: boolean;
   onPane: (pane: ProjectPane) => void;
   onPreview: () => void;
   onBrowser?: () => void;
@@ -34,10 +36,12 @@ type CodeWorkspaceMenuProps = {
 };
 
 export function CodeWorkspaceMenu({ label = 'Workspace panels', chat, panes, busy, canPreview, previewOpen, browserOpen,
-  canExport, exporting, onPane, onPreview, onBrowser, onActivity, onPlan, onRevealProject, onWorktree, onExport, onIncognito }: CodeWorkspaceMenuProps) {
+  canExport, exporting, onSplit, splitOpen, onPane, onPreview, onBrowser, onActivity, onPlan, onRevealProject, onWorktree, onExport, onIncognito }: CodeWorkspaceMenuProps) {
   const modifier = /Mac/i.test(navigator.userAgent) ? '⇧⌘' : 'Ctrl+Shift+';
-  return <Menu.Root>
-    <Menu.Trigger asChild><Button className="code-panel-menu" variant="ghost" size="sm" aria-label={label} title={label}>
+  const [open, setOpen] = useState(false);
+  return <Menu.Root open={open} onOpenChange={setOpen}>
+    <Menu.Trigger asChild><Button className="code-panel-menu" variant="ghost" size="sm" aria-label={label} title={label}
+      onClick={event => { if (event.detail === 0) setOpen(value => !value); }}>
       <PanelRight size={17} aria-hidden="true" /><ChevronDown size={11} aria-hidden="true" />
     </Button></Menu.Trigger>
     <Menu.Portal><Menu.Content className="chat-context code-panel-options" align="end" sideOffset={6}>
@@ -60,7 +64,10 @@ export function CodeWorkspaceMenu({ label = 'Workspace panels', chat, panes, bus
         <Globe size={15} aria-hidden="true" /><span>Browser</span>
         <Menu.ItemIndicator className="code-panel-checked"><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
       </Menu.CheckboxItem>}
-      {(onActivity || onPlan) && <Menu.Separator className="chat-context-divider" />}
+      {(onSplit || onActivity || onPlan) && <Menu.Separator className="chat-context-divider" />}
+      {onSplit && <Menu.Item className="chat-context-item" onSelect={onSplit}>
+        <PanelsTopLeft size={15} aria-hidden="true" /><span>{splitOpen ? 'Change split session…' : 'Split-screen…'}</span>
+      </Menu.Item>}
       {onActivity && <Menu.Item className="chat-context-item" onSelect={onActivity}><Activity size={15} aria-hidden="true" />Task activity</Menu.Item>}
       {onPlan && <Menu.CheckboxItem className="chat-context-item" disabled={busy} checked={!!chat.plan} onCheckedChange={onPlan}>
         <ListTodo size={15} aria-hidden="true" /><span>Plan mode</span>

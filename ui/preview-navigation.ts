@@ -3,15 +3,21 @@ import { useState } from 'react';
 export type PreviewNavigationKind = 'push' | 'replace' | 'pop';
 
 type History = {
-  server?: string;
   entries: string[];
   index: number;
-  frameUrl?: string;
+  frameUrl: string;
   revision: number;
 };
 
-function start(server?: string): History {
-  return { server, entries: server ? [server] : [], index: 0, frameUrl: server, revision: 0 };
+type Tab = { id: string; history: History };
+type TabState = { server?: string; activeId?: string; tabs: Tab[] };
+
+function newTab(id: string, url: string): Tab {
+  return { id, history: { entries: [url], index: 0, frameUrl: url, revision: 0 } };
+}
+
+function start(server?: string): TabState {
+  return server ? { server, activeId: 'initial', tabs: [newTab('initial', server)] } : { tabs: [] };
 }
 
 export function previewRoute(input: string, current: string): string | undefined {
@@ -53,28 +59,64 @@ function load(history: History) {
 }
 
 export function usePreviewNavigation(server?: string) {
-  const [stored, setHistory] = useState(() => start(server));
-  const history = stored.server === server ? stored : start(server);
-  if (history !== stored) setHistory(history);
+  const [stored, setState] = useState(() => start(server));
+  const state = stored.server === server ? stored : start(server);
+  if (state !== stored) setState(state);
+  const history = state.tabs.find(tab => tab.id === state.activeId)?.history;
+
+  function update(id: string | undefined, change: (history: History) => History) {
+    setState(current => {
+      if (current.server !== server) return current;
+      const tab = current.tabs.find(tab => tab.id === id);
+      if (!tab) return current;
+      const history = change(tab.history);
+      if (history === tab.history) return current;
+      return { ...current, tabs: current.tabs.map(item => item === tab ? { ...tab, history } : item) };
+    });
+  }
 
   return {
-    url: history.entries[history.index],
-    frameUrl: history.frameUrl,
-    revision: history.revision,
-    canBack: history.index > 0,
-    canForward: history.index + 1 < history.entries.length,
+    activeId: state.activeId,
+    tabs: state.tabs.map(({ id, history }) => ({ id, url: history.entries[history.index], frameUrl: history.frameUrl, revision: history.revision })),
+    url: history?.entries[history.index],
+    revision: history?.revision ?? 0,
+    canBack: !!history && history.index > 0,
+    canForward: !!history && history.index + 1 < history.entries.length,
+    add() {
+      if (!server) return;
+      const id = crypto.randomUUID();
+      setState(current => current.server === server
+        ? { ...current, activeId: id, tabs: [...current.tabs, newTab(id, server)] } : current);
+    },
+    select(id: string) {
+      setState(current => current.activeId !== id && current.tabs.some(tab => tab.id === id)
+        ? { ...current, activeId: id } : current);
+    },
+    close(id: string) {
+      setState(current => {
+        const index = current.tabs.findIndex(tab => tab.id === id);
+        if (index < 0 || current.tabs.length === 1) return current;
+        const tabs = current.tabs.filter(tab => tab.id !== id);
+        const activeId = current.activeId === id ? tabs[Math.min(index, tabs.length - 1)].id : current.activeId;
+        return { ...current, activeId, tabs };
+      });
+    },
     open(url: string) {
-      setHistory(current => load(url === current.entries[current.index] ? current : append(current, url)));
+      update(state.activeId, current => load(url === current.entries[current.index] ? current : append(current, url)));
     },
     move(offset: -1 | 1) {
-      setHistory(current => {
+      update(state.activeId, current => {
         const index = current.index + offset;
         return current.entries[index] ? load({ ...current, index }) : current;
       });
     },
-    reload() { setHistory(current => current.server ? load(current) : current); },
-    observed(url: string, kind: PreviewNavigationKind, revision: number) {
-      setHistory(current => current.server === server && current.revision === revision ? observe(current, url, kind) : current);
+    reload() { update(state.activeId, load); },
+    reloadAll() {
+      setState(current => current.tabs.length > 0
+        ? { ...current, tabs: current.tabs.map(tab => ({ ...tab, history: load(tab.history) })) } : current);
+    },
+    observed(id: string, url: string, kind: PreviewNavigationKind, revision: number) {
+      update(id, current => current.revision === revision ? observe(current, url, kind) : current);
     },
   };
 }

@@ -1,5 +1,6 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { ArrowLeft, ArrowRight, CornerDownLeft, ExternalLink, MoreHorizontal, MousePointer2, Monitor, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
+import * as Tabs from '@radix-ui/react-tabs';
+import { ArrowLeft, ArrowRight, CornerDownLeft, ExternalLink, MoreHorizontal, MousePointer2, Monitor, Plus, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { attachPreviewFeedback, capturePreviewFeedback, checkDevPreview, devPreviewProfile, devPreviewStatus, launchDevPreviewProfile, openMessageLink, stopDevPreview, type Artifact, type ChatAttachment, type PreviewProfile, type PreviewRect, type PreviewStatus, type PreviewViewport as ViewportReport } from '../desktop';
 import { previewRoute, usePreviewNavigation, type PreviewNavigationKind } from '../preview-navigation';
@@ -7,7 +8,7 @@ import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { PreviewViewport, previewPickerSecret, previewSizes, type PreviewDevice, type PreviewElement } from './preview-viewport';
 
-type Feedback = { element: PreviewElement; device: PreviewDevice; revision: number; url: string; png?: string };
+type Feedback = { element: PreviewElement; device: PreviewDevice; tabId: string; revision: number; url: string; png?: string };
 
 export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, sourceRevision, visible = true, canLaunchProfile, canSendFeedback, onSendFeedback, onRunning, onClose, onScreenshot }: {
   sessionId: string; project: string; projectName: string; panelMenu?: ReactNode; sourceRevision?: string; visible?: boolean; canLaunchProfile: boolean; canSendFeedback: boolean; onSendFeedback: (text: string, image: ChatAttachment) => void;
@@ -25,6 +26,8 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
   const running = status?.phase === 'running';
   const navigation = usePreviewNavigation(running ? status.url : undefined);
   const [address, setAddress] = useState<string>();
+  const addressField = useRef<HTMLInputElement>(null);
+  const tabList = useRef<HTMLDivElement>(null);
   const stoppable = running || status?.phase === 'starting';
   const pickerAvailable = !!previewPickerSecret();
   const [selecting, setSelecting] = useState(false);
@@ -32,13 +35,16 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
   const capturing = !!feedback && !feedback.png;
   const revision = navigation.revision;
   const previousSource = useRef(sourceRevision);
-  const reloadAfterEdit = useEffectEvent(navigation.reload);
+  const reloadAfterEdit = useEffectEvent(navigation.reloadAll);
   useEffect(() => {
     if (capturing || previousSource.current === sourceRevision) return;
     previousSource.current = sourceRevision;
     reloadAfterEdit();
   }, [sourceRevision, capturing]);
-  useEffect(() => { setAddress(undefined); }, [navigation.url]);
+  useEffect(() => { setAddress(undefined); }, [navigation.activeId, navigation.url]);
+  useEffect(() => {
+    tabList.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [navigation.activeId]);
   const [comment, setComment] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
@@ -72,31 +78,50 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
     navigation.move(offset);
   }
 
-  function observeRoute(url: string, kind: PreviewNavigationKind, version: number) {
-    if (!navigation.url || version !== revision) return;
-    const route = previewRoute(url, navigation.url);
+  function resetTabControls() {
+    setSelecting(false);
+    setError('');
+    setAddress(undefined);
+  }
+
+  function addTab() {
+    resetTabControls();
+    navigation.add();
+    requestAnimationFrame(() => addressField.current?.focus());
+  }
+
+  function closeTab(id: string) {
+    if (navigation.activeId === id) resetTabControls();
+    navigation.close(id);
+    requestAnimationFrame(() => tabList.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus());
+  }
+
+  function observeRoute(tab: (typeof navigation.tabs)[number], url: string, kind: PreviewNavigationKind, version: number) {
+    if (version !== tab.revision) return;
+    const route = previewRoute(url, tab.url);
     if (!route) return;
-    if (route !== navigation.url) {
+    if (tab.id === navigation.activeId && route !== tab.url) {
       if (capturing) clearFeedback();
       setSelecting(false);
     }
-    navigation.observed(route, kind, version);
+    navigation.observed(tab.id, route, kind, version);
   }
 
   async function capture(element: PreviewElement, crop: PreviewRect) {
-    const url = navigation.url;
-    if (!url) return;
+    const { url, activeId: tabId } = navigation;
+    if (!url || !tabId) return;
     const version = ++captureRevision.current;
     setSelecting(false);
     setError('');
     setSent(false);
-    setFeedback({ element, device, revision, url });
+    const selection = { element, device, tabId, revision, url };
+    setFeedback(selection);
     // Let the outline paint before WebKit snapshots the visible selection.
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     if (version !== captureRevision.current) return;
     try {
       const png = await capturePreviewFeedback(sessionId, crop);
-      if (version === captureRevision.current) setFeedback({ element, device, revision, url, png });
+      if (version === captureRevision.current) setFeedback({ ...selection, png });
     } catch (issue) {
       if (version !== captureRevision.current) return;
       clearFeedback();
@@ -193,34 +218,58 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
     } finally { setStopping(false); }
   }
 
-  return <aside id="workspace-live-preview" hidden={!visible} className="changes-panel live-preview tab-reveal" aria-label="Live preview pane">
-    <header className="changes-heading">
-      <h2>Preview</h2>
-      <Button variant="ghost" size="sm" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={16} aria-hidden="true" /></Button>
-      {panelMenu}
-    </header>
-    <div className="live-preview-session">
-      <div className="live-preview-project" title={project}>
-        <span className="live-preview-dot" data-phase={status?.phase} aria-hidden="true" />
-        <strong>{projectName}</strong>
-        <span className="live-preview-status">{status?.phase ?? 'Local'}</span>
+  return <Tabs.Root asChild value={navigation.activeId ?? ''} onValueChange={id => {
+    if (capturing) return;
+    resetTabControls();
+    navigation.select(id);
+  }}>
+  <aside id="workspace-live-preview" hidden={!visible} className="changes-panel live-preview tab-reveal" aria-label="Live preview pane">
+    <header className="live-preview-tabbar" title={project}>
+      <span className="live-preview-dot" data-phase={status?.phase} title={status?.phase ?? 'Local'} aria-hidden="true" />
+      {running ? <>
+        <Tabs.List ref={tabList} className="live-preview-tablist" aria-label="Preview tabs">
+          {navigation.tabs.map(tab => {
+            const { pathname, search, hash } = new URL(tab.url);
+            const route = pathname + search + hash;
+            return <div key={tab.id} className="live-preview-tab" data-active={tab.id === navigation.activeId || undefined}>
+              <Tabs.Trigger value={tab.id} className="live-preview-tab-trigger" title={tab.url}
+                onKeyDown={event => {
+                  if (event.key !== 'Delete' || capturing || navigation.tabs.length === 1) return;
+                  event.preventDefault();
+                  closeTab(tab.id);
+                }}>
+                {route}
+              </Tabs.Trigger>
+              {navigation.tabs.length > 1 && <Button variant="ghost" size="sm" className="live-preview-tab-close"
+                aria-label={`Close preview tab ${route}`} title="Close tab" disabled={capturing} onClick={() => closeTab(tab.id)}>
+                <X size={12} aria-hidden="true" />
+              </Button>}
+            </div>;
+          })}
+        </Tabs.List>
+        <Button variant="ghost" size="sm" className="preview-icon" aria-label="New preview tab" title="New preview tab"
+          disabled={capturing} onClick={addTab}><Plus size={16} aria-hidden="true" /></Button>
+      </> : <h2 className="live-preview-project">{projectName}</h2>}
+      <div className="live-preview-toolbar-actions">
+        {(running || stoppable) && <Menu.Root>
+          <Menu.Trigger asChild><Button variant="ghost" size="sm" className="preview-icon" aria-label="Preview actions" title="Preview actions">
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </Button></Menu.Trigger>
+          <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={4}>
+            <Menu.Item className="chat-context-item" disabled={!running || checking || selecting || capturing}
+              onSelect={() => void check()}><Monitor size={14} aria-hidden="true" />{checking ? 'Checking…' : 'Check both sizes'}</Menu.Item>
+            <Menu.Item className="chat-context-item" disabled={!running}
+              onSelect={() => navigation.url && void openMessageLink(navigation.url).catch(issue => setError(String(issue)))}>
+              <ExternalLink size={14} aria-hidden="true" />Open preview in browser
+            </Menu.Item>
+            <Menu.Item className="chat-context-item" disabled={!stoppable || stopping || capturing}
+              onSelect={() => void stop()}><Square size={13} aria-hidden="true" />Stop server</Menu.Item>
+          </Menu.Content></Menu.Portal>
+        </Menu.Root>}
+        {panelMenu}
+        <Button variant="ghost" size="sm" className="preview-icon" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={16} aria-hidden="true" /></Button>
       </div>
-      {(running || stoppable) && <Menu.Root>
-        <Menu.Trigger asChild><Button variant="ghost" size="sm" className="preview-icon" aria-label="Preview actions" title="Preview actions">
-          <MoreHorizontal size={16} aria-hidden="true" />
-        </Button></Menu.Trigger>
-        <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={4}>
-          <Menu.Item className="chat-context-item" disabled={!running || checking || selecting || capturing}
-            onSelect={() => void check()}><Monitor size={14} aria-hidden="true" />{checking ? 'Checking…' : 'Check both sizes'}</Menu.Item>
-          <Menu.Item className="chat-context-item" disabled={!running}
-            onSelect={() => navigation.url && void openMessageLink(navigation.url).catch(issue => setError(String(issue)))}>
-            <ExternalLink size={14} aria-hidden="true" />Open preview in browser
-          </Menu.Item>
-          <Menu.Item className="chat-context-item" disabled={!stoppable || stopping || capturing}
-            onSelect={() => void stop()}><Square size={13} aria-hidden="true" />Stop server</Menu.Item>
-        </Menu.Content></Menu.Portal>
-      </Menu.Root>}
-    </div>
+    </header>
     {status && <div className="live-preview-address">
       <div className="live-preview-history" role="group" aria-label="Preview navigation">
         <Button type="button" variant="ghost" size="sm" className="preview-icon" aria-label="Preview back" title="Back"
@@ -238,7 +287,7 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
         event.preventDefault();
         openAddress(new FormData(event.currentTarget).get('address'));
       }}>
-        <input name="address" className="live-preview-url" type="text" inputMode="url" aria-label="Preview address" autoComplete="off"
+        <input ref={addressField} name="address" className="live-preview-url" type="text" inputMode="url" aria-label="Preview address" autoComplete="off"
           spellCheck={false} autoCorrect="off" disabled={!running || capturing} title={navigation.url ?? status.url}
           value={address ?? navigation.url ?? status.url} onChange={event => setAddress(event.currentTarget.value)}
           onKeyDown={event => {
@@ -263,9 +312,15 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
     {(selecting || capturing) && running && <p className="preview-picker-instruction" role="status">
       {capturing ? 'Capturing selection…' : 'Click an element in the preview. Press Esc to cancel.'}
     </p>}
-    {running && navigation.frameUrl ? <PreviewViewport key={status.url} url={navigation.frameUrl} revision={revision} device={device} selecting={visible && selecting}
-      selected={feedback?.device === device && feedback.revision === revision && feedback.url === navigation.url ? feedback.element.rect : undefined}
-      onNavigate={observeRoute} onSelect={(element, crop) => void capture(element, crop)} onCancel={() => setSelecting(false)} onError={setError} /> :
+    {running ? navigation.tabs.map(tab => {
+      const active = tab.id === navigation.activeId;
+      return <Tabs.Content key={tab.id} value={tab.id} forceMount hidden={!active} className="live-preview-tabpanel">
+        <PreviewViewport url={tab.frameUrl} revision={tab.revision} device={device} selecting={active && visible && selecting}
+          selected={feedback?.tabId === tab.id && feedback.device === device && feedback.revision === tab.revision && feedback.url === tab.url ? feedback.element.rect : undefined}
+          onNavigate={(url, kind, version) => observeRoute(tab, url, kind, version)}
+          onSelect={(element, crop) => { if (active) void capture(element, crop); }} onCancel={() => setSelecting(false)} onError={setError} />
+      </Tabs.Content>;
+    }) :
       <div className="live-preview-empty">
         <Monitor size={27} aria-hidden />
         {status?.phase === 'starting' || launching ? <p role="status">Waiting for the development server…</p>
@@ -300,7 +355,8 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
       </div>
     </details>}
     {status?.logs && <details className="live-preview-logs"><summary><Terminal size={14} aria-hidden="true" /> Session server logs</summary><pre>{status.logs}</pre></details>}
-  </aside>;
+  </aside>
+  </Tabs.Root>;
 }
 
 function ViewportResult({ viewport, onScreenshot }: { viewport: ViewportReport; onScreenshot: () => void }) {

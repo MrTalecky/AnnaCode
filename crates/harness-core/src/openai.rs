@@ -69,7 +69,7 @@ impl OpenAiProvider {
             return Err("Enter the model ID exposed by the server.".into());
         }
         Ok(Self {
-            client: transport::client()?,
+            client: transport::streaming_client()?,
             endpoint: Self::completion_url(&base),
             base,
             model: model.into(),
@@ -282,7 +282,7 @@ impl Provider for OpenAiProvider {
             .collect();
         let request = self.completion_body(messages, tools)?;
         let builder = self.authorize(self.client.post(self.endpoint.clone()).json(&request));
-        let mut response = builder.send().await.map_err(|error| error.to_string())?;
+        let mut response = builder.send().await.map_err(transport::stream_request_error)?;
         if !response.status().is_success() {
             let status = response.status();
             if let Some(authorization) = &self.authorization {

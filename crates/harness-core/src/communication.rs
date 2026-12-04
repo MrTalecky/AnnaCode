@@ -98,6 +98,20 @@ pub(crate) fn answer_guidance(prompt: &str, russian: bool) -> Option<AnswerGuida
     None
 }
 
+pub(crate) fn correction_guidance(prompt: &str) -> Option<&'static str> {
+    let prompt = prompt.to_lowercase();
+    let addresses_assistant = prompt.split(|ch: char| !ch.is_alphabetic())
+        .any(|word| matches!(word, "ты" | "вы" | "твой" | "ваш" | "you" | "your"));
+    let refers_to_reply = addresses_assistant
+        || ["предыдущем ответе", "прошлом ответе", "previous answer", "previous result"]
+            .iter().any(|cue| prompt.contains(cue));
+    let identifies_a_mistake = ["перепутал", "ошиб", "неверно", " вместо ", "wrong", "mistak", "incorrect", "instead of"]
+        .iter().any(|cue| prompt.contains(cue));
+    let asks_to_recheck = ["пересчитай", "recalculate"].iter().any(|cue| prompt.contains(cue));
+    (refers_to_reply && identifies_a_mistake || asks_to_recheck)
+        .then_some(include_str!("../prompts/factual-correction.md").trim())
+}
+
 pub(crate) fn refers_to_attachment(prompt: &str) -> bool {
     let lower = prompt.to_lowercase();
     [
@@ -121,6 +135,16 @@ pub(crate) fn draft_intent(prompt: &str) -> Option<DraftIntent> {
         && contains(&["письм", "сообщени", "черновик", "пост", "sms", "slack"]);
     let english = starts(&["write ", "draft ", "compose ", "suggest "])
         && contains(&["email", "message", "draft", " post", "sms", "slack"]);
+    let one_phrase = contains(&[
+        "одной фразой", "одним предложением", "in one sentence", "in one phrase",
+    ]);
+    let wording_help = contains(&["помоги ", "help me "])
+        && contains(&[
+            "попросить ", "сказать ", "ответить ", "написать ", " ask ", " say ", " reply ", " write ",
+        ]);
+    if one_phrase && wording_help {
+        return Some(DraftIntent::Single);
+    }
     if !russian && !english {
         return None;
     }
@@ -134,8 +158,8 @@ pub(crate) fn draft_intent(prompt: &str) -> Option<DraftIntent> {
 impl DraftIntent {
     pub(crate) fn instruction(self, russian: bool) -> &'static str {
         match (self, russian) {
-            (Self::Single, true) => "Отправь единственный готовый черновик. В ответе должен быть только сам текст сообщения. Начни с темы только для письма. Обычное короткое сообщение дай одной репликой. Выбери подходящий тон сам, когда пользователь оставил его на твой выбор.",
-            (Self::Single, false) => "Return one ready-to-use draft. The reply should contain only the message itself. For email include a subject. Choose an appropriate tone when the user delegates it.",
+            (Self::Single, true) => "Верни только текст черновика. Для короткой просьбы дай один готовый вопрос адресату без заголовка, вступления, подписи и объяснений. Используй только факты из текущей просьбы. Если пользователь не указал причину, оставь её без объяснений. Добавляй тему только для явно запрошенного электронного письма.",
+            (Self::Single, false) => "Return only the draft itself. For a short request to someone, give one ready-to-send question without a heading, introduction, sign-off or explanation. Use only facts supplied for this request. Leave the reason out when the user did not give one. Include a subject only for an explicitly requested email.",
             (Self::Flexible, true) => "Для обычной просьбы сразу дай один готовый черновик. При высоких ставках, неопределённой цели или конфликте целей предложи два-три подхода, которые меняют возможный исход. Укажи, что даёт каждый подход и какой у него компромисс. Для письма добавь тему, текст для Slack и SMS сделай короче.",
             (Self::Flexible, false) => "Give one ready-to-use draft for ordinary wording requests. If stakes are high, the goal is ambiguous, or priorities conflict, offer two or three strategies that lead to different outcomes. Explain what each strategy achieves and what it trades off. Include a subject for email. Keep Slack and SMS concise.",
         }
@@ -483,6 +507,15 @@ fn validate(text: &str, max: usize) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn correction_examples_are_scoped_to_previous_answer_feedback() {
+        assert!(correction_guidance("Ты перепутал день. Встреча в пятницу.").is_some());
+        assert!(correction_guidance("В результате ошибка. Пересчитай.").is_some());
+        assert!(correction_guidance("Your number was wrong.").is_some());
+        assert!(correction_guidance("Тесты падают с ошибкой. Почини.").is_none());
+        assert!(correction_guidance("Только для этой реплики напиши проще.").is_none());
+    }
 
     #[test]
     fn inline_list_keeps_facts_and_leaves_operations_to_the_agent() {

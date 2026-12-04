@@ -30,7 +30,10 @@ export function PreviewViewport({ url, revision, device, selecting, selected, on
   useEffect(() => {
     const element = stage.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setAvailableWidth(entry.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => {
+      // Keep the frame mounted when its tab is hidden and reports zero width.
+      if (entry.contentRect.width > 0) setAvailableWidth(entry.contentRect.width);
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);

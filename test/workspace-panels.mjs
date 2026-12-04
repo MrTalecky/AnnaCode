@@ -51,9 +51,15 @@ try {
         window.isTauri = true;
 
         const key = 'agent-harness/workbench/v1';
+        const splitFixture = sessionStorage.getItem('fixture/split-state');
+        if (splitFixture) {
+          sessionStorage.removeItem('fixture/split-state');
+          localStorage.setItem(key,splitFixture);
+          for (const preference of ['annacode/open-session-split','annacode/session-split-layout','annacode/open-project-panes']) localStorage.removeItem(preference);
+        }
         if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
           id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',worktree:'/tmp/worktree',prompt:'',preset:'custom',
-          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished',complete:true},
+          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished. [Read the project notes](src/README.md).',complete:true},
             {id:'skill-drafts',kind:'chat-card',card:{kind:'skill_proposals',proposals:[
               {name:'release-brief',source_id:'builtin:release',description:'When writing a release brief.',instructions:'Summarize the change. Include verification.'},
               {name:'meeting-notes',description:'When recording a meeting.',instructions:'List decisions and owners.',target:'personal:meeting-notes',base_revision:'old-version'}
@@ -80,13 +86,15 @@ try {
             {id:'workspace-reply',kind:'agent',text:'Updated the grid.\n\n| Shape | Stiffness |\n| --- | ---: |\n| Rectangle | 0.85 |',complete:true},
             {id:'empty-question',kind:'user',text:'Explain the result'},
             {id:'empty-trace',kind:'trace',startedAt:2,duration:200,outcome:'complete',steps:[{id:'empty-model',kind:'model',at:1,round:1}]},
+            {id:'linked-question',kind:'user',text:'## Ссылки по проекту\n\n1. [Карточка](https://example.test/issue?q=7#history)\n2. [Матрица](../../tools/matrix.py)\n\nhttps://example.test/docs\n\n[Небезопасная](javascript:alert(1))'},
             {id:'failed-question',kind:'user',text:'Inspect the unavailable file'},
             {id:'failed-trace',kind:'trace',startedAt:2,duration:200,outcome:'failed',steps:[{id:'failed-call',kind:'tool',at:1,name:'read_file',input:'{}',status:'failed',result:'Missing file'}]},
             {id:'failed-alert',kind:'error',text:'Stopped at the model request limit. Use a more focused prompt to continue.'}],
         }]}));
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
-          if(command==='copy_text'){window.copied=args.text;return;}
+          if(command==='copy_text'){window.copied=args.text;window.copiedHtml=args.html;return;}
+          if(command==='open_message_link'){window.openedMessageLink=args.url;return;}
           if(command==='background_updates')return [];
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
@@ -136,6 +144,18 @@ try {
           }
           if(command==='open_project') return args.path;
           if(command==='run_turn') {
+            if ([ 'e'.repeat(32), 'f'.repeat(32) ].includes(args.sessionId)) {
+              const {sessionId,request,connection,events}=args;
+              window.splitRequests ??= [];
+              window.splitRequests.push({sessionId,prompt:request.prompt,model:connection.model,background:request.background});
+              events.onmessage({type:'response_started'});
+              if (sessionId.startsWith('f')) events.onmessage({type:'approval_requested',id:77,permission:{title:'Review Beta operation',details:'Fixture approval'}});
+              window.finishSplit ??= {};
+              await new Promise(resolve=>{window.finishSplit[sessionId]=resolve;});
+              events.onmessage({type:'text',text:sessionId.startsWith('e') ? 'Alpha result' : 'Beta result'});
+              events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null};
+            }
             if (args.request.decision?.id==='decision-fixture') {
               window.sentDecision=args.request;
               args.events.onmessage({type:'text',text:'Choice received.'});
@@ -169,6 +189,12 @@ try {
             } else window.documentText=args.text;
             return {status:'saved'};
           }
+          if(command==='list_model_profiles') return ['Everyday', 'Extended', 'Local', 'Fast', 'Deep'].map(name=>({
+            id:name.toLowerCase(),name,model:name.toLowerCase()+'-fixture',contextWindow:32000,
+            baseUrl:'http://127.0.0.1:11478/v1',apiKeyEnv:null,input:['text'],
+            efforts:name==='Deep' ? ['low','medium','high'] : [],defaultEffort:name==='Deep' ? 'medium' : null,
+          }));
+          if(command==='list_project_attachments') return ['src/README.md','src/main.ts'].filter(path=>path.toLowerCase().includes(args.query.toLowerCase()));
           if(command==='browse_project' && args.path==='src/Dockerfile.dev')return {kind:'file',working_path:'/tmp/worktree',text:'FROM alpine:latest'};
           if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',working_path:'/tmp/worktree',text:'{"price":42}'};
           if(command==='browse_project' && args.path==='src/report.md')return {kind:'file',working_path:'/tmp/worktree',text:'---\nname: sample\n---\n# Report\n\n| A | B |\n|---|---|\n| 1 | 2 |'};
@@ -182,6 +208,41 @@ try {
       await page.goto(origin);
       await page.getByRole('alert').filter({hasText:'Turn request limit reached'}).waitFor();
       await page.getByText('No reply was produced',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Model: fixture-model',exact:true}).evaluate(button=>button.click());
+      const modelMenu = page.locator('.composer-model-menu[data-side=top]');
+      await modelMenu.getByRole('menuitem',{name:'More models'}).press('ArrowRight');
+      await page.getByRole('menuitemradio',{name:'Deep',exact:true}).click();
+      await page.getByRole('button',{name:'Reasoning effort: Medium'}).click();
+      const effort = page.getByRole('slider',{name:'Effort'});
+      await effort.press('End');
+      assert.equal(await effort.getAttribute('aria-valuetext'),'High');
+      await effort.press('Escape');
+      await page.getByRole('button',{name:'Reasoning effort: High'}).waitFor();
+      await page.getByRole('button',{name:'Model: Deep',exact:true}).click();
+      await modelMenu.getByRole('menuitem',{name:'More models'}).press('ArrowRight');
+      await page.getByRole('menuitemradio',{name:'fixture-model',exact:true}).click();
+      const links=page.locator('[data-message-id="linked-question"]');
+      await links.getByRole('heading',{name:'Ссылки по проекту'}).waitFor();
+      assert.equal(await links.getByRole('link',{name:'Карточка'}).getAttribute('href'),'https://example.test/issue?q=7#history');
+      assert.equal(await links.getByText('Матрица').getAttribute('title'),'../../tools/matrix.py');
+      assert.equal(await links.getByRole('link',{name:'https://example.test/docs'}).count(),1);
+      assert.equal(await links.getByRole('link',{name:'Небезопасная'}).count(),0);
+      await links.getByRole('link',{name:'Карточка'}).click();
+      assert.equal(await page.evaluate(()=>window.openedMessageLink),'https://example.test/issue?q=7#history');
+      await links.getByRole('button',{name:'Copy message'}).click();
+      assert.match(await page.evaluate(()=>window.copiedHtml),/<a href="https:\/\/example\.test\/issue\?q=7#history">Карточка<\/a>/);
+      assert.match(await page.evaluate(()=>window.copied),/\[Матрица\]\(\.\.\/\.\.\/tools\/matrix\.py\)/);
+      const editor=page.getByRole('textbox',{name:'Task'});
+      await editor.fill('До после');
+      await editor.evaluate(input=>{
+        input.setSelectionRange(3,3);
+        const clipboardData=new DataTransfer();
+        clipboardData.setData('text/plain','Карточка');
+        clipboardData.setData('text/html','<a href="https://example.test/issue">Карточка</a>');
+        input.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+      });
+      assert.equal(await editor.inputValue(),'До [Карточка](<https://example.test/issue>)после');
+      await editor.fill('');
       const failed=page.locator('.finished-activity').last();
       assert.equal(await failed.locator(':scope > button').getAttribute('aria-expanded'),'false');
       assert.equal(await failed.locator('[data-phase]').count(),0);
@@ -207,7 +268,7 @@ try {
       const previewAddress=livePreview.getByRole('textbox',{name:'Preview address'});
       const back=livePreview.getByRole('button',{name:'Preview back'});
       const forward=livePreview.getByRole('button',{name:'Preview forward'});
-      const frame=livePreview.frameLocator('iframe');
+      const frame=livePreview.frameLocator('.live-preview-tabpanel:not([hidden]) iframe');
       assert.equal(await back.isDisabled(),true);
       assert.equal(await forward.isDisabled(),true);
       const startAddress=await previewAddress.inputValue();
@@ -249,6 +310,37 @@ try {
       await livePreview.getByRole('button',{name:'Reload preview'}).click();
       await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
       assert.equal(await previewAddress.inputValue(),origin+settingsPath);
+      const previewTabs=livePreview.getByRole('tablist',{name:'Preview tabs'});
+      await livePreview.getByRole('button',{name:'New preview tab'}).click();
+      await frame.getByRole('heading',{name:'Development preview fixture'}).waitFor();
+      assert.equal(await back.isDisabled(),true);
+      assert.equal(await forward.isDisabled(),true);
+      await previewAddress.fill('/fixture-guide');
+      await previewAddress.press('Enter');
+      await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
+      await frame.locator('body').evaluate(body=>{body.dataset.tabWasMounted='true'});
+
+      await previewTabs.getByRole('tab',{name:settingsPath,exact:true}).click();
+      await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
+      await back.click();
+      await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
+      assert.equal(await forward.isEnabled(),true);
+      await forward.click();
+      await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
+
+      await previewTabs.getByRole('tab',{name:'/fixture-guide',exact:true}).click();
+      await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
+      assert.equal(await frame.locator('body').getAttribute('data-tab-was-mounted'),'true');
+      assert.equal(await forward.isDisabled(),true);
+      await back.click();
+      await frame.getByRole('heading',{name:'Development preview fixture'}).waitFor();
+      assert.equal(await back.isDisabled(),true);
+      await forward.click();
+      await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
+      await previewTabs.getByRole('button',{name:'Close preview tab /fixture-guide'}).click();
+      await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
+      assert.equal(await previewTabs.getByRole('tab').count(),1);
+      assert.equal(await previewAddress.inputValue(),origin+settingsPath);
       await livePreview.getByRole('button',{name:'Mobile preview'}).click();
       assert.equal(await livePreview.getByRole('button',{name:'Mobile preview'}).getAttribute('aria-pressed'),'true');
       await livePreview.getByText('Session server logs').click();
@@ -264,7 +356,8 @@ try {
       await patchPanel.locator('.split-diff-row').first().waitFor({state:'hidden'});
       await patchPanel.getByText('src/main.ts',{exact:true}).click();
       await patchPanel.getByRole('button',{name:'Comment on src/main.ts:9',exact:true}).waitFor();
-      await codeHeader.getByRole('button',{name:'Toggle diff'}).click();
+      await codeHeader.getByRole('button',{name:'Workspace panels'}).click();
+      await page.getByRole('menuitemcheckbox',{name:'Git changes',exact:true}).click();
       await patchPanel.waitFor({state:'hidden'});
       await livePreview.getByRole('button',{name:'Close preview'}).click();
       await livePreview.waitFor({state:'hidden'});
@@ -351,7 +444,16 @@ try {
       await projectToggle.click();
       assert.equal(await projectToggle.getAttribute('aria-expanded'),'true');
       await toggle('Project files');
-      await panel.getByRole('button',{name:'src',exact:true}).click();
+      const filter=panel.getByRole('searchbox',{name:'Filter project files'});
+      await filter.fill('readme');
+      await panel.getByRole('button',{name:'src/README.md',exact:true}).waitFor();
+      await filter.press('Escape');
+      await page.getByRole('link',{name:'Read the project notes'}).click();
+      const linkedReader=page.getByRole('complementary',{name:'File reader'});
+      await linkedReader.getByRole('button',{name:'View source'}).waitFor();
+      assert.equal(await panel.getByRole('button',{name:'README.md',exact:true}).getAttribute('aria-current'),'true');
+      await linkedReader.getByRole('button',{name:'Close document'}).click();
+
       await panel.getByRole('button',{name:'Dockerfile.dev',exact:true}).click();
       await page.locator('.source-block .hljs-keyword').getByText('FROM',{exact:true}).waitFor();
       await panel.getByRole('button',{name:'main.ts',exact:true}).click();
@@ -531,6 +633,18 @@ try {
       const oldSplit=Number(await columns.getAttribute('aria-valuenow'));
       await columns.press('ArrowRight');
       assert.ok(Number(await columns.getAttribute('aria-valuenow'))>oldSplit);
+      const terminalLayout=panel.getByRole('button',{name:'Terminal layout'});
+      await terminalLayout.evaluate(button=>button.click());
+      await page.getByRole('menuitem',{name:'Move to left column'}).waitFor();
+      await page.keyboard.press('Escape');
+      await terminalLayout.click();
+      await page.getByRole('menuitem',{name:'Move to left column'}).click();
+      await page.waitForFunction(()=>{
+        const terminal=document.querySelector('[data-dock-pane="terminal"]');
+        const tree=document.querySelector('[data-dock-pane="files"]');
+        return terminal && tree && Math.abs(terminal.getBoundingClientRect().x-tree.getBoundingClientRect().x)<1;
+      });
+      await panel.getByRole('button',{name:'Move Terminal'}).press('ArrowRight');
       const stored=await page.evaluate(()=>localStorage.getItem('annacode/workspace-layout/v1'));
       assert.equal(await page.evaluate(()=>window.shellStarts),1);
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.fontSize),'small');
@@ -554,7 +668,8 @@ try {
       await toggle('Git changes');
       await toggle('Terminal');
       assert.equal(await page.evaluate(()=>window.shellCloses),1);
-      await panel.getByRole('button',{name:'src',exact:true}).click();
+      const projectDirectory=panel.getByRole('button',{name:'src',exact:true});
+      if (await projectDirectory.getAttribute('aria-expanded') === 'false') await projectDirectory.click();
       await panel.getByRole('button',{name:'README.md',exact:true}).click();
       await panel.getByRole('button',{name:'main.ts',exact:true}).click();
       const dockReader=panel.getByRole('complementary',{name:'File reader'});
@@ -573,7 +688,8 @@ try {
       await dock.getByRole('separator',{name:'Workspace columns'}).press('ArrowLeft');
       const revised=await dock.evaluate(()=>localStorage.getItem('annacode/workspace-layout/v1'));
       assert.notEqual(revised,entry);
-      await dock.getByRole('button',{name:'src',exact:true}).click();
+      const dockTreeFolder = dock.getByRole('button',{name:'src',exact:true});
+      if (await dockTreeFolder.getAttribute('aria-expanded') === 'false') await dockTreeFolder.click();
       await dock.getByRole('button',{name:'main.ts',exact:true}).click();
       await dock.getByRole('button',{name:'Return to main window'}).click();
       await panel.getByRole('complementary',{name:'File reader'}).getByText('main.ts',{exact:true}).first().waitFor();
@@ -628,8 +744,15 @@ try {
       await page.getByRole('textbox',{name:'Project name'}).fill('Tools demo');
       await page.getByRole('button',{name:'Save name'}).click();
       await page.getByRole('region',{name:'Code project Tools demo'}).waitFor();
+      await page.getByRole('button',{name:'Permission mode: Manual'}).evaluate(button=>button.click());
+      await page.getByRole('menuitemradio',{name:/Bypass permissions/}).click();
+      const bypass=page.getByRole('dialog',{name:'Enable bypass permissions?'});
+      await bypass.getByText('/tmp/example',{exact:true}).waitFor();
+      assert.equal(await bypass.getByRole('button',{name:'Cancel'}).evaluate(el=>el===document.activeElement),true);
+      await bypass.getByRole('button',{name:'Cancel'}).click();
       await page.getByRole('button',{name:'Permission mode: Manual'}).click();
-      await page.getByText('Bypass permissions',{exact:true}).last().click();
+      await page.getByRole('menuitemradio',{name:/Bypass permissions/}).click();
+      await bypass.getByRole('button',{name:'Enable bypass'}).click();
       await page.getByRole('button',{name:'Permission mode: Bypass permissions'}).waitFor();
       await saved();
       await page.reload();
@@ -691,7 +814,7 @@ try {
       await recommended.waitFor();
       assert.equal(await recommended.getAttribute('aria-checked'),'false');
       assert.equal(await sendChoice.isDisabled(),true);
-      assert.equal(await decision.getByText('The team must authorize access before tests start.').count(),0);
+      await decision.getByText('The team must authorize access before tests start.').waitFor();
       await recommended.click();
       await recommended.press('ArrowDown');
       assert.equal(await serverOption.getAttribute('aria-checked'),'true');
@@ -793,8 +916,88 @@ try {
       await main.getByRole('heading',{name:'Your plugins'}).waitFor();
       await main.getByRole('searchbox',{name:'Search plugins and skills'}).fill('missing-plugin');
       await main.getByText('No matching plugins').waitFor();
+
+      await page.evaluate(()=>{
+        const fixture=(letter,title,project)=>({id:letter.repeat(32),mode:'code',title,folder:'/tmp/'+project,
+          renamed:true,greeting:0,prompt:'',preset:'custom',connection:{baseUrl:'http://127.0.0.1:11478/v1',model:project},
+          entries:[{id:letter,kind:'user',text:'Previous '+title}]});
+        const one=fixture('e','Alpha session','alpha-project');
+        const two=fixture('f','Beta session','beta-project');
+        sessionStorage.setItem('fixture/split-state',JSON.stringify({active:one.id,chats:[one,two]}));
+      });
+      await page.setViewportSize({width:1440,height:900});
+      await page.reload();
+      const actions=page.locator('.workspace-toolbar .header-actions');
+      assert.equal(await actions.getByRole('button').count(),2);
+      await actions.getByRole('button',{name:'Workspace panels'}).evaluate(button=>button.click());
+      await page.getByRole('menuitem',{name:'Split-screen…',exact:true}).click();
+      const chooser=page.getByRole('dialog',{name:'Open in Split-screen'});
+      await chooser.getByRole('textbox',{name:'Find a Code session'}).fill('beta-project');
+      await chooser.getByRole('button',{name:/Beta session/}).click();
+      const split=page.getByRole('main',{name:'Code Split-screen'});
+      const alpha=split.getByRole('region',{name:'Code session Alpha session'});
+      const beta=split.getByRole('region',{name:'Code session Beta session'});
+      await alpha.getByText('Previous Alpha session').waitFor();
+      await beta.getByText('Previous Beta session').waitFor();
+      const alphaInput=alpha.getByRole('textbox',{name:'Task'});
+      const betaInput=beta.getByRole('textbox',{name:'Task'});
+      await alphaInput.fill('Alpha task');
+      await betaInput.fill('Beta task');
+      assert.equal(await alphaInput.inputValue(),'Alpha task');
+      assert.equal(await betaInput.inputValue(),'Beta task');
+      await alpha.getByRole('button',{name:'Send',exact:true}).click();
+      await beta.getByRole('button',{name:'Send',exact:true}).click();
+      await beta.getByText('Review Beta operation').waitFor();
+      assert.equal(await alpha.getByText('Review Beta operation').count(),0);
+      await beta.getByRole('button',{name:/Allow once/}).click();
+      assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:'f'.repeat(32),id:77,allow:true,forSession:false});
+      assert.deepEqual(await page.evaluate(()=>window.splitRequests),[
+        {sessionId:'e'.repeat(32),prompt:'Alpha task',model:'alpha-project',background:false},
+        {sessionId:'f'.repeat(32),prompt:'Beta task',model:'beta-project',background:false},
+      ]);
+      await page.evaluate(()=>Object.values(window.finishSplit).forEach(finish=>finish()));
+      await alpha.getByText('Alpha result').waitFor();
+      await beta.getByText('Beta result').waitFor();
+      assert.equal(await alpha.getByText('Beta result').count(),0);
+      assert.equal(await beta.getByText('Alpha result').count(),0);
+
+      const splitDivider=split.getByRole('separator',{name:'Resize Code sessions'});
+      assert.equal(await splitDivider.getAttribute('aria-orientation'),'vertical');
+      const original=(await alpha.boundingBox()).width;
+      const edge=await splitDivider.boundingBox();
+      const centerY=edge.y+edge.height/2;
+      await page.mouse.move(edge.x+edge.width/2,centerY);
+      await page.mouse.down();
+      await page.mouse.move(edge.x+65,centerY,{steps:5});
+      await page.mouse.up();
+      assert.ok((await alpha.boundingBox()).width>original+40);
+      const grip=await alpha.getByRole('button',{name:'Move Alpha session'}).boundingBox();
+      const other=await beta.boundingBox();
+      await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);
+      await page.mouse.down();
+      await page.mouse.move(other.x+other.width/2,grip.y+grip.height/2,{steps:8});
+      await page.mouse.up();
+      assert.ok((await beta.boundingBox()).x<(await alpha.boundingBox()).x);
+
+      await betaInput.fill('Beta unsent draft');
+      await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+      await page.reload();
+      await betaInput.waitFor();
+      assert.equal(await betaInput.inputValue(),'Beta unsent draft');
+      assert.ok((await beta.boundingBox()).x<(await alpha.boundingBox()).x);
+      await page.setViewportSize({width:390,height:844});
+      await page.waitForFunction(()=>document.querySelector('.session-split-divider')?.getAttribute('aria-orientation')==='horizontal');
+      const ratio=Number(await splitDivider.getAttribute('aria-valuenow'));
+      await splitDivider.press('ArrowDown');
+      assert.ok(Number(await splitDivider.getAttribute('aria-valuenow'))>ratio);
+      assert.ok((await beta.boundingBox()).y<(await alpha.boundingBox()).y);
+      await page.setViewportSize({width:1440,height:900});
+      await alpha.getByRole('button',{name:'Close Alpha session pane'}).click();
+      await split.waitFor({state:'hidden'});
+      assert.equal(await page.getByRole('textbox',{name:'Task'}).inputValue(),'Beta unsent draft');
       console.log(engine+': catalog search, project filter, gallery, Docs starter and plugin filter passed');
       console.log(engine+': decision, project panes, side-by-side file preview and empty session reuse passed');
+      console.log(engine+': Code Split-screen routes both turns, keeps approvals local and supports dragging, resizing and restoration');
     } finally { await browser.close(); }
   }
 } finally { await new Promise(resolve=>server.close(resolve)); }

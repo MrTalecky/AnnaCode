@@ -20,7 +20,7 @@ impl AnthropicProvider {
             return Err("Enter the model ID exposed by the server.".into());
         }
         Ok(Self {
-            client: transport::client()?,
+            client: transport::streaming_client()?,
             model: model.into(),
             key: transport::secret(key)?,
         })
@@ -92,7 +92,7 @@ impl AnthropicProvider {
             .json(&request)
             .send()
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(transport::stream_request_error)?;
         if !response.status().is_success() {
             return Err(format!("Anthropic returned {}.", response.status()));
         }

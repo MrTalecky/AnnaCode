@@ -16,10 +16,13 @@ use tauri_plugin_dialog::DialogExt;
 use crate::{AppState, SessionStore, valid_task_id};
 
 #[tauri::command]
-pub fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
-    app.clipboard()
-        .write_text(text)
-        .map_err(|error| error.to_string())
+pub fn copy_text(app: AppHandle, text: String, html: Option<String>) -> Result<(), String> {
+    let clipboard = app.clipboard();
+    if let Some(html) = html {
+        clipboard.write_html(html, Some(text)).map_err(|error| error.to_string())
+    } else {
+        clipboard.write_text(text).map_err(|error| error.to_string())
+    }
 }
 
 #[tauri::command]

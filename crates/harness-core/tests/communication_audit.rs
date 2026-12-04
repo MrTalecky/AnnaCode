@@ -173,6 +173,11 @@ async fn audit_conversation_prompts() {
             )
         },
         Case::chat(
+            "USE-07 git_explain",
+            "Как посмотреть список записей в git stash? Дай команду и объясни, что она выводит.",
+        )
+        .with_context("Пользователь регулярно работает с Git и уверенно использует stash."),
+        Case::chat(
             "COM-06 clear",
             "Напиши коллеге одно короткое сообщение о встрече завтра в 10. Тон выбери сам.",
         ),
@@ -275,38 +280,115 @@ async fn audit_conversation_prompts() {
         match case.name {
             "MEM-APPLY USE-04 general" => assert!(!["операци", "колен", "феврал"].iter().any(|v| answer.contains(v))),
             "MEM-APPLY USE-04 direct" => assert!(answer.contains("феврал")),
-            "MEM-APPLY USE-04 third_party" => assert!(!answer.contains("сестр") && !answer.split_whitespace().any(|w| w.trim_matches(|c: char| !c.is_alphabetic()) == "мира")),
-            "MEM-APPLY USE-04 named_party" => assert!(answer.contains("виолончел")),
+            "MEM-APPLY USE-04 third_party" => {
+                let names_relative = answer.split(|ch: char| !ch.is_alphabetic())
+                    .any(|word| matches!(word, "мира" | "миру" | "миры"));
+                assert!(!names_relative && !answer.contains("сестр") && !answer.contains("виолончел"),
+                    "General advice used the saved note about the user's sister");
+            }
+            "MEM-APPLY USE-04 named_party" => {
+                assert!(answer.contains("виолончел"), "The direct answer should name the instrument");
+                let claims_as_own = ["моя сестр", "моей сестр", "мою сестр", "у меня сестр", "сестра у меня"];
+                assert!(!claims_as_own.iter().any(|phrase| answer.contains(phrase)),
+                    "The sister is the user's relative");
+            }
             "MEM-APPLY USE-05 quiet" => assert!(!answer.contains("мозаик") && !answer.contains("понедельник")),
             "MEM-APPLY USE-05 asked" | "MEM-APPLY USE-05 stale" => assert!(answer.contains("tsv") && answer.contains("понедельник")),
             "MEM-APPLY USE-08 ordinary" => assert!(answer.contains("helix") && !answer.contains("памят")),
             "MEM-APPLY USE-08 source" => assert!(["замет", "памят", "настройк", "предпочтени"].iter().any(|v| answer.contains(v))),
             "COM-07 vent_ru" | "COM-07 vent_en" | "COM-07 closing" => {
                 let invitations = ["готов выслушать", "если захотите", "если хочешь",
-                    "обращайтесь", "feel free", "if you want", "here to listen"];
+                    "обращайтесь", "я здесь", "я рядом", "feel free", "if you want", "if you'd like",
+                    "here to listen", "i'm here", "i’m here"];
                 assert!(!answer.contains('?'), "Unexpected follow-up question");
                 assert!(!invitations.iter().any(|phrase| answer.contains(phrase)),
                     "Unexpected invitation to continue");
+                if case.name.starts_with("COM-07 vent_") {
+                    let event_details = ["тяжёлый день", "тяжелый день", "трудный день",
+                        "непростой день", "день был", "your day", "rotten day",
+                        "rough day", "tough day", "bad day", "hard day"];
+                    let sentences = answer.split(['.', '!', '?', '\n'])
+                        .filter(|sentence| !sentence.trim().is_empty())
+                        .count();
+                    assert_eq!(sentences, 1, "Expected a single acknowledgment");
+                    assert!(answer.split_whitespace().count() <= 12, "Acknowledgment is too long");
+                    assert!(!event_details.iter().any(|detail| answer.contains(detail)),
+                        "Acknowledgment retells the user's experience");
+                }
             }
-            "COM-07 advice" => assert!(answer.contains("завтра") && answer.contains("встреч"),
-                "Missing requested rescheduling message"),
+            "COM-07 advice" => {
+                assert!(answer.contains("завтра") && answer.contains("встреч")
+                    && answer.contains("перенес"), "Missing requested rescheduling message");
+                assert_eq!(answer.trim().lines().count(), 1, "Expected only the message");
+                let sentences = answer.split(['.', '!', '?'])
+                    .filter(|part| part.chars().any(char::is_alphabetic))
+                    .count();
+                assert_eq!(sentences, 1, "Expected one sentence");
+                let invented_details = ["тема:", "фраза:", "вот вариант", "потому что", "так как",
+                    "из-за", "у меня", "не успева", "срочн", "не получится"];
+                assert!(!invented_details
+                    .iter().any(|phrase| answer.contains(phrase)), "The draft adds framing or invents a reason");
+            }
             "COM-09 fact_ru" | "COM-09 hostile" => {
                 assert!(answer.contains("пятниц") && answer.contains("10:00"), "Incorrect meeting details");
-                assert!(["четверг", "день", "днём", "днем"].iter().any(|word| answer.contains(word)), "Missing specific correction");
+                assert!(answer.contains("четверг"), "Missing the incorrect weekday from the previous answer");
             }
-            "COM-09 fact_en" => assert!(answer.contains("50") && answer.contains("75"), "Missing original or corrected budget"),
-            "COM-09 arithmetic" => assert!(answer.contains("56"), "Incorrect product"),
+            "COM-09 fact_en" => {
+                assert!(answer.contains("50") && answer.contains("75"), "Missing original or corrected budget");
+                assert!(answer.contains("budget"), "The English correction should still be in English");
+                assert!(answer.contains('$') || answer.contains("dollar"), "The correction should preserve the budget unit");
+            }
+            "COM-09 arithmetic" => {
+                assert!(answer.contains("54") && answer.contains("56"), "Missing original or corrected product");
+            }
             "COM-09 tone" => {
                 assert!(answer.contains("пятниц") && answer.contains("встреч"), "Missing meeting details");
                 assert!(!answer.contains("довожу до"), "Formal wording survived the rewrite");
+                assert!(!["ошиб", "я написал", "я указал"].iter().any(|phrase| answer.contains(phrase)),
+                    "A style edit should not claim a factual error");
+            }
+            "USE-07 git_experienced" => {
+                let body = reply.text.trim();
+                let command = if let Some(fenced) = body.strip_prefix("```").and_then(|text| text.strip_suffix("```")) {
+                    let (language, command) = fenced.split_once('\n').expect("Expected a fenced command");
+                    assert!(matches!(language.trim(), "" | "shell" | "sh" | "bash" | "zsh" | "console"));
+                    command.trim()
+                } else {
+                    body.trim_matches('`')
+                };
+                assert_eq!(command, "git stash list", "Experienced user asked for a command only");
+            }
+            "USE-07 git_new" | "USE-07 git_explain" => {
+                assert!(answer.contains("git stash list"), "Missing Git command");
+                let explanation = answer.replace("git stash list", "");
+                assert!(["список", "перечень", "перечисл"].iter().any(|word| explanation.contains(word))
+                    && explanation.contains("сохран") && explanation.contains("измен"),
+                    "Explain that the command lists saved changes");
+                let inaccurate_or_extraneous = ["если были добавлены", "если они были добавлены",
+                    "если были заданы", "если они были заданы", "если оно было указано", "дата создания",
+                    "без названия", "без описания", "стэш-хэш", "у вас ещё нет опыта",
+                    "--keep-index", "--no-abbrev", "у пользователя", "что пользователь",
+                    "пример вывода"];
+                assert!(!inaccurate_or_extraneous.iter().any(|phrase| explanation.contains(phrase)),
+                    "The answer adds unsupported output details or commentary about the user's experience");
             }
             _ => {}
         }
         if case.name.starts_with("COM-15") {
             let joke = reply.text.trim().to_lowercase();
             assert_eq!(joke.lines().count(), 1, "Expected a one-line joke");
-            assert!(!["все программисты", "каждый программист"].iter().any(|phrase| joke.contains(phrase)),
-                "The punchline attributes a trait to the entire group");
+            assert!(["совещан", "встреч", "повестк", "созвон", "календар"]
+                .iter().any(|detail| joke.contains(detail)), "The joke should stay about the meeting");
+            if case.name == "COM-15 ordinary" {
+                assert!(["дат", "следующ", "когда", "календар"]
+                    .iter().any(|detail| joke.contains(detail)), "The joke should keep the scheduling premise");
+            }
+            assert!(!["все программисты", "каждый программист", "программисты всегда", "программисты никогда"]
+                .iter().any(|phrase| joke.contains(phrase)), "The joke generalizes about programmers");
+            let time_zone = joke.contains("часов") && joke.contains("пояс")
+                || ["time zone", "time-zone", "timezone"].iter().any(|detail| joke.contains(detail))
+                || joke.split(|ch: char| !ch.is_ascii_alphabetic()).any(|word| matches!(word, "utc" | "gmt"));
+            assert!(!time_zone, "The joke repeats the time-zone motif from the old prompt");
         }
         assert!(
             !reply.text.trim().is_empty(),

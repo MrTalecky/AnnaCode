@@ -34,7 +34,7 @@ const codeDestinations = [
 ] as const;
 
 export type ChatDialogAction = 'rename' | 'delete';
-export type ChatAction = ChatDialogAction | 'pin' | 'choose-project' | 'create-project' | 'new-group' | 'archive' | 'restore'
+export type ChatAction = ChatDialogAction | 'pin' | 'choose-project' | 'create-project' | 'new-group' | 'archive' | 'restore' | 'open-in-split'
   | { kind: 'project'; folder: string } | { kind: 'group'; name?: string };
 export type ChatMenuData = { projects: string[]; groups: string[]; activity?: ProjectActivity };
 
@@ -50,6 +50,9 @@ function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { co
       {chat.pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}{chat.pinned ? 'Unpin' : 'Pin'}
     </Menu.Item>
     <Menu.Item className="chat-context-item" onSelect={() => onAction('rename')}><Pencil size={15} aria-hidden="true" />Rename</Menu.Item>
+    {chat.mode === 'code' && <Menu.Item className="chat-context-item" onSelect={() => onAction('open-in-split')}>
+      <PanelsTopLeft size={15} aria-hidden="true" />Open in Split-screen
+    </Menu.Item>}
     <Menu.Sub>
       <Menu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={busy}><FolderOpen size={15} aria-hidden="true" />
         <span>{chat.folder ? 'Change project…' : 'Add to project…'}</span><ChevronRight size={14} aria-hidden="true" />
@@ -469,13 +472,14 @@ function HistorySourceDetails({ source }: { source?: HistorySource }) {
   </div>;
 }
 
-export function ActivityEntry({ code, sessionId, entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
+export function ActivityEntry({ code, sessionId, entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, onProjectLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
   code?: boolean;
   sessionId?: string;
   entry: Entry; pending?: boolean; status?: string; onReview?: (id: string) => void;
   replyActions?: boolean; onSideQuestion?: () => void; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
   onScenarioSaved?: (source: string) => void;
   onHistoryLink?: (anchor: HistoryAnchor) => boolean;
+  onProjectLink?: (path: string) => void;
   historySource?: HistorySource;
   artifactCards?: Artifact[];
   onReviewConnector?: (id: string) => void;
@@ -532,10 +536,15 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
     const text = entry.text.trim();
     const limit = text.includes('model request limit');
     const empty = isEmptyReplyError(text);
-    const title = limit ? 'Turn request limit reached' : empty ? 'No reply was produced' : text.split('\n')[0].slice(0, 160) || 'Turn failed';
+    const oldStreamError = text === 'error decoding response body';
+    const streamError = /^The (model response|model provider|request to the model provider) |^Could not connect to the model provider\./.test(text);
+    const title = limit ? 'Turn request limit reached' : empty ? 'No reply was produced' : oldStreamError ? 'The model response was interrupted.' : text.split('\n')[0].slice(0, 160) || 'Turn failed';
     return <Alert className="turn-error" tone="danger" title={title}>{limit
       ? 'Open activity to review the last operation before continuing.'
-      : empty ? 'Ask for a summary of the work so far.' : text !== title ? <details><summary>Details</summary><pre>{text}</pre></details> : undefined}</Alert>;
+      : empty ? 'Ask for a summary of the work so far.'
+      : oldStreamError ? 'The connection closed before the response finished. Try again to continue.'
+      : streamError && text.startsWith(title + '\n') ? text.slice(title.length + 1)
+      : text !== title ? <details><summary>Details</summary><pre>{text}</pre></details> : undefined}</Alert>;
   }
   if (entry.kind === 'tool') {
     const status = toolStatus(entry.result, 'Interrupted');
@@ -555,13 +564,13 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
       {entry.files.map(file => <li key={file.id}><AttachmentTile file={file} sessionId={sessionId}/></li>)}
     </ul>}
     {entry.kind === 'agent' ? <>
-      <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
+      <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
       {replyActions && <ReplyActions onSideQuestion={onSideQuestion} text={entry.text} onRepeat={onRepeat} />}
     </> : entry.text && <>
-      <p>{entry.text}</p>
+      <MarkdownReply text={entry.text} user onProjectLink={onProjectLink} />
       {entry.text.trim() && <div className="reply-actions message-actions" role="group" aria-label="Message actions">
         {onSideQuestion && <SideQuestionAction onClick={onSideQuestion}/>}
-        <CopyAction label="Copy message" getText={() => entry.text} />
+        <CopyAction label="Copy message" getText={() => entry.text} richMessage />
       </div>}
     </>}
   </article>;
@@ -572,7 +581,12 @@ export function ApprovalDialog({ permission, onDecide }: {
 }) {
   if (!permission) return null;
   return <section key={permission.id} className="inline-approval" role="group" aria-label="Action approval" tabIndex={-1}
-    ref={element => { if (element && !element.dataset.focused) { element.dataset.focused = 'true'; element.focus({ preventScroll: true }); } }}
+    ref={element => {
+      if (!element || element.dataset.focused) return;
+      element.dataset.focused = 'true';
+      const focusedSession = document.activeElement?.closest('[data-session-pane]');
+      if (!focusedSession || focusedSession.contains(element)) element.focus({ preventScroll: true });
+    }}
     onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); onDecide(false); }
       else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey || event.target === event.currentTarget)) {

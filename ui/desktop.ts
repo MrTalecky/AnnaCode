@@ -430,10 +430,19 @@ export function revealArtifact({ project, path }: Artifact) {
   return invoke<void>('reveal_artifact', { project, path });
 }
 
-export async function copyText(text: string) {
+export async function copyText(text: string, html?: string) {
   try {
-    await invoke<void>('copy_text', { text });
+    await invoke<void>('copy_text', { text, html });
   } catch {
+    if (html && typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+          'text/html': new Blob([html], { type: 'text/html' }),
+        })]);
+        return;
+      } catch { /* The browser may only allow copying plain text. */ }
+    }
     await navigator.clipboard.writeText(text);
   }
 }

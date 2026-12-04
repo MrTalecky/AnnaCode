@@ -4,9 +4,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, ty
 import { AttachmentTile } from './attachment-tile';
 import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
 import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
+import { Dialog, DialogContent } from './arc/dialog/dialog';
 import { Button } from './arc/button/button';
 import { Textarea } from './arc/textarea/textarea';
 import { CopyAction } from './reply-actions';
+import { linksFromClipboard } from '../message-clipboard';
 import { ComposerModelMenu } from './composer-model-menu';
 import { ComposerSourcesMenu } from './composer-sources-menu';
 import type { WorkspacePreferences } from '../workspace-preferences';
@@ -67,7 +69,7 @@ function projectMention(text: string, caret: number) {
   return { start: caret - query.length - 1, end, query };
 }
 
-export function Composer({ projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onUseSkill }: {
+export function Composer({ projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onUseSkill, focusOnMount = true }: {
   chat: Chat; live: LiveChat; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -78,6 +80,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
   onManagePlugins: () => void;
   projectName?: string;
   codeHome?: boolean;
+  focusOnMount?: boolean;
   onPlan: (mode: string) => void; onOutput: (output?: OutputChoice) => void; onClearSkill: () => void;
   showStarterPrompts: boolean;
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
@@ -91,6 +94,10 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
   const suggestionId = useId();
   const templatesId = useId();
   const projectFilesId = useId();
+  const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
+  const [confirmBypass, setConfirmBypass] = useState(false);
+  const permissionTrigger = useRef<HTMLButtonElement>(null);
+  const cancelBypass = useRef<HTMLButtonElement>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [mentionsDismissed, setMentionsDismissed] = useState(false);
   const [fileIndex, setFileIndex] = useState(0);
@@ -428,7 +435,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
           aria-describedby={suggestion ? suggestionId : undefined} aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
           aria-activedescendant={mention && !choosingFiles && activeFile >= 0 ? `${projectFilesId}-${activeFile}` : templates.length ? `${templatesId}-${activeTemplate}` : undefined} data-suggested={suggestion ? '' : undefined} readOnly={capturing}
           placeholder={waveform ? 'Your words appear here…' : suggestion ?? (question ? 'Reply to the agent…' : chat.mode === 'code' ? 'Ask about your code or describe a change…' : 'Ask anything…')}
-          autoFocus={chat.entries.length === 0} rows={1}
+          autoFocus={focusOnMount && chat.entries.length === 0} rows={1}
           onScroll={event => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop; }}
           onFocus={event => setCaret(event.currentTarget.selectionStart)}
           onSelect={event => {
@@ -436,6 +443,17 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
             setCaret(selectionStart === selectionEnd ? selectionStart : null);
           }}
           onBlur={() => { setCaret(null); setTemplatesDismissed(true); }}
+          onPaste={event => {
+            if (capturing || event.clipboardData.files.length) return;
+            const text = linksFromClipboard(event.clipboardData);
+            if (!text) return;
+            event.preventDefault();
+            const { selectionStart, selectionEnd, value } = event.currentTarget;
+            onDraft(value.slice(0, selectionStart) + text + value.slice(selectionEnd));
+            const cursor = selectionStart + text.length;
+            setCaret(cursor);
+            requestAnimationFrame(() => editor.current?.setSelectionRange(cursor, cursor));
+          }}
           onChange={event => {
             setTemplateIndex(0);
             setTemplatesDismissed(false);
@@ -555,14 +573,18 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
       <div className="composer-config-model">
         <ComposerModelMenu chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
           onSelect={onModel} onSettings={onModelSettings} />
-        {!incognito && !chat.connection.chatOnly && <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild><Button type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
-            aria-label={`Permission mode: ${chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}`} disabled={disabled || live.running}>
+        {!incognito && !chat.connection.chatOnly && <DropdownMenu.Root open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen}>
+          <DropdownMenu.Trigger asChild><Button ref={permissionTrigger} type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
+            aria-label={`Permission mode: ${chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}`} disabled={disabled || live.running}
+            onClick={event => { if (event.detail === 0) setPermissionMenuOpen(value => !value); }}>
             {chat.plan ? <ListTodo size={15} aria-hidden="true" /> : <Shield size={15} aria-hidden="true" />}
             {chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}<ChevronDown size={13} aria-hidden="true" />
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="end" sideOffset={8}>
-            <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : chat.bypassPermissions ? 'bypass' : 'manual'} onValueChange={onPlan}>
+            <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : chat.bypassPermissions ? 'bypass' : 'manual'} onValueChange={mode => {
+              if (mode === 'bypass') setConfirmBypass(true);
+              else onPlan(mode);
+            }}>
               <DropdownMenu.RadioItem value="manual" className="chat-context-item permission-mode-option">
                 <span><strong>Manual</strong><small>Ask before edits and commands</small></span>
                 <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
@@ -578,6 +600,28 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
             </DropdownMenu.RadioGroup>
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}
+        <Dialog open={confirmBypass} onOpenChange={setConfirmBypass}>
+          <DialogContent className="permission-confirmation" title="Enable bypass permissions?"
+            description="AnnieCode will automatically approve tool actions that normally ask for confirmation, including edits and commands. This applies to this session."
+            onOpenAutoFocus={event => {
+              event.preventDefault();
+              cancelBypass.current?.focus();
+            }}
+            onCloseAutoFocus={event => {
+              event.preventDefault();
+              permissionTrigger.current?.focus();
+            }}>
+            <div className="permission-scope">
+              <Shield size={16} aria-hidden="true" />
+              <div><span>{chat.folder ? 'Session workspace' : 'Session'}</span><code>{chat.worktree ?? chat.folder ?? chat.title}</code></div>
+            </div>
+            <div className="dialog-actions">
+              <Button ref={cancelBypass} type="button" variant="secondary" onClick={() => setConfirmBypass(false)}>Cancel</Button>
+              <Button type="button" variant="danger" disabled={disabled || live.running || chat.connection.chatOnly}
+                onClick={() => { onPlan('bypass'); setConfirmBypass(false); }}>Enable bypass</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
     {showStarterPrompts && !display && !files.length && !waveform && !chat.skill && !live.running &&
