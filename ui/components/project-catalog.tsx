@@ -63,7 +63,7 @@ export function ProjectCatalog({ projects, activity, busy, onOpen, onNew, onPick
       <Input type="search" autoFocus label="Filter projects by name or path" placeholder="Filter by project name or path…" value={query}
         onChange={event => setQuery(event.currentTarget.value)} />
     </div>}
-    {matches.length ? <ul className="catalog project-grid">
+    {matches.length ? <ul className="catalog project-list">
       {matches.map(folder => {
         const name = activity[folder]?.name || folderName(folder);
         const { openedAt, pinned } = activity[folder] ?? {};
@@ -71,6 +71,7 @@ export function ProjectCatalog({ projects, activity, busy, onOpen, onNew, onPick
           <button type="button" className="project-link" title={folder} onClick={() => onOpen(folder)}>
             <span className="catalog-emblem"><FolderOpen size={18} aria-hidden="true" /></span>
             <span className="catalog-copy"><strong>{name}</strong><small>{openedAt ? dateLabel.format(openedAt) : folder}</small></span>
+            {pinned && <Pin size={14} className="project-pin" role="img" aria-label="Pinned" />}
           </button>
           <ProjectActions name={name} archived={archived} select={action => onAction(folder,action)}>
               <DropdownMenu.Item className="chat-context-item" onSelect={() => {

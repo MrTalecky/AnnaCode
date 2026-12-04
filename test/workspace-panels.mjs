@@ -65,7 +65,10 @@ try {
           if(command==='copy_text'){window.copied=args.text;return;}
           if(command==='background_updates')return [];
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
-          if(command==='list_artifacts')return {files:[],errors:[]};
+          if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
+          if(command==='preview_artifact' && args.path==='release-notes.md') {
+            return {kind:'text',format:'markdown',content:'# Release checklist\n\nVerify the project before publishing.'};
+          }
           if(command==='create_project') return '/tmp/'+args.name;
           if(command==='get_project_context' || command==='change_project_folder'){
             const key='fixture/folders/'+args.project;
@@ -617,6 +620,51 @@ try {
       await sidebar.getByRole('searchbox',{name:'Search chats'}).press('Escape');
       await recentChat.waitFor();
       assert.equal(await sidebar.getByRole('button',{name:/Dispatch/}).count(),0);
+      await nav.getByRole('button',{name:'Search',exact:true}).click();
+      const search=page.getByRole('dialog',{name:'Search workspace'});
+      const query=search.getByRole('combobox');
+      await query.waitFor();
+      assert.equal(await query.evaluate(node=>node===document.activeElement),true);
+      await query.press('Alt+ArrowRight');
+      assert.equal(await search.getByRole('button',{name:'Artifacts',exact:true}).getAttribute('aria-pressed'),'true');
+      await query.press('Escape');
+      await search.waitFor({state:'hidden'});
+
+      await nav.getByRole('button',{name:'Projects',exact:true}).click();
+      const main=page.getByRole('main');
+      await main.getByRole('heading',{name:'Projects',exact:true}).waitFor();
+      await main.getByRole('button',{name:'Search projects'}).click();
+      await main.getByRole('searchbox',{name:'Filter projects by name or path'}).fill('missing-project');
+      await main.getByText('No matching projects').waitFor();
+
+      await page.evaluate(()=>{
+        window.fixtureArtifacts={
+          files:[{project:'/tmp/example',path:'release-notes.md',catalog:{origin:'project',base_project:'/tmp/example',modified_at:Date.now()}}],
+          errors:['/tmp/missing-project: No such file or directory'],
+        };
+      });
+      await nav.getByRole('button',{name:'Artifacts',exact:true}).click();
+      await main.getByRole('heading',{name:'Artifacts',exact:true}).waitFor();
+      const card=main.getByRole('button',{name:'Preview release-notes.md'});
+      await card.waitFor();
+      await card.locator('.artifact-thumbnail-paper').getByText(/Release checklist/).waitFor();
+      assert.equal(await main.getByText('/tmp/missing-project',{exact:false}).isVisible(),false);
+      await main.getByText('Show details').click();
+      await main.getByText('/tmp/missing-project: No such file or directory',{exact:true}).waitFor();
+      await main.getByRole('button',{name:'Filter artifacts'}).click();
+      await main.getByRole('combobox',{name:'Artifact type'}).selectOption('Images');
+      await main.getByText('No matching artifacts').waitFor();
+      await main.getByRole('combobox',{name:'Artifact type'}).selectOption('');
+      await main.getByRole('button',{name:'Show as list'}).click();
+      assert.equal(await card.locator('.artifact-thumbnail').count(),0);
+      await main.getByRole('button',{name:/^Document Start a draft$/}).click();
+      await page.getByRole('button',{name:'Output format: Docs'}).waitFor();
+
+      await nav.getByRole('button',{name:'Plugins',exact:true}).click();
+      await main.getByRole('heading',{name:'Your plugins'}).waitFor();
+      await main.getByRole('searchbox',{name:'Search plugins and skills'}).fill('missing-plugin');
+      await main.getByText('No matching plugins').waitFor();
+      console.log(engine+': catalog search, project filter, gallery, Docs starter and plugin filter passed');
       console.log(engine+': decision, project panes, side-by-side file preview and empty session reuse passed');
     } finally { await browser.close(); }
   }

@@ -139,17 +139,17 @@ export function WorkspaceSearch({ open, chats, projects, activity, onClose, onCh
     return <div key={result.id} id={optionId(index)} role="option" aria-selected={index === selectedIndex}
       className="search-option" onMouseDown={event => event.preventDefault()} onClick={() => activate(result)}>
       <Icon size={17} aria-hidden="true" />
-      <span className="search-option-copy"><strong>{result.title}</strong>{result.description && <small title={result.description}>{result.description}</small>}</span>
+      <span className="search-option-copy"><strong>{result.title}</strong>{result.description && <small title={result.description}>· {result.description}</small>}</span>
       {index === selectedIndex && <CornerDownLeft size={15} aria-hidden="true" />}
     </div>;
   }
 
   return <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
-    <DialogContent title="Search workspace" aria-describedby={undefined} className="workspace-search-dialog"
+    <DialogContent title="Search workspace" hideTitle aria-describedby={undefined} className="workspace-search-dialog"
       onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}
       onCloseAutoFocus={event => { event.preventDefault(); returnFocus(navigating.current); }}>
       <div className="palette-input"><Search size={18} aria-hidden="true" />
-        <input ref={input} role="combobox" type="text" spellCheck={false} autoComplete="off" placeholder="Search your workspace…" aria-label="Search your workspace"
+        <input ref={input} role="combobox" type="text" spellCheck={false} autoComplete="off" placeholder="Search workspace" aria-label="Search your workspace"
           aria-autocomplete="list" aria-expanded="true" aria-controls={listId} aria-activedescendant={activeOption} value={query}
           onChange={event => { setQuery(event.currentTarget.value); setCursor(undefined); }} onKeyDown={handleKeys} />
       </div>

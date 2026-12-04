@@ -34,7 +34,7 @@ import { Composer, readComposerPreferences, storeComposerPreferences } from './c
 import { SidebarPage } from './sidebar-pages';
 import { Button } from './components/arc/button/button';
 import { EmptyState } from './components/arc/empty-state/empty-state';
-import { actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveSkillProposal, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type AgentEvent, type Artifact, type LiveBrowserStatus } from './desktop';
+import { actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveSkillProposal, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type AgentEvent, type Artifact, type LiveBrowserStatus, type OutputChoice } from './desktop';
 import { reviewMessage, type DiffComment } from './diff-review';
 import { findHistorySource, pickHistory, type HistoryAnchor, type HistorySource } from './chat-history';
 import { artifactCardsByTurn, conversationMarkdown, mentionsLinks } from './transcript';
@@ -615,17 +615,17 @@ function App() {
     return true;
   }
 
-  async function createChat(mode: Mode = chat.mode, project?: string, draft = '', design = false) {
+  async function createChat(mode: Mode = chat.mode, project?: string, draft = '', design = false, output?: OutputChoice) {
     if (!draft) {
       const reusable = [chat, ...latestChats.current].find(item =>
-        item.mode === mode && (item.folder === (project ?? null) || (!project && item.id === chat.id)) && !!item.design === design &&
+        item.mode === mode && (item.folder === (project ?? null) || (!project && item.id === chat.id)) && !!item.design === design && item.output === output &&
         !item.archived && !item.entries.length && !item.prompt && !item.attachments?.length &&
         !item.queued?.length && !item.worktree && !item.renamed && !item.pinned &&
         !item.skill && !item.group && !item.diffComments?.length && !creating.current.has(item.id) &&
         !live[item.id]?.running && !questions[item.id] && item.id !== privateId.current);
       if (reusable) { select(reusable.id, mode); return; }
     }
-    const next = { ...newChat(chat, mode), prompt: draft, design };
+    const next = { ...newChat(chat, mode), prompt: draft, design, output };
     if (project) creating.current.add(next.id);
     setChats(items => [next, ...items]);
     select(next.id, mode);
@@ -1622,6 +1622,7 @@ function App() {
         <SidebarPage onProjectAction={manageProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
           project={selectedProject} connector={selectedConnector} onPreview={previewFile}
           onStartDesign={folder => void createChat('chat', folder, '', true)}
+          onStartArtifact={output => void createChat('chat', selectedProject, '', output === 'design', output)}
           onOpenProject={openProject} onPickProject={openFolderFromProjects}
           onNewProject={() => { setProjectError(''); setCatalogProjectOpen('hub'); }} onPinProject={pinProject} onSettings={() => openSettings('models')}
           onExtensions={() => navigate('plugins')} onUseSkill={skill => {

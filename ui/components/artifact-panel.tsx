@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Maximize2, MessageSquare, Minimize2, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
+import { BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, Minimize2, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { copyText, exportArtifact, openArtifact, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
 import { folderName } from '../sessions';
@@ -16,6 +16,7 @@ function artifactLabel(file: Artifact) {
   const name = folderName(file.path);
   const extension = artifactExtension(name);
   if (extension === 'docs') return { name: name.replace(/\.docs$/i, ''), extension: '', detail: 'Editable document', Icon: FileText };
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) return { name, extension, detail: 'Image', Icon: ImageIcon };
   if (['htm', 'html'].includes(extension)) return { name, extension, detail: 'Web prototype', Icon: Braces };
   if (['md', 'doc', 'docx', 'pdf', 'txt'].includes(extension)) return { name, extension, detail: 'Document', Icon: FileText };
   if (['csv', 'xlsx', 'xls', 'ods'].includes(extension)) return { name, extension, detail: 'Spreadsheet', Icon: Table2 };
@@ -33,18 +34,69 @@ export function artifactSource(file: Artifact) {
   return catalog?.origin === 'worktree' ? `${base} · Git worktree` : base;
 }
 
-export function ArtifactCard({ file, onPreview, compact = false, selected = false, showSource = !compact }: {
-  file: Artifact; onPreview: (file: Artifact) => void; compact?: boolean; selected?: boolean; showSource?: boolean;
+type Thumbnail = { image: string } | { text: string } | { cells: string[][] };
+
+function artifactThumbnail(preview: ArtifactPreview): Thumbnail | undefined {
+  switch (preview.kind) {
+    case 'media':
+      return /^image\/(png|jpeg|webp)$/.test(preview.media_type)
+        ? { image: 'data:' + preview.media_type + ';base64,' + preview.data } : undefined;
+    case 'text':
+      return { text: preview.content.trim().slice(0, 420) };
+    case 'editable_document': {
+      const first = preview.document.sections[0];
+      return { text: first ? (first.heading + '\n' + first.body).trim().slice(0, 420) : '' };
+    }
+    case 'table':
+      return { cells: preview.sheets[0]?.rows.slice(0, 4).map(row => row.slice(0, 4)) ?? [] };
+    default:
+      return undefined;
+  }
+}
+
+function ArtifactThumbnail({ file, extension, Icon }: { file: Artifact; extension: string; Icon: typeof File }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const [preview, setPreview] = useState<Thumbnail>();
+  const { project, path } = file;
+  const modified = file.catalog?.modified_at;
+
+  useEffect(() => {
+    const node = box.current;
+    if (!node || !['png', 'jpg', 'jpeg', 'webp', 'docs', 'md', 'txt', 'json', 'csv', 'html', 'htm'].includes(extension)) return;
+    let active = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void previewArtifact({ project, path }).then(result => {
+        if (active) setPreview(artifactThumbnail(result));
+      }).catch(() => { if (active) setPreview(undefined); });
+    });
+    observer.observe(node);
+    return () => { active = false; observer.disconnect(); };
+  }, [extension, project, path, modified]);
+
+  return <span ref={box} className="artifact-thumbnail" data-format={extension} aria-hidden="true">
+    {preview && 'image' in preview ? <img src={preview.image} alt="" /> :
+      preview && 'text' in preview && preview.text ? <span className="artifact-thumbnail-paper" data-code={['html', 'htm', 'json'].includes(extension) || undefined}>{preview.text}</span> :
+      preview && 'cells' in preview && preview.cells.length ? <span className="artifact-thumbnail-paper artifact-thumbnail-table">
+        {preview.cells.map((row, i) => <span key={i}>{row.map((cell, j) => <span key={j}>{cell.slice(0, 22)}</span>)}</span>)}
+      </span> : <span className="artifact-thumbnail-glyph"><Icon size={28} /></span>}
+  </span>;
+}
+
+export function ArtifactCard({ file, onPreview, compact = false, gallery = false, selected = false, showSource = !compact }: {
+  file: Artifact; onPreview: (file: Artifact) => void; compact?: boolean; gallery?: boolean; selected?: boolean; showSource?: boolean;
 }) {
   const [error, setError] = useState('');
   const { name, extension, detail, Icon } = artifactLabel(file);
-  return <div className="artifact-card" data-compact={compact || undefined} data-selected={selected || undefined}>
+  return <div className="artifact-card" data-compact={compact || undefined} data-gallery={gallery || undefined} data-selected={selected || undefined}>
     <button className="catalog-row catalog-button" type="button" onClick={() => onPreview(file)}
       aria-label={`Preview ${name}`} aria-current={selected || undefined} title={file.path}>
-      <span className="catalog-emblem artifact-emblem" data-format={extension}><Icon size={20} aria-hidden="true" /></span>
+      {gallery ? <ArtifactThumbnail key={file.catalog?.modified_at} file={file} extension={artifactExtension(file.path)} Icon={Icon} /> :
+        <span className="catalog-emblem artifact-emblem" data-format={extension}><Icon size={20} aria-hidden="true" /></span>}
       <span className="catalog-copy"><strong>{name}</strong><small>{showSource ? [artifactSource(file), file.catalog?.modified_at == null ? '' : new Date(file.catalog.modified_at).toLocaleDateString()].filter(Boolean).join(' · ')
         : [detail, extension.toUpperCase()].filter(Boolean).join(' · ')}</small></span>
-      {compact && <ChevronRight className="artifact-card-arrow" size={16} aria-hidden="true" />}
+      {compact && !gallery && <ChevronRight className="artifact-card-arrow" size={16} aria-hidden="true" />}
     </button>
     <Button size="sm" variant="ghost" title="Show in Folder" aria-label={'Show in Folder: ' + name} onClick={() => {
       setError('');

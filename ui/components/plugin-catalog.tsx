@@ -118,11 +118,9 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
     <div className="plugin-controls">
       <div className="catalog-search project-search">
         <Search size={16} aria-hidden="true" />
-        <Input type="search" label="Search plugins and skills" placeholder="Search plugins and skills…" value={query}
+        <Input type="search" label="Search plugins and skills" placeholder="Search plugins and skills" value={query}
           onChange={event => setQuery(event.currentTarget.value)} />
       </div>
-      <AnimatedChoices className="catalog-segments" label="Plugin type" value={kind}
-        choices={kinds.map(item => ({ value: item, label: item }))} onChange={value => { if (value !== kind) { setKind(value); setShowAll(false); } }} />
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon" data-filtered={state !== 'all' || undefined}
           aria-label="Filter plugins by status" title={`Status · ${pluginStates[state]}`}><ListFilter size={16} aria-hidden="true" /></Button></DropdownMenu.Trigger>
@@ -138,9 +136,11 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
         <Plus size={15} aria-hidden="true" />{kind === 'Connectors' ? 'Add server from package' : 'Add'}
       </Button>
     </div>
+      <AnimatedChoices className="catalog-segments" label="Plugin type" value={kind}
+        choices={kinds.map(item => ({ value: item, label: item }))} onChange={value => { if (value !== kind) { setKind(value); setShowAll(false); } }} />
     {error && <p className="activity-error" role="alert">{error}</p>}
     {plugins && kind === 'Connectors' ? <McpServers plugins={matches ?? []} project={project} focused={connector} busy={busy || disableSelection} onToggle={toggleConnector} onEnable={plugin => toggle(plugin, true)}/> : plugins ? <section className="catalog-group plugin-group tab-reveal" key={kind}>
-      <div className="plugin-heading"><h2>Installed</h2>
+      <div className="plugin-heading"><h2>Your plugins</h2>
         {matches && matches.length > 4 && !term && <Button type="button" size="sm" variant="ghost" onClick={() => setShowAll(value => !value)}>
           {showAll ? 'Show fewer' : `Show all (${matches.length})`}
         </Button>}
