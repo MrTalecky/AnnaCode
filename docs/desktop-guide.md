@@ -1,4 +1,4 @@
-# AnnieCode desktop guide
+# AnnaCode desktop guide
 
 See the [quick start](../README.md) to install AnnieCode and connect a model.
 
@@ -173,7 +173,7 @@ For binary copies, add `"base64_arg":"data"` to the binding, using the actual na
 
 Click the microphone beside Send to dictate directly into the message field. The first click downloads the 190 MB speech model if needed, and macOS requests microphone permission before recording. Words appear as the local Whisper model recognizes them. Click the microphone again to keep the draft, or press Escape to discard the dictation. Sending during dictation waits for the final words. Each recording lasts up to two minutes and stays in memory during processing. [Whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models)
 
-Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or choose **Auto**, **Русский**, or **English** for dictation.
+Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
 
 ## Plan and decisions
 

@@ -1,6 +1,10 @@
-# AnnieCode
+# AnnaCode
 
-AnnieCode is an MIT-licensed coding-agent harness with a macOS desktop app. If you like the Claude Code workflow, open a project, pick a model, and get to work. Use a local model through Ollama or LM Studio, bring your own OpenAI or Anthropic key, or connect an OpenAI-compatible endpoint.
+AnnaCode is an MIT-licensed coding-agent harness with a macOS desktop app. If you like the Claude Code workflow, open a project, pick a model, and get to work. Use a local model through Ollama or LM Studio, bring your own OpenAI or Anthropic key, or connect an OpenAI-compatible endpoint.
+
+![AnnaCode running two Code sessions side by side](docs/images/split.png)
+
+[See Live Preview](docs/images/preview.png) · [Project website](https://annacode.dev/)
 
 ## What you can do
 
@@ -12,15 +16,15 @@ AnnieCode is an MIT-licensed coding-agent harness with a macOS desktop app. If y
 
 ## Install on macOS
 
-If a `.dmg` is available on [GitHub Releases](https://github.com/MrTalecky/AnnieCode/releases), download the one for your Mac, open it and drag AnnieCode to Applications. The source install below is available now. The desktop app has been tested on Apple Silicon.
+If a `.dmg` is available on [GitHub Releases](https://github.com/MrTalecky/AnnaCode/releases), download the one for your Mac, open it and drag the app to Applications. The source install below is available now. The desktop app has been tested on Apple Silicon.
 
 ### From source
 
 You need Git, [Xcode Command Line Tools](https://v2.tauri.app/start/prerequisites/#macos), Rust with Cargo, Node.js 22.12 or newer, and CMake. If you use Homebrew, install the build tools with `brew install node@22 rust cmake` and put `$(brew --prefix node@22)/bin` on your `PATH`.
 
 ```sh
-git clone https://github.com/MrTalecky/AnnieCode.git
-cd AnnieCode
+git clone https://github.com/MrTalecky/AnnaCode.git
+cd AnnaCode
 sh scripts/install-macos.sh --open
 ```
 
@@ -30,7 +34,7 @@ This builds and verifies the app, installs it in `~/Applications`, and opens it.
 
 Give your coding agent this prompt on a Mac with shell access.
 
-> Install AnnieCode from https://github.com/MrTalecky/AnnieCode. Clone the repo or use the existing checkout. Check the README prerequisites, then run `sh scripts/install-macos.sh`. Report the resulting `.app` path. Leave model selection and API keys to me.
+> Install AnnaCode from https://github.com/MrTalecky/AnnaCode. Clone the repo or use the existing checkout. Check the README prerequisites, then run `sh scripts/install-macos.sh`. Report the resulting `.app` path. Leave model selection and API keys to me.
 
 The script prints the verified `.app` path and only launches the UI when given `--open`.
 
@@ -40,7 +44,7 @@ The script prints the verified `.app` path and only launches the UI when given `
 2. Switch to **Code** and attach a project folder. Try “Read the README, suggest one small improvement, and tell me how you would verify it.”
 3. Use **Workspace panels → Split-screen…** to open another session. Use **Browser** for a website or **Live preview** for your project's local server.
 
-AnnieCode saves chats and workspace state on your Mac. Model requests, including relevant project context, go to the provider you select. API keys saved in the desktop app use macOS Keychain. [Desktop guide](docs/desktop-guide.md)
+AnnaCode saves chats and workspace state on your Mac. Model requests, including relevant project context, go to the provider you select. API keys saved in the desktop app use macOS Keychain. [Desktop guide](docs/desktop-guide.md)
 
 ## Build and contribute
 
@@ -53,6 +57,6 @@ CMAKE_POLICY_VERSION_MINIMUM=3.5 MACOSX_DEPLOYMENT_TARGET=11.0 \
 
 `crates/harness-core` contains the Rust agent loop, model adapters and tools. `src-tauri` connects the core to macOS. `ui` contains the React desktop interface.
 
-[Desktop guide](docs/desktop-guide.md) · [Contributing](CONTRIBUTING.md) · [macOS roadmap](MACOS-V1-ROADMAP.md) · [Report an issue](https://github.com/MrTalecky/AnnieCode/issues)
+[Desktop guide](docs/desktop-guide.md) · [Contributing](CONTRIBUTING.md) · [macOS roadmap](MACOS-V1-ROADMAP.md) · [Report an issue](https://github.com/MrTalecky/AnnaCode/issues)
 
-AnnieCode is available under the [MIT License](LICENSE). Vendored components keep their own license notices.
+AnnaCode is available under the [MIT License](LICENSE). Vendored components keep their own license notices.
