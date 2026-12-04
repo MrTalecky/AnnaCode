@@ -1,12 +1,13 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { ExternalLink, MoreHorizontal, MousePointer2, Monitor, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, MoreHorizontal, MousePointer2, Monitor, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { attachPreviewFeedback, capturePreviewFeedback, checkDevPreview, devPreviewProfile, devPreviewStatus, launchDevPreviewProfile, openMessageLink, stopDevPreview, type Artifact, type ChatAttachment, type PreviewProfile, type PreviewRect, type PreviewStatus, type PreviewViewport as ViewportReport } from '../desktop';
+import { previewRoute, usePreviewNavigation, type PreviewNavigationKind } from '../preview-navigation';
 import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { PreviewViewport, previewPickerSecret, previewSizes, type PreviewDevice, type PreviewElement } from './preview-viewport';
 
-type Feedback = { element: PreviewElement; device: PreviewDevice; revision: string; png?: string };
+type Feedback = { element: PreviewElement; device: PreviewDevice; revision: number; url: string; png?: string };
 
 export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, sourceRevision, visible = true, canLaunchProfile, canSendFeedback, onSendFeedback, onRunning, onClose, onScreenshot }: {
   sessionId: string; project: string; projectName: string; panelMenu?: ReactNode; sourceRevision?: string; visible?: boolean; canLaunchProfile: boolean; canSendFeedback: boolean; onSendFeedback: (text: string, image: ChatAttachment) => void;
@@ -17,20 +18,27 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
   const [profile, setProfile] = useState<PreviewProfile | null>();
   const [launching, setLaunching] = useState(false);
   const [device, setDevice] = useState<PreviewDevice>('desktop');
-  const [reloadCount, setReloadCount] = useState(0);
   const [checking, setChecking] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
   const running = status?.phase === 'running';
+  const navigation = usePreviewNavigation(running ? status.url : undefined);
+  const [address, setAddress] = useState<string>();
   const stoppable = running || status?.phase === 'starting';
   const pickerAvailable = !!previewPickerSecret();
   const [selecting, setSelecting] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>();
   const capturing = !!feedback && !feedback.png;
-  const revision = `${sourceRevision ?? ''}:${reloadCount}`;
-  // Keep the frame still while the selected area is captured.
-  const frameRevision = capturing ? feedback.revision : revision;
+  const revision = navigation.revision;
+  const previousSource = useRef(sourceRevision);
+  const reloadAfterEdit = useEffectEvent(navigation.reload);
+  useEffect(() => {
+    if (capturing || previousSource.current === sourceRevision) return;
+    previousSource.current = sourceRevision;
+    reloadAfterEdit();
+  }, [sourceRevision, capturing]);
+  useEffect(() => { setAddress(undefined); }, [navigation.url]);
   const [comment, setComment] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
@@ -44,18 +52,51 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
     setComment('');
   }
 
+  function openAddress() {
+    if (!navigation.url || capturing || address === undefined) return;
+    const url = previewRoute(address, navigation.url);
+    if (!url) {
+      setError('Enter a route on this preview server, such as /settings.');
+      return;
+    }
+    setSelecting(false);
+    setError('');
+    setAddress(undefined);
+    navigation.open(url);
+  }
+
+  function go(offset: -1 | 1) {
+    setSelecting(false);
+    setError('');
+    setAddress(undefined);
+    navigation.move(offset);
+  }
+
+  function observeRoute(url: string, kind: PreviewNavigationKind, version: number) {
+    if (!navigation.url || version !== revision) return;
+    const route = previewRoute(url, navigation.url);
+    if (!route) return;
+    if (route !== navigation.url) {
+      if (capturing) clearFeedback();
+      setSelecting(false);
+    }
+    navigation.observed(route, kind, version);
+  }
+
   async function capture(element: PreviewElement, crop: PreviewRect) {
+    const url = navigation.url;
+    if (!url) return;
     const version = ++captureRevision.current;
     setSelecting(false);
     setError('');
     setSent(false);
-    setFeedback({ element, device, revision });
+    setFeedback({ element, device, revision, url });
     // Let the outline paint before WebKit snapshots the visible selection.
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     if (version !== captureRevision.current) return;
     try {
       const png = await capturePreviewFeedback(sessionId, crop);
-      if (version === captureRevision.current) setFeedback({ element, device, revision, png });
+      if (version === captureRevision.current) setFeedback({ element, device, revision, url, png });
     } catch (issue) {
       if (version !== captureRevision.current) return;
       clearFeedback();
@@ -128,10 +169,12 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
   }
 
   async function check() {
+    if (!navigation.url) return;
+    const { pathname, search, hash } = new URL(navigation.url);
     setError('');
     setChecking(true);
     try {
-      const report = await checkDevPreview(sessionId);
+      const report = await checkDevPreview(sessionId, pathname + search + hash);
       setStatus(current => current?.phase === 'running' ? { ...current, report } : current);
       setExpanded(true);
     } catch (issue) {
@@ -170,7 +213,7 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
           <Menu.Item className="chat-context-item" disabled={!running || checking || selecting || capturing}
             onSelect={() => void check()}><Monitor size={14} aria-hidden="true" />{checking ? 'Checking…' : 'Check both sizes'}</Menu.Item>
           <Menu.Item className="chat-context-item" disabled={!running}
-            onSelect={() => status && void openMessageLink(status.url).catch(issue => setError(String(issue)))}>
+            onSelect={() => navigation.url && void openMessageLink(navigation.url).catch(issue => setError(String(issue)))}>
             <ExternalLink size={14} aria-hidden="true" />Open preview in browser
           </Menu.Item>
           <Menu.Item className="chat-context-item" disabled={!stoppable || stopping || capturing}
@@ -179,9 +222,28 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
       </Menu.Root>}
     </div>
     {status && <div className="live-preview-address">
-      <Button variant="ghost" size="sm" className="preview-icon" aria-label="Reload preview" title="Reload preview" disabled={!running || capturing}
-        onClick={() => { setSelecting(false); setReloadCount(value => value + 1); }}><RotateCw size={15} aria-hidden="true" /></Button>
-      <span className="live-preview-url" title={status.url}>{status.url.replace(/^https?:\/\//, '')}</span>
+      <div className="live-preview-history" role="group" aria-label="Preview navigation">
+        <Button type="button" variant="ghost" size="sm" className="preview-icon" aria-label="Preview back" title="Back"
+          disabled={!navigation.canBack || capturing} onClick={() => go(-1)}><ArrowLeft size={15} aria-hidden="true" /></Button>
+        <Button type="button" variant="ghost" size="sm" className="preview-icon" aria-label="Preview forward" title="Forward"
+          disabled={!navigation.canForward || capturing} onClick={() => go(1)}><ArrowRight size={15} aria-hidden="true" /></Button>
+        <Button type="button" variant="ghost" size="sm" className="preview-icon" aria-label="Reload preview" title="Reload preview"
+          disabled={!running || capturing} onClick={() => {
+            setSelecting(false);
+            setAddress(undefined);
+            navigation.reload();
+          }}><RotateCw size={15} aria-hidden="true" /></Button>
+      </div>
+      <form className="live-preview-location" onSubmit={event => { event.preventDefault(); openAddress(); }}>
+        <input className="live-preview-url" type="text" inputMode="url" aria-label="Preview address" autoComplete="off"
+          spellCheck={false} autoCorrect="off" disabled={!running || capturing} title={navigation.url ?? status.url}
+          value={address ?? navigation.url ?? status.url} onChange={event => setAddress(event.currentTarget.value)}
+          onKeyDown={event => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            setAddress(undefined);
+          }} />
+      </form>
       <AnimatedChoices label="Preview viewport" className="preview-devices" value={device}
         onChange={next => { if (!capturing) { setSelecting(false); setDevice(next); } }} choices={[
           { value: 'desktop', label: 'Desktop preview', hint: 'Desktop · ' + previewSizes.desktop.width + ' × ' + previewSizes.desktop.height, icon: <Monitor size={14} aria-hidden="true" /> },
@@ -196,9 +258,9 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
     {(selecting || capturing) && running && <p className="preview-picker-instruction" role="status">
       {capturing ? 'Capturing selection…' : 'Click an element in the preview. Press Esc to cancel.'}
     </p>}
-    {running && status ? <PreviewViewport key={status.url} url={status.url} revision={frameRevision} device={device} selecting={visible && selecting}
-      selected={feedback?.device === device && feedback.revision === frameRevision ? feedback.element.rect : undefined}
-      onSelect={(element, crop) => void capture(element, crop)} onCancel={() => setSelecting(false)} onError={setError} /> :
+    {running && navigation.frameUrl ? <PreviewViewport key={status.url} url={navigation.frameUrl} revision={revision} device={device} selecting={visible && selecting}
+      selected={feedback?.device === device && feedback.revision === revision && feedback.url === navigation.url ? feedback.element.rect : undefined}
+      onNavigate={observeRoute} onSelect={(element, crop) => void capture(element, crop)} onCancel={() => setSelecting(false)} onError={setError} /> :
       <div className="live-preview-empty">
         <Monitor size={27} aria-hidden />
         {status?.phase === 'starting' || launching ? <p role="status">Waiting for the development server…</p>

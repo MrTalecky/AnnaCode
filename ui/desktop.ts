@@ -380,8 +380,8 @@ export function devPreviewStatus(sessionId: string) {
   return invoke<PreviewStatus | null>('dev_preview_status', { sessionId });
 }
 
-export function checkDevPreview(sessionId: string) {
-  return invoke<PreviewReport>('check_dev_preview', { sessionId });
+export function checkDevPreview(sessionId: string, path: string) {
+  return invoke<PreviewReport>('check_dev_preview', { sessionId, path });
 }
 
 export function stopDevPreview(sessionId: string) {

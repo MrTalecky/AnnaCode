@@ -1291,25 +1291,32 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .live-preview-dot[data-phase="starting"] { background: var(--warning); }
 .live-preview-dot[data-phase="failed"] { background: var(--danger); }
 .live-preview-status { color: var(--text-secondary); font-size: var(--text-xs); text-transform: capitalize; }
+.live-preview-history { display: flex; align-items: center; flex: none; gap: 1px; }
+.live-preview-location { flex: 1; min-width: 0; }
 .live-preview-url {
-  flex: 1;
+  display: block;
+  width: 100%;
   min-width: 0;
+  min-height: 27px;
   overflow: hidden;
   color: var(--foreground);
   background: var(--surface-muted);
   font: var(--text-xs)/1.4 ui-monospace, Menlo, monospace;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 5px 8px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
   border-radius: 6px;
 }
+.live-preview-url:focus { outline: none; border-color: var(--accent); text-overflow: clip; }
 .preview-icon { width: 28px; min-width: 28px; height: 26px; padding: 0; flex: none; color: var(--text-secondary); }
 .preview-devices.animated-choices { padding: 1px; border: 0; }
 .preview-devices.animated-choices button { min-width: 25px; padding: 3px; }
 .live-preview-logs summary svg { vertical-align: text-bottom; margin-inline-end: 4px; }
+@container (max-width: 300px) {
+  .live-preview-address { gap: 3px; flex-wrap: wrap; }
+  .live-preview-location { order: 1; flex-basis: 100%; }
+}
 @container (max-width: 215px) {
-  .live-preview-address { gap: 1px; flex-wrap: wrap; }
-  .live-preview-url { flex-basis: calc(100% - 32px); }
   .live-preview-status { display: none; }
 }
 .live-preview-error { margin: var(--space-3); overflow-wrap: anywhere; }

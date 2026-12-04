@@ -9,9 +9,15 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(await fs.readFile(root+'/src-tauri/tauri.conf.json')).app.security.csp;
 const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
-  if (path === '/fixture-preview.html') {
+  const previews = {
+    '/fixture-preview.html': '<h1>Development preview fixture</h1>',
+    '/fixture-settings': '<h1>Preview settings</h1><a href="/fixture-guide">Open preview guide</a>',
+    '/fixture-guide': `<h1>Preview guide</h1><button onclick="history.pushState({},'','/fixture-spa?tab=overview#example')">Open SPA route</button>`,
+    '/fixture-spa': '<h1>SPA route loaded directly</h1>',
+  };
+  if (previews[path]) {
     res.setHeader('content-type','text/html');
-    res.end('<!doctype html><title>Fixture preview</title><h1>Development preview fixture</h1>');
+    res.end('<!doctype html><title>Fixture preview</title>' + previews[path]);
     return;
   }
   if (path !== '/' && !path.startsWith('/assets/')) { res.writeHead(404); res.end(); return; }
@@ -31,6 +37,14 @@ try {
       const context = await browser.newContext({viewport:{width:1200,height:850},reducedMotion:'reduce'});
       const page = await context.newPage();
       page.setDefaultTimeout(7500);
+      const pickerScript = await fs.readFile(root+'/src-tauri/src/preview_picker.js','utf8');
+      await context.addInitScript({content: pickerScript + `
+        if (window === window.top && location.origin === ${JSON.stringify(origin)}) {
+          Object.defineProperty(window,'__AGENT_HARNESS_PREVIEW_PICKER__',{value:'fixture-preview-secret'});
+        } else {
+          installPreviewPicker('fixture-preview-secret');
+        }
+      `});
       await page.context().addInitScript(({origin,chatId,pdf})=>{
         if (window!==window.top || location.origin!==origin) return;
         Object.defineProperty(navigator,'userAgent',{value:'Macintosh fixture'});
@@ -98,8 +112,12 @@ try {
           }
           if(command==='detached_workspace')return JSON.parse(localStorage.getItem('test/dock-session'));
           if(command==='dock_workspace'){localStorage.setItem('test/dock-return',String(Date.now()));return;}
-          if(command==='dev_preview_status')return {url:origin+'/fixture-preview.html',phase:'running',logs:'Preview started in the session worktree.',error:null,report:null};
+          if(command==='dev_preview_status')return {url:origin+'/fixture-preview.html',phase:'running',logs:'Preview started in the session worktree.',error:null,report:window.previewReport??null};
           if(command==='dev_preview_profile')return null;
+          if(command==='check_dev_preview'){
+            window.previewCheckedPath=args.path;
+            return window.previewReport={url:origin+args.path,viewports:[]};
+          }
           if(command==='worktree_diff')return {workspace:'/tmp/worktree', base:'123abcd',status:' M src/main.ts',patch:'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -8 +8,2 @@\n-const old = 1;\n+const value = 2;\n+return value;\n@@ -15,0 +17 @@\n+return;\n'};
           if(command==='live_browser_surface'){
             if(args.surface) window.browserFrame=args.surface.frame;
@@ -186,6 +204,51 @@ try {
       await page.keyboard.press('Meta+Shift+KeyP');
       const livePreview=page.getByRole('complementary',{name:'Live preview pane'});
       await livePreview.frameLocator('iframe').getByRole('heading',{name:'Development preview fixture'}).waitFor();
+      const previewAddress=livePreview.getByRole('textbox',{name:'Preview address'});
+      const back=livePreview.getByRole('button',{name:'Preview back'});
+      const forward=livePreview.getByRole('button',{name:'Preview forward'});
+      const frame=livePreview.frameLocator('iframe');
+      assert.equal(await back.isDisabled(),true);
+      assert.equal(await forward.isDisabled(),true);
+      const startAddress=await previewAddress.inputValue();
+      const settingsPath='/fixture-settings?section=editor#shortcuts';
+      await previewAddress.fill(settingsPath);
+      await previewAddress.press('Enter');
+      await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
+      assert.equal(await previewAddress.inputValue(),origin+settingsPath);
+      await back.click();
+      await frame.getByRole('heading',{name:'Development preview fixture'}).waitFor();
+      assert.equal(await previewAddress.inputValue(),startAddress);
+      assert.equal(await back.isDisabled(),true);
+      await forward.click();
+      await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
+      await frame.getByRole('link',{name:'Open preview guide'}).click();
+      await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
+      await page.waitForFunction(url=>document.querySelector('[aria-label="Preview address"]').value===url,origin+'/fixture-guide');
+      await frame.getByRole('button',{name:'Open SPA route'}).click();
+      const spaPath='/fixture-spa?tab=overview#example';
+      await page.waitForFunction(url=>document.querySelector('[aria-label="Preview address"]').value===url,origin+spaPath);
+      await back.click();
+      await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
+      await forward.click();
+      await frame.getByRole('heading',{name:'SPA route loaded directly'}).waitFor();
+      await livePreview.getByRole('button',{name:'Preview actions'}).click();
+      await page.getByRole('menuitem',{name:'Check both sizes'}).click();
+      assert.equal(await page.evaluate(()=>window.previewCheckedPath),spaPath);
+      await back.click();
+      await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
+      await previewAddress.fill('https://example.invalid/other-project');
+      await previewAddress.press('Enter');
+      await livePreview.getByText('Enter a route on this preview server, such as /settings.').waitFor();
+      await previewAddress.press('Escape');
+      assert.equal(await previewAddress.inputValue(),origin+'/fixture-guide');
+      await previewAddress.fill(origin.replace('127.0.0.1','localhost')+settingsPath);
+      await previewAddress.press('Enter');
+      await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
+      assert.equal(await forward.isDisabled(),true);
+      await livePreview.getByRole('button',{name:'Reload preview'}).click();
+      await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
+      assert.equal(await previewAddress.inputValue(),origin+settingsPath);
       await livePreview.getByRole('button',{name:'Mobile preview'}).click();
       assert.equal(await livePreview.getByRole('button',{name:'Mobile preview'}).getAttribute('aria-pressed'),'true');
       await livePreview.getByText('Session server logs').click();

@@ -7,13 +7,39 @@ function installPreviewPicker(secret) {
   }
   if (window.parent !== window.top || location.protocol !== 'http:' || location.hostname !== '127.0.0.1') return;
 
+  let navigationPort;
+  let lastUrl = location.href;
+  function reportNavigation(kind) {
+    const url = location.href;
+    if (url === lastUrl) return;
+    lastUrl = url;
+    navigationPort?.postMessage({ kind, url });
+  }
+  for (const [method, kind] of [['pushState', 'push'], ['replaceState', 'replace']]) {
+    const original = history[method];
+    history[method] = function (...args) {
+      const result = Reflect.apply(original, this, args);
+      reportNavigation(kind);
+      return result;
+    };
+  }
+  window.addEventListener('popstate', () => reportNavigation('pop'));
+  window.addEventListener('hashchange', () => reportNavigation('push'));
+
   let stop;
   window.addEventListener('message', event => {
-    if (event.source !== window.parent || event.data?.type !== 'agent-harness:pick-element' ||
-        event.data.secret !== secret || event.ports.length !== 1) return;
+    if (event.source !== window.parent || event.data?.secret !== secret || event.ports.length !== 1) return;
+    const port = event.ports[0];
+    if (event.data.type === 'agent-harness:observe-preview') {
+      navigationPort?.close();
+      navigationPort = port;
+      lastUrl = location.href;
+      port.postMessage({ kind: 'ready', url: lastUrl });
+      return;
+    }
+    if (event.data.type !== 'agent-harness:pick-element') return;
     stop?.();
 
-    const port = event.ports[0];
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
     let hovered;

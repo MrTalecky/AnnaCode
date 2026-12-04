@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { PreviewRect } from '../desktop';
+import type { PreviewNavigationKind } from '../preview-navigation';
 
 export const previewSizes = { desktop: { width: 1365, height: 900 }, mobile: { width: 390, height: 844 } };
 export type PreviewDevice = keyof typeof previewSizes;
@@ -12,8 +13,9 @@ export function previewPickerSecret() {
   return (window as Window & { __AGENT_HARNESS_PREVIEW_PICKER__?: string }).__AGENT_HARNESS_PREVIEW_PICKER__;
 }
 
-export function PreviewViewport({ url, revision, device, selecting, selected, onSelect, onCancel, onError }: {
-  url: string; revision: string; device: PreviewDevice; selecting: boolean; selected?: PreviewRect;
+export function PreviewViewport({ url, revision, device, selecting, selected, onNavigate, onSelect, onCancel, onError }: {
+  url: string; revision: number; device: PreviewDevice; selecting: boolean; selected?: PreviewRect;
+  onNavigate: (url: string, kind: PreviewNavigationKind, revision: number) => void;
   onSelect: (element: PreviewElement, crop: PreviewRect) => void; onCancel: () => void; onError: (message: string) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
@@ -32,6 +34,30 @@ export function PreviewViewport({ url, revision, device, selecting, selected, on
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  const lastLoadedRevision = useRef<number | null>(null);
+  const reportRoute = useEffectEvent((data: { url?: unknown; kind?: unknown }, version: number) => {
+    if (version !== revision || typeof data?.url !== 'string') return;
+    if (data.kind === 'ready') {
+      // A redirect during a toolbar navigation updates its entry. Document links add an entry.
+      const kind = lastLoadedRevision.current === revision ? 'push' : 'replace';
+      lastLoadedRevision.current = revision;
+      onNavigate(data.url, kind, version);
+    } else if (data.kind === 'push' || data.kind === 'replace' || data.kind === 'pop') {
+      onNavigate(data.url, data.kind, version);
+    }
+  });
+
+  useEffect(() => {
+    const target = frame.current?.contentWindow;
+    const secret = previewPickerSecret();
+    if (!secret || !target || !loadCount) return;
+
+    const channel = new MessageChannel();
+    channel.port1.onmessage = ({ data }) => reportRoute(data, revision);
+    target.postMessage({ type: 'agent-harness:observe-preview', secret }, new URL(url).origin, [channel.port2]);
+    return () => { channel.port1.close(); };
+  }, [loadCount, revision, url]);
 
   const onMessage = useEffectEvent((event: MessageEvent, ready: () => void) => {
     const data = event.data;
