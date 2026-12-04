@@ -320,7 +320,11 @@ try {
       await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
       await frame.locator('body').evaluate(body=>{body.dataset.tabWasMounted='true'});
 
-      await previewTabs.getByRole('tab',{name:settingsPath,exact:true}).click();
+      const settingsTab = previewTabs.getByRole('tab',{name:settingsPath,exact:true});
+      await page.keyboard.press('Tab');
+      await settingsTab.focus();
+      assert.equal(await settingsTab.evaluate(tab=>getComputedStyle(tab).outlineWidth),'2px');
+      await settingsTab.click();
       await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
       await back.click();
       await frame.getByRole('heading',{name:'Preview guide'}).waitFor();
@@ -910,7 +914,17 @@ try {
       await main.getByRole('button',{name:'Show as list'}).click();
       assert.equal(await card.locator('.artifact-thumbnail').count(),0);
       await main.getByRole('button',{name:/^Document Start a draft$/}).click();
-      await page.getByRole('button',{name:'Output format: Docs'}).waitFor();
+      const outputFormat = page.locator('button[aria-label="Output format: Docs"]');
+      const idleBackground = await outputFormat.evaluate(button => getComputedStyle(button).backgroundColor);
+      await outputFormat.click();
+      const outputMenu = page.getByRole('menu').filter({has: page.getByRole('menuitemradio', {name:/Editable document/})});
+      await outputMenu.waitFor();
+      assert.equal(await outputFormat.getAttribute('aria-expanded'), 'true');
+      assert.notEqual(await outputFormat.evaluate(button => getComputedStyle(button).backgroundColor), idleBackground);
+      assert.equal(await outputMenu.evaluate(menu => getComputedStyle(menu).animationName), 'none');
+      await page.keyboard.press('Escape');
+      await outputMenu.waitFor({state:'hidden'});
+
 
       await nav.getByRole('button',{name:'Plugins',exact:true}).click();
       await main.getByRole('heading',{name:'Your plugins'}).waitFor();
@@ -989,6 +1003,7 @@ try {
       await page.waitForFunction(()=>document.querySelector('.session-split-divider')?.getAttribute('aria-orientation')==='horizontal');
       const ratio=Number(await splitDivider.getAttribute('aria-valuenow'));
       await splitDivider.press('ArrowDown');
+      assert.equal(await splitDivider.evaluate(divider=>getComputedStyle(divider).outlineWidth),'2px');
       assert.ok(Number(await splitDivider.getAttribute('aria-valuenow'))>ratio);
       assert.ok((await beta.boundingBox()).y<(await alpha.boundingBox()).y);
       await page.setViewportSize({width:1440,height:900});
