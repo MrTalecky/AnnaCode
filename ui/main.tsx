@@ -2,7 +2,7 @@ import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground } from './desktop';
 import { TurnEntries } from './components/turn-entries';
 import { PanelDivider } from './components/panel-divider';
-import { Archive, ArrowDown, Code2, FolderOpen, FolderPlus, Ghost, Waypoints, X } from 'lucide-react';
+import { Archive, ArrowDown, Code2, FolderOpen, FolderPlus, Ghost, GitCompareArrows, Play, Waypoints, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -26,8 +26,8 @@ import { ProjectActionDialog, type ProjectAction } from './components/project-ac
 import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
 import type { ProjectActivity } from './components/project-catalog';
 import { WorkspaceSearch } from './components/workspace-search';
-import { addScenarioEvent, addSubagentEvent, isEmptyReplyError, recordReasoning, scenarioAttempt, traceText, type BrowserScenarioActivity, type SubagentActivity, type TraceEntry, type TraceOutcome, type TraceStep } from './activity-trace';
-import { WorkspaceToolbar } from './components/workspace-toolbar';
+import { addScenarioEvent, addSubagentEvent, fileAction, isEmptyReplyError, recordReasoning, scenarioAttempt, traceText, type BrowserScenarioActivity, type SubagentActivity, type TraceEntry, type TraceOutcome, type TraceStep } from './activity-trace';
+import { CodeWorkspaceMenu, WorkspaceToolbar } from './components/workspace-toolbar';
 import { CodeActivity } from './components/code-activity';
 import { CodeWaitingSessions } from './components/code-waiting-sessions';
 import { Composer, readComposerPreferences, storeComposerPreferences } from './components/composer';
@@ -425,6 +425,24 @@ function App() {
       return;
     }
     if (!shortcutsAvailable) return;
+    if (!searchOpen && !incognito && view === 'session' && chat.mode === 'code' && chat.folder
+      && !document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) {
+      if (event.shiftKey && key === 'd') {
+        event.preventDefault();
+        animatePanels(() => toggleProjectPane('git'));
+        return;
+      }
+      if (event.shiftKey && key === 'p' && canPreview) {
+        event.preventDefault();
+        toggleDevPreview();
+        return;
+      }
+      if (event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === 'Backquote' && !chat.archived) {
+        event.preventDefault();
+        animatePanels(() => toggleProjectPane('terminal'));
+        return;
+      }
+    }
     if (key === 'i' && event.shiftKey && !searchOpen) {
       event.preventDefault();
       if (incognito) leaveIncognito();
@@ -841,6 +859,23 @@ function App() {
     setDevPreviewChat(chatId);
   }
 
+  function toggleDevPreview() {
+    animatePanels(() => {
+      if (devPreviewOpen) setDevPreviewChat(undefined);
+      else openDevPreview(chat.id);
+    });
+  }
+
+  function showTaskActivity() {
+    window.requestAnimationFrame(() => {
+      const row = Array.from(transcript.current?.querySelectorAll<HTMLButtonElement>('.finished-activity > button') ?? []).at(-1);
+      if (!row) return;
+      if (row.getAttribute('aria-expanded') === 'false') row.click();
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
   function openChanges(reviewId = '') {
     if (chat.mode !== "code") { setDevPreviewChat(undefined); setPreview(undefined); setPreviewTab(undefined); }
     if (!changesOpen) changesTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1202,6 +1237,10 @@ function App() {
         case 'output_selected':
           record({ id: id(), kind: 'output-selected', output: event.output, at: elapsed() });
           break;
+        case 'turn_usage':
+          trace = { ...trace, outputTokens: event.output_tokens };
+          updateTrace(trace.steps);
+          break;
         case 'response_started':
           response = null;
           record({ id: id(), kind: 'model', at: elapsed(), round: ++round });
@@ -1267,7 +1306,7 @@ function App() {
           const usesBrowser = event.name === 'inspect_preview';
           if (usesBrowser) updateLive(chatId, { status: 'Using browser' });
           record({ id: entryId, kind: 'tool', callId: event.id, name: event.name, input: traceText(event.input), at,
-            browserAt: usesBrowser ? at : undefined });
+            browserAt: usesBrowser ? at : undefined, fileAction: fileAction(event.name, event.input) });
           break;
         }
         case 'tool_finished': {
@@ -1343,6 +1382,7 @@ function App() {
           break;
         }
         case 'dev_preview_ready':
+          updateLive(chatId, { previewActive: true });
           if (visibleCodeSession.current === chatId) openDevPreview(chatId);
           break;
         case 'preview_draft':
@@ -1545,6 +1585,25 @@ function App() {
     }
   }
 
+  const projectPanes = changesOpen && changes ? changes.panes : [];
+  function revealCurrentProject() {
+    if (!chat.folder) return;
+    setMenuError('');
+    void revealProject(chat.worktree ?? chat.folder).catch(error => setMenuError(String(error)));
+  }
+  const offerIncognito = empty && view === 'session' ? () => void enterIncognito() : undefined;
+  const codePanels = {
+    chat, panes: projectPanes, busy: state.running || picking || !!question, canPreview,
+    previewOpen: devPreviewOpen, browserOpen, canExport, exporting,
+    onPane: (pane: ProjectPane) => animatePanels(() => toggleProjectPane(pane)),
+    onPreview: toggleDevPreview, onBrowser: canBrowse ? toggleBrowser : undefined,
+    onActivity: chat.entries.some(entry => ['trace', 'tool', 'thought', 'task-start'].includes(entry.kind)) ? showTaskActivity : undefined,
+    onPlan: chat.archived || chat.connection.chatOnly ? undefined
+      : () => updateChat(chat.id, { plan: !chat.plan, bypassPermissions: false }),
+    onRevealProject: revealCurrentProject, onWorktree: () => void isolateCodeSession(chat),
+    onExport: () => void saveConversation(), onIncognito: offerIncognito,
+  };
+
       const dockPreview = previewPanelOpen ? <div className="changes-panel preview-stack">
         {(recentPages.length > 0 || sessionWebTabs.length > 0 || hasArtifactPreview && hasDevPreview) && <PreviewTabs pages={recentPages} web={sessionWebTabs}
           selected={activeWebTab?.id ?? browserPage?.id ?? (devPreviewOpen ? 'live' : 'artifact')}
@@ -1555,6 +1614,9 @@ function App() {
         file={preview.file} updates={preview.updates} onClose={closePreview} onRefine={refineDesign}
         onHandoff={preview.file.project.startsWith('chat:') ? undefined : handoffDesign} />}
       {hasDevPreview && chat.folder && <DevPreviewPanel key={chat.worktree ?? chat.id} visible={devPreviewOpen} sessionId={chat.id} project={chat.folder} sourceRevision={state.previewRevision}
+        projectName={projectActivity[chat.folder]?.name || folderName(chat.folder)}
+        onRunning={previewActive => { if (state.previewActive !== previewActive) updateLive(chat.id, { previewActive }); }}
+        panelMenu={<CodeWorkspaceMenu {...codePanels} label="Preview panels" />}
         canLaunchProfile={!state.running && !chat.plan && !questions[chat.id]}
         canSendFeedback={!!chat.connection.model.trim()}
         onSendFeedback={(text, image) => enqueue(chat, { id: id(), text, files: [image] })}
@@ -1594,20 +1656,22 @@ function App() {
         <Button type="button" size="sm" variant="ghost" aria-label="Close incognito chat" title="Close incognito (⌘/Ctrl+Shift+I)"
           onClick={leaveIncognito}><X size={18} aria-hidden="true" /></Button>
       </header> : <>
-      <WorkspaceToolbar chat={chat} data={chatMenu} view={view} sidebarHidden={sidebarHidden} canBack={canBack} canForward={canForward}
-        busy={state.running || picking} canExport={canExport} exporting={exporting} changesOpen={changesOpen} devPreviewOpen={devPreviewOpen} attention={attention}
-        panes={changesOpen ? changes?.panes : []} onPane={pane => animatePanels(() => toggleProjectPane(pane))}
-        onWorktree={() => void isolateCodeSession(chat)}
+      <WorkspaceToolbar chat={chat} data={chatMenu} onOpenProject={openProject}
+        codeActions={<>
+          {chat.folder && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Toggle diff" title="Toggle diff (⌘/Ctrl+Shift+D)"
+            aria-pressed={projectPanes.includes('git')} onClick={() => codePanels.onPane('git')}><GitCompareArrows size={17} aria-hidden="true" /></Button>}
+          {canPreview && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Toggle preview" title="Toggle preview (⌘/Ctrl+Shift+P)"
+            aria-pressed={devPreviewOpen} onClick={toggleDevPreview}><Play size={16} aria-hidden="true" />
+            {devPreviewOpen && state.previewActive && <span className="code-preview-indicator" title="Development server running" />}
+          </Button>}
+          <CodeWorkspaceMenu {...codePanels} />
+        </>} view={view} sidebarHidden={sidebarHidden} canBack={canBack} canForward={canForward}
+        busy={state.running || picking} canExport={canExport} exporting={exporting} changesOpen={changesOpen} attention={attention}
         browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
-        onDevPreview={() => devPreviewOpen ? setDevPreviewChat(undefined) : openDevPreview(chat.id)}
         onSidebar={toggleSidebar} onHistory={traverseHistory} onSearch={openSearch} onMode={switchMode}
         onChatAction={action => chatMenuAction(chat.id, action)} onChanges={() => changesOpen ? closeChanges() : openChanges()}
-        onRevealProject={() => {
-          if (!chat.folder) return;
-          setMenuError('');
-          void revealProject(chat.worktree ?? chat.folder).catch(error => setMenuError(String(error)));
-        }} onExport={() => void saveConversation()}
-        onIncognito={empty && view === 'session' ? () => void enterIncognito() : undefined} />
+        onRevealProject={revealCurrentProject} onExport={codePanels.onExport}
+        onIncognito={offerIncognito} />
       <Sidebar activity={projectActivity} onProjectAction={manageProject} onNewProject={() => setCatalogProjectOpen('code')} onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden} onSelect={chatId => select(chatId, chat.mode)}
         onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
         onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}
@@ -1632,7 +1696,7 @@ function App() {
             navigate('session');
           }}
           onDeactivate={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))} />
-      ) : <main className="session" data-empty={empty || undefined} data-code-home={codeHome || undefined}>
+      ) : <main className="session" data-empty={empty || undefined} data-code-home={codeHome || undefined} data-session-mode={chat.mode}>
         <div className="transcript-shell">
           {exportError?.chatId === chat.id && <p className="activity-error export-error" role="status">{exportError.message}</p>}
           <div className="transcript" ref={transcript} role="region" aria-label="Activity" tabIndex={0} onScroll={event => {
@@ -1642,7 +1706,7 @@ function App() {
           }}>
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
-                <TurnEntries entries={chat.entries} render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
+                <TurnEntries code={chat.mode === "code"} entries={chat.entries} render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
                   selected={entry.id === browserPage?.id} onOpen={() => {
                     if (closedPageTabs.has(entry.id)) setClosedPageTabs(previous => {
                       const next = new Set(previous);
@@ -1652,7 +1716,7 @@ function App() {
                     setPreviewTab({ chatId: chat.id, id: entry.id, focus: true });
                   }} />
                   : entry.kind === 'artifact' ? <ArtifactCard compact key={entry.id} file={entry.file} onPreview={previewFile}
-                  selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry sessionId={chat.id} key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
+                  selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
                   onSideQuestion={canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
                     const text = entry.kind === 'chat-card' ? cardMarkdown(entry.card, entry.caption) : entry.text;
                     const anchor = { id: entry.id, role: entry.kind === 'user' ? 'You' : 'Agent', text: Array.from(text).slice(0, 800).join('') };

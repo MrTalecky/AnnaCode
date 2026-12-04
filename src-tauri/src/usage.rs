@@ -81,6 +81,11 @@ pub(crate) struct TurnUsage {
 }
 
 impl TurnUsage {
+    pub(crate) fn output_tokens(&self) -> Option<u64> {
+        (self.attempts > 0 && self.output.responses == self.attempts)
+            .then_some(self.output.tokens)
+    }
+
     fn new(model: ConnectionModel) -> Self {
         Self {
             at: now(),
@@ -222,6 +227,27 @@ pub(crate) fn list_usage(state: State<'_, AppState>) -> UsageSnapshot {
 mod tests {
     use super::*;
     use crate::Session;
+
+    #[test]
+    fn output_tokens_are_reported_only_when_every_request_is_metered() {
+        let mut record = TurnUsage::new(ConnectionModel {
+            key: "model".into(),
+            name: "test-model".into(),
+            provider: "OpenAI-compatible".into(),
+        });
+        assert_eq!(record.output_tokens(), None);
+        record.attempts = 2;
+        for tokens in [3, 0] {
+            record.complete(&ResponseUsage {
+                output_tokens: Some(tokens),
+                ..ResponseUsage::default()
+            });
+        }
+        assert_eq!(record.output_tokens(), Some(3));
+        record.attempts += 1;
+        record.complete(&ResponseUsage::default());
+        assert_eq!(record.output_tokens(), None);
+    }
 
     #[test]
     fn failed_turn_keeps_partial_usage_and_removes_it_with_the_session() {

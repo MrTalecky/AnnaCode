@@ -469,7 +469,8 @@ function HistorySourceDetails({ source }: { source?: HistorySource }) {
   </div>;
 }
 
-export function ActivityEntry({ sessionId, entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
+export function ActivityEntry({ code, sessionId, entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
+  code?: boolean;
   sessionId?: string;
   entry: Entry; pending?: boolean; status?: string; onReview?: (id: string) => void;
   replyActions?: boolean; onSideQuestion?: () => void; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
@@ -484,7 +485,7 @@ export function ActivityEntry({ sessionId, entry, pending = false, status, onRev
   onQuizProgress?: (value: QuizProgress) => void;
   onSaveVisual?: (title: string, html: string) => Promise<Artifact>;
 }) {
-  if (entry.kind === 'trace') return <ThoughtTrace trace={entry} status={status} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
+  if (entry.kind === 'trace') return <ThoughtTrace code={code} trace={entry} status={status} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
   if (entry.kind === 'thought') return <ThoughtLine duration={entry.duration} />;
   if (entry.kind === 'chat-card') return <><ChatCardView savedSkills={entry.savedSkills} onSaveSkill={onSaveSkill} progress={entry.quizProgress} onQuizProgress={onQuizProgress} card={entry.card} caption={entry.caption} onFollowUp={onVisualFollowUp} onSave={onSaveVisual} />
     {onSideQuestion && <div className="reply-actions" aria-label="Card actions"><SideQuestionAction onClick={onSideQuestion}/></div>}</>;

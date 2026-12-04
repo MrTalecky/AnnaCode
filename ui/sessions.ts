@@ -131,6 +131,7 @@ export type LiveChat = {
   diff: WorktreeDiff | null;
   diffError: string | null;
   previewRevision?: string;
+  previewActive?: boolean;
   steeringId?: string;
 };
 

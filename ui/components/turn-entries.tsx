@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import { Brain, FileText, Globe, Paintbrush, Terminal, Wrench } from 'lucide-react';
+import { ArrowDown, Brain, FileText, Globe, Paintbrush, Terminal, Wrench } from 'lucide-react';
 import { activityPhases, actionInProgress, thinkingLabel } from '../activity-phases';
 import type { Entry } from '../sessions';
 import ThoughtLine from './react-bits/ThoughtLine';
@@ -7,7 +7,9 @@ import { TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } fr
 import { Alert } from './arc/alert/alert';
 import { TurnSources } from './turn-sources';
 
-function Activity({ entries, render }: { entries: Entry[]; render: (entry: Entry) => ReactNode }) {
+const tokenCount = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+
+function Activity({ code, entries, render }: { code?: boolean; entries: Entry[]; render: (entry: Entry) => ReactNode }) {
   const trace = entries.findLast(entry => entry.kind === 'trace');
   const steps = useMemo(() => entries.flatMap(entry => entry.kind === 'trace' ? entry.steps : []), [entries]);
   const running = trace?.outcome === 'running';
@@ -29,11 +31,17 @@ function Activity({ entries, render }: { entries: Entry[]; render: (entry: Entry
   const Icon = !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
     : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
   return <>
-    <TraceCollapsible className="finished-activity" open={open} onOpenChange={setOpen}>
+    <TraceCollapsible className="finished-activity" data-code-activity={code || undefined} open={open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger aria-label={running ? label : undefined}>{running
         ? <ThoughtLine working label={label} glyph={<Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
             style={{ '--tl-font': 'var(--text-sm)' } as CSSProperties}/>
-        : <><Brain size={15}/>{duration ? `Thought for ${Math.round(duration / 100) / 10}s` : 'Activity'}</>}
+        : <><Brain size={15} aria-hidden="true"/>{duration ? `Thought for ${Math.round(duration / 100) / 10}s` : 'Activity'}</>}
+        {code && trace && <span className="code-turn-metrics">
+          <span title="Elapsed time">{Math.max(0, Math.round((running ? now - trace.startedAt : trace.duration) / 1000))}s</span>
+          {typeof trace.outputTokens === 'number' && <span title={trace.outputTokens.toLocaleString() + ' output tokens'}>
+            <ArrowDown size={12} aria-hidden="true" />{tokenCount.format(trace.outputTokens)} tokens
+          </span>}
+        </span>}
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>{open && entries.map(render)}</TraceCollapsibleContent>
     </TraceCollapsible>
@@ -41,7 +49,7 @@ function Activity({ entries, render }: { entries: Entry[]; render: (entry: Entry
   </>;
 }
 
-export function TurnEntries({ entries, render }: { entries: Entry[]; render: (entry: Entry) => ReactNode }) {
+export function TurnEntries({ code, entries, render }: { code?: boolean; entries: Entry[]; render: (entry: Entry) => ReactNode }) {
   const output: ReactNode[] = [];
   let turn: Entry[] = [];
   function flush() {
@@ -49,7 +57,7 @@ export function TurnEntries({ entries, render }: { entries: Entry[]; render: (en
     const folded = new Set(activities);
     for (const entry of turn) {
       if (!folded.has(entry)) output.push(render(entry));
-      else if (entry === activities[0]) output.push(<Activity key={'activity-' + turn[0].id} entries={activities} render={render}/>);
+      else if (entry === activities[0]) output.push(<Activity key={'activity-' + turn[0].id} code={code} entries={activities} render={render}/>);
     }
     const trace = activities.findLast(entry => entry.kind === 'trace');
     const hasResult = turn.some(entry => ['artifact', 'browser-page', 'chat-card', 'error', 'decision', 'connector-suggestion'].includes(entry.kind)

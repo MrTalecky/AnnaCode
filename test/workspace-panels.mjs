@@ -9,6 +9,11 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const csp = JSON.parse(await fs.readFile(root+'/src-tauri/tauri.conf.json')).app.security.csp;
 const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
+  if (path === '/fixture-preview.html') {
+    res.setHeader('content-type','text/html');
+    res.end('<!doctype html><title>Fixture preview</title><h1>Development preview fixture</h1>');
+    return;
+  }
   if (path !== '/' && !path.startsWith('/assets/')) { res.writeHead(404); res.end(); return; }
   res.setHeader('content-security-policy',csp);
   res.setHeader('content-type',{'/':'text/html',html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',woff2:'font/woff2'}[path.split('.').at(-1)] ?? 'application/octet-stream');
@@ -54,6 +59,11 @@ try {
               {id:'site',kind:'tool',at:1120,name:'web_read',input:'{}',status:'succeeded',result:'{"url":"https://example.com/docs","content":"Coffee price."}'},
               {id:'draw',kind:'tool',at:1250,name:'show_chart',input:'{}',status:'succeeded',result:'Chart displayed'}]},
             {id:'coffee',kind:'chat-card',card:{kind:'chart',style:'line',title:'Coffee price',x_label:'Day',y_label:'Price',labels:['Today','Tomorrow'],series:[{name:'Price',values:[100,400],x_values:null}]}},
+            {id:'workspace-question',kind:'user',text:'Update the alignment grid and show the result'},
+            {id:'workspace-trace',kind:'trace',startedAt:1,duration:3200,outcome:'complete',outputTokens:6320,steps:[
+              {id:'write-file',kind:'tool',callId:'write-file',at:10,name:'replace_text',input:'{}',
+                fileAction:{verb:'Edit',path:'src/main.ts',lineDelta:2},status:'succeeded',result:'Updated src/main.ts',finishedAt:230}]},
+            {id:'workspace-reply',kind:'agent',text:'Updated the grid.\n\n| Shape | Stiffness |\n| --- | ---: |\n| Rectangle | 0.85 |',complete:true},
             {id:'empty-question',kind:'user',text:'Explain the result'},
             {id:'empty-trace',kind:'trace',startedAt:2,duration:200,outcome:'complete',steps:[{id:'empty-model',kind:'model',at:1,round:1}]},
             {id:'failed-question',kind:'user',text:'Inspect the unavailable file'},
@@ -88,6 +98,8 @@ try {
           }
           if(command==='detached_workspace')return JSON.parse(localStorage.getItem('test/dock-session'));
           if(command==='dock_workspace'){localStorage.setItem('test/dock-return',String(Date.now()));return;}
+          if(command==='dev_preview_status')return {url:origin+'/fixture-preview.html',phase:'running',logs:'Preview started in the session worktree.',error:null,report:null};
+          if(command==='dev_preview_profile')return null;
           if(command==='worktree_diff')return {workspace:'/tmp/worktree', base:'123abcd',status:' M src/main.ts',patch:'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -8 +8,2 @@\n-const old = 1;\n+const value = 2;\n+return value;\n@@ -15,0 +17 @@\n+return;\n'};
           if(command==='live_browser_surface'){
             if(args.surface) window.browserFrame=args.surface.frame;
@@ -160,6 +172,39 @@ try {
         await page.getByRole('button',{name:'Workspace panels'}).click();
         await page.getByRole('menuitemcheckbox',{name,exact:true}).click();
       }
+      const codeHeader=page.locator('.workspace-toolbar');
+      await codeHeader.getByRole('button',{name:'example',exact:true}).waitFor();
+      const metered=page.locator('.finished-activity').filter({hasText:'6.3K tokens'});
+      await metered.getByRole('button',{name:/Activity/}).waitFor();
+      assert.equal(await metered.getByText('src/main.ts',{exact:true}).count(),0);
+      await metered.getByRole('button',{name:/Activity/}).click();
+      await metered.getByText('src/main.ts',{exact:true}).waitFor();
+      assert.equal(await metered.locator('.trace-line-delta').textContent(),'+2');
+      await metered.getByRole('button',{name:/^Activity/}).click();
+      await page.getByRole('table').filter({hasText:'Stiffness'}).getByRole('cell',{name:'0.85',exact:true}).waitFor();
+
+      await page.keyboard.press('Meta+Shift+KeyP');
+      const livePreview=page.getByRole('complementary',{name:'Live preview pane'});
+      await livePreview.frameLocator('iframe').getByRole('heading',{name:'Development preview fixture'}).waitFor();
+      await livePreview.getByRole('button',{name:'Mobile preview'}).click();
+      assert.equal(await livePreview.getByRole('button',{name:'Mobile preview'}).getAttribute('aria-pressed'),'true');
+      await livePreview.getByText('Session server logs').click();
+      await livePreview.getByText('Preview started in the session worktree.').waitFor();
+      await livePreview.getByRole('button',{name:'Preview panels'}).click();
+      await page.getByRole('menuitemcheckbox',{name:'Git changes',exact:true}).click();
+      const patchPanel=page.locator('.review-patch');
+      await patchPanel.waitFor();
+      assert.equal(await patchPanel.locator('.diff-file-counts').textContent(),'+3−1');
+      await page.getByRole('button',{name:'Inline',exact:true}).click();
+      assert.equal(await patchPanel.getAttribute('data-layout'),'inline');
+      await patchPanel.getByText('src/main.ts',{exact:true}).click();
+      await patchPanel.locator('.split-diff-row').first().waitFor({state:'hidden'});
+      await patchPanel.getByText('src/main.ts',{exact:true}).click();
+      await patchPanel.getByRole('button',{name:'Comment on src/main.ts:9',exact:true}).waitFor();
+      await codeHeader.getByRole('button',{name:'Toggle diff'}).click();
+      await patchPanel.waitFor({state:'hidden'});
+      await livePreview.getByRole('button',{name:'Close preview'}).click();
+      await livePreview.waitFor({state:'hidden'});
       const draft = page.getByRole('article',{name:'release-brief',exact:true});
       await draft.getByText('builtin:release',{exact:true}).waitFor();
       await draft.getByText('Review SKILL.md').click();

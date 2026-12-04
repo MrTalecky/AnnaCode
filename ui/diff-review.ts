@@ -99,7 +99,7 @@ export function reviewMessage(comments: DiffComment[]) {
   ].join('\n\n');
 }
 
-export type SplitDiffRow = { label: string } | { left?: DiffRow; right?: DiffRow; path: string };
+export type SplitDiffRow = { label: string; file?: boolean; omitted?: boolean } | { left?: DiffRow; right?: DiffRow; path: string };
 
 export function splitDiffRows(diff: WorktreeDiff): SplitDiffRow[] {
   const output: SplitDiffRow[] = [];
@@ -123,7 +123,7 @@ export function splitDiffRows(diff: WorktreeDiff): SplitDiffRow[] {
     } else if (row.raw.startsWith('diff --git ')) {
       nextOld = 1;
       path = '';
-      output.push({ label: row.raw.slice(11) });
+      output.push({ label: row.raw.slice(11), file: true });
     } else if (row.raw.startsWith('--- ') || row.raw.startsWith('+++ ')) {
       path = patchPath(row.raw.slice(4), row.raw.startsWith('+++') ? 'b/' : 'a/') ?? path;
     } else if (row.raw.startsWith('@@ ')) {
@@ -131,7 +131,7 @@ export function splitDiffRows(diff: WorktreeDiff): SplitDiffRow[] {
       if (!hunk) { output.push({ label: row.raw }); continue; }
       // For an insertion Git names the preceding line and gives it a count of zero.
       const first = Number(hunk[1]) + (hunk[2] === '0' ? 1 : 0);
-      if (first > nextOld) output.push({ label: (first - nextOld) + ' unchanged lines' });
+      if (first > nextOld) output.push({ label: (first - nextOld) + ' unchanged lines', omitted: true });
       nextOld = first;
     } else if (!row.raw.startsWith('index ')) {
       output.push({ label: row.raw });
@@ -139,4 +139,36 @@ export function splitDiffRows(diff: WorktreeDiff): SplitDiffRow[] {
   }
   flush();
   return output;
+}
+
+export type DiffFile = {
+  label: string;
+  added: number;
+  removed: number;
+  rows: { row: SplitDiffRow; index: number }[];
+};
+
+export function diffFiles(diff: WorktreeDiff): DiffFile[] {
+  const files: DiffFile[] = [];
+  let file: DiffFile | undefined;
+  for (const [index, row] of splitDiffRows(diff).entries()) {
+    if ('label' in row && row.file) {
+      file = { label: row.label, added: 0, removed: 0, rows: [] };
+      files.push(file);
+      continue;
+    }
+    if (!file) {
+      file = { label: 'Patch', added: 0, removed: 0, rows: [] };
+      files.push(file);
+    }
+    if ('path' in row) {
+      if (row.path) file.label = row.path;
+      if (row.right?.kind === 'added') file.added++;
+      if (row.left?.kind === 'removed') file.removed++;
+    } else if (row.label.startsWith('rename to ')) {
+      file.label = patchPath(row.label.slice('rename to '.length), '') ?? file.label;
+    }
+    file.rows.push({ row, index });
+  }
+  return files;
 }

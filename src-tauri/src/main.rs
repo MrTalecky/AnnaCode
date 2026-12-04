@@ -1264,13 +1264,15 @@ async fn execute_turn(
     }
     approval.pending.lock().expect("approval state").take();
     let prepared = result.as_ref().is_ok_and(|turn| turn.mode == TaskMode::PrepareOnly);
+    let usage = metered.finish();
+    let output_tokens = usage.as_ref().and_then(usage::TurnUsage::output_tokens);
     let completed = if private {
         state
             .incognito
             .complete(&session_id, identity, result)
             .map(|()| (None, None))
     } else {
-        state.finish_turn(&session_id, identity, result, memory_capture, metered.finish())
+        state.finish_turn(&session_id, identity, result, memory_capture, usage)
     };
     let completion = match completed {
         Ok((question, job)) => {
@@ -1281,6 +1283,9 @@ async fn execute_turn(
         }
         Err(error) => TurnCompletion::Failed { error },
     };
+    if let Some(output_tokens) = output_tokens {
+        host.emit(Event::TurnUsage { output_tokens });
+    }
     // The marker follows every text and tool event on the same ordered channel.
     host.events
         .send(Event::TurnFinished)

@@ -3,7 +3,7 @@ import { Marker, MarkerContent } from "./shadcn/marker";
 import ReasoningStatus from './react-bits/ThoughtLine';
 import { Activity, Brain, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { loadedSchemaNames, toolLabel, toolStatus, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
+import { fileAction, loadedSchemaNames, toolLabel, toolStatus, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
 import { actionInProgress, actionSummary, activityPhases, thinkingLabel } from '../activity-phases';
 import { outputLabels } from '../sessions';
 import { saveProjectScenario, type Artifact } from '../desktop';
@@ -307,14 +307,20 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
   </div>;
   if (step.kind === 'tool') {
     const status = toolStatus(step.result, running ? 'Running' : 'Interrupted', step.status);
+    const file = step.fileAction ?? fileAction(step.name, step.input);
     const schemes = step.name === 'load_tools' ? loadedSchemaNames(step.result) : [];
     const title = [toolLabel(step.name), ...schemes].join(' · ');
     const evidence = step.name === 'current_weather'
       ? currentWeatherEvidence(step.result)
       : webEvidence(step.name, step.result);
-    return <details className="tool-row trace-tool">
+    return <details className="tool-row trace-tool" data-file-action={file ? true : undefined}>
       <summary><ChevronRight size={14} className="disclosure" aria-hidden="true" />
-        <span className="trace-tool-name">{title}</span><span className="trace-state" data-state={status}>{status}</span>{time}
+        <span className="trace-tool-name">{title}</span>
+        {file && <><span className="trace-file-verb">{file.verb}</span><code className="trace-file-path" title={file.path}>{file.path}</code>
+          {status === 'Finished' && !!file.lineDelta && <span className="trace-line-delta" data-added={file.lineDelta > 0 || undefined}
+            title="Net change in line count">{file.lineDelta > 0 ? '+' : '−'}{Math.abs(file.lineDelta)}</span>}
+        </>}
+        <span className="trace-state" data-state={status}>{status}</span>{time}
       </summary>
       <div className="trace-tool-body">
         <small className="trace-call-id"><code>{step.name}</code>{step.callId && <> · <code>{step.callId}</code></>}</small>
@@ -356,8 +362,8 @@ function systemStatus(status?: string) {
   }
 }
 
-export function ThoughtTrace({ trace, status, onReview, onPreview, onScenarioSaved }: {
-  trace: TraceEntry; status?: string; onReview?: (id: string) => void; onPreview?: (file: Artifact) => void;
+export function ThoughtTrace({ code, trace, status, onReview, onPreview, onScenarioSaved }: {
+  code?: boolean; trace: TraceEntry; status?: string; onReview?: (id: string) => void; onPreview?: (file: Artifact) => void;
   onScenarioSaved?: (source: string) => void;
 }) {
   const running = trace.outcome === 'running';
@@ -403,7 +409,7 @@ export function ThoughtTrace({ trace, status, onReview, onPreview, onScenarioSav
       const toolCount = steps.filter(step => step.kind === 'tool' || step.kind === 'subagent' || step.kind === 'browser-scenario').length;
       const browserDuration = steps.reduce((total, step) => step.kind === 'tool' && step.browserAt !== undefined && step.finishedAt !== undefined
         ? total + Math.max(0, step.finishedAt - step.browserAt) : total, 0);
-      return <TraceCollapsible className="thought-trace" key={phase.id} data-phase={kind} data-action={action?.icon}>
+      return <TraceCollapsible className="thought-trace" key={phase.id} defaultOpen={code && kind === "actions" && steps.some(step => step.kind === "tool" && !!step.fileAction)} data-phase={kind} data-action={action?.icon}>
         <TraceCollapsibleTrigger className="thought-line" data-working={working || undefined}>
           {kind === 'context' ? <Marker render={<span/>} variant="separator"><MarkerContent>{label}</MarkerContent></Marker> : kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} glyph={<Brain size={16}/>} color="var(--text-secondary)" glyphColor="var(--text-secondary)" elapsed={duration / 1000} collapsible={false}/> : <>
           {usingBrowser ? <span className="thought-browser-icon" aria-hidden="true"><Globe size={16} /></span> : <Icon size={16} aria-hidden="true" />}

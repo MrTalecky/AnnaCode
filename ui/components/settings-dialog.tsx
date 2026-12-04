@@ -241,6 +241,8 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       content = <dl className="shortcut-list">
         {[
           ['New chat or session', '⌘ / Ctrl', 'N'], ['Search workspace', '⌘ / Ctrl', 'K'], ['Incognito chat', '⌘ / Ctrl', 'Shift', 'I'],
+          ['Toggle Code preview', '⌘ / Ctrl', 'Shift', 'P'], ['Toggle Code diff', '⌘ / Ctrl', 'Shift', 'D'],
+          ['Toggle Code terminal', 'Ctrl', '`'],
           ['Settings', '⌘ / Ctrl', ','], ['Keyboard shortcuts', '⌘ / Ctrl', '/'],
           ['Send message', ...(composer.enterSends ? ['Enter'] : ['⌘ / Ctrl', 'Enter'])],
           ['Insert a new line', ...(composer.enterSends ? ['Shift', 'Enter'] : ['Enter'])],

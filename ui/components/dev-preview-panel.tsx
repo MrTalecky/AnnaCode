@@ -1,5 +1,6 @@
-import { ExternalLink, MousePointer2, Monitor, RotateCw, Smartphone, Square, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { ExternalLink, MoreHorizontal, MousePointer2, Monitor, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { attachPreviewFeedback, capturePreviewFeedback, checkDevPreview, devPreviewProfile, devPreviewStatus, launchDevPreviewProfile, openMessageLink, stopDevPreview, type Artifact, type ChatAttachment, type PreviewProfile, type PreviewRect, type PreviewStatus, type PreviewViewport as ViewportReport } from '../desktop';
 import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
@@ -7,8 +8,9 @@ import { PreviewViewport, previewPickerSecret, previewSizes, type PreviewDevice,
 
 type Feedback = { element: PreviewElement; device: PreviewDevice; revision: string; png?: string };
 
-export function DevPreviewPanel({ sessionId, project, sourceRevision, visible = true, canLaunchProfile, canSendFeedback, onSendFeedback, onClose, onScreenshot }: {
-  sessionId: string; project: string; sourceRevision?: string; visible?: boolean; canLaunchProfile: boolean; canSendFeedback: boolean; onSendFeedback: (text: string, image: ChatAttachment) => void;
+export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, sourceRevision, visible = true, canLaunchProfile, canSendFeedback, onSendFeedback, onRunning, onClose, onScreenshot }: {
+  sessionId: string; project: string; projectName: string; panelMenu?: ReactNode; sourceRevision?: string; visible?: boolean; canLaunchProfile: boolean; canSendFeedback: boolean; onSendFeedback: (text: string, image: ChatAttachment) => void;
+  onRunning?: (running: boolean) => void;
   onClose: () => void; onScreenshot: (file: Artifact) => void;
 }) {
   const [status, setStatus] = useState<PreviewStatus | null>();
@@ -22,7 +24,6 @@ export function DevPreviewPanel({ sessionId, project, sourceRevision, visible = 
   const [expanded, setExpanded] = useState(false);
   const running = status?.phase === 'running';
   const stoppable = running || status?.phase === 'starting';
-  const size = previewSizes[device];
   const pickerAvailable = !!previewPickerSecret();
   const [selecting, setSelecting] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>();
@@ -98,6 +99,11 @@ export function DevPreviewPanel({ sessionId, project, sourceRevision, visible = 
   }, [sessionId]);
 
   const phase = status?.phase;
+  const hasStatus = status !== undefined;
+  const reportRunning = useEffectEvent((active: boolean) => onRunning?.(active));
+  useEffect(() => {
+    if (hasStatus) reportRunning(phase === 'running');
+  }, [phase, hasStatus]);
   useEffect(() => {
     let current = true;
     void devPreviewProfile(sessionId).then(
@@ -146,32 +152,46 @@ export function DevPreviewPanel({ sessionId, project, sourceRevision, visible = 
 
   return <aside id="workspace-live-preview" hidden={!visible} className="changes-panel live-preview tab-reveal" aria-label="Live preview pane">
     <header className="changes-heading">
-      <h2>Live preview</h2>
-      {status && <span className="live-preview-status" data-phase={status.phase}>{status.phase}</span>}
-      <Button variant="ghost" size="sm" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={16} /></Button>
+      <h2>Preview</h2>
+      <Button variant="ghost" size="sm" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={16} aria-hidden="true" /></Button>
+      {panelMenu}
     </header>
-    {status && <div className="live-preview-address">
-      <span title={status.url}>{status.url}</span>
-      <Button variant="ghost" size="sm" aria-label="Reload preview" title="Reload preview" disabled={!running || capturing}
-        onClick={() => { setSelecting(false); setReloadCount(value => value + 1); }}><RotateCw size={14} /></Button>
-      <Button variant="ghost" size="sm" aria-label="Open preview in browser" title="Open preview in browser" disabled={!running}
-        onClick={() => void openMessageLink(status.url).catch(issue => setError(String(issue)))}><ExternalLink size={14} /></Button>
-      <Button variant="ghost" size="sm" aria-label="Stop server" title="Stop server" disabled={!stoppable || stopping || capturing} onClick={() => void stop()}><Square size={13} /></Button>
-    </div>}
-    <div className="live-preview-controls">
-      <AnimatedChoices label="Preview viewport" value={device} onChange={next => { if (!capturing) { setSelecting(false); setDevice(next); } }} choices={[
-        { value: 'desktop', label: 'Desktop preview', hint: 'Desktop', icon: <Monitor size={14} aria-hidden /> },
-        { value: 'mobile', label: 'Mobile preview', hint: 'Mobile', icon: <Smartphone size={14} aria-hidden /> },
-      ]} />
-      <span className="changes-meta">{size.width} × {size.height}</span>
-      {pickerAvailable && <Button variant="ghost" size="sm" aria-pressed={selecting} disabled={!running || checking || !!feedback}
-        onClick={() => { setSelecting(value => !value); setSent(false); setError(''); }}>
-        <MousePointer2 size={14} aria-hidden="true" /> Select element
-      </Button>}
-      <Button variant="secondary" size="sm" className="live-preview-check" disabled={!running || checking || selecting || capturing} onClick={() => void check()}>
-        {checking ? 'Checking…' : 'Check both sizes'}
-      </Button>
+    <div className="live-preview-session">
+      <div className="live-preview-project" title={project}>
+        <span className="live-preview-dot" data-phase={status?.phase} aria-hidden="true" />
+        <strong>{projectName}</strong>
+        <span className="live-preview-status">{status?.phase ?? 'Local'}</span>
+      </div>
+      {(running || stoppable) && <Menu.Root>
+        <Menu.Trigger asChild><Button variant="ghost" size="sm" className="preview-icon" aria-label="Preview actions" title="Preview actions">
+          <MoreHorizontal size={16} aria-hidden="true" />
+        </Button></Menu.Trigger>
+        <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={4}>
+          <Menu.Item className="chat-context-item" disabled={!running || checking || selecting || capturing}
+            onSelect={() => void check()}><Monitor size={14} aria-hidden="true" />{checking ? 'Checking…' : 'Check both sizes'}</Menu.Item>
+          <Menu.Item className="chat-context-item" disabled={!running}
+            onSelect={() => status && void openMessageLink(status.url).catch(issue => setError(String(issue)))}>
+            <ExternalLink size={14} aria-hidden="true" />Open preview in browser
+          </Menu.Item>
+          <Menu.Item className="chat-context-item" disabled={!stoppable || stopping || capturing}
+            onSelect={() => void stop()}><Square size={13} aria-hidden="true" />Stop server</Menu.Item>
+        </Menu.Content></Menu.Portal>
+      </Menu.Root>}
     </div>
+    {status && <div className="live-preview-address">
+      <Button variant="ghost" size="sm" className="preview-icon" aria-label="Reload preview" title="Reload preview" disabled={!running || capturing}
+        onClick={() => { setSelecting(false); setReloadCount(value => value + 1); }}><RotateCw size={15} aria-hidden="true" /></Button>
+      <span className="live-preview-url" title={status.url}>{status.url.replace(/^https?:\/\//, '')}</span>
+      <AnimatedChoices label="Preview viewport" className="preview-devices" value={device}
+        onChange={next => { if (!capturing) { setSelecting(false); setDevice(next); } }} choices={[
+          { value: 'desktop', label: 'Desktop preview', hint: 'Desktop · ' + previewSizes.desktop.width + ' × ' + previewSizes.desktop.height, icon: <Monitor size={14} aria-hidden="true" /> },
+          { value: 'mobile', label: 'Mobile preview', hint: 'Mobile · ' + previewSizes.mobile.width + ' × ' + previewSizes.mobile.height, icon: <Smartphone size={14} aria-hidden="true" /> },
+        ]} />
+      {pickerAvailable && <Button variant="ghost" size="sm" className="preview-icon" aria-label="Select element" title="Select element" aria-pressed={selecting}
+        disabled={!running || checking || !!feedback} onClick={() => { setSelecting(value => !value); setSent(false); setError(''); }}>
+        <MousePointer2 size={15} aria-hidden="true" />
+      </Button>}
+    </div>}
     {(error || status?.error) && <p className="activity-error live-preview-error" role="status">{error || status?.error}</p>}
     {(selecting || capturing) && running && <p className="preview-picker-instruction" role="status">
       {capturing ? 'Capturing selection…' : 'Click an element in the preview. Press Esc to cancel.'}
@@ -212,7 +232,7 @@ export function DevPreviewPanel({ sessionId, project, sourceRevision, visible = 
           onScreenshot={() => onScreenshot({ project, path: viewport.screenshot })} />)}
       </div>
     </details>}
-    {status?.logs && <details className="live-preview-logs"><summary>Server logs</summary><pre>{status.logs}</pre></details>}
+    {status?.logs && <details className="live-preview-logs"><summary><Terminal size={14} aria-hidden="true" /> Session server logs</summary><pre>{status.logs}</pre></details>}
   </aside>;
 }
 

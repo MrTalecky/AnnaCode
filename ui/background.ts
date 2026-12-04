@@ -10,6 +10,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   const entries: Entry[] = [];
   const steps: TraceStep[] = [];
   const files = new Set<string>();
+  let outputTokens: number | undefined;
   for (const [index, event] of job.events.entries()) {
     const id = traceId + '-' + index;
     switch (event.type) {
@@ -17,6 +18,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
         entries.push({ id, kind: 'task-start', mode: event.mode, text: event.text, assumption: event.assumption });
         steps.push({ id, kind: 'task-start', mode: event.mode, reason: event.reason, assumption: event.assumption, stopBefore: event.stop_before, at: 0 });
         break;
+      case 'turn_usage': outputTokens = event.output_tokens; break;
       case 'progress': steps.push({ id, kind: 'progress', text: event.text, at: 0 }); break;
       case 'tool_finished':
         steps.push({ id, kind: 'tool', name: event.name, callId: event.id, input: '', status: event.status, at: 0 });
@@ -34,7 +36,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   if (job.answer) entries.push({ id: traceId + '-answer', kind: 'agent', text: job.answer, complete: true, replyTo: job.id, at });
   if (job.question) entries.push({ ...job.question, kind: 'decision' });
   const trace: TraceEntry = { id: traceId, kind: 'trace', startedAt: at, duration: Date.now() - at,
-    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : 'complete', steps };
+    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : 'complete', steps, outputTokens };
   const existing = new Set(chat.entries.map(e => e.id));
   const transcript = chat.entries.map(e => e.id === traceId ? trace : e);
   if (!existing.has(job.id)) transcript.push({ id: job.id, kind: 'user', text: job.prompt, at });

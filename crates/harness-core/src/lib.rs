@@ -358,6 +358,7 @@ pub enum Event {
         outcome: SubagentOutcome,
         result: String,
     },
+    TurnUsage { output_tokens: u64 },
     TurnFinished,
 }
 

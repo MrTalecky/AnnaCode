@@ -140,6 +140,7 @@ export type AgentEvent =
   | { type: 'progress' | 'user_message'; text: string }
   | { type: 'chat_card'; card: ChatCard; caption?: VisualCaption }
   | { type: 'response_started' }
+  | { type: 'turn_usage'; output_tokens: number }
   | { type: 'output_selected'; output: OutputChoice }
   | { type: 'input_steered'; id: string }
   | { type: 'reasoning'; text: string }

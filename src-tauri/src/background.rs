@@ -269,6 +269,7 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
                     | "chat_card"
                     | "progress"
                     | "tool_finished"
+                    | "turn_usage"
             ) {
                 if kind == "tool_finished" {
                     if let Some(fields) = event.as_object_mut() {

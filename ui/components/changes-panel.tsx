@@ -3,11 +3,12 @@ import { highlightDiffLine, type SourceDiscussion } from './highlighted-code';
 import { ProjectEditorMenu } from './project-editor-menu';
 import { WorkspaceDock } from './workspace-dock';
 import { ProjectFiles, ProjectTerminal, Source } from './project-tools';
-import { GitCompareArrows, PanelRightClose, PictureInPicture2, RefreshCw, X } from 'lucide-react';
+import { ChevronRight, GitBranch, GitCompareArrows, PanelRightClose, PictureInPicture2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { applyWorktreeReview, readDiffSource, readWorktreeReview, type DiffSource, type WorktreeDiff, type WorktreeReview } from '../desktop';
-import { diffLocation, splitDiffRows, type DiffComment, type DiffLineAnchor } from '../diff-review';
+import { diffFiles, diffLocation, type DiffComment, type DiffLineAnchor } from '../diff-review';
 import type { LiveChat } from '../sessions';
+import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 
@@ -57,12 +58,16 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
     {selection ? <SubagentReview key={selection} sessionId={sessionId} reviewId={selection}
       running={state.running} onApplied={onRefresh} /> : <>
       <div className="changes-content">
-        <p className="changes-meta">Project working tree · Git HEAD</p>
+        <div className="git-context">
+          <GitBranch size={14} aria-hidden="true" />
+          <code title={state.diff?.base ?? undefined}>{state.diff?.base?.slice(0, 8) || 'HEAD'}</code>
+          <span aria-hidden="true">→</span>
+          <span>{workspace !== project ? 'Session worktree' : 'Working tree'}</span>
+        </div>
         {discussion && <LineComments sessionId={sessionId} discussion={discussion} />}
         {state.diffError ? <p className="activity-error" role="alert">{state.diffError}</p>
-          : state.diff?.status ? <DiffTabs patch={state.diff.patch} files={<pre className="patch">{state.diff.status}</pre>}
-            renderPatch={discussion && !discussion.readOnly && state.diff.patch
-              ? <ReviewPatch diff={state.diff} onAdd={discussion.onAdd} /> : undefined} />
+          : state.diff?.status ? <DiffTabs patch={state.diff.patch} diff={state.diff} files={<pre className="patch">{state.diff.status}</pre>}
+            onAdd={discussion?.readOnly ? undefined : discussion?.onAdd} />
           : <p className="subtle" role="status">{state.diff ? 'No Git changes.' : 'Loading project changes…'}</p>}
       </div>
       <footer className="changes-actions">
@@ -114,60 +119,74 @@ type DiffDiscussion = {
   onSend: (comment: DiffComment) => Promise<void>;
 };
 
-function ReviewPatch({ diff, onAdd }: { diff: WorktreeDiff; onAdd?: DiffDiscussion['onAdd'] }) {
-  const rows = useMemo(() => splitDiffRows(diff), [diff]);
+type DiffLayout = 'split' | 'inline';
+
+function ReviewPatch({ diff, onAdd, layout }: { diff: WorktreeDiff; onAdd?: DiffDiscussion['onAdd']; layout: DiffLayout }) {
+  const files = useMemo(() => diffFiles(diff), [diff]);
   const [editing, setEditing] = useState<{ index: number; anchor: DiffLineAnchor }>();
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { input.current?.focus(); }, [editing]);
 
-  return <div className="patch review-patch" aria-label="Git diff">
-    {rows.map((row, index) => {
-      if ('label' in row) return <div className="split-diff-label" key={index}>{row.label}</div>;
-      const anchor = editing?.index === index ? editing.anchor : undefined;
-      const current = anchor && [row.left, row.right].some(cell =>
-        cell?.anchor && diffLocation(cell.anchor) === diffLocation(anchor) && cell.anchor.text === anchor.text &&
-        cell.anchor.workspace === anchor.workspace && cell.anchor.base === anchor.base);
-      return <div key={index}>
-        <div className="split-diff-row">
-          {(['left', 'right'] as const).map(side => {
-            const cell = row[side];
-            if (!cell) return <div key={side} className="split-diff-empty"/>;
-            const number = side === 'left' ? cell.oldLine : cell.newLine;
-            const text = cell.raw.slice(1);
-            const html = highlightDiffLine(text, row.path);
-            const target = cell.anchor;
-            return <div key={side} className={'split-diff-cell ' + (cell.kind ?? '')}>
-              {onAdd && target && (side === 'right' || cell.kind === 'removed') ?
-                <button type="button" title={'Comment on ' + diffLocation(target)} aria-label={'Comment on ' + diffLocation(target)}
-                  onClick={() => { setEditing({ index, anchor: target }); setDraft(''); }}>{number}</button> :
-                <span className="split-diff-number">{number}</span>}
-              {html ? <code dangerouslySetInnerHTML={{ __html: html }}/> : <code>{text}</code>}
-            </div>;
-          })}
-        </div>
-        {current && <form className="review-note-form" onSubmit={event => {
-          event.preventDefault();
-          if (!draft.trim()) return;
-          onAdd?.(anchor, draft.trim());
-          setEditing(undefined);
-          setDraft('');
-        }}>
-          <textarea ref={input} aria-label="Line comment" placeholder={`Comment on ${diffLocation(anchor)}`}
-            value={draft} maxLength={2000} rows={3} onChange={event => setDraft(event.currentTarget.value)}
-            onKeyDown={event => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                setEditing(undefined);
-              }
-            }} />
-          <div className="review-note-actions">
-            <Button type="submit" size="sm" disabled={!draft.trim()}>Add comment</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(undefined)}>Cancel</Button>
+  return <div className="patch review-patch" aria-label="Git diff" data-layout={layout}>
+    {files.map((file, fileIndex) => <details className="diff-file" key={file.label + '-' + fileIndex} open>
+      <summary className="diff-file-title">
+        <ChevronRight className="disclosure" size={14} aria-hidden="true" />
+        <code title={file.label}>{file.label}</code>
+        <span className="diff-file-counts">
+          {file.added > 0 && <span data-added title={file.added + ' added lines'}>+{file.added}</span>}
+          {file.removed > 0 && <span data-removed title={file.removed + ' removed lines'}>−{file.removed}</span>}
+        </span>
+      </summary>
+      {file.rows.map(({ row, index }) => {
+        if ('label' in row) return <div className="split-diff-label" key={index} data-omitted={row.omitted || undefined}>{row.label}</div>;
+        const anchor = editing?.index === index ? editing.anchor : undefined;
+        const current = anchor && [row.left, row.right].some(cell =>
+          cell?.anchor && diffLocation(cell.anchor) === diffLocation(anchor) && cell.anchor.text === anchor.text &&
+          cell.anchor.workspace === anchor.workspace && cell.anchor.base === anchor.base);
+        const sides = layout === 'inline' && row.left === row.right ? ['right'] as const : ['left', 'right'] as const;
+        return <div key={index}>
+          <div className="split-diff-row">
+            {sides.map(side => {
+              const cell = row[side];
+              if (!cell) return layout === 'split' ? <div key={side} className="split-diff-empty"/> : null;
+              const number = side === 'left' ? cell.oldLine : cell.newLine;
+              const text = cell.raw.slice(1);
+              const html = highlightDiffLine(text, row.path);
+              const target = cell.anchor;
+              return <div key={side} className={'split-diff-cell ' + (cell.kind ?? '')}>
+                {onAdd && target && (side === 'right' || cell.kind === 'removed') ?
+                  <button type="button" title={'Comment on ' + diffLocation(target)} aria-label={'Comment on ' + diffLocation(target)}
+                    onClick={() => { setEditing({ index, anchor: target }); setDraft(''); }}>{number}</button> :
+                  <span className="split-diff-number">{number}</span>}
+                {layout === 'inline' && <span className="diff-line-sign" aria-hidden="true">{cell.kind === 'added' ? '+' : cell.kind === 'removed' ? '−' : ''}</span>}
+                {html ? <code dangerouslySetInnerHTML={{ __html: html }}/> : <code>{text}</code>}
+              </div>;
+            })}
           </div>
-        </form>}
-      </div>;
-    })}
+          {current && <form className="review-note-form" onSubmit={event => {
+            event.preventDefault();
+            if (!draft.trim()) return;
+            onAdd?.(anchor, draft.trim());
+            setEditing(undefined);
+            setDraft('');
+          }}>
+            <textarea ref={input} aria-label="Line comment" placeholder={`Comment on ${diffLocation(anchor)}`}
+              value={draft} maxLength={2000} rows={3} onChange={event => setDraft(event.currentTarget.value)}
+              onKeyDown={event => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setEditing(undefined);
+                }
+              }} />
+            <div className="review-note-actions">
+              <Button type="submit" size="sm" disabled={!draft.trim()}>Add comment</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(undefined)}>Cancel</Button>
+            </div>
+          </form>}
+        </div>;
+      })}
+    </details>)}
   </div>;
 }
 
@@ -304,15 +323,21 @@ function SubagentReview({ sessionId, reviewId, running, onApplied }: {
   </>;
 }
 
-function DiffTabs({ patch, files, renderPatch }: { patch: string; files: ReactNode; renderPatch?: ReactNode }) {
+function DiffTabs({ patch, diff, files, onAdd }: { patch: string; diff?: WorktreeDiff; files: ReactNode; onAdd?: DiffDiscussion['onAdd'] }) {
+  const [layout, setLayout] = useState<DiffLayout>('split');
   return <Tabs defaultValue="patch">
     <TabsList aria-label="Change views">
       <TabsTrigger value="patch">Diff</TabsTrigger>
       <TabsTrigger value="files">Files</TabsTrigger>
     </TabsList>
     <TabsContent value="patch">
-      {patch ? <CodeBlock className="source-block"><CodeBlockHeader><CodeBlockTitle>Git diff</CodeBlockTitle><CodeBlockCopyButton value={patch}/></CodeBlockHeader>
-        {renderPatch ?? <ReviewPatch diff={{ patch, status: '', workspace: '', base: null }}/>}
+      {patch ? <CodeBlock className="source-block workspace-diff"><CodeBlockHeader>
+        <CodeBlockTitle>Git diff</CodeBlockTitle>
+        <AnimatedChoices className="diff-layout" label="Diff layout" value={layout} onChange={setLayout}
+          choices={[{ value: 'split', label: 'Split' }, { value: 'inline', label: 'Inline' }]} />
+        <CodeBlockCopyButton value={patch} />
+      </CodeBlockHeader>
+        <ReviewPatch diff={diff ?? { patch, status: '', workspace: '', base: null }} layout={layout} onAdd={onAdd} />
       </CodeBlock> : <p className="subtle">No tracked diff. Check Files for untracked changes.</p>}
     </TabsContent>
     <TabsContent value="files">{files}</TabsContent>

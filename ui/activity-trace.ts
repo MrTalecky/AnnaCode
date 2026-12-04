@@ -13,6 +13,7 @@ export type ToolActivity = {
   status?: ToolStatus;
   finishedAt?: number;
   browserAt?: number;
+  fileAction?: FileAction;
 };
 
 type ReasoningActivity = { id: string; kind: 'reasoning'; at: number; text: string };
@@ -114,11 +115,28 @@ export type TraceEntry = {
   startedAt: number;
   duration: number;
   outcome: TraceOutcome;
+  outputTokens?: number;
   steps: TraceStep[];
 };
 
 export function isEmptyReplyError(text: string) {
   return text.startsWith('The model did not return a reply.');
+}
+
+type FileAction = { verb: 'Read' | 'Edit' | 'Write'; path: string; lineDelta?: number };
+
+export function fileAction(name: string, input: string): FileAction | undefined {
+  if (name !== 'read_file' && name !== 'replace_text' && name !== 'write_artifact') return;
+  let args;
+  try { args = JSON.parse(input); } catch { return; }
+  const path = name === 'write_artifact' ? args?.name : args?.path;
+  if (typeof path !== 'string' || !path.trim() || path.length > 1024 || /[\r\n]/u.test(path)) return;
+  if (name === 'read_file') return { verb: 'Read', path };
+  if (name === 'write_artifact') return { verb: 'Write', path };
+  const lineBreaks = (text: string) => text.split('\n').length - 1;
+  const lineDelta = typeof args.before === 'string' && typeof args.after === 'string'
+    ? lineBreaks(args.after) - lineBreaks(args.before) : undefined;
+  return { verb: 'Edit', path, lineDelta };
 }
 
 const displayLimit = 12_000;
@@ -195,7 +213,7 @@ export function addSubagentEvent(agent: SubagentActivity, event: SubagentEvent, 
     case 'reasoning':
       return { ...agent, steps: recordReasoning(agent.steps, id, event.text, at) };
     case 'tool_started':
-      return { ...agent, steps: [...agent.steps, { id, kind: 'tool', callId: event.id, at, name: event.name, input: traceText(event.input) }] };
+      return { ...agent, steps: [...agent.steps, { id, kind: 'tool', callId: event.id, at, name: event.name, input: traceText(event.input), fileAction: fileAction(event.name, event.input) }] };
     case 'tool_finished': {
       const index = agent.steps.findLastIndex(step => step.kind === 'tool' && step.callId === event.id && step.finishedAt === undefined);
       return { ...agent, steps: agent.steps.map((step, position) => position === index
