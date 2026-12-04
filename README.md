@@ -13,6 +13,8 @@ CMAKE_POLICY_VERSION_MINIMUM=3.5 MACOSX_DEPLOYMENT_TARGET=11.0 APPLE_SIGNING_IDE
 
 Ask the agent to read an existing file, propose a small change, and run a test. Review each permission card. The Changes dialog shows the working tree relative to Git HEAD, including pre-existing changes. Expand the gray activity row during or after a turn to see model requests, tool calls, approval decisions and timing. Open a tool in the trace to inspect its arguments and result.
 
+For repeated local builds that use saved API keys, run `CMAKE_POLICY_VERSION_MINIMUM=3.5 MACOSX_DEPLOYMENT_TARGET=11.0 npm run desktop:dmg:local`. With exactly one valid Apple Development identity, this command signs each build with that identity. Use `security find-identity -v -p codesigning` and set `APPLE_SIGNING_IDENTITY` to choose an identity explicitly. With several identities or none, the default is ad hoc. macOS may ask once when you first use a key saved by an earlier build. Choose **Always Allow** on the macOS prompt after verifying the app to remember approval for that key. [Apple code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+
 ## Model connections
 
 Open **Model settings** to choose Ollama, LM Studio, an OpenAI-compatible endpoint, OpenAI or Anthropic. Official cloud presets use their fixed API addresses. **Save key** stores the key in macOS Keychain. An OpenAI-compatible endpoint can use an optional Bearer key scoped to its exact API address. Remote addresses with keys use HTTPS. Loopback addresses can use HTTP. Enter the model ID shown by your provider.

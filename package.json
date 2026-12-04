@@ -10,7 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "desktop": "tauri build --debug --bundles app",
     "test:panels": "npm run build && node test/workspace-panels.mjs",
-    "desktop:dmg:local": "tauri build --debug --bundles app,dmg --ci --config '{\"bundle\":{\"macOS\":{\"signingIdentity\":\"-\"}}}'"
+    "desktop:dmg:local": "sh scripts/package-local-macos.sh"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

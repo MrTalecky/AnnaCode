@@ -244,7 +244,7 @@ pub(crate) async fn generate_title(
 
 #[tauri::command]
 pub(crate) fn provider_key_status(target: CredentialTarget) -> Result<bool, String> {
-    credentials::get(&target.account()?).map(|key| key.is_some())
+    credentials::is_saved(&target.account()?)
 }
 
 #[tauri::command]
@@ -341,11 +341,40 @@ pub(crate) async fn probe_model(state: State<'_, AppState>, connection: Connecti
 
 #[cfg(target_os = "macos")]
 mod credentials {
-    use security_framework::{base::Error, passwords};
+    use security_framework::{base::Error, item::{ItemClass, ItemSearchOptions}, passwords};
+    use std::{collections::HashMap, sync::{LazyLock, Mutex}};
     const SERVICE: &str = "com.mrtalecky.agentharness.providers";
     const ITEM_NOT_FOUND: i32 = -25300;
+    static AUTHORIZED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+
+    pub(super) fn is_saved(account: &str) -> Result<bool, String> {
+        match ItemSearchOptions::new().class(ItemClass::generic_password())
+            .service(SERVICE).account(account).load_attributes(true).search()
+        {
+            Ok(items) => Ok(!items.is_empty()),
+            Err(error) if error.code() == ITEM_NOT_FOUND => Ok(false),
+            Err(error) => Err(keychain_error(error)),
+        }
+    }
 
     pub(super) fn get(account: &str) -> Result<Option<String>, String> {
+        // Serialize the first authorized read so model calls and title generation share it.
+        let mut keys = AUTHORIZED.lock().expect("provider credentials");
+        cached_key(&mut keys, account, read_key)
+    }
+
+    fn cached_key(keys: &mut HashMap<String, String>, account: &str, load: impl FnOnce(&str) -> Result<Option<String>, String>) -> Result<Option<String>, String> {
+        if let Some(key) = keys.get(account) {
+            return Ok(Some(key.clone()));
+        }
+        let key = load(account)?;
+        if let Some(key) = &key {
+            keys.insert(account.to_owned(), key.clone());
+        }
+        Ok(key)
+    }
+
+    fn read_key(account: &str) -> Result<Option<String>, String> {
         let options = passwords::PasswordOptions::new_generic_password(SERVICE, account);
         match passwords::generic_password(options) {
             Ok(value) => String::from_utf8(value)
@@ -357,6 +386,7 @@ mod credentials {
     }
 
     pub(super) fn set(account: &str, key: Option<&str>) -> Result<(), String> {
+        let mut keys = AUTHORIZED.lock().expect("provider credentials");
         let result = match key {
             Some(key) => passwords::set_generic_password(SERVICE, account, key.as_bytes()),
             None => match passwords::delete_generic_password(SERVICE, account) {
@@ -364,16 +394,38 @@ mod credentials {
                 result => result,
             },
         };
-        result.map_err(keychain_error)
+        result.map_err(keychain_error)?;
+        keys.remove(account);
+        Ok(())
     }
 
     fn keychain_error(error: Error) -> String {
-        format!("Could not access macOS Keychain ({}).", error.code())
+        match error.code() {
+            -128 | -25293 | -25308 => "macOS Keychain access was not granted. Check the saved key in Model settings.".into(),
+            code => format!("Could not access macOS Keychain ({code})."),
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn only_successful_reads_are_shared_and_each_account_is_isolated() {
+        let mut keys = HashMap::new();
+        assert_eq!(cached_key(&mut keys, "first", |_| Ok(None)).unwrap(), None);
+        assert!(cached_key(&mut keys, "first", |_| Err("denied".into())).is_err());
+        assert_eq!(cached_key(&mut keys, "first", |_| Ok(Some("fixture-one".into()))).unwrap().as_deref(), Some("fixture-one"));
+        assert_eq!(cached_key(&mut keys, "first", |_| panic!("duplicate read")).unwrap().as_deref(), Some("fixture-one"));
+        assert_eq!(cached_key(&mut keys, "other", |_| Ok(Some("fixture-two".into()))).unwrap().as_deref(), Some("fixture-two"));
+        keys.remove("first");
+        assert_eq!(cached_key(&mut keys, "first", |_| Ok(Some("rotated".into()))).unwrap().as_deref(), Some("rotated"));
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod credentials {
+    pub(super) fn is_saved(_: &str) -> Result<bool, String> {
+        Err("API keys require macOS Keychain in this build.".into())
+    }
+
     pub(super) fn get(_: &str) -> Result<Option<String>, String> {
         Err("API keys require macOS Keychain in this build.".into())
     }
