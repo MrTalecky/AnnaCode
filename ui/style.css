@@ -505,7 +505,7 @@ button, input, textarea { font: inherit; }
 .user-markdown :is(ul, ol) { padding-inline-start: 1.4em; }
 .user-markdown li::marker { color: var(--text-secondary); }
 .assistant-markdown code { font: .9em/1.5 ui-monospace, Menlo, Consolas, monospace; background: var(--surface-muted); border-radius: 4px; padding-inline: .28em; }
-.assistant-markdown :not(pre) > code { color: light-dark(#654168, #e1b8dd); }
+.assistant-markdown :not(pre) > code { color: var(--accent-strong); }
 .assistant-markdown .message-project-link { text-decoration-style: dotted; }
 .assistant-markdown .message-project-link:hover { text-decoration-style: solid; }
 .assistant-markdown pre { overflow: auto; white-space: pre; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); }
@@ -668,18 +668,22 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .effort-scale-caption { display: flex; justify-content: space-between; gap: 8px; margin-block-start: 2px; }
 .effort-scale-caption, .effort-default { color: var(--text-secondary); font-size: var(--text-xs); }
 .effort-default { margin: 8px 0 0; }
+.permission-confirmation[role="dialog"] {
+  --primary-button-ink: var(--permission-confirm-ink, var(--accent-foreground));
+  --primary-button-fill: var(--permission-confirm-fill, var(--warning));
+}
 .permission-scope {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
   margin-block-end: 14px;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in oklab, var(--warning) 28%, var(--border));
   border-radius: var(--radius-control);
-  background: var(--surface-muted);
+  background: color-mix(in oklab, var(--warning) 10%, var(--surface-raised));
   color: var(--text-secondary);
 }
-.permission-scope svg { flex: none; }
+.permission-scope svg { flex: none; color: var(--warning); }
 .permission-scope span { display: block; font-size: var(--text-xs); margin-block-end: 3px; }
 .permission-scope code { color: var(--foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .delete-chat-title { color: var(--foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }

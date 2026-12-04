@@ -229,3 +229,54 @@
   outline: var(--focus-outline-width, 2px) solid var(--focus-outline, color-mix(in oklab, var(--accent-strong) 72%, transparent)) !important;
   outline-offset: var(--focus-outline-offset, 2px) !important;
 }
+
+/* AnnaCode's default desktop palette. */
+:root[data-accent="aqua"] {
+  --background: #f3f8fb;
+  --surface: #fff;
+  --surface-raised: #fff;
+  --surface-muted: #e8f2f7;
+  --foreground: #172b3b;
+  --text-secondary: #485d70;
+  --text-muted: #597083;
+  --border: #d7e5ed;
+  --border-strong: #a7bdcb;
+  --accent: #075d82;
+  --accent-strong: #064966;
+  --accent-subtle: #dff3fa;
+  --accent-foreground: #fff;
+  --control-on: var(--accent);
+  --info: var(--accent);
+  --arc-gradient-from: #d5f1fb;
+  --arc-gradient-to: #e0f6ee;
+  --arc-gradient-foreground: var(--foreground);
+  --arc-gradient-soft: linear-gradient(135deg, #edf9fd, #eff9f5);
+  --arc-gradient-line: linear-gradient(100deg, #8ec8dc, #9acfb9);
+  --arc-gradient-ink: linear-gradient(100deg, #075d82, #245f58);
+  --permission-confirm-ink: #fff;
+  --permission-confirm-fill: #855307;
+}
+:root[data-theme="dark"][data-accent="aqua"] {
+  --background: #10181f;
+  --surface: #17242c;
+  --surface-raised: #1d2c36;
+  --surface-muted: #233642;
+  --foreground: #e7eef4;
+  --text-secondary: #a8bac7;
+  --text-muted: #8ca4b5;
+  --border: #304654;
+  --border-strong: #496270;
+  --accent: #80d5e9;
+  --accent-strong: #a8e8f4;
+  --accent-subtle: #203d4b;
+  --accent-foreground: #10181f;
+  --control-on: #247a95;
+  --control-fill: var(--control-on);
+  --arc-gradient-from: #214654;
+  --arc-gradient-to: #234943;
+  --arc-gradient-soft: linear-gradient(135deg, #1a303d, #1d322f);
+  --arc-gradient-line: linear-gradient(100deg, #508a9b, #588e7e);
+  --arc-gradient-ink: linear-gradient(100deg, #80d5e9, #9ddbc4);
+  --permission-confirm-ink: #2b1d09;
+  --permission-confirm-fill: #e7b967;
+}

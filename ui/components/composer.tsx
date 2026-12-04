@@ -617,7 +617,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
             </div>
             <div className="dialog-actions">
               <Button ref={cancelBypass} type="button" variant="secondary" onClick={() => setConfirmBypass(false)}>Cancel</Button>
-              <Button type="button" variant="danger" disabled={disabled || live.running || chat.connection.chatOnly}
+              <Button type="button" disabled={disabled || live.running || chat.connection.chatOnly}
                 onClick={() => { onPlan('bypass'); setConfirmBypass(false); }}>Enable bypass</Button>
             </div>
           </DialogContent>
