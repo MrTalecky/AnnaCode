@@ -19,12 +19,12 @@ export function DecisionPanel({ question, disabled, sending, onChoose, onWrite }
     onChoose(option);
   }
 
-  return <section className="composer-decision" aria-labelledby={heading} onKeyDown={chooseByNumber}>
+  return <section className="composer-decision" aria-labelledby={heading} data-message-id={question.id} tabIndex={-1} onKeyDown={chooseByNumber}>
     <header className="composer-decision-heading">
-      <h2 id={heading}>{expanded ? question.prompt : 'Waiting for your answer'}</h2>
+      <h2 id={heading}>{question.prompt}</h2>
       <Button type="button" size="sm" variant="ghost" aria-expanded={expanded} aria-controls={choices}
         onClick={() => setExpanded(current => !current)}>
-        {expanded ? 'Reply later' : 'Show question'}<ChevronDown size={14} aria-hidden="true" />
+        {expanded ? 'Reply later' : 'Show options'}<ChevronDown size={14} aria-hidden="true" />
       </Button>
     </header>
     <div id={choices} hidden={!expanded}>

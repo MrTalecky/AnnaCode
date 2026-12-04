@@ -117,6 +117,10 @@ export type TraceEntry = {
   steps: TraceStep[];
 };
 
+export function isEmptyReplyError(text: string) {
+  return text.startsWith('The model did not return a reply.');
+}
+
 const displayLimit = 12_000;
 
 export function traceText(value: string) {

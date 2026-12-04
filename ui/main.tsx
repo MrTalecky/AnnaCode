@@ -26,7 +26,7 @@ import { ProjectActionDialog, type ProjectAction } from './components/project-ac
 import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
 import type { ProjectActivity } from './components/project-catalog';
 import { WorkspaceSearch } from './components/workspace-search';
-import { addScenarioEvent, addSubagentEvent, recordReasoning, scenarioAttempt, traceText, type BrowserScenarioActivity, type SubagentActivity, type TraceEntry, type TraceOutcome, type TraceStep } from './activity-trace';
+import { addScenarioEvent, addSubagentEvent, isEmptyReplyError, recordReasoning, scenarioAttempt, traceText, type BrowserScenarioActivity, type SubagentActivity, type TraceEntry, type TraceOutcome, type TraceStep } from './activity-trace';
 import { WorkspaceToolbar } from './components/workspace-toolbar';
 import { CodeActivity } from './components/code-activity';
 import { CodeWaitingSessions } from './components/code-waiting-sessions';
@@ -338,7 +338,9 @@ function App() {
     const element = transcript.current;
     if (!element) return;
     if (messageJump && messageJump.chatId === chat.id && view === 'session') {
-      const message = element.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(messageJump.messageId) + '"]');
+      const selector = '[data-message-id="' + CSS.escape(messageJump.messageId) + '"]';
+      const message = element.querySelector<HTMLElement>(selector)
+        ?? element.closest('.session')?.querySelector<HTMLElement>('.composer-decision' + selector);
       if (message) {
         message.scrollIntoView({ block: 'center' });
         message.focus({ preventScroll: true });
@@ -1448,6 +1450,10 @@ function App() {
       updateTrace(trace.steps, canceled ? 'canceled' : 'failed');
       updateLive(chatId, { status: canceled ? 'Stopped' : 'Interrupted' });
       if (!canceled) append(chatId, { id: id(), kind: 'error', text: details });
+      if (isEmptyReplyError(details)) {
+        updateChat(chatId, { queuePaused: true });
+        return;
+      }
       if (source === 'decision' || source === 'skip' || source === 'review') return;
       const unsaved = inputs.map(message => ({ ...message, id: id() }));
       updateChat(chatId, current => {

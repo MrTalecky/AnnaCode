@@ -858,12 +858,14 @@ pub async fn run_session(
     let mut repairs = preview_repair::ScenarioRepairs::default();
 
     const MODEL_REQUESTS: usize = 12;
+    const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
     let mut remaining = MODEL_REQUESTS;
     let mut section_requests = 24;
     let mut evidence_retry_for: Option<(String, &str)> = None;
     let mut turn_images = image_search::TurnImages::default();
     let mut delivery_retry_for = None;
     let mut question_retry_for = None;
+    let mut empty_reply_retry_for = None;
     let mut evaluation_retry_for = None;
     let mut visual_retry_for = None;
     let mut visual_shown_for = None;
@@ -1203,9 +1205,14 @@ pub async fn run_session(
         let final_report = remaining == 1 && !communication.needs_start() && !ask_first
             && !waiting_for_output && !history_pending && !review_required && mcp_discovery.is_none()
             && pending_delivery.is_none() && !withhold_draft;
-        let request_tools = if final_report {
+        let recovering_empty_reply = empty_reply_retry_for.as_ref() == Some(&current_input);
+        let request_tools = if recovering_empty_reply || final_report {
             if let Message::System(text) = &mut provider_messages.to_mut()[0] {
-                text.push_str("\nThis is the final model request for this turn. Report verified results, failed attempts and what remains unresolved. Do not claim incomplete actions succeeded.");
+                if recovering_empty_reply {
+                    text.push_str("\nYour previous response contained no visible answer. Write a concise response now based on the existing results. If work is incomplete, report what remains. Do not call tools again.");
+                } else {
+                    text.push_str("\nThis is the final model request for this turn. Report verified results, failed attempts and what remains unresolved. Do not claim incomplete actions succeeded.");
+                }
             }
             &[][..]
         } else if communication.needs_start() {
@@ -1383,6 +1390,9 @@ pub async fn run_session(
             repairs.clear();
             remaining = MODEL_REQUESTS;
             continue;
+        }
+        if recovering_empty_reply && !reply.calls.is_empty() {
+            return Err(EMPTY_REPLY.into());
         }
         if communication.needs_start() {
             reply.calls.retain(|call| call.name == communication::TASK_START);
@@ -1618,6 +1628,14 @@ pub async fn run_session(
             continue;
         }
         if reply.calls.is_empty() {
+            let visible = preview_text.as_deref().unwrap_or(&reply.text);
+            if visible.trim().is_empty() {
+                if remaining > 0 && !recovering_empty_reply {
+                    empty_reply_retry_for = Some(current_input.clone());
+                    continue;
+                }
+                return Err(EMPTY_REPLY.into());
+            }
             if review_required {
                 let draft = preview_text.as_deref().unwrap_or(&reply.text);
                 let visual = visual_evidence.as_ref().filter(|(id, _)| id == &current_input)
@@ -1631,7 +1649,7 @@ pub async fn run_session(
                 host.emit(Event::Text { text: reply.text.clone() });
             } else if let Some(text) = preview_text {
                 host.emit(Event::Text { text });
-            } else if preview_prompt.is_none() && withhold_draft && !reply.text.is_empty() {
+            } else if preview_prompt.is_none() && (withhold_draft || recovering_empty_reply && partial.trim().is_empty()) && !reply.text.is_empty() {
                 host.emit(Event::Text { text: reply.text.clone() });
             }
             messages.push(Message::Assistant(reply));
@@ -3211,6 +3229,34 @@ mod tests {
     impl Host for ReviewTrace {
         fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
         async fn approve(&self, _: Permission) -> bool { panic!("review must never request write access") }
+    }
+
+    #[tokio::test]
+    async fn a_blank_reply_gets_one_recovery_request_without_tools() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        for answer in ["Here is the requested explanation.", " "] {
+            let provider = ScriptedProvider::new([
+                Reply::default(),
+                Reply { text: answer.into(), ..Reply::default() },
+            ]);
+            let host = ReviewTrace::default();
+            let result = run_session(
+                &provider, Some(&workspace), &[],
+                TurnInput { id: "blank".into(), prompt: "Explain the current status.".into(), plan: false },
+                &host, CancellationToken::new(), Extensions::default(),
+            ).await;
+            let requests = provider.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert!(!requests[0].1.is_empty());
+            assert!(requests[1].1.is_empty());
+            assert!(matches!(&requests[1].0[0], Message::System(text) if text.contains("no visible answer")));
+            if answer.trim().is_empty() {
+                assert!(result.err().unwrap().contains("did not return a reply"));
+            } else {
+                assert!(host.0.lock().unwrap().iter().any(|e| matches!(e, Event::Text { text } if text == answer)));
+            }
+        }
     }
 
     async fn review_fixture(

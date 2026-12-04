@@ -16,7 +16,7 @@ import { ChatCardView } from './components/chat-card';
 import { SideQuestionAction, CopyAction, ReplyActions } from './components/reply-actions';
 import type { Artifact } from './desktop';
 import { ThoughtLine, ThoughtTrace } from './components/thought-line';
-import { toolLabel, toolStatus } from './activity-trace';
+import { isEmptyReplyError, toolLabel, toolStatus } from './activity-trace';
 import { UserMenu, type ThemePreference } from './components/arc/user-menu/user-menu';
 import { chatActivityAt, folderName, sessionWait, type Chat, type Entry, type LiveChat, type View } from './sessions';
 import type { AgentDecision, Permission } from './desktop';
@@ -455,8 +455,8 @@ export function ActivityEntry({ sessionId, entry, pending = false, status, onRev
     </article>;
   }
   if (entry.kind === 'decision') {
+    if (pending) return null;
     return <article data-message-id={entry.id} tabIndex={-1} className="message decision-card" aria-label="Agent question">
-      {pending ? <span className="agent-label">Waiting for your answer</span> : <>
         <p className="decision-question">{entry.prompt}</p>
         <ol className="decision-options">
           {entry.options.map((option, index) => <li key={index}>
@@ -465,7 +465,6 @@ export function ActivityEntry({ sessionId, entry, pending = false, status, onRev
             <p>{option.detail}</p>
           </li>)}
         </ol>
-      </>}
     </article>;
   }
   if (entry.kind === 'task-start') {
@@ -481,10 +480,11 @@ export function ActivityEntry({ sessionId, entry, pending = false, status, onRev
   if (entry.kind === 'error') {
     const text = entry.text.trim();
     const limit = text.includes('model request limit');
-    const title = limit ? 'Turn request limit reached' : text.split('\n')[0].slice(0, 160) || 'Turn failed';
+    const empty = isEmptyReplyError(text);
+    const title = limit ? 'Turn request limit reached' : empty ? 'No reply was produced' : text.split('\n')[0].slice(0, 160) || 'Turn failed';
     return <Alert className="turn-error" tone="danger" title={title}>{limit
       ? 'Open activity to review the last operation before continuing.'
-      : text !== title ? <details><summary>Details</summary><pre>{text}</pre></details> : undefined}</Alert>;
+      : empty ? 'Ask for a summary of the work so far.' : text !== title ? <details><summary>Details</summary><pre>{text}</pre></details> : undefined}</Alert>;
   }
   if (entry.kind === 'tool') {
     const status = toolStatus(entry.result, 'Interrupted');

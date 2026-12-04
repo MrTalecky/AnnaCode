@@ -54,6 +54,8 @@ try {
               {id:'site',kind:'tool',at:1120,name:'web_read',input:'{}',status:'succeeded',result:'{"url":"https://example.com/docs","content":"Coffee price."}'},
               {id:'draw',kind:'tool',at:1250,name:'show_chart',input:'{}',status:'succeeded',result:'Chart displayed'}]},
             {id:'coffee',kind:'chat-card',card:{kind:'chart',style:'line',title:'Coffee price',x_label:'Day',y_label:'Price',labels:['Today','Tomorrow'],series:[{name:'Price',values:[100,400],x_values:null}]}},
+            {id:'empty-question',kind:'user',text:'Explain the result'},
+            {id:'empty-trace',kind:'trace',startedAt:2,duration:200,outcome:'complete',steps:[{id:'empty-model',kind:'model',at:1,round:1}]},
             {id:'failed-question',kind:'user',text:'Inspect the unavailable file'},
             {id:'failed-trace',kind:'trace',startedAt:2,duration:200,outcome:'failed',steps:[{id:'failed-call',kind:'tool',at:1,name:'read_file',input:'{}',status:'failed',result:'Missing file'}]},
             {id:'failed-alert',kind:'error',text:'Stopped at the model request limit. Use a more focused prompt to continue.'}],
@@ -140,6 +142,7 @@ try {
       },{origin,chatId,pdf:previewPdf()});
       await page.goto(origin);
       await page.getByRole('alert').filter({hasText:'Turn request limit reached'}).waitFor();
+      await page.getByText('No reply was produced',{exact:true}).waitFor();
       const failed=page.locator('.finished-activity').last();
       assert.equal(await failed.locator(':scope > button').getAttribute('aria-expanded'),'false');
       assert.equal(await failed.locator('[data-phase]').count(),0);
@@ -268,6 +271,9 @@ try {
       const activity=page.locator('.finished-activity').last();
       assert.equal(await activity.locator(':scope > button').getAttribute('aria-expanded'),'false');
       assert.equal(await activity.locator('button:visible').count(),1);
+      const liveLabel=activity.locator('.rb-thought-line__text[data-active] .rb-thought-line__breath');
+      assert.match(await liveLabel.innerText(),/Thinking|Considering|Working|Putting/);
+      assert.equal(await liveLabel.evaluate(el=>getComputedStyle(el).color),await activity.evaluate(el=>getComputedStyle(el).color));
       await page.evaluate(()=>window.traceEvent({type:'tool_started',id:'sketch',name:'show_diagram',input:'{}'}));
       await activity.locator(':scope > button').getByText('Drawing a diagram…',{exact:true}).first().waitFor();
       assert.equal(await activity.locator('button:visible').count(),1);
@@ -284,6 +290,7 @@ try {
       assert.equal(await reasoning.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
       await reasoning.click();
       assert.equal(await reasoning.getAttribute('aria-expanded'),'true');
+      for (const width of await activity.locator('[data-slot=trace-collapsible-content-inner]:visible').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).borderInlineStartWidth))) assert.equal(width,'0px');
       await page.evaluate(()=>window.traceEvent({type:'approval_requested',id:17,permission:{title:'Read document',details:'/tmp/example/readme.md'}}));
       const approval=page.getByRole('region',{name:'Activity'}).getByRole('group',{name:'Action approval'});
       await approval.getByRole('button',{name:'Allow for session'}).click();

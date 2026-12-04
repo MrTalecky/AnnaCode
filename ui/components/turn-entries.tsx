@@ -4,6 +4,7 @@ import { activityPhases, actionInProgress, thinkingLabel } from '../activity-pha
 import type { Entry } from '../sessions';
 import ThoughtLine from './react-bits/ThoughtLine';
 import { TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from './shadcn/trace';
+import { Alert } from './arc/alert/alert';
 import { TurnSources } from './turn-sources';
 
 function Activity({ entries, render }: { entries: Entry[]; render: (entry: Entry) => ReactNode }) {
@@ -30,7 +31,7 @@ function Activity({ entries, render }: { entries: Entry[]; render: (entry: Entry
   return <>
     <TraceCollapsible className="finished-activity" open={open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger aria-label={running ? label : undefined}>{running
-        ? <ThoughtLine working label={label} glyph={<Icon size={15}/>} collapsible={false} showTimer={false}
+        ? <ThoughtLine working label={label} glyph={<Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
             style={{ '--tl-font': 'var(--text-sm)' } as CSSProperties}/>
         : <><Brain size={15}/>{duration ? `Thought for ${Math.round(duration / 100) / 10}s` : 'Activity'}</>}
       </TraceCollapsibleTrigger>
@@ -49,6 +50,15 @@ export function TurnEntries({ entries, render }: { entries: Entry[]; render: (en
     for (const entry of turn) {
       if (!folded.has(entry)) output.push(render(entry));
       else if (entry === activities[0]) output.push(<Activity key={'activity-' + turn[0].id} entries={activities} render={render}/>);
+    }
+    const trace = activities.findLast(entry => entry.kind === 'trace');
+    const hasResult = turn.some(entry => ['artifact', 'browser-page', 'chat-card', 'error', 'decision', 'connector-suggestion'].includes(entry.kind)
+      || (entry.kind === 'agent' || entry.kind === 'agent-message') && entry.text.trim());
+    if (trace?.outcome === 'complete' && !hasResult && trace.steps.some(step => step.kind === 'model')
+      && !trace.steps.some(step => step.kind === 'steering')) {
+      output.push(<Alert key={'silent-' + trace.id} className="turn-error" tone="warning" title="No reply was produced">
+        Ask for a summary of the work so far.
+      </Alert>);
     }
     turn = [];
   }

@@ -405,7 +405,7 @@ export function ThoughtTrace({ trace, status, onReview, onPreview, onScenarioSav
         ? total + Math.max(0, step.finishedAt - step.browserAt) : total, 0);
       return <TraceCollapsible className="thought-trace" key={phase.id} data-phase={kind} data-action={action?.icon}>
         <TraceCollapsibleTrigger className="thought-line" data-working={working || undefined}>
-          {kind === 'context' ? <Marker render={<span/>} variant="separator"><MarkerContent>{label}</MarkerContent></Marker> : kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} glyph={<Brain size={16}/>} glyphColor="currentColor" elapsed={duration / 1000} collapsible={false}/> : <>
+          {kind === 'context' ? <Marker render={<span/>} variant="separator"><MarkerContent>{label}</MarkerContent></Marker> : kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} glyph={<Brain size={16}/>} color="var(--text-secondary)" glyphColor="var(--text-secondary)" elapsed={duration / 1000} collapsible={false}/> : <>
           {usingBrowser ? <span className="thought-browser-icon" aria-hidden="true"><Globe size={16} /></span> : <Icon size={16} aria-hidden="true" />}
           <span className="thought-label" role={live ? 'status' : undefined}>
             {label}

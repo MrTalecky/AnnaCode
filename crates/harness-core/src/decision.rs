@@ -152,14 +152,14 @@ pub(crate) fn tool_spec() -> ToolSpec {
         schema: json!({
             "type": "object",
             "properties": {
-                "question_text": { "type": "string", "minLength": 1, "maxLength": 400, "description": "One self-contained question ending with a question mark." },
+                "question_text": { "type": "string", "minLength": 1, "maxLength": 400, "description": "One self-contained question ending with a question mark. Put any background in the preceding message and aim for one short sentence." },
                 "options": {
                     "type": "array", "minItems": 2, "maxItems": 4,
                     "items": {
                         "type": "object",
                         "properties": {
-                            "label": { "type": "string", "minLength": 1, "maxLength": 80 },
-                            "detail": { "type": "string", "minLength": 1, "maxLength": 280 }
+                            "label": { "type": "string", "minLength": 1, "maxLength": 80, "description": "A short, distinct option title." },
+                            "detail": { "type": "string", "minLength": 1, "maxLength": 280, "description": "One short sentence with the practical consequence of this choice." }
                         },
                         "required": ["label", "detail"], "additionalProperties": false
                     }
