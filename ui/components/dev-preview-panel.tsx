@@ -1,5 +1,5 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { ArrowLeft, ArrowRight, ExternalLink, MoreHorizontal, MousePointer2, Monitor, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CornerDownLeft, ExternalLink, MoreHorizontal, MousePointer2, Monitor, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { attachPreviewFeedback, capturePreviewFeedback, checkDevPreview, devPreviewProfile, devPreviewStatus, launchDevPreviewProfile, openMessageLink, stopDevPreview, type Artifact, type ChatAttachment, type PreviewProfile, type PreviewRect, type PreviewStatus, type PreviewViewport as ViewportReport } from '../desktop';
 import { previewRoute, usePreviewNavigation, type PreviewNavigationKind } from '../preview-navigation';
@@ -52,9 +52,9 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
     setComment('');
   }
 
-  function openAddress() {
-    if (!navigation.url || capturing || address === undefined) return;
-    const url = previewRoute(address, navigation.url);
+  function openAddress(input: FormDataEntryValue | null) {
+    if (!navigation.url || capturing || typeof input !== 'string') return;
+    const url = previewRoute(input, navigation.url);
     if (!url) {
       setError('Enter a route on this preview server, such as /settings.');
       return;
@@ -234,8 +234,11 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
             navigation.reload();
           }}><RotateCw size={15} aria-hidden="true" /></Button>
       </div>
-      <form className="live-preview-location" onSubmit={event => { event.preventDefault(); openAddress(); }}>
-        <input className="live-preview-url" type="text" inputMode="url" aria-label="Preview address" autoComplete="off"
+      <form className="live-preview-location" onSubmit={event => {
+        event.preventDefault();
+        openAddress(new FormData(event.currentTarget).get('address'));
+      }}>
+        <input name="address" className="live-preview-url" type="text" inputMode="url" aria-label="Preview address" autoComplete="off"
           spellCheck={false} autoCorrect="off" disabled={!running || capturing} title={navigation.url ?? status.url}
           value={address ?? navigation.url ?? status.url} onChange={event => setAddress(event.currentTarget.value)}
           onKeyDown={event => {
@@ -243,6 +246,8 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
             event.preventDefault();
             setAddress(undefined);
           }} />
+        <Button type="submit" variant="ghost" size="sm" className="preview-icon" aria-label="Open preview address" title="Open address (Enter)"
+          disabled={!running || capturing}><CornerDownLeft size={15} aria-hidden="true" /></Button>
       </form>
       <AnimatedChoices label="Preview viewport" className="preview-devices" value={device}
         onChange={next => { if (!capturing) { setSelecting(false); setDevice(next); } }} choices={[

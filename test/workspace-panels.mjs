@@ -243,7 +243,7 @@ try {
       await previewAddress.press('Escape');
       assert.equal(await previewAddress.inputValue(),origin+'/fixture-guide');
       await previewAddress.fill(origin.replace('127.0.0.1','localhost')+settingsPath);
-      await previewAddress.press('Enter');
+      await livePreview.getByRole('button',{name:'Open preview address'}).click();
       await frame.getByRole('heading',{name:'Preview settings'}).waitFor();
       assert.equal(await forward.isDisabled(),true);
       await livePreview.getByRole('button',{name:'Reload preview'}).click();
