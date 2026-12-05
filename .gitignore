@@ -6,3 +6,5 @@
 .env.*
 
 /dist/
+/.website-build/
+/.website-ssr/
