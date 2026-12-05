@@ -3,7 +3,8 @@ import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground } from './desktop';
 import { TurnEntries } from './components/turn-entries';
 import { PanelDivider } from './components/panel-divider';
-import { Archive, ArrowDown, Code2, FolderOpen, FolderPlus, Ghost, Play, Waypoints, X } from 'lucide-react';
+import { WorkspaceMark } from './components/workspace-mark';
+import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Play, X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -1390,6 +1391,8 @@ function App() {
     if (chatId === (privateChat?.id ?? active)) followLatest.current = true;
     if (chatId === visibleSplitSession.current) splitFollowLatest.current = true;
     const updatedAt = Date.now();
+    const selected = incognito || connection.chatOnly ? undefined : chat.skill;
+    const extension = selected ? { name: selected.name, kind: selected.kind } : undefined;
     const userEntry: UserEntry = { ...input, kind: 'user', at: updatedAt, model: connection.model, files: files.length ? files : undefined };
     const canSavePreference = !background && !incognito && !files.length && !input.output && !queuedQuestion && (source === 'draft' || source === 'queue');
     const preference = canSavePreference ? writingPreferenceCommand(prompt) : undefined;
@@ -1432,7 +1435,7 @@ function App() {
       updatedAt,
       title: first ? Array.from((prompt.trim() || files.map(file => file.name).join(', ')).replace(/\s+/gu, ' ')).slice(0, 60).join('') : current.title,
       titlePending: first || current.titlePending,
-      entries: [...current.entries, ...(recoveredQuestion ? [recoveredQuestion] : []), userEntry, initialTrace],
+      entries: [...current.entries, ...(recoveredQuestion ? [recoveredQuestion] : []), { ...userEntry, extension }, initialTrace],
     });
     updateChat(chatId, registerInput);
     updateLive(chatId, { running: true, status: 'Preparing response' });
@@ -1452,12 +1455,27 @@ function App() {
     let round = 0;
     let compactionId: string | undefined;
     let response: string | null = null;
+    let pendingText = '';
+    let textTimer: number | undefined;
+    function flushText() {
+      window.clearTimeout(textTimer);
+      textTimer = undefined;
+      const text = pendingText;
+      const entryId = response;
+      pendingText = '';
+      if (!text || !entryId || !isCurrent()) return;
+      updateChat(chatId, current => ({
+        entries: current.entries.map(entry => entry.kind === 'agent' && entry.id === entryId
+          ? { ...entry, text: entry.text + text } : entry),
+      }));
+    }
     let replyTo = input.id;
     const inputs = [input];
     const tools = new Map<string, string>();
     const turnArtifacts = new Set<string>();
     function receive(event: AgentEvent) {
       if (!isCurrent()) return;
+      if (event.type !== 'text') flushText();
       switch (event.type) {
         case 'chat_history_requested': {
           if (incognito) break;
@@ -1506,7 +1524,7 @@ function App() {
             entries: [...current.entries, { ...selected, kind: 'user', at: Date.now(), model: connection.model }],
             updatedAt: Date.now(),
           }));
-          updateLive(chatId, { steeringId: undefined });
+          updateLive(chatId, { steeringId: undefined, streamingReply: undefined });
           break;
         }
         case 'task_started':
@@ -1534,7 +1552,7 @@ function App() {
         case 'response_started':
           response = null;
           record({ id: id(), kind: 'model', at: elapsed(), round: ++round });
-          updateLive(chatId, { status: 'Preparing response' });
+          updateLive(chatId, { status: 'Preparing response', streamingReply: undefined });
           break;
         case 'reasoning':
           if (!event.text) break;
@@ -1548,13 +1566,11 @@ function App() {
             updateLive(chatId, { status: 'Responding' });
           }
           if (response) {
-            const entryId = response;
-            updateChat(chatId, current => ({
-              entries: current.entries.map(entry => entry.kind === 'agent' && entry.id === entryId
-                ? { ...entry, text: entry.text + event.text } : entry),
-            }));
+            pendingText += event.text;
+            textTimer ??= window.setTimeout(flushText, 24);
           } else {
             response = id();
+            updateLive(chatId, { streamingReply: response });
             append(chatId, {
               id: response, kind: 'agent', text: event.text, replyTo, at: Date.now(), complete: false,
               artifactDelivery: incognito ? undefined : {
@@ -1738,9 +1754,10 @@ function App() {
           decision: queuedQuestion ? { id: queuedQuestion.id, skip: source === 'skip' } : undefined },
         incognito || chat.skill?.kind === 'agent' ? null : chat.skill?.id ?? null,
         receive, incognito);
+      flushText();
       if (completion.status === 'detached') {
         detached = true;
-        updateLive(chatId, { status: 'Working in background' });
+        updateLive(chatId, { status: 'Working in background', streamingReply: undefined });
         return true;
       }
       const { question: next, prepared } = completion;
@@ -1776,6 +1793,7 @@ function App() {
       }
       return true;
     } catch (error) {
+      flushText();
       if (!isCurrent()) return;
       const details = error instanceof Error ? error.message : String(error);
       const canceled = details === 'Turn canceled.';
@@ -1798,7 +1816,7 @@ function App() {
     } finally {
       if (!detached) activeTurns.current.delete(chatId);
       steerRequests.current.delete(chatId);
-      if (!detached && isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined });
+      if (!detached && isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined, streamingReply: undefined });
       if (!incognito) {
         if (chat.folder) void refreshDiff(chatId);
         setArtifactRevision(revision => revision + 1);
@@ -1977,7 +1995,7 @@ function App() {
                     setPreviewTab({ chatId: chat.id, id: entry.id, focus: true });
                   }} />
                   : entry.kind === 'artifact' ? <ArtifactCard compact key={entry.id} file={entry.file} onPreview={previewFile}
-                  selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} pending={!chat.archived && !state.running && entry.id === question?.id}
+                  selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} streaming={state.streamingReply === entry.id} pending={!chat.archived && !state.running && entry.id === question?.id}
                   onSideQuestion={primary && canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
                     const text = entry.kind === 'chat-card' ? cardMarkdown(entry.card, entry.caption) : entry.text;
                     const anchor = { id: entry.id, role: entry.kind === 'user' ? 'You' : 'Agent', text: Array.from(text).slice(0, 800).join('') };
@@ -2026,13 +2044,13 @@ function App() {
                 {projectIntro ? <div className="project-welcome"><ProjectDate at={chat.updatedAt} /><p>{primary ? 'Welcome to this project. Ask a question or describe what you want to get done.' : projectIntro}</p>{primary && <p>{projectIntro}</p>}</div>
                   : splitChat ? <p className="split-empty-session">Start this Code session</p>
                   : codeHome ? <header className="code-home-heading">
-                  <span className="code-home-mark"><Code2 size={21} aria-hidden="true" /></span>
+                  <span className="code-home-mark"><WorkspaceMark code /></span>
                   <h1>{codeGreeting}</h1>
                 </header> : <EmptyState key={chat.id} className="workspace-empty" title={greeting}
                   titleContent={<ArcadePixel key={chat.id} text={greeting} animate={reduceMotion ? 'none' : 'type'}
                     speed={1.8} pixelSize={2.5} gap={0.6} palette={['transparent', 'var(--greeting-pixel)']} />}
                   description={chat.design && !incognito ? chat.folder ? 'Describe a prototype to create in ' + folderName(chat.folder) + '.' : 'Describe a prototype to preview beside this chat.' : incognito ? 'This chat is cleared when you close it and stays out of AnnieCode history and search.' : chat.folder ? 'Tell me what you’re building, fixing, or figuring out.' : 'Start a conversation, or add a project to work with files.'}
-                  icon={incognito ? <Ghost size={24} aria-hidden="true" /> : <Waypoints size={24} aria-hidden="true" />}
+                  icon={incognito ? <Ghost size={24} aria-hidden="true" /> : <WorkspaceMark />}
                   action={incognito || chat.archived || chat.folder ? undefined : <>
                     <Button variant="secondary" onClick={() => chatMenuAction(chat.id, 'choose-project')} disabled={picking}>
                       <FolderOpen size={15} aria-hidden="true" />Choose project

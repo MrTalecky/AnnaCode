@@ -1,3 +1,4 @@
+import { SkillGlyph } from './skill-glyph';
 import { useId, useState } from 'react';
 import { skillMarkdown, type SkillProposal } from '../chat-cards';
 import { Button } from './arc/button/button';
@@ -18,7 +19,7 @@ export function SkillProposalView({ draft, saved, onSave }: {
     finally { setBusy(false); }
   }
   return <article className="message agent chat-card skill-proposal" aria-labelledby={title}>
-    <header><h3 id={title}>{draft.name}</h3><CopyAction label="Copy SKILL.md" getText={() => skillMarkdown(draft)}/></header>
+    <header><h3 id={title}><SkillGlyph size={17} />{draft.name}</h3><CopyAction label="Copy SKILL.md" getText={() => skillMarkdown(draft)}/></header>
     <p>{draft.description}</p>
     {draft.source_id && <p>Based on <code>{draft.source_id}</code></p>}
     <details><summary>Review SKILL.md</summary><pre>{skillMarkdown(draft)}</pre></details>

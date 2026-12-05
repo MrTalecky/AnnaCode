@@ -3,11 +3,12 @@ import { Marker, MarkerContent } from "./shadcn/marker";
 import ReasoningStatus from './react-bits/ThoughtLine';
 import { Activity, Brain, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { fileAction, loadedSchemaNames, toolLabel, toolStatus, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
+import { fileAction, loadedSchemaNames, toolLabel, toolStatus, traceExtension, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
 import { actionInProgress, actionSummary, activityPhases, thinkingLabel } from '../activity-phases';
 import { outputLabels } from '../sessions';
 import { saveProjectScenario, type Artifact } from '../desktop';
 import { MarkdownReply, MessageLink } from './markdown-reply';
+import { ChatContextChip } from './chat-context-chip';
 
 function formatDuration(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -310,12 +311,14 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
     const file = step.fileAction ?? fileAction(step.name, step.input);
     const schemes = step.name === 'load_tools' ? loadedSchemaNames(step.result) : [];
     const title = [toolLabel(step.name), ...schemes].join(' · ');
+    const extension = traceExtension(step.name, step.input);
     const evidence = step.name === 'current_weather'
       ? currentWeatherEvidence(step.result)
       : webEvidence(step.name, step.result);
     return <details className="tool-row trace-tool" data-file-action={file ? true : undefined}>
       <summary><ChevronRight size={14} className="disclosure" aria-hidden="true" />
         <span className="trace-tool-name">{title}</span>
+        {extension && <ChatContextChip {...extension} />}
         {file && <><span className="trace-file-verb">{file.verb}</span><code className="trace-file-path" title={file.path}>{file.path}</code>
           {status === 'Finished' && !!file.lineDelta && <span className="trace-line-delta" data-added={file.lineDelta > 0 || undefined}
             title="Net change in line count">{file.lineDelta > 0 ? '+' : '−'}{Math.abs(file.lineDelta)}</span>}

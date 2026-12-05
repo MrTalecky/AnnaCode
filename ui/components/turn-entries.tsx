@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDown, Brain, FileText, Globe, Paintbrush, Terminal, Wrench } from 'lucide-react';
+import { ArrowDown, Brain, FileText, Globe, Paintbrush, PenLine, Terminal, Wrench } from 'lucide-react';
 import { activityPhases, actionInProgress, thinkingLabel } from '../activity-phases';
 import type { Entry } from '../sessions';
+import { traceExtension } from '../activity-trace';
+import { ChatContextChip } from './chat-context-chip';
 import ThoughtLine from './react-bits/ThoughtLine';
 import { TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from './shadcn/trace';
 import { Alert } from './arc/alert/alert';
@@ -13,6 +15,11 @@ function Activity({ code, entries, render }: { code?: boolean; entries: Entry[];
   const trace = entries.findLast(entry => entry.kind === 'trace');
   const steps = useMemo(() => entries.flatMap(entry => entry.kind === 'trace' ? entry.steps : []), [entries]);
   const running = trace?.outcome === 'running';
+  const readSkills = useMemo(() => [...new Set(steps.flatMap(step => {
+    if (step.kind !== 'tool' || step.name !== 'read_skill' || step.status !== 'succeeded') return [];
+    const skill = traceExtension(step.name, step.input);
+    return skill ? [skill.name] : [];
+  }))], [steps]);
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -26,13 +33,15 @@ function Activity({ code, entries, render }: { code?: boolean; entries: Entry[];
     return sum + activityPhases(entry).reduce((ms, phase) => phase.kind === 'reasoning'
       ? ms + Math.max(0, (phase.end ?? entry.duration) - phase.at) : ms, 0);
   }, 0);
+  const writing = running && trace?.steps.at(-1)?.kind === 'text';
   const action = running && trace ? actionInProgress(trace.steps) : undefined;
-  const label = action?.icon === 'browser' ? 'Exploring…' : action?.live ?? thinkingLabel(now - (trace?.startedAt ?? now));
+  const label = writing ? 'Responding' : action?.icon === 'browser' ? 'Exploring…' : action?.live ?? thinkingLabel(now - (trace?.startedAt ?? now));
   const Icon = !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
     : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
   return <>
     <TraceCollapsible className="finished-activity" data-code-activity={code || undefined} open={open} onOpenChange={setOpen}>
-      <TraceCollapsibleTrigger aria-label={running ? label : undefined}>{running
+      <TraceCollapsibleTrigger aria-label={running ? label : undefined}>{writing
+        ? <><PenLine size={15} aria-hidden="true" />{label}</> : running
         ? <ThoughtLine working label={label} glyph={<Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
             style={{ '--tl-font': 'var(--text-sm)' } as CSSProperties}/>
         : <><Brain size={15} aria-hidden="true"/>{duration ? `Thought for ${Math.round(duration / 100) / 10}s` : 'Activity'}</>}
@@ -45,6 +54,10 @@ function Activity({ code, entries, render }: { code?: boolean; entries: Entry[];
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>{open && entries.map(render)}</TraceCollapsibleContent>
     </TraceCollapsible>
+    {!open && readSkills.length > 0 && <div className="activity-skill-context" role="group" aria-label="Skills read during this turn">
+      {readSkills.slice(0, 3).map(name => <ChatContextChip key={name} kind="skill" name={name} />)}
+      {readSkills.length > 3 && <span className="subtle">+{readSkills.length - 3}</span>}
+    </div>}
     {!running && steps.length > 0 && <TurnSources steps={steps}/>}
   </>;
 }

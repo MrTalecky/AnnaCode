@@ -11,6 +11,7 @@ import { Alert } from './components/arc/alert/alert';
 import { Dialog, DialogContent } from './components/arc/dialog/dialog';
 import { Input } from './components/arc/input/input';
 import { MarkdownReply } from './components/markdown-reply';
+import { ChatContextChip } from './components/chat-context-chip';
 import type { QuizProgress, SkillProposal } from './chat-cards';
 import { ChatCardView } from './components/chat-card';
 import { SideQuestionAction, CopyAction, ReplyActions } from './components/reply-actions';
@@ -21,6 +22,7 @@ import { UserMenu, type ThemePreference } from './components/arc/user-menu/user-
 import { chatActivityAt, folderName, sessionWait, type Chat, type Entry, type LiveChat, type View } from './sessions';
 import type { AgentDecision, Permission } from './desktop';
 import { historyAuthor, type HistoryAnchor, type HistorySource } from './chat-history';
+import { localWorkspacePortrait } from './workspace-portrait';
 
 const chatNavigation = [
   { view: 'projects', label: 'Projects', icon: FolderClosed },
@@ -216,6 +218,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   onKeyboardShortcuts: () => void;
 }) {
   const [pinnedOpen, setPinnedOpen] = useState(true);
+  const [avatarSrc] = useState(localWorkspacePortrait);
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [recentOpen, setRecentOpen] = useState(true);
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -410,7 +413,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         </button>}
     </div>
     <footer className="sidebar-account">
-      <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', email: 'On this device' }} showName align="start"
+      <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', email: 'On this device', avatarSrc }} showName align="start"
         theme={theme} onThemeChange={onThemeChange}
         items={[
           { label: 'Settings', icon: <Settings2 size={16} aria-hidden="true" />, keys: ['⌘', ','], onSelect: onSettings },
@@ -474,10 +477,10 @@ function HistorySourceDetails({ source }: { source?: HistorySource }) {
   </div>;
 }
 
-export function ActivityEntry({ code, sessionId, entry, pending = false, status, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, onProjectLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
+export function ActivityEntry({ code, sessionId, entry, pending = false, status, streaming = false, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, onProjectLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
   code?: boolean;
   sessionId?: string;
-  entry: Entry; pending?: boolean; status?: string; onReview?: (id: string) => void;
+  entry: Entry; pending?: boolean; status?: string; streaming?: boolean; onReview?: (id: string) => void;
   replyActions?: boolean; onSideQuestion?: () => void; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
   onScenarioSaved?: (source: string) => void;
   onHistoryLink?: (anchor: HistoryAnchor) => boolean;
@@ -565,8 +568,12 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
     {entry.kind === 'user' && !!entry.files?.length && <ul className="message-files" aria-label="Attached files">
       {entry.files.map(file => <li key={file.id}><AttachmentTile file={file} sessionId={sessionId}/></li>)}
     </ul>}
+    {entry.kind === 'user' && (entry.extension || entry.output) && <div className="chat-message-context" role="group" aria-label="Message context">
+      {entry.extension && <ChatContextChip kind={entry.extension.kind ?? 'skill'} name={entry.extension.name} />}
+      {entry.output && <ChatContextChip kind={entry.output} />}
+    </div>}
     {entry.kind === 'agent' ? <>
-      <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
+      <MarkdownReply text={entry.text} streaming={streaming} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
       {replyActions && <ReplyActions onSideQuestion={onSideQuestion} text={entry.text} onRepeat={onRepeat} />}
     </> : entry.text && <>
       <MarkdownReply text={entry.text} user onProjectLink={onProjectLink} />

@@ -5,7 +5,7 @@ import type { AgentDecision, Artifact, BrowserPage, ChatAttachment, CloudProvide
 
 export type QueuedMessage = { id: string; text: string; files?: ChatAttachment[]; output?: OutputChoice };
 export const outputLabels: Record<OutputChoice, string> = { docs: 'Docs', design: 'Design', artifact: 'Artifact' };
-export type UserEntry = QueuedMessage & { kind: 'user'; at?: number; model?: string };
+export type UserEntry = QueuedMessage & { kind: 'user'; at?: number; model?: string; extension?: Pick<SelectedSkill, 'kind' | 'name'> };
 export type ArtifactDelivery = { turnId: string; project: string; keepLinks?: boolean };
 export type BrowserPageEntry = BrowserPage & { id: string; kind: 'browser-page' };
 
@@ -133,6 +133,7 @@ export type LiveChat = {
   previewRevision?: string;
   previewActive?: boolean;
   steeringId?: string;
+  streamingReply?: string;
 };
 
 export const ready: LiveChat = {

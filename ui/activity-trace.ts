@@ -176,6 +176,19 @@ export function toolLabel(name: string) {
   return Object.hasOwn(toolNames, name) ? toolNames[name] : name;
 }
 
+export function traceExtension(name: string, input: string): { kind: 'skill' | 'connector'; name: string } | undefined {
+  const skill = name === 'read_skill';
+  if (!skill && name !== 'mcp_tools' && name !== 'mcp_call') return;
+  try {
+    const args = JSON.parse(input);
+    const label = skill ? args?.id : args?.server;
+    if (typeof label !== 'string' || !label.trim()) return;
+    return { kind: skill ? 'skill' : 'connector', name: label.trim() };
+  } catch {
+    return;
+  }
+}
+
 const toolStatusLabels: Record<ToolStatus, string> = {
   succeeded: 'Finished',
   failed: 'Error',

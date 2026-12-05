@@ -1,4 +1,5 @@
-import { memo, useRef, useState, type ReactNode } from 'react';
+import { createContext, memo, useContext, useRef, useState, type ReactNode } from 'react';
+import { FileText, SquareArrowOutUpRight } from 'lucide-react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openArtifact, openMessageLink, type Artifact } from '../desktop';
@@ -7,10 +8,11 @@ import { CopyAction } from './reply-actions';
 import { historyAnchor, type HistoryAnchor } from '../chat-history';
 import type { ArtifactDelivery } from '../sessions';
 import { webLink } from '../message-clipboard';
+import { supportsStreamInk, useStreamInk } from './stream-ink';
 
-export function MessageLink({ href, children, onHistoryLink, artifact, showReference, onProjectLink }: {
+export function MessageLink({ href, children, onHistoryLink, artifact, showReference, onProjectLink, compactCitation }: {
   href?: string; children?: ReactNode; onHistoryLink?: (anchor: HistoryAnchor) => boolean; artifact?: Artifact; showReference?: boolean;
-  onProjectLink?: (path: string) => void;
+  onProjectLink?: (path: string) => void; compactCitation?: boolean;
 }) {
   const [error, setError] = useState('');
   const anchor = historyAnchor(href);
@@ -23,15 +25,25 @@ export function MessageLink({ href, children, onHistoryLink, artifact, showRefer
   </>;
   const projectPath = !artifact && onProjectLink ? projectFilePath(href) : undefined;
   if (projectPath && onProjectLink) return <a className="message-project-link" href={href} title={projectPath}
-    onClick={event => { event.preventDefault(); onProjectLink(projectPath); }}>{children}</a>;
+    onClick={event => { event.preventDefault(); onProjectLink(projectPath); }}><FileText size="1em" aria-hidden="true" />{children}</a>;
   if (!href || (!artifact && !webLink(href))) return showReference && href && !/^(?:[\w+.-]+:|\/\/)/u.test(href)
     ? <span className="message-file-reference" title={href}>{children}</span> : <span>{children}</span>;
-  return <><a href={href} target="_blank" rel="noopener noreferrer" onClick={event => {
+  const citation = compactCitation && !artifact && citationLabel(href, children);
+  return <><a className={artifact ? "message-artifact-link" : citation ? "message-citation" : undefined} title={citation ? href : undefined} href={href} target="_blank" rel="noopener noreferrer" onClick={event => {
     event.preventDefault();
     setError('');
     const opening = artifact ? openArtifact(artifact) : openMessageLink(href);
     opening.catch(problem => setError(String(problem)));
-  }}>{children}</a>{error && <span className="message-link-error" role="status"> {error}</span>}</>;
+  }}>{artifact && <SquareArrowOutUpRight size="1em" aria-hidden="true" />}{citation ? <>{citation.host}<sup>{citation.index}</sup></> : children}</a>{error && <span className="message-link-error" role="status"> {error}</span>}</>;
+}
+
+function citationLabel(href: string, children: ReactNode) {
+  if (typeof children !== 'string') return;
+  const match = /^([^\s]+) · (\d+(?:[–-]\d+)?)$/u.exec(children);
+  if (!match) return;
+  const host = new URL(href).hostname.replace(/^www\./i, '');
+  if (host !== match[1].toLowerCase().replace(/^www\./i, '')) return;
+  return { host, index: match[2] };
 }
 
 function MarkdownTable({ children }: { children?: ReactNode }) {
@@ -47,8 +59,41 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
   </div>;
 }
 
+type MarkdownContextValue = {
+  onHistoryLink?: (anchor: HistoryAnchor) => boolean;
+  onProjectLink?: (path: string) => void;
+  artifactDelivery?: ArtifactDelivery;
+  artifactCards?: Artifact[];
+  user: boolean;
+};
+
+const MarkdownContext = createContext<MarkdownContextValue>({ user: false });
+
+function resolveArtifact({ artifactDelivery, artifactCards }: MarkdownContextValue, href?: string) {
+  if (!artifactDelivery) return;
+  const path = artifactPath(href);
+  if (!path) return;
+  const card = artifactCards?.find(file => file.path === path && file.project === artifactDelivery.project);
+  return { file: card ?? { project: artifactDelivery.project, path }, duplicate: !!card && !artifactDelivery.keepLinks };
+}
+
+// Component identities must survive each Markdown update so settled blocks stay mounted.
 const components: Components = {
-  a: MessageLink,
+  a: function ReplyLink({ href, children }) {
+    const context = useContext(MarkdownContext);
+    const artifact = resolveArtifact(context, href);
+    if (artifact?.duplicate) return <>{children}</>;
+    return <MessageLink href={href} onHistoryLink={context.onHistoryLink} artifact={artifact?.file} showReference={context.user}
+      onProjectLink={context.onProjectLink} compactCitation={!context.user}>{children}</MessageLink>;
+  },
+  img: ({ alt }) => <span>{alt}</span>,
+  p: function ReplyParagraph({ node, children }) {
+    const context = useContext(MarkdownContext);
+    const content = node?.children.filter(child => child.type !== 'text' || child.value.trim());
+    if (context.artifactDelivery && content?.length && content.every(child => child.type === 'element' && child.tagName === 'a'
+      && typeof child.properties.href === 'string' && resolveArtifact(context, child.properties.href)?.duplicate)) return null;
+    return <p>{children}</p>;
+  },
   table: MarkdownTable,
   pre: ({ node, children }) => {
     const code = node?.children[0];
@@ -67,6 +112,12 @@ const components: Components = {
   th: ({ children, align, style }) => <th scope="col" style={{ ...style, textAlign: align === 'char' ? style?.textAlign : align ?? style?.textAlign }}>{children}</th>,
 };
 const plugins = [remarkGfm];
+const MarkdownBody = memo(ReactMarkdown);
+const hiddenReplyElements = ['img'];
+
+function historyUrlTransform(url: string) {
+  return historyAnchor(url) ? url : defaultUrlTransform(url);
+}
 
 function artifactPath(href?: string) {
   const relative = href?.replace(/^\.\//u, '').match(/^\.agent-harness\/artifacts\/([^?#]+)$/u)?.[1];
@@ -93,36 +144,16 @@ function projectFilePath(href?: string) {
   }
 }
 
-export const MarkdownReply = memo(function MarkdownReply({ text, onHistoryLink, artifactDelivery, artifactCards, onProjectLink, user = false }: {
+export const MarkdownReply = memo(function MarkdownReply({ text, onHistoryLink, artifactDelivery, artifactCards, onProjectLink, user = false, streaming = false }: {
   text: string; onHistoryLink?: (anchor: HistoryAnchor) => boolean;
-  artifactDelivery?: ArtifactDelivery; artifactCards?: Artifact[]; user?: boolean; onProjectLink?: (path: string) => void;
+  artifactDelivery?: ArtifactDelivery; artifactCards?: Artifact[]; user?: boolean; onProjectLink?: (path: string) => void; streaming?: boolean;
 }) {
-  function resolveArtifact(href?: string) {
-    if (!artifactDelivery) return;
-    const path = artifactPath(href);
-    if (!path) return;
-    const card = artifactCards?.find(file => file.path === path && file.project === artifactDelivery.project);
-    return { file: card ?? { project: artifactDelivery.project, path }, duplicate: !!card && !artifactDelivery.keepLinks };
-  }
-
-  return <div className={user ? 'assistant-markdown user-markdown' : 'assistant-markdown'}>
-    <ReactMarkdown remarkPlugins={plugins}
-      components={{
-        ...components,
-        img: ({ alt }) => <span>{alt}</span>,
-        a: ({ href, children }) => {
-          const artifact = resolveArtifact(href);
-          if (artifact?.duplicate) return <>{children}</>;
-          return <MessageLink href={href} onHistoryLink={onHistoryLink} artifact={artifact?.file} showReference={user} onProjectLink={onProjectLink}>{children}</MessageLink>;
-        },
-        p: ({ node, children }) => {
-          const content = node?.children.filter(child => child.type !== 'text' || child.value.trim());
-          if (content?.length && content.every(child => child.type === 'element' && child.tagName === 'a'
-            && typeof child.properties.href === 'string' && resolveArtifact(child.properties.href)?.duplicate)) return null;
-          return <p>{children}</p>;
-        },
-      }}
-      urlTransform={url => onHistoryLink && historyAnchor(url) ? url : defaultUrlTransform(url)}
-      skipHtml={!user} disallowedElements={user ? undefined : ['img']} unwrapDisallowed>{text}</ReactMarkdown>
+  const ink = useStreamInk(text, streaming);
+  return <div ref={ink} data-ink-reveal={streaming && supportsStreamInk || undefined} className={user ? 'assistant-markdown user-markdown' : 'assistant-markdown'} data-streaming={streaming || undefined}>
+    <MarkdownContext.Provider value={{ artifactDelivery, artifactCards, onHistoryLink, onProjectLink, user }}>
+      <MarkdownBody remarkPlugins={plugins} components={components}
+        urlTransform={onHistoryLink ? historyUrlTransform : defaultUrlTransform}
+        skipHtml={!user} disallowedElements={user ? undefined : hiddenReplyElements} unwrapDisallowed>{text}</MarkdownBody>
+    </MarkdownContext.Provider>
   </div>;
 });

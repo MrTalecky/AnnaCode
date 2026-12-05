@@ -1,7 +1,9 @@
+import { SkillGlyph } from './skill-glyph';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { AttachmentTile } from './attachment-tile';
+import { ChatContextChip } from './chat-context-chip';
 import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
 import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
@@ -413,7 +415,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
         </li>)}
       </ul>}
       {chat.skill && <div className="composer-skill">
-        <span>{chat.skill.kind === 'agent' ? 'Agent' : 'Skill'} · {chat.skill.name}</span>
+        <ChatContextChip kind={chat.skill.kind ?? 'skill'} name={chat.skill.name} />
         <Button type="button" size="sm" variant="ghost" aria-label={chat.skill.kind === 'agent' ? 'Clear agent' : 'Clear skill'}
           disabled={live.running} onClick={onClearSkill}><X size={14} aria-hidden="true" /></Button>
       </div>}
@@ -502,11 +504,14 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
               </DropdownMenu.Item>
               {!chat.connection.chatOnly && !!skills.length && <DropdownMenu.Sub>
                 <DropdownMenu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={disabled || live.running}>
-                  <Sparkles size={15} aria-hidden="true" /><span>Skills</span><ChevronRight size={14} aria-hidden="true" />
+                  <SkillGlyph /><span>Skills</span><ChevronRight size={14} aria-hidden="true" />
                 </DropdownMenu.SubTrigger>
                 <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu composer-skill-menu" collisionPadding={8} sideOffset={4}>
                   {skills.map(skill => <DropdownMenu.Item key={`${skill.folder}:${skill.id}`} className="chat-context-item"
-                    onSelect={() => onUseSkill(skill)}>{skill.name}</DropdownMenu.Item>)}
+                    onSelect={() => onUseSkill(skill)}>
+                    <SkillGlyph />
+                    <span>{skill.name}</span>
+                  </DropdownMenu.Item>)}
                 </DropdownMenu.SubContent></DropdownMenu.Portal>
               </DropdownMenu.Sub>}
               <DropdownMenu.Separator className="chat-context-divider" />

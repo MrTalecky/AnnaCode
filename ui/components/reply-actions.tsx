@@ -1,4 +1,4 @@
-import { Check, Copy, MessageSquare, RotateCw } from 'lucide-react';
+import { Check, CircleAlert, Copy, MessageSquare, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from './arc/button/button';
 
@@ -6,19 +6,37 @@ import { copyText } from '../desktop';
 import { messageClipboardHtml } from '../message-clipboard';
 
 export function CopyAction({ label, getText, richMessage }: { label: string; getText: () => string; richMessage?: boolean }) {
-  const [status, setStatus] = useState<'copied' | 'failed'>();
+  const [feedback, setFeedback] = useState<{ status: 'copied' | 'failed'; pointer: boolean }>();
   const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const latest = useRef(0);
+  useEffect(() => () => {
+    latest.current++;
+    window.clearTimeout(timer.current);
+  }, []);
+  const message = feedback?.status === 'copied' ? 'Copied' : feedback?.status === 'failed' ? 'Could not copy' : '';
   return <>
-    <Button size="sm" variant="ghost" type="button" title={status === 'copied' ? 'Copied' : label} aria-label={label} onClick={async event => {
+    <Button size="sm" variant="ghost" type="button" title={message || label} aria-label={label} onClick={async event => {
+      const request = ++latest.current;
+      const pointer = event.detail > 0;
       window.clearTimeout(timer.current);
-      try { await copyText(getText(), richMessage ? messageClipboardHtml(event.currentTarget) : undefined); setStatus('copied'); }
-      catch { setStatus('failed'); }
-      timer.current = window.setTimeout(() => setStatus(undefined), 1800);
+      let status: 'copied' | 'failed';
+      try {
+        await copyText(getText(), richMessage ? messageClipboardHtml(event.currentTarget) : undefined);
+        status = 'copied';
+      } catch {
+        status = 'failed';
+      }
+      if (request !== latest.current) return;
+      setFeedback({ status, pointer });
+      timer.current = window.setTimeout(() => setFeedback(undefined), 1800);
     }}>
-      {status === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      <span className="reply-copy-glyph" aria-hidden="true" data-feedback={feedback?.status} data-pointer={feedback?.pointer || undefined}>
+        <Copy size={14} data-glyph="idle" />
+        <Check size={14} data-glyph="copied" />
+        <CircleAlert size={14} data-glyph="failed" />
+      </span>
     </Button>
-    {status && <span className="reply-action-status" role="status">{status === 'copied' ? 'Copied' : 'Could not copy'}</span>}
+    <span className="reply-action-status" role="status">{message}</span>
   </>;
 }
 
