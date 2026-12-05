@@ -11,8 +11,8 @@ function Install() {
       <li>The preview is ad hoc signed and has yet to be notarized by Apple. If macOS blocks launch and you trust the verified download, follow the <a href="https://support.apple.com/en-us/102445">first-launch instructions from Apple</a>.</li>
     </ol>
     <pre><code>{`shasum -a 256 -c ${dmgName}.sha256`}</code></pre>
-    <h2>Update from 0.1.0</h2>
-    <p>Quit the previous app and install this DMG. The previous preview may appear as AnnieCode in Applications. After verifying the new app opens with your existing data, you can remove the old app bundle.</p>
+    <h2>Update an existing installation</h2>
+    <p>This preview updates manually. Quit the previous app and install this DMG. The previous preview may appear as AnnieCode in Applications. After verifying the new app opens with your existing data, you can remove the old app bundle.</p>
     <h2>Build from source</h2>
     <p>The <a href={repository + '#from-source'}>GitHub README</a> lists prerequisites and the install command, including an installation prompt you can give to a coding agent with shell access.</p>
     <h2>Connect a model</h2>
