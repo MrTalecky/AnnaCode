@@ -1,3 +1,4 @@
+import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
 import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground } from './desktop';
 import { TurnEntries } from './components/turn-entries';
@@ -35,7 +36,7 @@ import { Composer, readComposerPreferences, storeComposerPreferences } from './c
 import { SidebarPage } from './sidebar-pages';
 import { Button } from './components/arc/button/button';
 import { EmptyState } from './components/arc/empty-state/empty-state';
-import { actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveSkillProposal, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type AgentEvent, type Artifact, type LiveBrowserStatus, type OutputChoice } from './desktop';
+import { planProjectThreads, actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, importProjectReferences, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveProjectContext, saveSkillProposal, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type AgentEvent, type Artifact, type LiveBrowserStatus, type OutputChoice } from './desktop';
 import { reviewMessage, type DiffComment } from './diff-review';
 import { findHistorySource, pickHistory, type HistoryAnchor, type HistorySource } from './chat-history';
 import { artifactCardsByTurn, conversationMarkdown, mentionsLinks } from './transcript';
@@ -48,6 +49,14 @@ import '@fontsource-variable/geist';
 import './components/arc/foundation.css';
 import './style.css';
 
+function ProjectDate({ at }: { at?: number }) {
+  if (!at) return null;
+  const date = new Date(at);
+  return <div className="project-date"><time dateTime={date.toISOString()}>
+    {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)}
+  </time></div>;
+}
+
 type Location = { chatId: string; view: View; project?: string; connector?: string };
 const sidebarKey = 'agent-harness/sidebar-hidden';
 const projectActivityKey = 'agent-harness/projects/activity/v1';
@@ -58,8 +67,11 @@ function readProjectActivity(): ProjectActivity {
     const result: ProjectActivity = Object.create(null);
     for (const [folder, value] of Object.entries(saved ?? {})) {
       if (!value || typeof value !== 'object') continue;
-      const { openedAt, pinned, name, archived, removed } = value as ProjectActivity[string];
+      const { rootChatId, openedAt, pinned, name, archived, removed, threadModel } = value as ProjectActivity[string];
       result[folder] = {
+        threadModel: threadModel && typeof threadModel.connection?.model === 'string' &&
+          typeof threadModel.connection?.baseUrl === 'string' && typeof threadModel.preset === 'string' ? threadModel : undefined,
+        rootChatId: typeof rootChatId === 'string' ? rootChatId : undefined,
         openedAt: typeof openedAt === 'number' && openedAt > 0 && openedAt <= 8.64e15 ? openedAt : undefined,
         pinned: pinned === true, name: typeof name === "string" ? name : undefined, archived: archived === true, removed: removed === true,
       };
@@ -94,8 +106,31 @@ function App() {
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [knownProjects, setKnownProjects] = useState<string[]>([]);
   const [projectActivity, setProjectActivity] = useState(readProjectActivity);
+  const [projectSchedules, setProjectSchedules] = useState(readProjectSchedules);
+  const scheduleRef = useRef(projectSchedules);
+  const projectPlanning = useRef(new Map<string, { canceled: boolean }>());
+
+  function saveSchedules(items: ProjectSchedule[]) {
+    try {
+      localStorage.setItem(scheduleStorageKey, JSON.stringify(items));
+      scheduleRef.current = items;
+      setProjectSchedules(items);
+      return true;
+    } catch {
+      setStorageError(true);
+      return false;
+    }
+  }
+
+  function toggleSchedule(task: ProjectSchedule) {
+    saveSchedules(scheduleRef.current.map(item => item.id === task.id ? {
+      ...item, enabled: !item.enabled, next: nextSchedule(item),
+    } : item));
+  }
+
   const [menuError, setMenuError] = useState('');
   const [projectError, setProjectError] = useState('');
+  const [projectSettingsRequest, setProjectSettingsRequest] = useState<{ folder: string }>();
   const [projectAction,setProjectAction] = useState<{folder:string;action:"rename"|"delete"}>();
   const [catalogProjectOpen, setCatalogProjectOpen] = useState<'hub'|'code'|false>(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -106,8 +141,11 @@ function App() {
   const [picking, setPicking] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [artifactRevision, setArtifactRevision] = useState(0);
-  const [view, setView] = useState<View>('session');
-  const [selectedProject, setSelectedProject] = useState<string>();
+  const initialProject = initial.chats.find(item => item.id === initial.active)?.folder;
+  const [view, setView] = useState<View>(() => initialProject && projectActivity[initialProject]?.rootChatId === initial.active
+    && !projectActivity[initialProject]?.removed && !projectActivity[initialProject]?.archived ? 'projects' : 'session');
+  const [selectedProject, setSelectedProject] = useState<string | undefined>(() => view === 'projects' ? initialProject ?? undefined : undefined);
+  const [projectContextStart, setProjectContextStart] = useState<string>();
   const [selectedConnector, setSelectedConnector] = useState<string>();
   const [preview, setPreview] = useState<{ file: Artifact; revision: string; focus: boolean; updates?: number }>();
   const [restoredBrowser] = useState(() => {
@@ -179,6 +217,8 @@ function App() {
   const incognito = privateChat !== null;
   const chat = privateChat ?? chats.find(item => item.id === active) ?? chats[0];
   const sessionVisible = incognito || view === 'session';
+  const inProjectConversation = !incognito && view === 'projects' && !!selectedProject
+    && chat.folder === selectedProject && projectActivity[selectedProject]?.rootChatId === chat.id;
   const state = live[chat.id] ?? ready;
   const splitChat = !incognito && view === 'session' && chat.mode === 'code' && !chat.archived && splitPair?.primary === chat.id
     ? chats.find(item => item.id === splitPair.secondary && item.mode === 'code' && !item.archived) : undefined;
@@ -234,9 +274,11 @@ function App() {
   const projects = catalogFolders.filter(folder => !projectActivity[folder]?.removed && !projectActivity[folder]?.archived);
   const chatMenu = { projects, groups, activity: projectActivity };
   function manageProject(folder:string, action:ProjectAction) {
-    if (action === 'edit') { openProject(folder); return; }
+    if (action === 'pin') { pinProject(folder); return; }
+    if (action === 'edit') { setProjectSettingsRequest({ folder }); openProject(folder); return; }
     if (action === 'rename' || action === 'delete') { setProjectAction({folder,action}); return; }
     setProjectActivity(items => ({...items, [folder]: {...items[folder], archived:action === 'archive'}}));
+    if (action === 'archive' && selectedProject === folder) navigate('projects');
   }
   const historyLocation = { chatId: chat.id, view, project: selectedProject, connector: selectedConnector };
   const exists = (location: Location) => chats.some(item => item.id === location.chatId);
@@ -245,10 +287,10 @@ function App() {
   const canExport = !incognito && (chat.entries.some(entry => entry.kind === 'agent' || entry.kind === 'agent-message' || entry.kind === 'chat-card' || entry.kind === 'task-start' || entry.kind === 'user' || entry.kind === 'decision') || !!recoveredQuestion);
 
   useLayoutEffect(() => {
-    visibleSession.current = !incognito && view === 'session' ? chat.id : undefined;
+    visibleSession.current = !incognito && (view === 'session' || inProjectConversation) ? chat.id : undefined;
     visibleSplitSession.current = splitId;
     visibleCodeSession.current = canPreview ? chat.id : undefined;
-  }, [canPreview, chat.id, incognito, splitId, view]);
+  }, [canPreview, chat.id, incognito, inProjectConversation, splitId, view]);
 
   useEffect(() => {
     try {
@@ -361,7 +403,7 @@ function App() {
   useLayoutEffect(() => {
     const element = transcript.current;
     if (!element) return;
-    if (messageJump && messageJump.chatId === chat.id && view === 'session') {
+    if (messageJump && messageJump.chatId === chat.id && (view === 'session' || inProjectConversation)) {
       const selector = '[data-message-id="' + CSS.escape(messageJump.messageId) + '"]';
       const message = element.querySelector<HTMLElement>(selector)
         ?? element.closest('.session')?.querySelector<HTMLElement>('.composer-decision' + selector);
@@ -380,7 +422,7 @@ function App() {
     const above = isAboveLatest(element);
     followLatest.current = !above;
     setShowLatest(above);
-  }, [chat.id, chat.entries, chat.queued, question, view, sidebarHidden, messageJump]);
+  }, [chat.id, chat.entries, chat.queued, question, view, inProjectConversation, sidebarHidden, messageJump]);
 
   const splitQuestion = splitId ? questions[splitId] : undefined;
   useLayoutEffect(() => {
@@ -691,7 +733,10 @@ function App() {
 
   function select(chatId: string, mode: Mode) {
     lastActive.current[mode] = chatId;
-    navigate('session', chatId);
+    const folder = chats.find(item => item.id === chatId)?.folder;
+    if (folder && projectActivity[folder]?.rootChatId === chatId && !projectActivity[folder]?.removed) {
+      navigate('projects', chatId, folder);
+    } else navigate('session', chatId);
   }
 
   function openHistoryMessage(anchor: HistoryAnchor) {
@@ -745,7 +790,31 @@ function App() {
 
   function openProject(folder: string) {
     markProjectOpened(folder);
-    navigate('projects', chat.id, folder);
+    const root = chats.find(item => item.id === projectActivity[folder]?.rootChatId && item.folder === folder && !item.archived);
+    if (root) lastActive.current.code = root.id;
+    navigate('projects', root?.id ?? chat.id, folder);
+  }
+
+  async function createProjectThreads(folder: string, drafts: string[], coordinator?: Chat): Promise<Chat[]> {
+    const created: Chat[] = [];
+    for (const draft of drafts) {
+      const next = newChat(coordinator ?? chat, 'code');
+      const model = projectActivity[folder]?.threadModel;
+      try {
+        const confirmed = await openProjectSession(next.id, folder);
+        if (!confirmed) throw new Error('Project folder was not available.');
+        created.push({
+          ...next, ...(model ? selectComposerModel(next, model) : {}), folder: confirmed, prompt: coordinator ? '' : draft,
+          ...(coordinator ? { plan: coordinator.plan, queued: [{ id: id(), text: draft }] } : {}),
+          ...(draft ? { title: Array.from(draft.split('\n')[0]).slice(0, 80).join(''), renamed: true } : {}),
+        });
+      } catch (error) {
+        setMenuError(String(error));
+        break;
+      }
+    }
+    if (created.length) setChats(items => [...created, ...items]);
+    return created;
   }
 
   function previewFile(file: Artifact) {
@@ -1023,14 +1092,33 @@ function App() {
       }
       if (!selected) return false;
       const folder = selected;
-      setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], openedAt: Date.now(), removed: false, archived: false } }));
+      const root = request.kind === 'new' && target.mode === 'code';
+      setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], openedAt: Date.now(), removed: false, archived: false, ...(root ? { rootChatId: target.id } : {}) } }));
       setKnownProjects(items => items.includes(folder) ? items : [...items, folder]);
       if (isNew) setChats(items => [{ ...target, folder }, ...items]);
       else updateChat(target.id, { folder });
-      if (catalogProjectOpen !== 'code' && (view === 'projects' || catalogProjectOpen)) navigate('projects', chat.id, folder);
+      if (root) {
+        lastActive.current.code = target.id;
+        setProjectContextStart(request.kind === 'new' && request.openContext ? folder : undefined);
+        navigate('projects', target.id, folder);
+      } else if (catalogProjectOpen !== 'code' && (view === 'projects' || catalogProjectOpen)) navigate('projects', chat.id, folder);
       else select(target.id, target.mode);
       updateLive(target.id, ready);
       void refreshDiff(target.id);
+      if (request.kind === 'new' && request.brief) {
+        try {
+          await saveProjectContext(folder, request.brief, '');
+        } catch (error) {
+          setMenuError('Project created. Could not save its instructions: ' + String(error));
+        }
+      }
+      if (request.kind === 'new' && request.files?.length) {
+        try {
+          await importProjectReferences(folder, request.files);
+        } catch (error) {
+          setMenuError('Project created. Could not import its reference files: ' + String(error));
+        }
+      }
       setArtifactRevision(revision => revision + 1);
       return true;
     } finally {
@@ -1087,14 +1175,106 @@ function App() {
       updateChat(chat.id, { prompt: '' });
       return;
     }
+    if (chat.folder && !incognito && !question && !chat.archived && !chat.attachments?.length) {
+      const recurrence = parseSchedule(text);
+      const explicit = /^(?:schedule a task|поставь задачу|запланируй задачу)(?:[\s:,.!?]|$)/iu.test(text.trim());
+      if (recurrence || explicit) {
+        const inputId = id();
+        const at = Date.now();
+        const russian = /^[а-яё]/iu.test(text.trim());
+        let reply = russian ? 'Укажи расписание и действие. Например: «Каждый понедельник в 8:00, подготовь отчёт».' :
+          'Include a time and the work to run. For example: “Every Monday at 8 AM, prepare the report.”';
+        if (recurrence) {
+          const key = (prompt: string) => prompt.toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/gu, ' ').trim();
+          const duplicate = scheduleRef.current.find(task => task.folder === chat.folder && task.day === recurrence.day &&
+            task.hour === recurrence.hour && task.minute === recurrence.minute && key(task.prompt) === key(recurrence.prompt));
+          const task = { ...recurrence, id: id(), chatId: chat.id, folder: chat.folder, enabled: true, next: nextSchedule(recurrence, at) };
+          if (duplicate) reply = russian ? (duplicate.enabled ? 'Эта задача уже запланирована.' : 'Эта задача уже есть и сейчас на паузе.') :
+            (duplicate.enabled ? 'This task is already scheduled.' : 'This task already exists and is paused.');
+          else if (saveSchedules([...scheduleRef.current, task])) {
+            const next = new Date(task.next).toLocaleString(russian ? 'ru' : undefined);
+            reply = russian ? `Задача запланирована. Следующий запуск — ${next}, если AnnaCode открыт.` :
+              `Task scheduled. The next run is ${next} while AnnaCode is open.`;
+          } else reply = russian ? 'Сохранить расписание не удалось.' : 'The schedule could not be saved.';
+        }
+        updateChat(chat.id, current => ({
+          prompt: '', updatedAt: at,
+          entries: [...current.entries, { kind: 'user', id: inputId, text, at, model: chat.connection.model },
+            { kind: 'agent-message', id: id(), text: reply, at, replyTo: inputId }],
+        }));
+        return;
+      }
+    }
     const files = incognito ? undefined : chat.attachments;
     if (creating.current.has(chat.id) || loadingCatalog || picking || (!text.trim() && (question || !files?.length)) || !chat.connection.model.trim()) return;
     const output = !incognito && !question && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) ? chat.output : undefined;
     const input = { id: id(), text, files, output };
+    if (!incognito && !question && !files?.length && !output && !chat.skill && !chat.design &&
+      chat.folder && chat.id === projectActivity[chat.folder]?.rootChatId &&
+      !text.trimStart().startsWith('/') && !activeTurns.current.has(chat.id) && !workspaceHasTurn(chat) &&
+      !chat.queued?.length) {
+      void dispatchProjectRequest(chat, chat.folder, input);
+      return;
+    }
     if (activeTurns.current.has(chat.id) || (!question && (workspaceHasTurn(chat) || (chat.queued?.length && !chat.queuePaused)))) {
       enqueue(chat, input, true);
     } else void submitTurn(chat, input, 'draft');
   }
+
+  async function dispatchProjectRequest(coordinator: Chat, folder: string, input: QueuedMessage) {
+    const plan = { canceled: false };
+    projectPlanning.current.set(coordinator.id, plan);
+    creating.current.add(coordinator.id);
+    updateLive(coordinator.id, { running: true, status: 'Checking for independent tasks' });
+    let launched: Chat[] = [];
+    let planned = 0;
+    try {
+      const tasks = await planProjectThreads(modelConnection(coordinator), input.text).catch(() => []);
+      const current = latestChats.current.find(item => item.id === coordinator.id);
+      if (plan.canceled || !current || current.archived || current.folder !== folder) return;
+      projectPlanning.current.delete(coordinator.id);
+      planned = tasks?.length ?? 0;
+      if (planned >= 2) launched = await createProjectThreads(folder, tasks.map(task =>
+        `${task}\n\nOriginal project request (for shared context):\n${input.text}\n\nWork only on the assigned task above.`), coordinator);
+    } finally {
+      projectPlanning.current.delete(coordinator.id);
+      creating.current.delete(coordinator.id);
+      updateLive(coordinator.id, { running: false, status: 'Ready' });
+    }
+    if (!launched.length) {
+      if (workspaceHasTurn(coordinator)) enqueue(coordinator, input, true);
+      else void submitTurn(coordinator, input, 'draft');
+      return;
+    }
+    const at = Date.now();
+    const russian = /^[а-яё]/iu.test(input.text.trim());
+    const reply = russian
+      ? `Открыто тредов: ${launched.length} из ${planned}. Работу можно отслеживать во вкладке Threads.`
+      : `Started ${launched.length} of ${planned} threads. Follow their progress in Threads.`;
+    updateChat(coordinator.id, current => ({
+      prompt: '', updatedAt: at,
+      entries: [...current.entries, { ...input, kind: 'user', at, model: coordinator.connection.model },
+        { id: id(), kind: 'agent-message', text: reply, replyTo: input.id, at }],
+    }));
+  }
+
+  useEffect(() => {
+    if (!projectSchedules.some(task => task.enabled)) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      for (const task of scheduleRef.current) {
+        if (!task.enabled || task.next > now) continue;
+        const target = latestChats.current.find(item => item.id === task.chatId && item.folder === task.folder);
+        if (!target || target.archived || projectActivity[task.folder]?.removed || projectActivity[task.folder]?.archived) continue;
+        if (questions[target.id] || activeTurns.current.has(target.id) || workspaceHasTurn(target) ||
+          creating.current.has(target.id) || loadingCatalog || picking || !target.connection.model.trim() ||
+          (target.queued?.length && !target.queuePaused)) continue;
+        if (!saveSchedules(scheduleRef.current.map(item => item.id === task.id ? { ...item, next: nextSchedule(item, now) } : item))) return;
+        void submitTurn({ ...target, bypassPermissions: false }, { id: id(), text: task.prompt }, 'schedule');
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  });
 
   function answerQuestion(chat: Chat, questionId: string, choice: number | 'skip') {
     const question = questions[chat.id];
@@ -1190,7 +1370,7 @@ function App() {
     }));
   }
 
-  async function submitTurn(chat: Chat, input: QueuedMessage, source: 'draft' | 'queue' | 'repeat' | 'decision' | 'skip' | 'review', resume = false, reviewWorkspace?: string) {
+  async function submitTurn(chat: Chat, input: QueuedMessage, source: 'draft' | 'queue' | 'repeat' | 'decision' | 'skip' | 'review' | 'schedule', resume = false, reviewWorkspace?: string) {
     const chatId = chat.id;
     const incognito = privateId.current === chatId;
     const backgroundCommand = /^\/background(?:\s+|$)/i;
@@ -1606,7 +1786,7 @@ function App() {
         updateChat(chatId, { queuePaused: true });
         return;
       }
-      if (source === 'decision' || source === 'skip' || source === 'review') return;
+      if (source === 'decision' || source === 'skip' || source === 'review' || source === 'schedule') return;
       const unsaved = inputs.map(message => ({ ...message, id: id() }));
       updateChat(chatId, current => {
         if (source === 'draft' && unsaved.length === 1 && !current.prompt.trim() && !current.attachments?.length) {
@@ -1638,6 +1818,12 @@ function App() {
   }
 
   async function stop(chatId: string) {
+    const plan = projectPlanning.current.get(chatId);
+    if (plan) {
+      plan.canceled = true;
+      updateLive(chatId, { status: 'Stopping' });
+      return;
+    }
     const incognito = privateId.current === chatId;
     updateChat(chatId, { queuePaused: true });
     updateLive(chatId, { status: 'Stopping' });
@@ -1749,14 +1935,14 @@ function App() {
   const sidePane = sideChatOpen ? <SideChat key={chat.id} thread={sideThreads[chat.id] ?? emptySideThread}
     onDraft={draft => updateSideThread(chat.id, current => ({ ...current, draft }))}
     onAsk={() => void askSideQuestion()} onClose={hasProjectDock ? undefined : closeSidePane}/> : null;
-  function renderSession(chat: Chat, primary: boolean) {
+  function renderSession(chat: Chat, primary: boolean, projectIntro?: string) {
     const state = live[chat.id] ?? ready;
     const question = questions[chat.id];
     const recoveredQuestion: Entry | null = question && !chat.entries.some(entry => entry.id === question.id)
       ? { ...question, kind: 'decision' } : null;
     const incognito = privateChat?.id === chat.id;
     const empty = chat.entries.length === 0 && !recoveredQuestion;
-    const codeHome = empty && !splitChat && !incognito && !chat.archived && chat.mode === 'code';
+    const codeHome = empty && !projectIntro && !splitChat && !incognito && !chat.archived && chat.mode === 'code';
     const showStarterPrompts = empty && !incognito && chat.mode === 'chat' && !chat.design;
     const greeting = incognito ? 'You’re incognito' : chat.design ? 'What are we designing?' : greetings[chat.greeting];
     const sessionTranscript = primary ? transcript : splitTranscript;
@@ -1779,6 +1965,7 @@ function App() {
           }}>
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
+                {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
                 <TurnEntries code={chat.mode === "code"} entries={chat.entries} render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
                   selected={primary && entry.id === browserPage?.id} onOpen={() => {
                     if (!primary) closeSplit(chat);
@@ -1836,7 +2023,8 @@ function App() {
               </div>
             ) : (
               <div className="empty-lane tab-reveal" key={chat.id}>
-                {splitChat ? <p className="split-empty-session">Start this Code session</p>
+                {projectIntro ? <div className="project-welcome"><ProjectDate at={chat.updatedAt} /><p>{primary ? 'Welcome to this project. Ask a question or describe what you want to get done.' : projectIntro}</p>{primary && <p>{projectIntro}</p>}</div>
+                  : splitChat ? <p className="split-empty-session">Start this Code session</p>
                   : codeHome ? <header className="code-home-heading">
                   <span className="code-home-mark"><Code2 size={21} aria-hidden="true" /></span>
                   <h1>{codeGreeting}</h1>
@@ -1894,6 +2082,18 @@ function App() {
       </section>;
   }
 
+  const projectRoot = selectedProject && chats.find(item =>
+    item.id === projectActivity[selectedProject]?.rootChatId && item.folder === selectedProject && !item.archived);
+  const related = projectRoot && workspacePreferences.referenceHistory
+    ? chats.filter(item => item.id !== projectRoot.id && !item.archived && item.entries.some(entry => entry.kind === 'user'))
+      .sort((a, b) => chatActivityAt(b) - chatActivityAt(a)).slice(0, 25) : [];
+  const projectName = selectedProject ? projectActivity[selectedProject]?.name || folderName(selectedProject) : '';
+  const relatedTitles = related.filter(item => item.title.toLocaleLowerCase().includes(projectName.toLocaleLowerCase()));
+  const projectWelcome = !workspacePreferences.referenceHistory ? 'Ask a question or outline the first task.'
+    : !related.length ? 'There are no recent conversations to reference. What would you like to work on first?'
+    : !relatedTitles.length ? 'No matching titles in your recent conversations. What would you like to work on first?'
+    : 'Found a matching title in your recent conversations. You can reopen it or start a new task.';
+
   return (
     <ReducedWorkspaceMotion.Provider value={!!reduceMotion}>
     <MotionConfig reducedMotion={workspacePreferences.motion === 'reduced' ? 'always' : 'user'}>
@@ -1933,8 +2133,22 @@ function App() {
         onModelSettings={() => openSettings('models')} />
       </>}
       {!sessionVisible ? view === 'projects' && selectedProject ? (
-        <ProjectHub displayName={projectActivity[selectedProject]?.name} key={selectedProject} project={selectedProject} chats={chats.filter(item => item.folder === selectedProject)}
+        <ProjectHub key={'project-route:' + selectedProject} displayName={projectActivity[selectedProject]?.name} project={selectedProject} chats={chats.filter(item => item.folder === selectedProject)}
           busy={picking || loadingCatalog} memoryRevision={artifactRevision} onBack={() => navigate('projects')}
+          settingsRequest={projectSettingsRequest?.folder === selectedProject ? projectSettingsRequest : undefined}
+          onSettingsOpened={() => setProjectSettingsRequest(undefined)}
+          onManage={action => manageProject(selectedProject, action)} connections={chats} threadModel={projectActivity[selectedProject]?.threadModel}
+          onCoordinatorModel={model => { if (projectRoot) updateChat(projectRoot.id, current => selectComposerModel(current, model)); }}
+          onThreadModel={threadModel => setProjectActivity(items => ({ ...items, [selectedProject]: { ...items[selectedProject], threadModel } }))}
+          onModelSettings={() => openSettings('models')}
+          schedules={projectSchedules.filter(task => task.folder === selectedProject)} onToggleSchedule={toggleSchedule}
+          root={projectRoot || undefined} related={relatedTitles} live={live}
+          startWithContext={projectContextStart === selectedProject}
+          conversation={projectRoot ? renderSession(projectRoot, true, projectWelcome) : undefined}
+          renderThread={thread => renderSession(thread, false, 'Give this task its own history and use the shared project context.')}
+          onNewThreads={drafts => createProjectThreads(selectedProject, drafts)}
+          onOpenThread={thread => navigate('session', thread.id)}
+
           onNew={() => void createChat(chat.mode, selectedProject)}
           onDesign={() => void createChat('chat', selectedProject, '', true)}
           onChat={item => select(item.id, item.mode)} onHistoryLink={openHistoryMessage} onFiles={() => navigate('artifacts', chat.id, selectedProject)} onScreenshot={previewFile} />

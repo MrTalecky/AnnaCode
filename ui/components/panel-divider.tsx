@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 export function PanelDivider({ side }: { side: 'left' | 'right' }) {
   const ref = useRef<HTMLDivElement>(null);
+  const grabOffset = useRef(0);
   const key = 'annacode/panel/' + side;
   const property = side === 'left' ? '--chosen-sidebar' : '--chosen-panel';
   const min = side === 'left' ? 168 : 260;
@@ -16,8 +17,17 @@ export function PanelDivider({ side }: { side: 'left' | 'right' }) {
   }
   return <div ref={ref} role="separator" aria-orientation="vertical" aria-label={side === 'left' ? 'Sidebar width' : 'Workspace panel width'}
     tabIndex={0} className={'panel-divider ' + side} aria-valuemin={min} aria-valuemax={max} aria-valuenow={width || (side === 'left' ? 250 : 400)}
-    onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
-    onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) set(side === 'left' ? e.clientX : window.innerWidth - e.clientX); }}
+    onPointerDown={e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      grabOffset.current = e.clientX - (e.currentTarget.getBoundingClientRect().left + 3);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }}
+    onPointerMove={e => {
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      const x = e.clientX - grabOffset.current;
+      set(side === 'left' ? x : window.innerWidth - x);
+    }}
     onKeyDown={e => { if (!['ArrowLeft','ArrowRight'].includes(e.key)) return; e.preventDefault(); const x = ref.current!.getBoundingClientRect().left + 3;
       set((side === 'left' ? x : window.innerWidth-x) + ((e.key === 'ArrowRight') === (side === 'left') ? 16 : -16)); }}/>;
 }

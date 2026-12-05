@@ -269,7 +269,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
           </nav></LayoutGroup>
         </aside>
         <div ref={scroll} className="settings-scroll" id={sectionId}>
-          <section className="settings-panel tab-reveal" key={selected?.id ?? 'empty'} aria-label={selected?.label ?? 'Search results'}>
+          <section className="settings-panel workspace-content-in" key={selected?.id ?? 'empty'} aria-label={selected?.label ?? 'Search results'}>
             <h2>{selected?.label ?? 'No settings found'}</h2>
             {content}
           </section>

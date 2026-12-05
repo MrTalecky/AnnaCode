@@ -43,7 +43,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
     case 'projects':
       content = <>
         {projectError && <p className="activity-error" role="alert">{projectError}</p>}
-        <ProjectCatalog onAction={onProjectAction} projects={projects} activity={activity} busy={picking} onOpen={onOpenProject}
+        <ProjectCatalog mode={chat.mode} onAction={onProjectAction} projects={projects} activity={activity} busy={picking} onOpen={onOpenProject}
           onNew={onNewProject} onPick={onPickProject} onPin={onPinProject} />
       </>;
       break;

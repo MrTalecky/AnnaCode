@@ -210,8 +210,7 @@ export async function attachProjectFile(sessionId: string, project: string, path
   return { ...attachment, name: path.split('/').at(-1) ?? attachment.name, projectPath: path };
 }
 
-export async function attachDroppedFiles(sessionId: string, dropped: File[], remaining: number, documents: boolean) {
-  if (!remaining || dropped.length > remaining) throw new Error(`You can attach up to four files per message. Slots left: ${remaining}.`);
+async function encodeLocalFiles(dropped: File[]) {
   const files = [];
   for (const file of dropped) {
     if (file.size > 4 * 1024 * 1024) throw new Error(`${file.name}: Attachments can be up to 4 MiB each.`);
@@ -222,6 +221,12 @@ export async function attachDroppedFiles(sessionId: string, dropped: File[], rem
     }
     files.push({ name: file.name, base64: btoa(binary) });
   }
+  return files;
+}
+
+export async function attachDroppedFiles(sessionId: string, dropped: File[], remaining: number, documents: boolean) {
+  if (!remaining || dropped.length > remaining) throw new Error(`You can attach up to four files per message. Slots left: ${remaining}.`);
+  const files = await encodeLocalFiles(dropped);
   return invoke<ChatAttachment[]>('store_dropped_attachments', { sessionId, remaining, documents, files });
 }
 
@@ -574,7 +579,7 @@ export type ProjectContext = {
   instructions: string;
   memory: string;
   learned_memory: ProjectMemory;
-  files: { id: string; name: string }[];
+  files: { id: string; name: string; pinned?: boolean; bytes?: number; addedAt?: number }[];
 };
 
 export type EditableDocument = {
@@ -612,6 +617,13 @@ export function learnProjectHistory(project: string, sessionIds: string[], conne
 export function addProjectReferences(project: string) {
   return invoke<ProjectContext | null>('add_project_references', { project });
 }
+export async function importProjectReferences(project: string, files: File[]) {
+  if (!files.length || files.length > 12) throw new Error('Choose one to twelve reference files.');
+  return invoke<ProjectContext>('import_project_references', { project, files: await encodeLocalFiles(files) });
+}
+export function pinProjectReference(project: string, id: string, pinned: boolean) {
+  return invoke<ProjectContext>('pin_project_reference', { project, id, pinned });
+}
 export function removeProjectReference(project: string, id: string) {
   return invoke<ProjectContext>('remove_project_reference', { project, id });
 }
@@ -638,3 +650,15 @@ export type BackgroundUpdate = {
 export const backgroundUpdates = () => invoke<BackgroundUpdate[]>('background_updates');
 export const acknowledgeBackground = (sessionId: string, turnId: string) =>
   invoke<void>('ack_background', { sessionId, turnId });
+
+export function planProjectThreads(connection: ProviderConnection, prompt: string) {
+  return invoke<string[]>('plan_project_threads', { connection, prompt });
+}
+
+export function importProjectSource(project: string, url: string, name: string) {
+  return invoke<ProjectContext>('import_project_source', { project, url, name });
+}
+
+export function importProjectArtifact(project: string, artifact: Artifact) {
+  return invoke<ProjectContext>('import_project_artifact', { project, source: artifact.project, path: artifact.path });
+}

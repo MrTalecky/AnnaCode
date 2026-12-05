@@ -1,19 +1,20 @@
 import { ProjectActions, type ProjectAction } from './project-actions';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ArrowDownUp, Check, FolderOpen, FolderPlus, Pin, PinOff, Search } from 'lucide-react';
+import { ArrowDownUp, Check, FolderOpen, FolderPlus, Pin, Search, MessagesSquare, Files, GitBranch } from 'lucide-react';
 import { useState } from 'react';
 import { revealProject } from '../desktop';
-import { folderName } from '../sessions';
+import { folderName, type ModelSelection } from '../sessions';
 import { Button } from './arc/button/button';
 import { EmptyState } from './arc/empty-state/empty-state';
 import { Input } from './arc/input/input';
 
-export type ProjectActivity = Record<string, { openedAt?: number; pinned?: boolean; name?: string; archived?: boolean; removed?: boolean }>;
+export type ProjectActivity = Record<string, { rootChatId?: string; threadModel?: ModelSelection; openedAt?: number; pinned?: boolean; name?: string; archived?: boolean; removed?: boolean }>;
 const dateLabel = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const sortChoices = { recent: 'Recently opened', name: 'Name (A–Z)' } as const;
 type Sort = keyof typeof sortChoices;
 
-export function ProjectCatalog({ projects, activity, busy, onOpen, onNew, onPick, onPin, onAction }: {
+export function ProjectCatalog({ mode, projects, activity, busy, onOpen, onNew, onPick, onPin, onAction }: {
+  mode: 'chat' | 'code';
   projects: string[];
   activity: ProjectActivity;
   busy: boolean;
@@ -73,18 +74,35 @@ export function ProjectCatalog({ projects, activity, busy, onOpen, onNew, onPick
             <span className="catalog-copy"><strong>{name}</strong><small>{openedAt ? dateLabel.format(openedAt) : folder}</small></span>
             {pinned && <Pin size={14} className="project-pin" role="img" aria-label="Pinned" />}
           </button>
-          <ProjectActions name={name} archived={archived} select={action => onAction(folder,action)}>
+          <ProjectActions name={name} archived={archived} pinned={pinned} select={action => action === 'pin' ? onPin(folder) : onAction(folder,action)}>
               <DropdownMenu.Item className="chat-context-item" onSelect={() => {
                 setError('');
                 void revealProject(folder).catch(error => setError(String(error)));
               }}><FolderOpen size={15} aria-hidden="true" />Show in Folder</DropdownMenu.Item>
-              <DropdownMenu.Item className="chat-context-item" onSelect={() => onPin(folder)}>
-                {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}{pinned ? 'Unpin project' : 'Pin project'}
-              </DropdownMenu.Item>
+
           </ProjectActions>
         </li>;
       })}
-    </ul> : <EmptyState className="page-empty" icon={<FolderOpen size={23} />} title={projects.length ? 'No matching projects' : 'No projects yet'}
-      description={projects.length ? 'Try another project name or path.' : 'Create a project or open an existing folder.'} />}
+    </ul> : !projects.length && !term && !archived && mode === 'code' ? <section className="code-project-intro">
+      <div>
+        <span className="catalog-emblem"><FolderOpen size={22} aria-hidden="true" /></span>
+        <h2>One conversation for your project</h2>
+        <p>Keep the big picture in the project chat and give separate tasks their own threads.</p>
+        <ul>
+          <li><MessagesSquare size={17} aria-hidden="true" />Open a thread beside the project conversation.</li>
+          <li><Files size={17} aria-hidden="true" />Share instructions and reference files across threads.</li>
+          <li><GitBranch size={17} aria-hidden="true" />Work with a local folder when a task needs code.</li>
+        </ul>
+        <Button type="button" onClick={onNew} disabled={busy}><FolderPlus size={16} aria-hidden="true" />Create your first project</Button>
+      </div>
+      <aside className="project-intro-example" aria-label="Example project workflow">
+        <p>“Prepare a release checklist and review the docs.”</p>
+        <small>Example threads</small>
+        <span><MessagesSquare size={16} /> Draft the release checklist</span>
+        <span><MessagesSquare size={16} /> Review the documentation</span>
+      </aside>
+    </section> : <EmptyState className="page-empty" icon={<FolderOpen size={23} />} title={projects.length ? 'No matching projects' : 'Start a project'}
+      action={!projects.length && !term ? <Button type="button" variant="secondary" disabled={busy} onClick={onNew}>Create your first project</Button> : undefined}
+      description={projects.length ? 'Try another project name or path.' : 'Give related chats a shared place for instructions and reference materials.'} />}
   </>;
 }

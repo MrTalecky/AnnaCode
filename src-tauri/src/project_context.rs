@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, State};
@@ -36,6 +37,12 @@ struct Reference {
     id: String,
     name: String,
     text: String,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    bytes: usize,
+    #[serde(default)]
+    added_at: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -48,9 +55,13 @@ pub struct ContextView<'a> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ReferenceView<'a> {
     id: &'a str,
     name: &'a str,
+    pinned: bool,
+    bytes: usize,
+    added_at: Option<u64>,
 }
 
 impl ProjectContext {
@@ -69,6 +80,9 @@ impl ProjectContext {
                 .map(|file| ReferenceView {
                     id: &file.id,
                     name: &file.name,
+                    pinned: file.pinned,
+                    bytes: file.bytes,
+                    added_at: file.added_at,
                 })
                 .collect(),
         })
@@ -82,7 +96,12 @@ impl ProjectContext {
             .collect()
     }
 
-    pub(super) fn model_context(&self, prompt: &str, window: Option<u32>, withheld: &[Vec<String>]) -> (String, String) {
+    pub(super) fn model_context(
+        &self,
+        prompt: &str,
+        window: Option<u32>,
+        withheld: &[Vec<String>],
+    ) -> (String, String) {
         let terms: HashSet<_> = words(prompt).take(100).collect();
         let budget = (window.unwrap_or(8192) as usize / 2).clamp(768, 8192);
         let mut guidance = format!(
@@ -120,13 +139,13 @@ impl ProjectContext {
                 .collect::<Vec<_>>();
             chunks.sort_by_key(|(score, index, _)| (std::cmp::Reverse(*score), *index));
             if let Some((score, _, content)) = chunks.into_iter().next() {
-                excerpts.push((score, file.name.as_str(), content));
+                excerpts.push((file.pinned, score, file.name.as_str(), content));
             }
         }
-        excerpts.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
+        excerpts.sort_by_key(|(pinned, score, _, _)| std::cmp::Reverse((*pinned, *score)));
         let mut references = Vec::new();
         let mut remaining = budget;
-        for (_, name, content) in excerpts {
+        for (_, _, name, content) in excerpts {
             if remaining < 192 {
                 break;
             }
@@ -189,7 +208,14 @@ fn read_reference(path: PathBuf) -> Result<Reference, String> {
     if bytes.len() > MAX_INPUT {
         return Err("Reference files can be up to 4 MiB.".into());
     }
-    let text = if bytes.starts_with(b"%PDF-") {
+    parse_reference(name, bytes)
+}
+
+fn parse_reference(name: String, bytes: Vec<u8>) -> Result<Reference, String> {
+    let size = bytes.len();
+    let text = if name.to_ascii_lowercase().ends_with(".docx") {
+        harness_core::docx::attachment_excerpt(&bytes)?
+    } else if bytes.starts_with(b"%PDF-") {
         pdf_extract::extract_text_from_mem(&bytes)
             .map_err(|error| format!("Could not extract PDF text: {error}"))?
     } else {
@@ -206,7 +232,17 @@ fn read_reference(path: PathBuf) -> Result<Reference, String> {
         "{:x}",
         Sha256::digest([name.as_bytes(), b"\0", text.as_bytes()].concat())
     );
-    Ok(Reference { id, name, text })
+    Ok(Reference {
+        id,
+        name,
+        text,
+        pinned: false,
+        bytes: size,
+        added_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok()),
+    })
 }
 
 pub(super) fn edit(
@@ -312,29 +348,250 @@ pub async fn add_project_references(
                 read_reference(path.clone()).map_err(|error| format!("{}: {error}", path.display()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        edit(&app.state::<AppState>(), &project, |context| {
-            for reference in references {
-                if let Some(existing) = context
-                    .files
-                    .iter_mut()
-                    .find(|file| file.name == reference.name)
-                {
-                    *existing = reference;
-                } else {
-                    context.files.push(reference);
-                }
-            }
-            if context.files.len() > MAX_FILES {
-                return Err(format!(
-                    "A project can include up to {MAX_FILES} reference files."
-                ));
-            }
-            Ok(())
-        })
-        .map(Some)
+        install_references(&app.state::<AppState>(), &project, references).map(Some)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn install_references(
+    state: &AppState,
+    project: &Path,
+    references: Vec<Reference>,
+) -> Result<serde_json::Value, String> {
+    edit(state, project, |context| {
+        for mut reference in references {
+            if let Some(existing) = context
+                .files
+                .iter_mut()
+                .find(|file| file.name == reference.name)
+            {
+                reference.pinned = existing.pinned;
+                *existing = reference;
+            } else {
+                context.files.push(reference);
+            }
+        }
+        if context.files.len() > MAX_FILES {
+            return Err(format!(
+                "A project can include up to {MAX_FILES} reference files."
+            ));
+        }
+        Ok(())
+    })
+}
+
+#[derive(Deserialize)]
+pub struct DroppedReference {
+    name: String,
+    base64: String,
+}
+
+#[tauri::command]
+pub async fn import_project_references(
+    app: AppHandle,
+    project: PathBuf,
+    files: Vec<DroppedReference>,
+) -> Result<serde_json::Value, String> {
+    use tauri::Manager;
+    if files.is_empty() || files.len() > MAX_FILES {
+        return Err(format!("Select one to {MAX_FILES} files."));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let references = files
+            .into_iter()
+            .map(|file| {
+                if file.name.is_empty()
+                    || file
+                        .name
+                        .chars()
+                        .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+                {
+                    return Err("Invalid reference name.".into());
+                }
+                if file.base64.len() > MAX_INPUT.div_ceil(3) * 4 {
+                    return Err("Reference files can be up to 4 MiB.".into());
+                }
+                let bytes = STANDARD
+                    .decode(file.base64)
+                    .map_err(|error| error.to_string())?;
+                if bytes.len() > MAX_INPUT {
+                    return Err("Reference files can be up to 4 MiB.".into());
+                }
+                parse_reference(file.name, bytes)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        install_references(&app.state::<AppState>(), &project, references)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn import_project_artifact(
+    app: AppHandle,
+    project: PathBuf,
+    source: String,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let path = crate::library::artifact_file(&state, &source, &path)?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Invalid artifact name.")?;
+        let mut bytes = Vec::new();
+        File::open(&path)
+            .map_err(|error| error.to_string())?
+            .take((MAX_INPUT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() > MAX_INPUT {
+            return Err("Reference files can be up to 4 MiB.".into());
+        }
+        let reference = parse_reference(name.to_owned(), bytes)?;
+        install_references(&state, &project, vec![reference])
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn project_source_url(url: &str) -> Result<reqwest::Url, String> {
+    let source = reqwest::Url::parse(url).map_err(|_| "Enter a valid HTTPS link.")?;
+    if source.scheme() != "https"
+        || source.port().is_some()
+        || !source.username().is_empty()
+        || source.password().is_some()
+    {
+        return Err("Use an HTTPS share link without credentials.".into());
+    }
+    let parts: Vec<_> = source.path_segments().into_iter().flatten().collect();
+    let google_id = |id: &str| {
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    };
+    let target = match (source.host_str(), parts.as_slice()) {
+        (Some("github.com"), [owner, repo, "blob", revision, path @ ..]) if !path.is_empty() => {
+            format!(
+                "https://raw.githubusercontent.com/{owner}/{repo}/{revision}/{}",
+                path.join("/")
+            )
+        }
+        (Some("raw.githubusercontent.com"), [_, _, _, _, ..]) => {
+            format!("https://raw.githubusercontent.com{}", source.path())
+        }
+        (Some("docs.google.com"), ["document", "d", id, ..]) if google_id(id) => {
+            format!("https://docs.google.com/document/d/{id}/export?format=txt")
+        }
+        (Some("drive.google.com"), ["file", "d", id, ..]) if google_id(id) => {
+            let mut download =
+                reqwest::Url::parse("https://drive.google.com/uc?export=download").unwrap();
+            let mut query = download.query_pairs_mut();
+            query.append_pair("id", id);
+            if let Some((_, key)) = source.query_pairs().find(|(name, _)| name == "resourcekey") {
+                query.append_pair("resourcekey", &key);
+            }
+            drop(query);
+            return Ok(download);
+        }
+        _ => return Err("Use a supported GitHub file, Google Docs, or Drive file link.".into()),
+    };
+    reqwest::Url::parse(&target).map_err(|_| "Invalid download URL.".into())
+}
+
+#[tauri::command]
+pub async fn import_project_source(
+    state: State<'_, AppState>,
+    project: PathBuf,
+    url: String,
+    name: String,
+) -> Result<serde_json::Value, String> {
+    if name.trim().is_empty()
+        || name.len() > 200
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return Err("Enter a valid reference filename.".into());
+    }
+    let url = project_source_url(&url)?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let url = attempt.url();
+            let trusted = url.host_str().is_some_and(|host| {
+                matches!(
+                    host,
+                    "raw.githubusercontent.com"
+                        | "docs.google.com"
+                        | "drive.google.com"
+                        | "drive.usercontent.google.com"
+                ) || host.ends_with(".googleusercontent.com")
+            });
+            if attempt.previous().len() >= 5
+                || url.scheme() != "https"
+                || url.port().is_some()
+                || !trusted
+            {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        }))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "Unable to download this reference.")?;
+    let html = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/html"));
+    if !response.status().is_success() || html {
+        return Err(
+            "The file could not be downloaded. Check that the link allows public downloads.".into(),
+        );
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "The download was interrupted.")?
+    {
+        if chunk.len() > MAX_INPUT - bytes.len() {
+            return Err("Reference files can be up to 4 MiB.".into());
+        }
+        bytes.extend(chunk);
+    }
+    let reference = tauri::async_runtime::spawn_blocking(move || parse_reference(name, bytes))
+        .await
+        .map_err(|error| error.to_string())??;
+    install_references(&state, &project, vec![reference])
+}
+
+#[tauri::command]
+pub fn pin_project_reference(
+    state: State<'_, AppState>,
+    project: PathBuf,
+    id: String,
+    pinned: bool,
+) -> Result<serde_json::Value, String> {
+    edit(&state, &project, |context| {
+        let reference = context
+            .files
+            .iter_mut()
+            .find(|file| file.id == id)
+            .ok_or("Reference file not found.")?;
+        reference.pinned = pinned;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -395,6 +652,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resolves_supported_public_file_links() {
+        assert_eq!(
+            project_source_url("https://github.com/example/project/blob/main/doc%20name.md")
+                .unwrap()
+                .as_str(),
+            "https://raw.githubusercontent.com/example/project/main/doc%20name.md"
+        );
+        assert_eq!(
+            project_source_url("https://docs.google.com/document/d/Ab-12/edit")
+                .unwrap()
+                .as_str(),
+            "https://docs.google.com/document/d/Ab-12/export?format=txt"
+        );
+        assert!(
+            project_source_url("https://drive.google.com/file/d/Ab_12/view?resourcekey=test")
+                .unwrap()
+                .query_pairs()
+                .any(|(key, value)| key == "resourcekey" && value == "test")
+        );
+        assert!(
+            project_source_url("https://github.com.example.net/example/project/blob/main/doc.md")
+                .is_err()
+        );
+        assert!(project_source_url("https://drive.google.com/drive/folders/Ab_12").is_err());
+    }
+
+    #[test]
+    fn importing_a_new_version_preserves_the_reference_pin() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = directory.path().join("sessions.json");
+        let project = directory.path().join("workspace");
+        let state = AppState::load(storage.clone()).unwrap();
+        state.store.lock().unwrap().projects.insert(project.clone());
+        let initial = parse_reference("brief.txt".into(), b"First draft".to_vec()).unwrap();
+        let updated = parse_reference("brief.txt".into(), b"Second draft".to_vec()).unwrap();
+        install_references(&state, &project, vec![initial]).unwrap();
+        edit(&state, &project, |context| {
+            context.files[0].pinned = true;
+            Ok(())
+        })
+        .unwrap();
+        install_references(&state, &project, vec![updated]).unwrap();
+        let state = AppState::load(storage).unwrap();
+        let store = state.store.lock().unwrap();
+        let files = &store.project_contexts[&project].files;
+        assert_eq!(files.len(), 1);
+        assert!(files[0].pinned);
+        assert_eq!(files[0].text, "Second draft");
+    }
+
+    #[test]
     fn context_prefers_query_matches_and_survives_reload() {
         let directory = tempfile::tempdir().unwrap();
         let storage = directory.path().join("sessions.json");
@@ -405,6 +713,9 @@ mod tests {
             context.instructions = "Use metric units.".into();
             context.memory = "Ship to Warsaw.".into();
             context.files.push(Reference {
+                pinned: false,
+                bytes: 0,
+                added_at: None,
                 id: "ref".into(),
                 name: "notes.txt".into(),
                 text: format!("{}\nКод заявки RX-6317", "unrelated\n".repeat(90)),

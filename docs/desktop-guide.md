@@ -28,6 +28,14 @@ Public web search is available on a fresh install with a tool-capable model. Aut
 
 In Code, choose **New project…** in the sidebar to create a folder and start its first chat. The menu next to each project lets you change its display name, edit its context, archive it, or remove it from the catalog. Restore archived projects from **Projects → Show archived**. Removing a project preserves its conversations, worktrees and files.
 
+From a project chat, say “Every Monday at 8 AM, prepare the release digest” or “Every day at 18:30, summarize the open issues.” **Scheduled** appears after you save the first task. It shows when each task runs next and lets you pause or resume it. AnnaCode uses the device’s local time and runs the task in its original conversation while the app is open. If a run becomes due while the app is closed, AnnaCode runs it once after reopening when the conversation is available.
+
+Choose **Usage** in the project header for recorded output tokens and a per-conversation breakdown. **Settings** opens the separate project dialog, where you can edit shared instructions and memory, choose separate models for the coordinator and new threads, and see enabled skills and plugins. Project conversations use the same extensions as other tool-capable conversations.
+
+When the main Code project conversation receives a request for multiple independent deliverables, the selected model can split the work into separate threads. AnnaCode opens the threads and queues their first messages automatically. Follow their progress and open their artifacts in **Threads**. Drag the divider to resize the project sidebar, or focus it and use the arrow keys. Runs that share a writable workspace take turns.
+
+Use **Context → Add project context** to import a public GitHub file, a downloadable public Google Drive file, or a public Google Doc, or to copy the text of an existing artifact. Imports are local snapshots. Google Docs are imported as plain text.
+
 New conversations in Chat and Code can talk to the model immediately. To work with local files, choose an existing project or create a new one. Create project stores the folder in the app data directory under `projects/`. Create in… lets you pick a different location. The active project appears in the conversation header.
 
 Use the title menu, three-dot button or right-click menu to rename a conversation, pin or unpin it, attach a project, create a project, or confirm deletion. The sidebar has collapsible pinned and recent groups and a title and project filter. The toolbar can hide the sidebar, navigate back or forward, or export the conversation to a local Markdown file. The transcript renders Markdown and offers a jump to the latest message.

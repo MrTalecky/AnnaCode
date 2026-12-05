@@ -1,17 +1,18 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Settings2, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, PinOff, Settings2, Trash2 } from 'lucide-react';
 import { Button } from './arc/button/button';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
 import { Input } from './arc/input/input';
 import { useState, type ReactNode } from 'react';
 
-export type ProjectAction = 'edit' | 'rename' | 'archive' | 'restore' | 'delete';
-export function ProjectActions({name, archived, select, children}: {name:string; archived?:boolean; children?:ReactNode; select:(action:ProjectAction)=>void}) {
+export type ProjectAction = 'pin' | 'edit' | 'rename' | 'archive' | 'restore' | 'delete';
+export function ProjectActions({name, archived, pinned, select, children}: {name:string; archived?:boolean; pinned?:boolean; children?:ReactNode; select:(action:ProjectAction)=>void}) {
   const [open, setOpen] = useState(false);
   const actions = [
-    ['edit', 'Edit project', Settings2], ['rename', 'Rename project', Pencil],
-    archived ? ['restore','Restore project',ArchiveRestore] as const : ['archive','Archive project',Archive] as const,
-    ['delete','Delete project',Trash2],
+    ['pin', pinned ? 'Unpin' : 'Pin', pinned ? PinOff : Pin], ['rename', 'Rename', Pencil],
+    ['edit', 'Settings', Settings2],
+    archived ? ['restore','Restore',ArchiveRestore] as const : ['archive','Archive',Archive] as const,
+    ['delete','Delete',Trash2],
   ] as const;
   return <DropdownMenu.Root open={open} onOpenChange={setOpen}>
     <DropdownMenu.Trigger asChild onClick={event => {
@@ -20,7 +21,7 @@ export function ProjectActions({name, archived, select, children}: {name:string;
     }}><Button size="sm" variant="ghost" aria-label={'Manage project '+name}><MoreHorizontal size={15}/></Button></DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" sideOffset={4}>
       {children}
-      {actions.map(([action,label,Icon]) => <DropdownMenu.Item key={action} className="chat-context-item" onSelect={() => select(action)}><Icon size={15}/>{label}</DropdownMenu.Item>)}
+      {actions.map(([action,label,Icon]) => <DropdownMenu.Item key={action} className="chat-context-item" data-danger={action === 'delete' || undefined} onSelect={() => select(action)}><Icon size={15}/>{label}</DropdownMenu.Item>)}
     </DropdownMenu.Content></DropdownMenu.Portal>
   </DropdownMenu.Root>;
 }
@@ -31,7 +32,7 @@ export function ProjectActionDialog({action,name,close,save}: {action:'rename'|'
     description={action === 'delete' ? 'Remove this project from the catalog. Your conversations, working copies and files stay on this Mac.' : 'Choose a display name for this project.'}>
     <form onSubmit={e => {e.preventDefault();save(value.trim());}}>
       {action === 'rename' && <Input label="Project name" autoFocus maxLength={100} value={value} onChange={e => setValue(e.currentTarget.value)}/>}
-      <div className="dialog-actions"><Button type="button" variant="ghost" onClick={close}>Cancel</Button><Button type="submit" disabled={action === 'rename' && !value.trim()}>{action === 'rename' ? 'Save name' : 'Delete project'}</Button></div>
+      <div className="dialog-actions"><Button type="button" variant="ghost" onClick={close}>Cancel</Button><Button type="submit" variant={action === 'delete' ? 'danger' : 'primary'} disabled={action === 'rename' && !value.trim()}>{action === 'rename' ? 'Save name' : 'Delete project'}</Button></div>
     </form>
   </DialogContent></Dialog>;
 }

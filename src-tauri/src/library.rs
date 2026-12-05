@@ -466,7 +466,7 @@ fn artifact_workspace(store: &SessionStore, project: &Path) -> Result<Workspace,
     open_project_directory(project)
 }
 
-fn artifact_file(state: &AppState, project: &str, path: &str) -> Result<PathBuf, String> {
+pub(super) fn artifact_file(state: &AppState, project: &str, path: &str) -> Result<PathBuf, String> {
     let store = state.store.lock().expect("session state");
     artifact_file_in_store(state, &store, project, path)
 }

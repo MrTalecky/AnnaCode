@@ -101,11 +101,22 @@ try {
           if(command==='preview_artifact' && args.path==='release-notes.md') {
             return {kind:'text',format:'markdown',content:'# Release checklist\n\nVerify the project before publishing.'};
           }
+          if(command==='plan_project_threads') return args.prompt === 'Write the announcement and draft a separate FAQ'
+            ? ['Write the announcement', 'Draft the FAQ'] : [];
           if(command==='create_project') return '/tmp/'+args.name;
-          if(command==='get_project_context' || command==='change_project_folder'){
-            const key='fixture/folders/'+args.project;
-            if(command==='change_project_folder') localStorage.setItem(key,JSON.stringify(args.remove ? [] : ['/tmp/linked']));
-            return {instructions:'',memory:'',files:[],folders:JSON.parse(localStorage.getItem(key)||'[]')};
+          if(['get_project_context','change_project_folder','save_project_context','import_project_references','import_project_source','import_project_artifact','pin_project_reference'].includes(command)){
+            const key='fixture/context/'+args.project;
+            const context=JSON.parse(localStorage.getItem(key) || '{"instructions":"","memory":"","files":[],"folders":[]}');
+            if(command==='change_project_folder') context.folders=args.remove ? [] : ['/tmp/linked'];
+            if(command==='save_project_context') Object.assign(context,{instructions:args.instructions,memory:args.memory});
+            if(command==='import_project_references') context.files=args.files.map(file=>({id:file.name,name:file.name,pinned:false}));
+            if(command==='import_project_source' || command==='import_project_artifact'){
+              const name=args.name ?? args.path;
+              context.files.push({id:name,name,pinned:false});
+            }
+            if(command==='pin_project_reference') context.files.find(file=>file.id===args.id).pinned=args.pinned;
+            localStorage.setItem(key,JSON.stringify(context));
+            return context;
           }
           if(command==='list_plugins')return [{folder:'/tmp/plugin',name:'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
           if(command==='inspect_connector_tools')return [{name:'lookup',description:'Search docs.',schemaBytes:312}];
@@ -144,6 +155,22 @@ try {
           }
           if(command==='open_project') return args.path;
           if(command==='run_turn') {
+            if (args.request.prompt.includes('Original project request (for shared context):')) {
+              window.fixtureThreadRuns ??= [];
+              window.fixtureThreadRuns.push(args.sessionId);
+              args.events.onmessage({type:'text',text:'Task finished.'});
+              args.events.onmessage({type:'artifact_available',path:'thread-result.md'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null};
+            }
+            if (args.request.prompt === 'prepare the weekly release digest') {
+              window.scheduledRequest = {sessionId: args.sessionId, request: args.request};
+              args.events.onmessage({type:'response_started'});
+              args.events.onmessage({type:'text',text:'Weekly release digest ready.'});
+              args.events.onmessage({type:'turn_usage',output_tokens:42});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null};
+            }
             if ([ 'e'.repeat(32), 'f'.repeat(32) ].includes(args.sessionId)) {
               const {sessionId,request,connection,events}=args;
               window.splitRequests ??= [];
@@ -702,7 +729,7 @@ try {
       assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('test/dock-session')).sessionId),chatId);
       await dock.close();
       await panel.getByRole('button',{name:'Close changes'}).click();
-      const newChat=page.getByRole('button',{name:'New session',exact:true});
+      const newChat=page.getByRole('button',{name:'New',exact:true});
       await newChat.click();
       const codeNav=page.getByRole('navigation',{name:'Code navigation'});
       const projectsGroup=page.getByRole('region',{name:'Code projects'});
@@ -744,7 +771,7 @@ try {
       const projectChildren=await saved();
       assert.equal(projectChildren.chats.find(chat=>chat.id===projectChildren.active).folder,'/tmp/example');
       await page.getByRole('button',{name:'Manage project example'}).click();
-      await page.getByRole('menuitem',{name:'Rename project'}).click();
+      await page.getByRole('menuitem',{name:'Rename',exact:true}).click();
       await page.getByRole('textbox',{name:'Project name'}).fill('Tools demo');
       await page.getByRole('button',{name:'Save name'}).click();
       await page.getByRole('region',{name:'Code project Tools demo'}).waitFor();
@@ -765,34 +792,184 @@ try {
       await page.getByRole('dialog',{name:'New project'}).waitFor();
       await page.keyboard.press('Escape');
       await page.getByRole('button',{name:'Manage project Tools demo'}).click();
-      await page.getByRole('menuitem',{name:'Archive project'}).click();
+      await page.getByRole('menuitem',{name:'Archive'}).click();
       await page.getByRole('region',{name:'Code project Tools demo'}).waitFor({state:'hidden'});
-      await codeNav.getByRole('button',{name:'More',exact:true}).click();
-      await page.getByRole('menuitem',{name:'Projects',exact:true}).click();
+      await codeNav.getByRole('button',{name:'Projects',exact:true}).click();
       await page.getByRole('button',{name:'Show archived'}).click();
       await page.getByRole('button',{name:'Manage project Tools demo'}).click();
-      await page.getByRole('menuitem',{name:'Restore project'}).click();
+      await page.getByRole('menuitem',{name:'Restore'}).click();
       const group=page.getByRole('region',{name:'Code project Tools demo'});
       await group.getByRole('button',{name:'Manage project Tools demo'}).evaluate(button=>button.click());
-      await page.getByRole('menuitem',{name:'Edit project'}).click();
-      await page.getByRole('button',{name:'Add folder…'}).click();
+      await page.getByRole('menuitem',{name:'Settings'}).click();
+      await page.getByRole('dialog',{name:'Project settings'}).getByRole('button',{name:'Environment'}).click();
+      await page.getByRole('button',{name:'Manage project files and folders'}).click();
+      await page.getByRole('button',{name:'Add project context'}).click();
+      await page.getByRole('menuitem',{name:'Link a folder…'}).click();
       await page.getByRole('button',{name:'Remove folder /tmp/linked'}).click();
       await page.getByRole('button',{name:'Remove folder /tmp/linked'}).waitFor({state:'hidden'});
       await projectsGroup.getByRole('button',{name:'New project',exact:true}).click();
-      await page.getByRole('textbox',{name:'Project name'}).fill('Code sandbox');
+      await page.getByRole('textbox',{name:'Name',exact:true}).fill('Code sandbox');
+      await page.getByRole('textbox',{name:'What do you want to work on? (optional)'}).fill('Prepare release notes.');
+      await page.getByLabel('Reference files (optional)').setInputFiles({
+        name:'release-brief.txt',mimeType:'text/plain',buffer:Buffer.from('Release checklist'),
+      });
+
       await page.getByRole('button',{name:'Create project',exact:true}).click();
       const created=page.getByRole('region',{name:'Code project Code sandbox'});
       await created.waitFor();
       await page.getByRole('textbox',{name:'Task'}).waitFor();
+      const projectWorkspace=page.getByRole('main',{name:'Code project Code sandbox'});
+      await projectWorkspace.getByText(/^No threads yet/).waitFor();
+      assert.equal(await projectWorkspace.getByRole('button',{name:'Scheduled',exact:true}).count(),0);
+      assert.equal(await projectWorkspace.locator('.project-date time').count(),1);
+      await page.setViewportSize({width:740,height:650});
+      const leftDivider = page.getByRole('separator',{name:'Sidebar width',exact:true});
+      const leftHandle = await leftDivider.boundingBox();
+      await page.mouse.move(leftHandle.x + 3,leftHandle.y + leftHandle.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(168,leftHandle.y + leftHandle.height / 2,{steps:5});
+      await page.mouse.up();
+      const narrowGeometry = await page.evaluate(() => {
+        const right = selector => document.querySelector(selector).getBoundingClientRect().right;
+        return { rail: right('.sidebar'), modes: right('.workspace-modes'), search: right('.sidebar-search'), account: right('.sidebar-account-trigger') };
+      });
+      assert.ok(narrowGeometry.modes <= narrowGeometry.rail + 1);
+      assert.ok(narrowGeometry.search <= narrowGeometry.rail + 1);
+      assert.ok(narrowGeometry.account <= narrowGeometry.rail + 1);
+      assert.ok((await projectWorkspace.locator('.project-hub-heading').boundingBox()).height < 72);
+      await projectWorkspace.getByRole('button',{name:'Project settings'}).locator('svg').waitFor({state:'visible'});
+      await leftDivider.press('ArrowRight');
+      await leftDivider.press('ArrowRight');
+      await leftDivider.press('ArrowRight');
+      await page.setViewportSize({width:1200,height:850});
+      const projectDivider = projectWorkspace.getByRole('separator',{name:'Resize project sidebar'});
+      const widthBefore = (await projectWorkspace.getByRole('complementary',{name:'Project sidebar'}).boundingBox()).width;
+      await projectDivider.press('ArrowLeft');
+      assert.ok((await projectWorkspace.getByRole('complementary',{name:'Project sidebar'}).boundingBox()).width > widthBefore);
+      const dividerBounds = await projectDivider.boundingBox();
+      const dividerX = dividerBounds.x + dividerBounds.width / 2;
+      const dividerY = dividerBounds.y + dividerBounds.height / 2;
+      await page.mouse.move(dividerX,dividerY);
+      await page.mouse.down();
+      await page.mouse.move(dividerX + 24,dividerY,{steps:4});
+      await page.mouse.up();
+      assert.ok(Number(await projectDivider.getAttribute('aria-valuenow')) < 46);
+      const toggleLeft = page.getByRole('button',{name:'Hide sidebar',exact:true});
+      await toggleLeft.click();
+      const bounds = await projectWorkspace.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.width <= 1200);
+      await page.getByRole('button',{name:'Show sidebar',exact:true}).click();
+      const schedulePrompt = 'Every Monday at 8 AM, prepare the weekly release digest';
+      const projectComposer = projectWorkspace.getByRole('textbox',{name:'Task'});
+      await projectComposer.fill(schedulePrompt);
+      await projectWorkspace.getByRole('button',{name:'Send',exact:true}).click();
+      await projectWorkspace.getByText(/^Task scheduled/).waitFor();
+      const scheduledToggle = projectWorkspace.getByRole('switch',{name:'prepare the weekly release digest'});
+      await scheduledToggle.click();
+      assert.equal(await scheduledToggle.getAttribute('aria-checked'),'false');
+      await projectWorkspace.getByText(/· Paused/).waitFor();
+      await projectComposer.fill(schedulePrompt);
+      await projectWorkspace.getByRole('button',{name:'Send',exact:true}).click();
+      await projectWorkspace.getByText('This task already exists and is paused.').waitFor();
+      assert.equal(await scheduledToggle.count(),1);
+      await scheduledToggle.click();
+      assert.equal(await scheduledToggle.getAttribute('aria-checked'),'true');
+      const schedule = await page.evaluate(() => JSON.parse(localStorage.getItem('annacode-project-schedules'))[0]);
+      try {
+        await page.evaluate(next => {
+          window.fixtureRealNow = Date.now;
+          Date.now = () => next + 1;
+        },schedule.next);
+        await projectWorkspace.getByText('Weekly release digest ready.').waitFor();
+      } finally {
+        await page.evaluate(() => { Date.now = window.fixtureRealNow; });
+      }
+      const scheduledRequest = await page.evaluate(() => window.scheduledRequest);
+      assert.equal(scheduledRequest.sessionId,schedule.chatId);
+      assert.equal(scheduledRequest.request.bypass_permissions,false);
+      await scheduledToggle.click();
+      await projectWorkspace.getByRole('button',{name:'Project menu'}).click();
+      await page.getByRole('menuitem',{name:/Usage.*42 output tokens/}).click();
+      const projectSettings = page.getByRole('dialog',{name:'Project settings'});
+      await projectSettings.getByRole('heading',{name:'Project usage'}).waitFor();
+      assert.equal(await projectSettings.getByRole('row').count(),2);
+      const settingsHeight = await projectSettings.evaluate(el => el.offsetHeight);
+      for (const section of ['General','Memory','Environment','Usage','Skills & plugins']) {
+        await projectSettings.getByRole('button',{name:section,exact:true}).click();
+        assert.equal(await projectSettings.evaluate(el => el.offsetHeight),settingsHeight);
+      }
+
+      await projectSettings.getByText('Docs fixture').waitFor();
+      await projectSettings.getByRole('button',{name:'Close dialog'}).click();
+      await projectSettings.waitFor({state:'hidden'});
+
+      await projectWorkspace.getByRole('button',{name:'Context',exact:true}).click();
+      await projectWorkspace.getByText('Prepare release notes.',{exact:true}).waitFor();
+      await projectWorkspace.getByRole('button',{name:'Pin release-brief.txt'}).click();
+      await projectWorkspace.getByRole('button',{name:'Unpin release-brief.txt'}).waitFor();
+
+      await projectWorkspace.getByRole('button',{name:'Add project context'}).click();
+      await page.getByRole('menuitem',{name:'Link a folder…'}).click();
+      await projectWorkspace.getByRole('button',{name:'Remove folder /tmp/linked'}).waitFor();
+      await projectWorkspace.getByRole('button',{name:'Usage',exact:true}).click();
+      await projectSettings.getByRole('heading',{name:'Project usage'}).waitFor();
+      await projectSettings.getByRole('button',{name:'Close dialog'}).click();
+      await projectSettings.waitFor({state:'hidden'});
+      await projectWorkspace.getByRole('button',{name:'Add project context'}).click();
+      await page.getByRole('menuitem',{name:'Add a GitHub file…'}).click();
+      const githubImport=page.getByRole('dialog',{name:'Import from GitHub'});
+      await githubImport.getByLabel('File link').fill('https://github.com/example/example/blob/main/imported.md');
+      await githubImport.getByRole('button',{name:'Import file'}).click();
+      await projectWorkspace.getByRole('button',{name:'Pin imported.md'}).waitFor();
+      await projectWorkspace.getByRole('button',{name:'Add project context'}).click();
+      await page.getByRole('menuitem',{name:'Add a Google Drive file…'}).click();
+      const driveImport=page.getByRole('dialog',{name:'Import from Google Drive'});
+      await driveImport.getByLabel('File link').fill('https://drive.google.com/file/d/example/view');
+      await driveImport.getByLabel('Reference filename').fill('drive-notes.txt');
+      await driveImport.getByRole('button',{name:'Import file'}).click();
+      await projectWorkspace.getByRole('button',{name:'Pin drive-notes.txt'}).waitFor();
+      await page.evaluate(() => { window.fixtureArtifacts = {files:[{project:'/tmp/artifacts',path:'saved-brief.md'}],errors:[]}; });
+      await projectWorkspace.getByRole('button',{name:'Add project context'}).click();
+      await page.getByRole('menuitem',{name:'Add an artifact…'}).click();
+      await page.getByRole('dialog',{name:'Add an artifact'}).getByRole('button',{name:/saved-brief.md/}).click();
+      await projectWorkspace.getByRole('button',{name:'Pin saved-brief.md'}).waitFor();
+      await page.evaluate(() => { delete window.fixtureArtifacts; });
+      await projectComposer.fill('Write the announcement and draft a separate FAQ');
+      await projectWorkspace.getByRole('button',{name:'Send',exact:true}).click();
+      await projectWorkspace.getByText(/^Started 2 of 2 threads/).waitFor();
+      await page.waitForFunction(() => window.fixtureThreadRuns?.length === 2);
+      assert.equal(new Set(await page.evaluate(() => window.fixtureThreadRuns)).size,2);
+
+      await projectWorkspace.getByRole('button',{name:'Threads',exact:true}).click();
+      await projectWorkspace.getByRole('region',{name:'Project thread artifacts'}).getByText('thread-result.md',{exact:true}).first().waitFor();
+      await projectWorkspace.getByRole('button',{name:'New project thread'}).click();
+      await projectWorkspace.getByRole('button',{name:'Open thread in workspace'}).waitFor();
+      assert.equal(await projectWorkspace.getByRole('textbox',{name:'Task'}).count(),2);
+      await projectWorkspace.getByRole('button',{name:'Threads',exact:true}).first().click();
+      await projectWorkspace.getByRole('button',{name:'Thread options'}).click();
+      await projectWorkspace.getByRole('button',{name:'Create threads from a list'}).click();
+      await projectWorkspace.getByLabel('One task per line, up to six').fill('Review the changelog\nWrite release notes');
+      await projectWorkspace.getByRole('button',{name:'Create thread drafts'}).click();
+      const threadList = projectWorkspace.getByRole('region',{name:'Project threads'});
+      await threadList.getByRole('button',{name:'Review the changelog',exact:true}).click();
+      await projectWorkspace.getByRole('textbox',{name:'Task'}).last().waitFor();
+      assert.equal(await projectWorkspace.getByRole('textbox',{name:'Task'}).last().inputValue(),'Review the changelog');
+
+      await projectWorkspace.getByRole('button',{name:'All projects'}).click();
+      await page.getByRole('group',{name:'Workspace mode'}).getByRole('button',{name:/^Chat mode/}).click();
+      await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Projects',exact:true}).click();
+      await page.locator('.project-link').filter({hasText:'Code sandbox'}).click();
+      await page.getByRole('group',{name:'Workspace mode'}).getByRole('button',{name:'Code mode',exact:true}).waitFor();
+      await projectWorkspace.waitFor();
       const activeProject=await saved();
       assert.equal(activeProject.chats.find(c=>c.id===activeProject.active).folder,'/tmp/Code sandbox');
       await created.getByRole('button',{name:'Manage project Code sandbox'}).click();
-      await page.getByRole('menuitem',{name:'Delete project'}).click();
+      await page.getByRole('menuitem',{name:'Delete'}).click();
       await page.getByRole('dialog').getByRole('button',{name:'Delete project'}).click();
       await created.waitFor({state:'hidden'});
+      await projectWorkspace.waitFor({state:'hidden'});
       assert.ok((await saved()).chats.some(c=>c.id===activeProject.active));
-      await page.getByRole('button',{name:'Customize',exact:true}).click();
-      await page.getByRole('button',{name:'Open plugins',exact:true}).click();
+      await codeNav.getByRole('button',{name:'Plugins',exact:true}).click();
       await page.getByRole('button',{name:'Connectors',exact:true}).click();
       const directory=page.getByRole('region',{name:'MCP servers'});
       await directory.locator('summary').click();

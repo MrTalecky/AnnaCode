@@ -29,7 +29,8 @@ const chatNavigation = [
   { view: 'design', label: 'Design', icon: Palette },
 ] as const;
 const codeDestinations = [
-  ...chatNavigation.filter(item => item.view !== 'plugins'),
+  ...chatNavigation.filter(item => item.view === 'design'),
+  { view: 'customize', label: 'Customize', icon: Settings2 },
   { view: 'scheduled', label: 'Scheduled', icon: CalendarClock },
 ] as const;
 
@@ -274,17 +275,18 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   return <aside id="workspace-sidebar" className="sidebar" data-mode={code ? "code" : undefined} aria-label="Workspace sidebar" hidden={hidden}>
     <div className="sidebar-actions">
       <nav className="sidebar-nav" aria-label={code ? 'Code navigation' : 'Chat navigation'}>
-        <button className="nav-item new-session" type="button" aria-label={code ? 'New session' : 'New chat'}
+        <button className="nav-item new-session" type="button" aria-label={code ? 'New' : 'New chat'}
           aria-keyshortcuts="Meta+N Control+N" onClick={onNew}>
-          <Plus size={16} aria-hidden="true" /><span>{code ? 'New session' : 'New'}</span><kbd aria-hidden="true">{shortcut}N</kbd>
+          <Plus size={16} aria-hidden="true" /><span>New</span><kbd aria-hidden="true">{shortcut}N</kbd>
         </button>
         <button className="nav-item sidebar-search" type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
           title="Open workspace search (⌘/Ctrl+K)" onClick={event => onSearch(event.currentTarget)}>
           <Search size={16} aria-hidden="true" /><span>Search</span><kbd aria-hidden="true">{shortcut}K</kbd>
         </button>
         {code ? <>
-          <button className="nav-item" type="button" aria-current={view === 'customize' ? 'page' : undefined}
-            onClick={() => onNavigate('customize')}><Settings2 size={16} aria-hidden="true" /><span>Customize</span></button>
+          {chatNavigation.filter(item => item.view !== 'design').map(({ view: destination, label, icon: Icon }) =>
+            <button key={destination} className="nav-item" type="button" aria-current={view === destination ? 'page' : undefined}
+              onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>)}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button className="nav-item code-more" type="button" aria-current={codeDestinations.some(item => item.view === view) ? 'page' : undefined}>
@@ -322,7 +324,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
           </Button>
         </div>
         <div id={`${groupId}-projects`} hidden={!projectsOpen && !term}>
-          {[...byProject].map(([folder, members], index) => {
+          {[...byProject].sort(([a], [b]) => Number(!!activity[b]?.pinned) - Number(!!activity[a]?.pinned)).map(([folder, members], index) => {
             const name = activity[folder]?.name || folderName(folder);
             const section = `${groupId}-project-${index}`;
             const expanded = !!term || !closedProjects.includes(folder);
@@ -333,7 +335,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
                   <ChevronRight className="project-chevron" size={13} aria-hidden="true"/>
                   <FolderOpen size={14} aria-hidden="true"/><span>{name}</span>
                 </button></h2>
-                <ProjectActions name={name} select={action => onProjectAction(folder,action)}/>
+                <ProjectActions pinned={activity[folder]?.pinned} name={name} select={action => onProjectAction(folder,action)}/>
                 <Button className="code-project-add" variant="ghost" size="sm" aria-label={'New session in ' + name}
                   title={'New session in ' + name} onClick={() => {
                     if (!expanded) toggleProject(folder);

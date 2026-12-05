@@ -243,6 +243,37 @@ pub(crate) async fn generate_title(
 }
 
 #[tauri::command]
+pub(crate) async fn plan_project_threads(
+    state: State<'_, AppState>,
+    connection: Connection,
+    prompt: String,
+) -> Result<Vec<String>, String> {
+    if prompt.len() > 8192 {
+        return Ok(Vec::new());
+    }
+    let messages = [
+        Message::System("Classify one project request. Return only a JSON array, with no prose or Markdown. Return [] for a question, a single task, dependent steps, a request to plan without executing, or ambiguity. Only for explicit requests to carry out multiple independent deliverables, return 2 to 6 distinct standalone task instructions in the user's language. Preserve the user's constraints, references, and requested outcomes. Do not invent work. Each item must be a string under 1200 characters.".into()),
+        Message::User(prompt),
+    ];
+    let provider = connection.connect(&state.model_profiles)?;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        provider.complete(&messages, &[], |_| {}),
+    ).await.map_err(|_| "Project planning timed out.")??;
+    let Ok(items) = serde_json::from_str::<Vec<String>>(result.text.trim()) else {
+        return Ok(Vec::new());
+    };
+    let items = items.into_iter().map(|item| item.trim().to_owned()).collect::<Vec<_>>();
+    let unique = items.iter().map(|item| item.to_lowercase()).collect::<std::collections::HashSet<_>>();
+    if !(2..=6).contains(&items.len()) || unique.len() != items.len()
+        || items.iter().any(|item| item.is_empty() || item.len() > 3600 || item.starts_with('/'))
+    {
+        return Ok(Vec::new());
+    }
+    Ok(items)
+}
+
+#[tauri::command]
 pub(crate) fn provider_key_status(target: CredentialTarget) -> Result<bool, String> {
     credentials::is_saved(&target.account()?)
 }

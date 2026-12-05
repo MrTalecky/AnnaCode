@@ -4,12 +4,13 @@ import { useRef, useState, type FormEvent } from 'react';
 import { folderName } from '../sessions';
 import { Button } from './arc/button/button';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
+import { Textarea } from './arc/textarea/textarea';
 import { Input } from './arc/input/input';
 
 export type ProjectRequest =
   | { kind: 'existing'; folder: string }
   | { kind: 'folder' }
-  | { kind: 'new'; name: string; chooseLocation: boolean };
+  | { kind: 'new'; name: string; chooseLocation: boolean; brief?: string; openContext?: boolean; files?: File[] };
 
 export function ProjectDialog({ projects, activity, current, create, onClose, onCreate, onProject }: {
   projects: string[];
@@ -22,6 +23,10 @@ export function ProjectDialog({ projects, activity, current, create, onClose, on
 }) {
   const [query, setQuery] = useState('');
   const [name, setName] = useState('');
+  const [brief, setBrief] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [chooseLocation, setChooseLocation] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const projectName = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -29,6 +34,10 @@ export function ProjectDialog({ projects, activity, current, create, onClose, on
 
   async function pick(request: ProjectRequest) {
     if (busy) return;
+    if (request.kind === 'new' && (files.length > 12 || files.some(file => file.size > 4 * 1024 * 1024))) {
+      setError('Choose up to twelve reference files, up to 4 MiB each.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -42,7 +51,7 @@ export function ProjectDialog({ projects, activity, current, create, onClose, on
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (name.trim()) void pick({ kind: 'new', name: name.trim(), chooseLocation: false });
+    if (name.trim()) void pick({ kind: 'new', name: name.trim(), chooseLocation, brief: brief.trim(), files });
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
@@ -52,13 +61,32 @@ export function ProjectDialog({ projects, activity, current, create, onClose, on
         projectName.current.focus();
       }
     }} title={create ? 'New project' : current ? 'Change project' : 'Add to a project'}
-      description={create ? 'Projects get their own folder in AnnieCode. You can also choose another location.' : 'Give this conversation access to a project folder.'}>
-      {create ? <form onSubmit={submit}>
-        <Input ref={projectName} label="Project name" placeholder="My project" value={name} onChange={event => setName(event.currentTarget.value)} maxLength={100} disabled={busy} />
+      className={create ? 'project-new-dialog' : undefined}
+      description={create ? undefined : 'Give this conversation access to a project folder.'}>
+      {create ? <form className="project-create-form" onSubmit={submit}>
+        <Input ref={projectName} label="Name" placeholder="My project" value={name} onChange={event => setName(event.currentTarget.value)} maxLength={100} disabled={busy} />
+        <Textarea rows={3} label="What do you want to work on? (optional)" placeholder="Describe the goal or add project instructions"
+          value={brief} onChange={event => setBrief(event.currentTarget.value)} maxLength={1000} disabled={busy} />
+        <div className="project-create-context-header">
+          <span>Context <small className="subtle">(optional)</small></span>
+          <Button size="sm" type="button" variant="ghost" aria-label="Add reference files" disabled={busy} onClick={() => fileInput.current?.click()}><FolderPlus size={16} /></Button>
+        </div>
+        <div className="project-context-drop" onDragOver={event => {
+          if (!busy && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; }
+        }} onDrop={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!busy && event.dataTransfer.files.length <= 12) setFiles(Array.from(event.dataTransfer.files));
+        }}>
+          <label className="project-create-upload">Drop files or browse<input ref={fileInput} aria-label="Reference files (optional)" type="file" multiple disabled={busy} accept=".txt,.md,.csv,.pdf,.docx,.json"
+            onChange={event => setFiles(Array.from(event.currentTarget.files ?? []))} /></label>
+          {files.length > 0 && <p className="subtle">{files.map(file => file.name).join(', ')}</p>}
+        </div>
         {error && <p className="activity-error" role="alert">{error}</p>}
         <div className="dialog-actions">
-          <Button type="button" variant="secondary" disabled={busy || !name.trim()}
-            onClick={() => pick({ kind: 'new', name: name.trim(), chooseLocation: true })}>Create in…</Button>
+          <label className="project-create-context"><input type="checkbox" checked={chooseLocation} disabled={busy}
+            onChange={event => setChooseLocation(event.currentTarget.checked)} /> Choose folder</label>
+          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
           <Button type="submit" disabled={busy || !name.trim()}><FolderPlus size={15} aria-hidden="true" />Create project</Button>
         </div>
       </form> : <>
