@@ -1,5 +1,6 @@
-import { cp, readFile, writeFile } from 'node:fs/promises';
-import { render } from '../.website-ssr/server.js';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { guidePages, render } from '../.website-ssr/server.js';
+import { desktopGuide, release, repository, site } from './site.js';
 
 const root = new URL('../', import.meta.url);
 const file = path => new URL(path, root);
@@ -8,3 +9,54 @@ const mount = '<div id="root"></div>';
 if (!template.includes(mount)) throw new Error('Missing landing mount');
 await cp(file('.website-build/assets/'), file('landing/assets/'), { recursive: true });
 await writeFile(file('landing/index.html'), template.replace(mount, () => '<div id="root">' + render() + '</div>'));
+
+const staticTemplate = template
+  .replace(/^[\t ]*<script type="module"[^>]*><\/script>\r?\n/m, '')
+  .replaceAll('href="./assets/', 'href="/assets/');
+const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+const escape = text => text.replace(/[&<>"]/g, character => entities[character]);
+for (const { path, title, description, html } of guidePages) {
+  const pageTitle = title.includes('AnnaCode') ? title : title + ' | AnnaCode';
+  const page = staticTemplate
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${escape(pageTitle)}</title>`)
+    .replace(/(<meta name="description" content=")[^"]*/, (_, prefix) => prefix + escape(description))
+    .replace(/(<meta property="og:title" content=")[^"]*/, (_, prefix) => prefix + escape(pageTitle))
+    .replace(/(<meta property="og:description" content=")[^"]*/, (_, prefix) => prefix + escape(description))
+    .replace(/(<link rel="canonical" href=")[^"]*/, (_, prefix) => prefix + site + path)
+    .replace(mount, () => html);
+  const output = file('landing' + path);
+  await mkdir(output, { recursive: true });
+  await writeFile(new URL('index.html', output), page);
+}
+
+const sitemapEntries = ['/', ...guidePages.map(guide => guide.path)].map(path => `  <url><loc>${site}${path}</loc></url>`).join('\n');
+await writeFile(file('landing/sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${sitemapEntries}
+</urlset>
+`);
+
+await writeFile(file('landing/robots.txt'), `User-agent: *
+Allow: /
+
+Sitemap: ${site}/sitemap.xml
+`);
+
+const guideIndex = guidePages.map(({ title, path, description }) => `- [${title}](${site}${path}): ${description}`).join('\n');
+await writeFile(file('landing/llms.txt'), `# AnnaCode
+
+> AnnaCode is an MIT-licensed macOS coding-agent harness for a Claude Code-style workflow with your choice of cloud or local model.
+
+AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoints, Ollama and LM Studio. Code mode needs tool calling. The workspace includes side-by-side sessions, Git worktrees, Plan mode, diffs and approvals, Live Preview, shared project context and memory, skills, supported Claude Code-style plugins, and MCP.
+
+## Product and guides
+
+- [AnnaCode](${site}/): Product overview and workspace screenshots.
+${guideIndex}
+- [Desktop guide](${desktopGuide}): Projects, skills, MCP, browser, artifacts, and approval behavior.
+
+## Source and releases
+
+- [GitHub repository](${repository}): Source, MIT license, and install-from-source instructions.
+- [Current macOS preview](${release}): Apple Silicon download, checksum, and first-launch notes.
+`);

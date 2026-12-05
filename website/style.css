@@ -39,7 +39,7 @@ svg { flex: 0 0 auto; vertical-align: middle; }
 
 .hero { padding-block: clamp(2.65rem, 3.95vw, 4.2rem) clamp(2.15rem, 3.3vw, 3.1rem); }
 .hero h1 { max-width: 24ch; font-size: clamp(2.2rem, 3.55vw, 3.35rem); line-height: 1.09; letter-spacing: -.05em; font-weight: 485; text-wrap: balance; }
-.hero h1 span { color: var(--accent); white-space: nowrap; }
+.hero h1 span { color: var(--accent); }
 .hero-copy > p:first-child { margin-top: .9rem; color: var(--secondary); max-width: 58ch; line-height: 1.52; font-size: clamp(1rem, 1.35vw, 1.16rem); }
 .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1.3rem; }
 .download-button, .explore-link { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.8rem; padding: .54rem .95rem; border: 1px solid transparent; border-radius: .66rem; font-size: .92rem; font-weight: 540; white-space: nowrap; transition: background-color 150ms ease, border-color 150ms ease, transform 140ms var(--easing); }
@@ -126,3 +126,17 @@ figcaption a:hover { text-decoration: underline; text-underline-offset: .18em; }
 @media (prefers-contrast: more) {
   :root { --stroke: #7d8b9b; }
 }
+
+.feature-link { display: inline-flex; align-items: center; gap: .3rem; margin-top: .55rem; color: var(--accent); font-size: .88rem; }
+.feature-link:hover, .guide-content a:hover { text-decoration: underline; text-underline-offset: .2em; }
+.guide-content { max-width: 46rem; padding-block: clamp(2.6rem, 6vw, 5rem); line-height: 1.65; }
+.guide-content h1 { font-size: clamp(2.15rem, 5.5vw, 3.65rem); line-height: 1.06; letter-spacing: -.05em; font-weight: 560; }
+.guide-content h2 { margin-top: 2rem; font-size: 1.33rem; letter-spacing: -.025em; }
+.guide-content p, .guide-content ol, .guide-content ul { margin-block: .7rem; }
+.guide-content li + li { margin-top: .38rem; }
+.guide-content pre { padding: .8rem 1rem; background: var(--accent-tint); border-radius: .55rem; overflow-x: auto; }
+.guide-content code { overflow-wrap: anywhere; }
+.guide-content a:not(.download-button) { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
+.guide-content .download-button { margin-block: .5rem; }
+.guide-content figure { margin-top: 1.4rem; }
+.guide-content img { display: block; max-width: 100%; height: auto; border: 1px solid var(--stroke); border-radius: .55rem; }

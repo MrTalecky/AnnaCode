@@ -1,0 +1,18 @@
+# AnnaCode
+
+> AnnaCode is an MIT-licensed macOS coding-agent harness for a Claude Code-style workflow with your choice of cloud or local model.
+
+AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoints, Ollama and LM Studio. Code mode needs tool calling. The workspace includes side-by-side sessions, Git worktrees, Plan mode, diffs and approvals, Live Preview, shared project context and memory, skills, supported Claude Code-style plugins, and MCP.
+
+## Product and guides
+
+- [AnnaCode](https://annacode.dev/): Product overview and workspace screenshots.
+- [Download AnnaCode for macOS](https://annacode.dev/download/): Install the Apple Silicon preview, verify the DMG, or build AnnaCode from source.
+- [Connect local and cloud models](https://annacode.dev/docs/local-models/): Set up Ollama, LM Studio, OpenAI, Anthropic, or an OpenAI-compatible provider in AnnaCode.
+- [Run AI coding sessions in parallel](https://annacode.dev/docs/parallel-sessions/): Open two AnnaCode sessions side by side, isolate edits with Git worktrees, and verify changes in Live Preview.
+- [Desktop guide](https://github.com/MrTalecky/AnnaCode/blob/main/docs/desktop-guide.md): Projects, skills, MCP, browser, artifacts, and approval behavior.
+
+## Source and releases
+
+- [GitHub repository](https://github.com/MrTalecky/AnnaCode): Source, MIT license, and install-from-source instructions.
+- [Current macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.0): Apple Silicon download, checksum, and first-launch notes.
