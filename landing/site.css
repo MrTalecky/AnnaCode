@@ -39,7 +39,7 @@ h1 span { color: var(--accent); }
 .window-head { display: flex; gap: 16px; align-items: center; padding: 12px 16px; background: #292d23; font: .75rem var(--mono); color: var(--muted); }
 .dots { display: flex; gap: 6px; }
 .dots i { width: 8px; height: 8px; border: 1px solid #8a9179; border-radius: 50%; }
-.tabs { display: flex; border-bottom: 1px solid var(--line); padding-inline: 8px; }
+.tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-inline: 8px; }
 .tabs button { flex: 0 1 auto; background: transparent; padding: 12px 13px; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-size: .85rem; cursor: pointer; }
 .tabs button:hover, .tabs button[aria-selected="true"] { color: var(--accent); }
 .tabs button[aria-selected="true"] { border-color: var(--accent); }

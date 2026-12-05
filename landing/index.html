@@ -26,11 +26,19 @@
 <section class="workspace" id="workspace" aria-label="Explore the workspace">
 <div class="window-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>AnnaCode workspace</span></div>
 <div class="tabs" role="tablist" aria-label="AnnaCode workspaces">
-<button type="button" id="tab-split" role="tab" aria-selected="true" aria-controls="split">Split sessions</button>
+<button type="button" id="tab-projects-light" role="tab" aria-selected="true" aria-controls="projects-light">Projects · Light</button>
+<button type="button" id="tab-projects-dark" role="tab" aria-selected="false" tabindex="-1" aria-controls="projects-dark">Projects · Dark</button>
+<button type="button" id="tab-split" role="tab" aria-selected="false" tabindex="-1" aria-controls="split">Split sessions</button>
 <button type="button" id="tab-preview" role="tab" aria-selected="false" tabindex="-1" aria-controls="preview">Live Preview</button>
 <button type="button" id="tab-agents" role="tab" aria-selected="false" tabindex="-1" aria-controls="agents">Agents &amp; Git</button>
 </div>
-<div id="split" role="tabpanel" aria-labelledby="tab-split">
+<div id="projects-light" role="tabpanel" aria-labelledby="tab-projects-light">
+<figure class="capture"><a href="images/projects-light.png"><img src="images/projects-light.png" width="1440" height="900" alt="AnnaCode in light mode with a project conversation, task threads, and saved artifacts side by side"></a><figcaption>Project conversation, threads, and artifacts in light mode.</figcaption></figure>
+</div>
+<div id="projects-dark" role="tabpanel" aria-labelledby="tab-projects-dark" hidden>
+<figure class="capture"><a href="images/projects-dark.png"><img src="images/projects-dark.png" width="1440" height="900" alt="The same AnnaCode project in dark mode with a graphite conversation, task threads, and saved artifacts"></a><figcaption>The same project in dark mode.</figcaption></figure>
+</div>
+<div id="split" role="tabpanel" aria-labelledby="tab-split" hidden>
 <figure class="capture"><a href="images/split.png?v=200fa15"><img src="images/split.png?v=200fa15" width="1440" height="900" alt="Two AnnaCode sessions side by side, each with its own project, transcript, and composer"></a><figcaption>Two projects. Two composers. One window.</figcaption></figure>
 </div>
 <div id="preview" role="tabpanel" aria-labelledby="tab-preview" hidden>
