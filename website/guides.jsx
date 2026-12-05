@@ -8,11 +8,11 @@ function Install() {
     <ol>
       <li>Download the DMG and its SHA-256 checksum from the <a href={release}>preview release</a>. Save both in the same folder and verify the download there.</li>
       <li>Open the DMG, drag the app to Applications, and launch it.</li>
-      <li>The preview is ad hoc signed and has yet to be notarized by Apple. If macOS blocks launch and you trust the verified download, follow the <a href="https://support.apple.com/en-us/102445">first-launch instructions from Apple</a>.</li>
+      <li>The preview is signed for development and has yet to be notarized by Apple. If macOS blocks launch and you trust the verified download, follow the <a href="https://support.apple.com/en-us/102445">first-launch instructions from Apple</a>.</li>
     </ol>
     <pre><code>{`shasum -a 256 -c ${dmgName}.sha256`}</code></pre>
     <h2>Update an existing installation</h2>
-    <p>This preview updates manually. Quit the previous app and install this DMG. The previous preview may appear as AnnieCode in Applications. After verifying the new app opens with your existing data, you can remove the old app bundle.</p>
+    <p>If you have 0.1.2 or earlier, quit AnnaCode and install this DMG once. Older previews may appear as AnnieCode in Applications. Starting with 0.1.3, open Settings → Updates to install future releases and restart AnnaCode.</p>
     <h2>Build from source</h2>
     <p>The <a href={repository + '#from-source'}>GitHub README</a> lists prerequisites and the install command, including an installation prompt you can give to a coding agent with shell access.</p>
     <h2>Connect a model</h2>
