@@ -579,11 +579,11 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
         <ComposerModelMenu chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
           onSelect={onModel} onSettings={onModelSettings} />
         {!incognito && !chat.connection.chatOnly && <DropdownMenu.Root open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen}>
-          <DropdownMenu.Trigger asChild><Button ref={permissionTrigger} type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
+          <DropdownMenu.Trigger asChild><Button ref={permissionTrigger} className="composer-permission" data-risk={chat.bypassPermissions || undefined} type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
             aria-label={`Permission mode: ${chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}`} disabled={disabled || live.running}
             onClick={event => { if (event.detail === 0) setPermissionMenuOpen(value => !value); }}>
             {chat.plan ? <ListTodo size={15} aria-hidden="true" /> : <Shield size={15} aria-hidden="true" />}
-            {chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}<ChevronDown size={13} aria-hidden="true" />
+            {(chat.plan || chat.bypassPermissions) && <span>{chat.plan ? 'Plan' : 'Bypass'}</span>}<ChevronDown size={11} aria-hidden="true" />
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="end" sideOffset={8}>
             <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : chat.bypassPermissions ? 'bypass' : 'manual'} onValueChange={mode => {
@@ -594,7 +594,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
                 <span><strong>Manual</strong><small>Ask before edits and commands</small></span>
                 <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
               </DropdownMenu.RadioItem>
-              <DropdownMenu.RadioItem value="bypass" className="chat-context-item permission-mode-option">
+              <DropdownMenu.RadioItem value="bypass" className="chat-context-item permission-mode-option" data-danger>
                 <span><strong>Bypass permissions</strong><small>Approve enabled tools automatically in this chat</small></span>
                 <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
               </DropdownMenu.RadioItem>
@@ -607,7 +607,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
         </DropdownMenu.Root>}
         <Dialog open={confirmBypass} onOpenChange={setConfirmBypass}>
           <DialogContent className="permission-confirmation" title="Enable bypass permissions?"
-            description="AnnieCode will automatically approve tool actions that normally ask for confirmation, including edits and commands. This applies to this session."
+            description="Edits and commands will run without approval in this session."
             onOpenAutoFocus={event => {
               event.preventDefault();
               cancelBypass.current?.focus();
@@ -618,7 +618,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
             }}>
             <div className="permission-scope">
               <Shield size={16} aria-hidden="true" />
-              <div><span>{chat.folder ? 'Session workspace' : 'Session'}</span><code>{chat.worktree ?? chat.folder ?? chat.title}</code></div>
+              <span>{chat.folder ? 'Workspace' : 'Session'}</span><code title={chat.worktree ?? chat.folder ?? chat.title}>{chat.worktree ?? chat.folder ?? chat.title}</code>
             </div>
             <div className="dialog-actions">
               <Button ref={cancelBypass} type="button" variant="secondary" onClick={() => setConfirmBypass(false)}>Cancel</Button>

@@ -779,12 +779,20 @@ try {
       await page.getByRole('menuitemradio',{name:/Bypass permissions/}).click();
       const bypass=page.getByRole('dialog',{name:'Enable bypass permissions?'});
       await bypass.getByText('/tmp/example',{exact:true}).waitFor();
+      assert.ok(await bypass.evaluate(el => el.getBoundingClientRect().top + el.offsetHeight / 2 > innerHeight / 2));
+      assert.equal(await bypass.getByRole('heading').evaluate(el => getComputedStyle(el).color),
+        await bypass.getByRole('button',{name:'Enable bypass'}).evaluate(el => getComputedStyle(el).backgroundColor));
       assert.equal(await bypass.getByRole('button',{name:'Cancel'}).evaluate(el=>el===document.activeElement),true);
       await bypass.getByRole('button',{name:'Cancel'}).click();
       await page.getByRole('button',{name:'Permission mode: Manual'}).click();
       await page.getByRole('menuitemradio',{name:/Bypass permissions/}).click();
       await bypass.getByRole('button',{name:'Enable bypass'}).click();
       await page.getByRole('button',{name:'Permission mode: Bypass permissions'}).waitFor();
+      const enabledBypass = page.getByRole('button',{name:'Permission mode: Bypass permissions'});
+      assert.deepEqual(await enabledBypass.evaluate(el => {
+        const { backgroundColor, boxShadow, borderTopColor } = getComputedStyle(el);
+        return { backgroundColor, boxShadow, borderTopColor };
+      }), { backgroundColor:'rgba(0, 0, 0, 0)',boxShadow:'none',borderTopColor:'rgba(0, 0, 0, 0)' });
       await saved();
       await page.reload();
       await page.getByRole('button',{name:'Permission mode: Bypass permissions'}).waitFor();
