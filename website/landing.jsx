@@ -45,9 +45,13 @@ function Screenshot({ image, scenario, initial }) {
     return () => transition.stop();
   }, [image, initial]);
 
-  return <a className="screenshot" ref={frame} href={'./images/' + image + '.png'} aria-label={'Open full-size ' + scenario.label + ' screenshot'}>
-    <img src={'./images/' + image + '.webp'} alt={scenario.alt}
-      width={scenario.id === 'preview' ? 1200 : 1440} height={scenario.id === 'preview' ? 850 : 900}
+  const imagePath = './images/' + image;
+
+  return <a className="screenshot" ref={frame} href={imagePath + '-retina.png'} aria-label={'Open full-size ' + scenario.label + ' screenshot'}>
+    <img src={imagePath + '-preview.webp'}
+      srcSet={`${imagePath}-mobile.webp 720w, ${imagePath}-preview.webp 1440w, ${imagePath}-retina.webp 2880w`}
+      sizes="(max-width: 760px) calc(100vw - 2rem), (max-width: 1410px) 92vw, 81rem"
+      alt={scenario.alt} width={1440} height={900}
       fetchPriority={initial ? 'high' : 'auto'} decoding={initial ? 'auto' : 'async'} />
   </a>;
 }
@@ -78,7 +82,7 @@ function Workspace() {
         return <Tabs.Content key={scenario.id} value={scenario.id} className="workspace-panel">
           {active === scenario.id && <figure>
             <Screenshot image={image} scenario={scenario} initial={!interacted} />
-            <figcaption>{scenario.caption} <a href={'./images/' + image + '.png'}>Full size <ArrowUpRight size={14} aria-hidden="true" /></a></figcaption>
+            <figcaption>{scenario.caption} <a href={'./images/' + image + '-retina.png'}>Full size <ArrowUpRight size={14} aria-hidden="true" /></a></figcaption>
           </figure>}
         </Tabs.Content>;
       })}
