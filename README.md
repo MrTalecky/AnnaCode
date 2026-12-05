@@ -1,22 +1,21 @@
 # AnnaCode
 
-AnnaCode is an MIT-licensed coding-agent harness with a macOS desktop app. If you like the Claude Code workflow, open a project, pick a model, and get to work. Use a local model through Ollama or LM Studio, bring your own OpenAI or Anthropic key, or connect an OpenAI-compatible endpoint.
+AnnaCode is an MIT-licensed macOS coding-agent harness for a Claude Code-style workflow with your choice of models and providers. Connect Claude through Anthropic, GPT through OpenAI, an OpenAI-compatible provider such as OpenRouter, or a local model through Ollama or LM Studio. Code mode requires a model and endpoint with tool calling.
+
+[Download for Mac](https://annacode.dev/download/) · [Model setup](https://annacode.dev/docs/local-models/) · [Parallel sessions](https://annacode.dev/docs/parallel-sessions/) · [Build from source](#from-source)
 
 ![AnnaCode running two Code sessions side by side](docs/images/split.png)
 
-[See Live Preview](docs/images/preview.png) · [Project website](https://annacode.dev/)
-
 ## What you can do
 
-- **Work on two sessions side by side.** Open Code sessions from different projects in Split-screen. Each has its own conversation and composer. Resize or swap the panels, and dock the terminal, file tree, or Git view alongside them.
-- **Browse and preview inside the app.** Open websites in the tabbed browser. Use Code Preview to run a local site, open routes in separate tabs, and test desktop and mobile layouts. Point to a preview element and send it to an image-capable model.
-- **Delegate coding work and review the result.** Use read-only Explorers or send independent edits to Editors in separate Git worktrees. Inspect a patch and apply selected files. Plan mode lets you explore before editing.
-- **Bring your own tools.** Import `SKILL.md` folders, supported Claude Code-style plugins and agents, or MCP servers. Review tool arguments, approvals, and results in the activity trace.
-- **Keep project work together.** Store instructions, reference files and project memory alongside chats. Open code, HTML prototypes and document artifacts next to the conversation. Dictate a prompt locally or open an incognito chat.
+- **Run coding agents in parallel.** Open independent sessions side by side or delegate tasks to read-only Explorers and Editors. Isolate edits in Git worktrees, inspect diffs, and approve changes. Use Plan mode to explore before editing.
+- **Build and verify in the browser.** Preview a local site alongside the chat, check mobile and desktop layouts, and send a selected page element to an image-capable model. Save and rerun browser scenarios in your project.
+- **Keep work together in Projects.** Share instructions, reference files and memory across chats. Open documents, code and HTML artifacts next to the conversation. The current source also supports model-coordinated threads and recurring tasks that run while the app is open.
+- **Bring your skills, plugins and tools.** Import `SKILL.md` folders and supported Claude Code-style plugins. Connect MCP servers and inspect tool arguments and results in the activity trace.
 
 ## Install on macOS
 
-If a `.dmg` is available on [GitHub Releases](https://github.com/MrTalecky/AnnaCode/releases), download the one for your Mac, open it and drag the app to Applications. The source install below is available now. The desktop app has been tested on Apple Silicon.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.0) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 
