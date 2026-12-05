@@ -34,7 +34,7 @@
 .dot[data-status="offline"] { --dot-color: var(--text-muted); }
 
 /* The panel scales out of the avatar it belongs to; the component sets the origin once it is placed. */
-.panel { --presence-surface: var(--surface-raised); --row: 32px; --inset: 4px; --menu-radius: 10px; --menu-line: color-mix(in oklab, var(--foreground) 9%, transparent); position: fixed; top: 0; left: 0; z-index: 60; box-sizing: border-box; width: 15.5rem; max-width: calc(100vw - 24px); padding: var(--inset); border: .5px solid var(--border); border-radius: var(--menu-radius); background: var(--surface-raised); box-shadow: var(--shadow-floating); color: var(--foreground); font-family: var(--font-body); letter-spacing: -.01em; line-height: 1.3; text-align: left; outline: none; transform-origin: var(--origin-x, 100%) var(--origin-y, 0px); }
+.panel { --presence-surface: var(--surface-raised); --row: 32px; --inset: 4px; --menu-radius: 10px; --menu-line: color-mix(in oklab, var(--foreground) 9%, transparent); position: fixed; top: 0; left: 0; z-index: 60; box-sizing: border-box; width: 15.5rem; max-width: calc(100vw - 24px); padding: var(--inset); border: 1px solid var(--overlay-edge); border-radius: var(--menu-radius); background: var(--menu-surface); backdrop-filter: blur(12px); box-shadow: var(--shadow-floating); color: var(--foreground); font-family: var(--font-body); letter-spacing: -.01em; line-height: 1.3; text-align: left; outline: none; transform-origin: var(--origin-x, 100%) var(--origin-y, 0px); }
 .panel[data-inline] { position: absolute; top: calc(100% + 8px); left: auto; }
 .panel[data-inline][data-align="end"] { right: 0; }
 .panel[data-inline][data-align="start"] { left: 0; }
@@ -94,4 +94,8 @@
 @media (prefers-reduced-motion: reduce) {
   .trigger, .chevron, .dot, .dot::before, .dot::after, .segment, .thumb, .item, .icon { transition: none; }
   .spinner { animation-duration: 2.4s; }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .panel { background: var(--surface-raised); backdrop-filter: none; border-color: var(--border-strong); }
 }

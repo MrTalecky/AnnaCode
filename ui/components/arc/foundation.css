@@ -57,6 +57,10 @@
   --info: var(--tone-sky);
   --shadow-resting: 0 1px 2px oklch(0% 0 0 / .035);
   --shadow-raised: 0 6px 18px oklch(0% 0 0 / .065), 0 1px 3px oklch(0% 0 0 / .035);
+  --overlay-edge: color-mix(in oklab, var(--foreground) 15%, var(--surface-raised));
+  --menu-surface: color-mix(in oklab, var(--surface-raised) 96%, transparent);
+  --menu-selection: color-mix(in oklab, var(--accent) 11%, var(--surface-raised));
+  --modal-scrim: light-dark(rgb(20 24 31 / .36), rgb(0 0 0 / .53));
   --shadow-floating: 0 20px 48px oklch(0% 0 0 / .105), 0 3px 10px oklch(0% 0 0 / .045);
   /* Brand gradient: soft lavender to warm peach. Light enough for dark text (--arc-gradient-foreground, >12:1). */
   --arc-gradient-from: oklch(90% .045 300);
