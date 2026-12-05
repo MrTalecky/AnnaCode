@@ -192,3 +192,17 @@ A `/background` turn can continue after the app quits. If the worker dies after 
 Turn on **Plan** in a Code session to explore a task with read-only tools. With a project attached, the agent can inspect files. Turn Plan off when you want it to implement changes under the normal approval rules.
 
 A tool-capable model can pause a project task or a Plan turn to ask a question. The question and its options survive a restart. When the model can cite a preference from your messages, the composer can show a suggested reply. Press Tab or **Use suggestion** to insert an editable draft. The agent continues with the message you send. Resolve the question at the original model endpoint before switching endpoints in that session.
+
+### macOS updates
+
+Open **Settings → Updates** to check manually. AnnaCode also checks at startup and periodically while open. When a new version is available, choose **Download and install**, then **Restart AnnaCode** when your chats have finished. Install the updater-enabled preview from the DMG once if your current copy predates this setting. Copy the app to a writable Applications folder before updating.
+
+Release maintainers build the DMG and signed macOS updater archive together:
+
+```sh
+ANNACODE_SIGN_UPDATE=1 npm run desktop:dmg:local
+```
+
+Set `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` through the release environment. The private key must match the public key in `src-tauri/tauri.conf.json`. Keep an encrypted backup outside the repository. This Mac stores the encrypted key at `~/Library/Application Support/AnnaCode Release/updater.key` and its password in Keychain under `dev.annacode.release.updater`.
+
+Upload the DMG, checksum, and signed `.app.tar.gz` archive to the GitHub release for the same version. Generate the manifest with `node scripts/macos-update-manifest.mjs /path/to/AnnaCode.app.tar.gz > updates/macos.json`, verify the public archive URL, then push the manifest to `main`. This makes the version available to installed copies, including for GitHub prereleases. Updater signatures protect the package and version; Apple signing and notarization are separate release steps.

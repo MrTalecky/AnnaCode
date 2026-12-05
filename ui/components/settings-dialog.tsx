@@ -1,10 +1,11 @@
-import { ChartNoAxesColumn, Code2, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
+import { Download, ChartNoAxesColumn, Code2, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
 import type { Chat } from '../sessions';
 import { contextLimit, preferenceChoices, writingProfileLimit, type WorkspacePreferences } from '../workspace-preferences';
 import { writingPreferenceLimit, writingScopes, type WritingScope } from '../writing-preferences';
+import { AppUpdates, type useAppUpdates } from './app-updates';
 import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
@@ -29,6 +30,7 @@ const sections = [
   { id: 'composer', label: 'Composer', icon: Code2, search: 'dictation language microphone send enter keyboard' },
   { id: 'privacy', label: 'Privacy', icon: Shield, search: 'incognito data history past chats reference local provider' },
   { id: 'plugins', label: 'Plugins', icon: Plug, search: 'extensions skills connectors mcp import' },
+  { id: 'updates', label: 'Updates', icon: Download, search: 'release version check install restart about' },
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: Keyboard, search: 'hotkeys key bindings navigation search send shortcuts' },
 ] as const;
 export type SettingsTab = typeof sections[number]['id'];
@@ -162,8 +164,9 @@ function WebSearchSettings({ selected, busy, onChange }: {
   </section>;
 }
 
-export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences, composer, theme, onTab, onClose, onTheme, onPreferences, onComposer, onModel, onPlugins, onIncognito, onRestoreFocus }: {
+export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences, composer, theme, updates, restartBusy, onTab, onClose, onTheme, onPreferences, onComposer, onModel, onPlugins, onIncognito, onRestoreFocus }: {
   tab: SettingsTab | null; chat: Chat; chats: Chat[]; busy: boolean; incognito: boolean; preferences: WorkspacePreferences; composer: ComposerPreferences; theme: ThemePreference;
+  updates: ReturnType<typeof useAppUpdates>; restartBusy: boolean;
   onTab: (tab: SettingsTab) => void; onClose: () => void; onTheme: (theme: ThemePreference, trigger: HTMLButtonElement) => void;
   onPreferences: (updates: Partial<WorkspacePreferences>) => void; onComposer: (value: ComposerPreferences) => void; onModel: (updates: Partial<Chat>) => void;
   onPlugins: () => void; onIncognito: () => void; onRestoreFocus: () => void;
@@ -172,7 +175,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
   const sectionId = useId();
   const current = sections.find(item => item.id === tab);
   const term = query.trim().toLocaleLowerCase();
-  const matches = sections.filter(item => `${item.label} ${item.search}`.toLocaleLowerCase().includes(term));
+  const matches = sections.filter(item => (item.id !== 'updates' || updates.supported) && `${item.label} ${item.search}`.toLocaleLowerCase().includes(term));
   const selected = matches.find(item => item.id === tab) ?? matches[0];
   const scroll = useRef<HTMLDivElement>(null);
 
@@ -236,6 +239,9 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       content = <SettingRow title="Manage plugins" description="Import local packages and manage skills or MCP connectors.">
         <Button type="button" size="sm" variant="secondary" disabled={incognito} onClick={onPlugins}>Open Plugins</Button>
       </SettingRow>;
+      break;
+    case 'updates':
+      content = <AppUpdates update={updates} busy={restartBusy} />;
       break;
     case 'shortcuts':
       content = <dl className="shortcut-list">

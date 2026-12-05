@@ -23,6 +23,7 @@ import { BrowserPageCard, BrowserPagePanel, PreviewTabs, type LiveBrowserTab } f
 import { LiveBrowserPanel } from './components/live-browser-panel';
 import { ProjectHub } from './components/project-hub';
 import { ChangesPanel, type ProjectPane, type ReviewChoice } from './components/changes-panel';
+import { useAppUpdates } from './components/app-updates';
 import { SettingsDialog, type SettingsTab } from './components/settings-dialog';
 import { ProjectActionDialog, type ProjectAction } from './components/project-actions';
 import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
@@ -102,6 +103,7 @@ function App() {
   const openingPrivate = useRef(false);
   const privateReturnPosition = useRef<number | undefined>(undefined);
   const [active, setActive] = useState(initial.active);
+  const updates = useAppUpdates();
   const [live, setLive] = useState<Record<string, LiveChat>>({});
   const [questions, setQuestions] = useState<Record<string, AgentDecision | null>>({});
   const [loadingCatalog, setLoadingCatalog] = useState(true);
@@ -2147,7 +2149,8 @@ function App() {
         onSelect={chatId => chatId === splitId ? focusSessionInput(chatId) : select(chatId, chat.mode)}
         onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
         onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}
-        onSettings={() => openSettings('appearance')} onKeyboardShortcuts={() => openSettings('shortcuts')}
+        onSettings={() => openSettings('appearance')} updateNotice={updates.phase === 'available' ? `Update available · ${updates.available}` : updates.phase === 'installed' ? 'Update ready to apply' : undefined}
+        onUpdates={() => openSettings('updates')} onKeyboardShortcuts={() => openSettings('shortcuts')}
         onModelSettings={() => openSettings('models')} />
       </>}
       {!sessionVisible ? view === 'projects' && selectedProject ? (
@@ -2209,6 +2212,7 @@ function App() {
         onClose={() => setCatalogProjectOpen(false)} onCreate={() => undefined}
         onProject={request => assignProject(newChat(chat, catalogProjectOpen === 'code' ? 'code' : chat.mode), request, true)} />}
       <SettingsDialog key={settingsRevision} tab={panel === 'settings' && (view !== 'session' || !state.permission) ? settingsTab : null}
+        updates={updates} restartBusy={incognito || Object.values(live).some(session => session.running)}
         chat={configuredChat} chats={chats} busy={!!live[configuredChat.id]?.running} incognito={incognito} preferences={workspacePreferences} theme={theme} composer={composerPreferences}
         onTab={setSettingsTab} onClose={() => setPanel(null)} onTheme={changeAppearance} onPreferences={updateWorkspacePreferences}
         onComposer={value => { setComposerPreferences(value); storeComposerPreferences(value); }} onModel={updates => updateChat(configuredChat.id, updates)}

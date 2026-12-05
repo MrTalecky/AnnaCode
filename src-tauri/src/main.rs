@@ -18,6 +18,8 @@ mod providers;
 mod scenario_library;
 mod usage;
 mod voice;
+#[cfg(target_os = "macos")]
+mod updates;
 mod workspace_window;
 mod side_chat;
 
@@ -1607,7 +1609,12 @@ fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--background-worker")) {
         std::process::exit(background::worker_main());
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::InstallState::default());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
@@ -1652,6 +1659,12 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            updates::check_app_update,
+            #[cfg(target_os = "macos")]
+            updates::install_app_update,
+            #[cfg(target_os = "macos")]
+            updates::restart_after_update,
             respond_chat_history,
             open_workspace,
             open_project,

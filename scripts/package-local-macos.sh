@@ -16,4 +16,8 @@ if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
 fi
 
 export APPLE_SIGNING_IDENTITY
+if [ "${ANNACODE_SIGN_UPDATE:-}" = 1 ]; then
+  : "${TAURI_SIGNING_PRIVATE_KEY:?Set the updater signing key or its path}"
+  set -- --config '{"bundle":{"createUpdaterArtifacts":true}}' "$@"
+fi
 exec tauri build --debug --bundles app,dmg --ci "$@"

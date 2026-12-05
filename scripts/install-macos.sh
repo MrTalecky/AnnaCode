@@ -46,7 +46,7 @@ fi
 metadata=$(cargo metadata --locked --no-deps --format-version 1)
 target_dir=$(printf '%s' "$metadata" | node -p \
   'JSON.parse(require("node:fs").readFileSync(0, "utf8")).target_directory')
-app="$target_dir/debug/bundle/macos/AnnieCode.app"
+app="$target_dir/debug/bundle/macos/AnnaCode.app"
 
 export CMAKE_POLICY_VERSION_MINIMUM=${CMAKE_POLICY_VERSION_MINIMUM:-3.5}
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}

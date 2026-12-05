@@ -193,7 +193,7 @@ function recentByDate(chats: Chat[], today: number) {
   return days;
 }
 
-export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onNewProjectChat, onNewProject, onProjectAction, activity, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, onKeyboardShortcuts, onModelSettings }: {
+export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onNewProjectChat, onNewProject, onProjectAction, activity, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, updateNotice, onUpdates, onKeyboardShortcuts, onModelSettings }: {
   chats: Chat[];
   current: Chat;
   view: View;
@@ -215,6 +215,8 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   onThemeChange: (theme: ThemePreference, trigger: HTMLButtonElement) => void;
   onModelSettings: () => void;
   onSettings: () => void;
+  updateNotice?: string;
+  onUpdates: () => void;
   onKeyboardShortcuts: () => void;
 }) {
   const [pinnedOpen, setPinnedOpen] = useState(true);
@@ -416,6 +418,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
       <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', email: 'On this device', avatarSrc }} showName align="start"
         theme={theme} onThemeChange={onThemeChange}
         items={[
+          ...(updateNotice ? [{ label: updateNotice, onSelect: onUpdates }] : []),
           { label: 'Settings', icon: <Settings2 size={16} aria-hidden="true" />, keys: ['⌘', ','], onSelect: onSettings },
           { label: 'Keyboard shortcuts', icon: <Keyboard size={16} aria-hidden="true" />, keys: ['⌘', '/'], onSelect: onKeyboardShortcuts },
           { label: 'Models & API keys', icon: <KeyRound size={16} aria-hidden="true" />, onSelect: onModelSettings },
