@@ -3,11 +3,12 @@ import * as Tabs from '@radix-ui/react-tabs';
 import { animate } from 'motion/mini';
 import {
   ArrowDown, ArrowDownToLine, ArrowUpRight, Braces, ChevronDown, CirclePlay,
-  FolderOpen, GitBranch, Layers3, Moon, PanelsTopLeft, Sun,
+  FolderOpen, GitBranch, Layers3, MessageSquare, Moon, PanelsTopLeft, Sun,
 } from 'lucide-react';
 
 import { desktopGuide, dmg, guideLinks, release, repository } from './site.js';
 const scenarios = [
+  { id: 'chat', label: 'Chat', icon: MessageSquare, light: 'chat-light', dark: 'chat-dark', alt: 'AnnaCode chat with a personal avatar, a skill badge and an inline source citation', caption: 'Model replies, skills, and sources in the same conversation.' },
   { id: 'projects', label: 'Projects', icon: FolderOpen, light: 'projects-light', dark: 'projects-dark', alt: 'AnnaCode project conversation next to the Threads panel', caption: 'Project conversations, context, and threads in one place.' },
   { id: 'split', label: 'Split sessions', icon: PanelsTopLeft, light: 'split', alt: 'Two AnnaCode coding sessions with separate conversations and composers', caption: 'Two sessions with their own context and composer.' },
   { id: 'preview', label: 'Live Preview', icon: CirclePlay, light: 'preview', alt: 'AnnaCode conversation beside the local website running in Live Preview', caption: 'Review a running local site beside the conversation.' },
@@ -57,7 +58,7 @@ function Screenshot({ image, scenario, initial }) {
 }
 
 function Workspace() {
-  const [active, setActive] = useState('projects');
+  const [active, setActive] = useState('chat');
   const [dark, setDark] = useState(false);
   const [interacted, setInteracted] = useState(false);
 
@@ -70,7 +71,7 @@ function Workspace() {
           </Tabs.Trigger>)}
         </Tabs.List>
         <div className="workbench-controls">
-          {active === 'projects' && <button className="theme-toggle" type="button" aria-label="Dark screenshot"
+          {scenarios.find(scenario => scenario.id === active)?.dark && <button className="theme-toggle" type="button" aria-label="Dark screenshot"
             aria-pressed={dark} onClick={() => { setDark(value => !value); setInteracted(true); }}>
             {dark ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
             {dark ? 'Dark' : 'Light'}
