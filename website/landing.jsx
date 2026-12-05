@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { animate } from 'motion/mini';
 import {
-  ArrowDown, ArrowDownToLine, ArrowRight, ArrowUpRight, Braces, ChevronDown, CirclePlay,
+  ArrowDown, ArrowDownToLine, ArrowUpRight, Braces, ChevronDown, CirclePlay,
   FolderOpen, GitBranch, Layers3, Moon, PanelsTopLeft, Sun,
 } from 'lucide-react';
 
@@ -57,14 +57,12 @@ function Workspace() {
   const [dark, setDark] = useState(false);
   const [interacted, setInteracted] = useState(false);
 
-  return <section id="workspace" className="wrap workspace" aria-labelledby="workspace-title">
+  return <section id="workspace" className="wrap workspace" aria-label="Explore the AnnaCode workspace">
     <Tabs.Root className="workbench" value={active} onValueChange={value => { setActive(value); setInteracted(true); }} activationMode="manual">
-      <aside className="workbench-rail">
-        <h2 id="workspace-title">The workspace</h2>
+      <div className="workbench-toolbar">
         <Tabs.List className="workspace-tabs" aria-label="Workspace views">
           {scenarios.map(({ id, label, icon: Icon }) => <Tabs.Trigger key={id} value={id}>
             <Icon size={17} aria-hidden="true" /> <span>{label}</span>
-            <ArrowRight className="tab-arrow" size={14} aria-hidden="true" />
           </Tabs.Trigger>)}
         </Tabs.List>
         <div className="workbench-controls">
@@ -74,7 +72,7 @@ function Workspace() {
             {dark ? 'Dark' : 'Light'}
           </button>}
         </div>
-      </aside>
+      </div>
       {scenarios.map(scenario => {
         const image = (dark && scenario.dark) || scenario.light;
         return <Tabs.Content key={scenario.id} value={scenario.id} className="workspace-panel">
@@ -98,21 +96,21 @@ export function Landing() {
     </nav></header>
     <main id="main">
       <section className="hero wrap" aria-labelledby="headline">
-        <h1 id="headline">A workspace for <em>coding agents.</em></h1>
+        <h1 id="headline">Your coding agents, <span>side by side.</span></h1>
         <div className="hero-copy">
-          <p>Run sessions side by side, review changes, and preview the result. Bring the model you already use.</p>
-          <div className="hero-actions"><Download /><a href="#workspace" className="explore-link">Explore <ArrowDown size={16} aria-hidden="true" /></a></div>
+          <p>A workspace for coding on your Mac. Run parallel sessions, inspect changes, and preview your project with the model you choose.</p>
+          <div className="hero-actions"><Download /><a href="#workspace" className="explore-link">Explore the workspace <ArrowDown size={16} aria-hidden="true" /></a></div>
           <p className="download-note">macOS preview for Apple Silicon <a href={release}>First-launch instructions <ArrowUpRight size={13} aria-hidden="true" /></a></p>
         </div>
       </section>
       <Workspace />
       <section className="capabilities wrap" aria-labelledby="product-heading">
-        <h2 id="product-heading">Make the<br /> workspace yours.</h2>
+        <h2 id="product-heading">Make the workspace yours.</h2>
         <div className="capability-list">{features.map(({ icon: Icon, title, text }) =>
           <article key={title}><Icon className="capability-icon" size={22} aria-hidden="true" /><div><h3>{title}</h3><p>{text}</p></div></article>)}</div>
       </section>
       <section id="install" className="install" aria-labelledby="install-heading">
-        <div className="wrap install-inner"><div><h2 id="install-heading">Ready for your<br /> <em>next project?</em></h2><p>Get the macOS preview or build AnnaCode from source.</p></div>
+        <div className="wrap install-inner"><div><h2 id="install-heading">Ready for your next project?</h2><p>Get the macOS preview or build AnnaCode from source.</p></div>
           <div className="install-links"><Download /><a href={repository + '#install-on-macos'}>Build from source <ArrowUpRight size={15} aria-hidden="true" /></a></div>
         </div>
       </section>
