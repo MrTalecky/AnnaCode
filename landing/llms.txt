@@ -15,4 +15,4 @@ AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoint
 ## Source and releases
 
 - [GitHub repository](https://github.com/MrTalecky/AnnaCode): Source, MIT license, and install-from-source instructions.
-- [Current macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.0): Apple Silicon download, checksum, and first-launch notes.
+- [Current macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.1): Apple Silicon download, checksum, and first-launch notes.
