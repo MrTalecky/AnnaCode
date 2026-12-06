@@ -1,0 +1,1 @@
+LineSidebar, AnimatedList and Folder use the TypeScript CSS implementations from [React Bits](https://github.com/DavidHDev/react-bits/tree/5427a690fb5f489113f83cbfbde0f29e7f345e0c/src/ts-default/Components). Their license is in COMPONENTS-LICENSE.md. AnnaCode adapts their semantics and layout to existing navigation and file actions.

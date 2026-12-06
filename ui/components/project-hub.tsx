@@ -1,3 +1,5 @@
+import { InlineName } from './inline-name';
+import { ProjectFileList } from './project-file-list';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import type { HistoryAnchor } from '../chat-history';
 import { ArrowLeft, ArrowUpRight, ChartNoAxesColumn, Clock, Ellipsis, FileText, Settings, FolderOpen, Files, GitBranch, CloudDownload, MessageSquare, PanelRight, Palette, Pin, PinOff, Plus, Search, Upload, X } from 'lucide-react';
@@ -13,10 +15,11 @@ import { ProjectSettings, projectUsage, type ProjectSettingsPage } from './proje
 import { scheduleLabel, type ProjectSchedule } from '../project-schedule';
 import { ProjectScenarios } from './project-scenarios';
 
-export function ProjectHub({ displayName, project, chats, root, related, live, conversation, renderThread, startWithContext, onNewThreads, onOpenThread, busy, memoryRevision, onBack, onNew, onDesign, onChat, onHistoryLink, onFiles, onScreenshot, schedules, onToggleSchedule, settingsRequest, onSettingsOpened, onManage, connections, threadModel, onCoordinatorModel, onThreadModel, onModelSettings }: {
+export function ProjectHub({ displayName, project, chats, root, related, live, conversation, renderThread, startWithContext, onNewThreads, onOpenThread, busy, memoryRevision, onBack, onNew, onDesign, onChat, onHistoryLink, onFiles, onScreenshot, schedules, onToggleSchedule, settingsRequest, onSettingsOpened, onManage, onRename, connections, threadModel, onCoordinatorModel, onThreadModel, onModelSettings }: {
   displayName?: string;
   settingsRequest?: object;
   onSettingsOpened: () => void;
+  onRename: (name: string) => void;
   onManage: (action: ProjectAction) => void;
   connections: Chat[];
   threadModel?: ModelSelection;
@@ -83,6 +86,7 @@ export function ProjectHub({ displayName, project, chats, root, related, live, c
     }
     scheduleCount.current = schedules.length;
   }, [schedules.length]);
+  const [renaming, setRenaming] = useState(false);
   const [panel, setPanel] = useState(true);
   const [threadId, setThreadId] = useState<string>();
   const [creating, setCreating] = useState(false);
@@ -144,7 +148,7 @@ export function ProjectHub({ displayName, project, chats, root, related, live, c
   }
 
   function referenceRows(files: ProjectContext['files']) {
-    return <ul className="project-references">{files.filter(file => shown(file.name)).map(file => <li key={file.id}
+    return <ProjectFileList rows={files.filter(file => shown(file.name)).map(file => ({ id: file.id, content: <div className="project-reference-row"
       draggable={!!root && !saving} onDragStart={event => event.dataTransfer.setData('application/x-annacode-project-reference', file.id)}>
       <FileText size={16} aria-hidden="true" /><span title={file.name} className="project-reference-name">{file.name}
         {root && <small>{file.name.includes('.') && file.name.split('.').at(-1)?.toUpperCase()}
@@ -156,14 +160,17 @@ export function ProjectHub({ displayName, project, chats, root, related, live, c
       </Button>}
       <Button size="sm" variant="ghost" aria-label={'Remove reference ' + file.name} disabled={saving}
         onClick={() => void change(() => removeProjectReference(project, file.id))}><X size={14} /></Button>
-    </li>)}</ul>;
+    </div> }))}/>;
   }
 
   return <main className={root ? 'project-workspace' : 'section'} aria-label={root ? 'Code project ' + (displayName || folderName(project)) : undefined}>
     <div className={root ? 'project-workspace-inner' : 'section-content project-hub tab-reveal'}>
       <header className="project-hub-heading">
         <Button size="sm" variant="ghost" aria-label="All projects" onClick={onBack}><ArrowLeft size={15} /><span className="project-action-label">All projects</span></Button>
-        <div><h1>{displayName || folderName(project)}</h1>{!root && <p title={project}>{project}</p>}</div>
+        <div><h1>{renaming ? <InlineName value={displayName || folderName(project)} label="Rename project" onFinish={name => {
+          if (name) onRename(name);
+          setRenaming(false);
+        }} /> : displayName || folderName(project)}</h1>{!root && <p title={project}>{project}</p>}</div>
         <Button className="project-reveal-folder" size="sm" variant="secondary" onClick={() => {
           setError('');
           void revealProject(project).catch(error => setError(String(error)));
@@ -175,6 +182,7 @@ export function ProjectHub({ displayName, project, chats, root, related, live, c
               setError('');
               void revealProject(project).catch(error => setError(String(error)));
             }}>Show in Folder</Menu.Item>
+            <Menu.Item className="chat-context-item" onSelect={() => setRenaming(true)}>Rename</Menu.Item>
             <Menu.Item className="chat-context-item" onSelect={() => setSettings('usage')}>
               Usage <small className="subtle">{projectUsage(chats).reduce((sum, row) => sum + row.tokens, 0).toLocaleString()} output tokens</small>
             </Menu.Item>
@@ -258,7 +266,7 @@ export function ProjectHub({ displayName, project, chats, root, related, live, c
             {renderThread(thread)}
           </div> : <section className="project-thread-list workspace-content-in" aria-label="Project threads">
             {artifacts.length > 0 && <section className="project-thread-artifacts" aria-label="Project thread artifacts">
-              <h3 className="project-section-label"><Files size={14} aria-hidden="true" />Artifacts</h3><div>{artifacts.map(file => <ArtifactCard compact key={JSON.stringify([file.project, file.path])} file={file} onPreview={onScreenshot} />)}</div>
+              <h3 className="project-section-label"><Files size={14} aria-hidden="true" />Artifacts</h3><ProjectFileList rows={artifacts.map(file => ({ id: JSON.stringify([file.project, file.path]), content: <ArtifactCard compact file={file} onPreview={onScreenshot} /> }))}/>
             </section>}
             {threadOptions && <div className="project-thread-list-actions">
               <Button size="sm" variant="ghost" disabled={busy || creating} aria-expanded={taskListOpen}
@@ -364,7 +372,7 @@ export function ProjectHub({ displayName, project, chats, root, related, live, c
         name={displayName || folderName(project)} folder={project} chats={chats} files={context?.files.length}
         root={root} connections={connections} threadModel={threadModel} onCoordinatorModel={onCoordinatorModel}
         onThreadModel={onThreadModel} onModelSettings={onModelSettings}
-        onRename={() => { setSettings(undefined); onManage('rename'); }}
+        onRename={() => { setSettings(undefined); setRenaming(true); }}
         onArchive={() => { setSettings(undefined); onManage('archive'); }}
         instructions={context?.instructions} saveInstructions={value => context ? change(() => saveProjectContext(project, value, context.memory)) : Promise.resolve(false)}
         memory={context && <>

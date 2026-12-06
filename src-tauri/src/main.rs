@@ -2,6 +2,7 @@
 
 mod attachments;
 mod background;
+mod code_audit;
 mod project_console;
 mod dev_preview;
 mod extensions;
@@ -682,16 +683,11 @@ async fn create_project(
     name: String,
     choose_location: bool,
 ) -> Result<Option<String>, String> {
-    let name = project_folder_name(&name)?;
-    let parent = if choose_location {
-        let Some(parent) = pick_folder(&app).await? else {
-            return Ok(None);
-        };
-        Some(parent)
-    } else {
-        None
-    };
-    create_project_folder(&state, session_id, name, parent.as_deref()).map(Some)
+    if choose_location {
+        let Some(folder) = pick_folder(&app).await? else { return Ok(None); };
+        return assign_workspace(&state, session_id, Workspace::open(&folder)?, false).map(Some);
+    }
+    create_project_folder(&state, session_id, project_folder_name(&name)?, None).map(Some)
 }
 
 fn create_project_folder(
@@ -843,7 +839,7 @@ impl AppState {
 #[serde(tag = "status", rename_all = "snake_case")]
 enum TurnCompletion {
     Detached,
-    Saved { question: Option<Decision>, prepared: bool },
+    Saved { question: Option<Decision>, prepared: bool, paused: bool },
     Failed { error: String },
 }
 
@@ -909,7 +905,11 @@ struct DesktopTurnInput {
     #[serde(default)]
     bypass_permissions: bool,
     #[serde(default)]
+    code_audit: bool,
+    #[serde(default)]
     background: bool,
+    #[serde(default)]
+    continuation: bool,
     #[serde(flatten)]
     task: TurnInput,
     #[serde(default)]
@@ -976,8 +976,10 @@ async fn execute_turn(
 ) -> Result<TurnCompletion, String> {
     let DesktopTurnInput {
         bypass_permissions,
+        code_audit,
         task: mut request,
         background,
+        continuation,
         incognito: private,
         personal_context,
         withheld_project_topics,
@@ -1091,6 +1093,14 @@ async fn execute_turn(
         {
             return Err("Answer the pending question at the original model endpoint, or start a new session.".into());
         }
+        if continuation && (session.provider.as_ref() != Some(&identity) || session.history.is_empty()) {
+            let russian = request.prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
+            return Err(if russian {
+                "Для продолжения выберите модель и подключение, с которыми началась работа."
+            } else {
+                "To continue, select the model and connection you started with."
+            }.into());
+        }
         let turn = if pending_question || session.provider.as_ref() == Some(&identity) {
             TurnHistory {
                 messages: session.history.clone(),
@@ -1122,6 +1132,14 @@ async fn execute_turn(
             Some((store.plugins.clone(), revision, project)),
             generation.map(|generation| (generation, context_window)),
         )
+    };
+    let audit_enabled = code_audit && !private && !request.plan && !connection.chat_only;
+    let overview_request = workspace.is_some() && Workspace::is_overview_request(&request.prompt);
+    let audit_root = workspace.as_ref().map(|workspace| workspace.path().to_path_buf());
+    let audit_baseline = if audit_enabled {
+        code_audit::Snapshot::capture(audit_root.clone()).await
+    } else {
+        None
     };
     let output_workspace = if !private
         && !request.plan
@@ -1265,7 +1283,31 @@ async fn execute_turn(
         }
     }
     approval.pending.lock().expect("approval state").take();
+    let paused = result.as_ref().is_ok_and(|turn| turn.paused);
     let prepared = result.as_ref().is_ok_and(|turn| turn.mode == TaskMode::PrepareOnly);
+    let read_only_overview = overview_request && result.as_ref().is_ok_and(|turn| {
+        turn.messages.iter().rev()
+            .take_while(|message| !matches!(message, Message::User(_) | Message::UserWithFiles { .. }))
+            .all(|message| match message {
+                Message::Assistant(reply) => reply.calls.iter().all(|call| matches!(
+                    call.name.as_str(), "task_start" | "read_file" | "load_tools" | "user_message"
+                )),
+                _ => true,
+            })
+    });
+    let audit = if audit_enabled && !read_only_overview && !host.cancel.is_cancelled() && !prepared && !paused
+        && result.as_ref().is_ok_and(|turn| Message::pending_decision(&turn.messages).is_none())
+    {
+        host.emit(Event::CodeAuditStarted);
+        let after = if audit_baseline.is_some() {
+            code_audit::Snapshot::capture(audit_root).await
+        } else {
+            None
+        };
+        Some(code_audit::Snapshot::compare(audit_baseline, after))
+    } else {
+        None
+    };
     let usage = metered.finish();
     let output_tokens = usage.as_ref().and_then(usage::TurnUsage::output_tokens);
     let completed = if private {
@@ -1281,7 +1323,10 @@ async fn execute_turn(
             if let (Some(job), Some(app)) = (job, app) {
                 tauri::async_runtime::spawn(job.run(app, provider));
             }
-            TurnCompletion::Saved { question, prepared }
+            if let Some(evidence) = audit {
+                host.emit(Event::CodeAuditFinished { evidence });
+            }
+            TurnCompletion::Saved { question, prepared, paused }
         }
         Err(error) => TurnCompletion::Failed { error },
     };
@@ -1313,7 +1358,7 @@ impl AppState {
         let has_usage = usage.is_some();
         session.usage.extend(usage);
         let canceled = session.active.take().is_some_and(|token| token.is_cancelled());
-        let result = if canceled { Err("Turn canceled.".into()) } else { result };
+        let result = if canceled && !result.as_ref().is_ok_and(|turn| turn.paused) { Err("Turn canceled.".into()) } else { result };
         let turn = match result {
             Ok(turn) => turn,
             Err(error) => {
@@ -1323,7 +1368,7 @@ impl AppState {
                 return Err(error);
             }
         };
-        let memory_capture = memory_capture.filter(|_| turn.mode == TaskMode::Start);
+        let memory_capture = memory_capture.filter(|_| turn.mode == TaskMode::Start && !turn.paused);
         let decision = Message::pending_decision(&turn.messages).cloned();
         let previous_start = session.project_history_start;
         let reset_history = session.provider.as_ref() != Some(&identity)
@@ -1622,7 +1667,8 @@ fn main() {
             app.manage(AppState::load(directory.join("sessions.json"))?);
             app.manage(project_console::Terminals::default());
             app.manage(workspace_window::DockWindow::default());
-            app.manage(voice::VoiceState::new(&directory));
+            let vad = app.path().resolve(voice::VAD_RESOURCE, tauri::path::BaseDirectory::Resource)?;
+            app.manage(voice::VoiceState::new(&directory, vad));
             preview_feedback::create_window(app)?;
             Ok(())
         })

@@ -25,7 +25,6 @@ export function ProjectDialog({ projects, activity, current, create, onClose, on
   const [name, setName] = useState('');
   const [brief, setBrief] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
-  const [chooseLocation, setChooseLocation] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const projectName = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -51,7 +50,7 @@ export function ProjectDialog({ projects, activity, current, create, onClose, on
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (name.trim()) void pick({ kind: 'new', name: name.trim(), chooseLocation, brief: brief.trim(), files });
+    if (name.trim()) void pick({ kind: 'new', name: name.trim(), chooseLocation: false, brief: brief.trim(), files });
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
@@ -65,6 +64,13 @@ export function ProjectDialog({ projects, activity, current, create, onClose, on
       description={create ? undefined : 'Give this conversation access to a project folder.'}>
       {create ? <form className="project-create-form" onSubmit={submit}>
         <Input ref={projectName} label="Name" placeholder="My project" value={name} onChange={event => setName(event.currentTarget.value)} maxLength={100} disabled={busy} />
+        <div className="project-create-context">
+          <Button type="button" variant="secondary" disabled={busy}
+            onClick={() => void pick({ kind: 'new', name: name.trim(), chooseLocation: true, brief: brief.trim(), files })}>
+            <FolderOpen size={16} aria-hidden="true" />Choose folder…
+          </Button>
+          <span className="subtle">Use an existing folder as this project.</span>
+        </div>
         <Textarea rows={3} label="What do you want to work on? (optional)" placeholder="Describe the goal or add project instructions"
           value={brief} onChange={event => setBrief(event.currentTarget.value)} maxLength={1000} disabled={busy} />
         <div className="project-create-context-header">
@@ -84,8 +90,6 @@ export function ProjectDialog({ projects, activity, current, create, onClose, on
         </div>
         {error && <p className="activity-error" role="alert">{error}</p>}
         <div className="dialog-actions">
-          <label className="project-create-context"><input type="checkbox" checked={chooseLocation} disabled={busy}
-            onChange={event => setChooseLocation(event.currentTarget.checked)} /> Choose folder</label>
           <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
           <Button type="submit" disabled={busy || !name.trim()}><FolderPlus size={15} aria-hidden="true" />Create project</Button>
         </div>

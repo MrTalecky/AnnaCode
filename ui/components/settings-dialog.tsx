@@ -198,7 +198,12 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       content = <Appearance preferences={preferences} theme={theme} onTheme={onTheme} onPreferences={onPreferences} />;
       break;
     case 'assistant':
-      content = <AssistantPreferences preferences={preferences} onPreferences={onPreferences} />;
+      content = <><AssistantPreferences preferences={preferences} onPreferences={onPreferences} />
+        <SettingRow title="Check completed Code tasks" description="Review local file changes and recorded verification commands after a task.">
+          <Switch aria-label="Check completed Code tasks" checked={preferences.codeAudit !== 'off'}
+            onCheckedChange={enabled => onPreferences({ codeAudit: enabled ? 'on' : 'off' })} />
+        </SettingRow>
+      </>;
       break;
     case 'models':
       content = <><p className="settings-intro">Connection for {incognito ? 'this incognito chat' : chat.mode === 'code' ? 'this code session' : 'this chat'}.</p>

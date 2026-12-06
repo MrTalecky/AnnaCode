@@ -132,7 +132,16 @@ export function runProjectScenario(project: string, id: string) {
   return invoke<SavedScenarioRun>('run_project_scenario', { project, id });
 }
 
+export type CodeAuditEvidence = {
+  coverage: 'complete' | 'partial' | 'unavailable';
+  files: { path: string; change: 'added' | 'removed' | 'modified' }[];
+  file_count: number;
+};
+
 export type AgentEvent =
+  | { type: 'code_audit_started' }
+  | { type: 'code_audit_finished'; evidence: CodeAuditEvidence }
+  | { type: 'workspace_inspection'; paths: string[] | null; sources?: string[]; incomplete: boolean }
   | { type: 'context_compaction_started' }
   | { type: 'context_compacted'; messages: number; estimated_before: number; estimated_after: number; summary: string }
   | { type: 'context_compaction_failed'; error: string }
@@ -270,7 +279,7 @@ export function respondChatHistory(sessionId: string, turnId: string, requestId:
 export async function runTurn(
   sessionId: string,
   connection: ProviderConnection,
-  request: { id: string; prompt: string; plan: boolean; bypass_permissions?: boolean; background?: boolean; design?: boolean; output?: OutputChoice; preview?: boolean; personal_context?: string; withheld_project_topics?: string[][]; web_search_mode?: WebSearchMode; history_reference_off?: boolean; seen_connector_suggestions?: string[]; attachment_ids?: string[]; review_workspace?: string;
+  request: { id: string; prompt: string; plan: boolean; code_audit?: boolean; bypass_permissions?: boolean; background?: boolean; continuation?: boolean; design?: boolean; output?: OutputChoice; preview?: boolean; personal_context?: string; withheld_project_topics?: string[][]; web_search_mode?: WebSearchMode; history_reference_off?: boolean; seen_connector_suggestions?: string[]; attachment_ids?: string[]; review_workspace?: string;
     decision?: { id: string; skip: boolean }; selected_agent?: string },
   skillId: string | null,
   onEvent: (event: AgentEvent) => void,
@@ -283,7 +292,7 @@ export async function runTurn(
     else onEvent(event);
   });
   const [completion] = await Promise.all([
-    invoke<{ status: 'saved'; question: AgentDecision | null; prepared: boolean } | { status: 'failed'; error: string } | {status:'detached'; question?: never; prepared?: never}>(
+    invoke<{ status: 'saved'; question: AgentDecision | null; prepared: boolean; paused: boolean } | { status: 'failed'; error: string } | {status:'detached'; question?: never; prepared?: never}>(
       'run_turn', { sessionId, connection, request: { ...request, incognito }, skillId, events },
     ),
     finished,
@@ -645,7 +654,7 @@ export function openArtifact(file: Artifact) {
 
 export type BackgroundUpdate = {
   session: string; id: string; prompt: string; events: AgentEvent[];
-  done: boolean; answer: string | null; error: string | null; question: AgentDecision | null;
+  done: boolean; paused?: boolean; answer: string | null; error: string | null; question: AgentDecision | null;
 };
 export const backgroundUpdates = () => invoke<BackgroundUpdate[]>('background_updates');
 export const acknowledgeBackground = (sessionId: string, turnId: string) =>

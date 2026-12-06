@@ -1,6 +1,6 @@
 {
   "name": "anniecode",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "engines": {
@@ -31,6 +31,7 @@
     "clsx": "^2.1.1",
     "elkjs": "0.12.2",
     "highlight.js": "^11.12.0",
+    "ignore": "7.0.5",
     "lucide-react": "1.84.0",
     "motion": "14.14.0",
     "pdfjs-dist": "6.5.438",
@@ -43,6 +44,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "2.13.0",
+    "@types/node": "22.18.13",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",

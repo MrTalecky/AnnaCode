@@ -1,3 +1,4 @@
+import { InlineName } from './inline-name';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useState, type ReactNode } from 'react';
 import type { ProjectPane } from './changes-panel';
@@ -92,6 +93,7 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
   onSidebar: () => void; onHistory: (direction: -1 | 1) => void; onSearch: (trigger: HTMLElement) => void; onMode: (mode: Mode) => void;
   onChatAction: (action: ChatAction) => void; onChanges: () => void; onRevealProject: () => void; onExport: () => void; onIncognito?: () => void;
 }) {
+  const [renameId, setRenameId] = useState<string>();
   const sidebarLabel = sidebarHidden ? 'Show sidebar' : 'Hide sidebar';
   const chatVisible = view === 'session';
   const modes = ([
@@ -130,9 +132,12 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
             <span className="toolbar-crumb-divider" aria-hidden="true">/</span>
           </div>}
           <h1 className="toolbar-title" aria-label={chat.title}>
-          <ChatActionsMenu chat={chat} busy={busy} data={data} onAction={onChatAction} className="toolbar-title-menu" label={`Conversation menu for ${chat.title}`}>
+          {renameId === chat.id ? <InlineName value={chat.title} label="Rename conversation" onFinish={title => {
+            if (title) data.renameChat(chat.id, title);
+            setRenameId(undefined);
+          }} /> : <ChatActionsMenu chat={chat} busy={busy} data={data} onAction={action => action === 'rename' ? setRenameId(chat.id) : onChatAction(action)} className="toolbar-title-menu" label={`Conversation menu for ${chat.title}`}>
             <span>{chat.title}</span><ChevronDown size={14} aria-hidden="true" />
-          </ChatActionsMenu>
+          </ChatActionsMenu>}
           </h1>
         </div>
         <div className="header-actions">

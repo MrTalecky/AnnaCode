@@ -1,4 +1,5 @@
 import type { DiffComment } from './diff-review';
+import type { CodeAuditReport } from './code-audit';
 import type { TraceEntry } from './activity-trace';
 import type { ChatCard, QuizProgress, VisualCaption } from './chat-cards';
 import type { AgentDecision, Artifact, BrowserPage, ChatAttachment, CloudProvider, Connection, ConnectorSuggestion, ModelProfile, OutputChoice, Permission, ProviderConnection, WorktreeDiff } from './desktop';
@@ -20,6 +21,8 @@ export type Entry =
   | { id: string; kind: 'error'; text: string }
   | (AgentDecision & { kind: 'decision' })
   | { id: string; kind: 'artifact'; file: Artifact; turnId?: string }
+  | { id: string; kind: 'code-audit'; at: number; status: 'running' | 'interrupted' }
+  | { id: string; kind: 'code-audit'; at: number; status: 'complete'; report: CodeAuditReport }
   | TraceEntry
   | { id: string; kind: 'thought'; duration: number }
   | { id: string; kind: 'tool'; name: string; input: string; result?: string; callId: string };
@@ -115,6 +118,8 @@ export type Chat = {
   diffComments?: DiffComment[];
   archived?: boolean;
   prompt: string;
+  consumedSuggestion?: string;
+  starter?: string;
   attachments?: ChatAttachment[];
   queued?: QueuedMessage[];
   queuePaused?: boolean;
@@ -174,16 +179,91 @@ export function newChat(source?: Chat, mode: Mode = source?.mode ?? 'chat', prev
   };
 }
 
-export function restoreChats(): { chats: Chat[]; active: string } {
+type SavedWorkbench = {
+  chats: Chat[];
+  active: string;
+  traceStorage?: Record<string, string>;
+};
+
+const traceKeys = new WeakMap<TraceEntry['steps'], string>();
+let traceDatabase: Promise<IDBDatabase> | undefined;
+let savedTraceKeys = new Set<string>();
+let saveQueue = Promise.resolve();
+
+function openTraceDatabase() {
+  traceDatabase ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('agent-harness-activity', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('traces');
+    request.onsuccess = () => {
+      request.result.onversionchange = () => {
+        request.result.close();
+        traceDatabase = undefined;
+      };
+      resolve(request.result);
+    };
+    request.onerror = () => reject(request.error);
+  }).catch(error => {
+    traceDatabase = undefined;
+    throw error;
+  });
+  return traceDatabase;
+}
+
+function committed(transaction: IDBTransaction) {
+  return new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error('Activity storage was interrupted.'));
+  });
+}
+
+function activityKey(chat: Chat, entry: TraceEntry) {
+  return chat.id + '/' + entry.id;
+}
+
+export async function restoreChats(): Promise<{ chats: Chat[]; active: string }> {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const saved: SavedWorkbench | null = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (Array.isArray(saved?.chats) && saved.chats.length) {
+      const storage = saved.traceStorage ?? {};
+      savedTraceKeys = new Set(Object.values(storage));
+      if (savedTraceKeys.size) {
+        try {
+          const transaction = (await openTraceDatabase()).transaction('traces');
+          const done = committed(transaction);
+          const store = transaction.objectStore('traces');
+          for (const chat of saved.chats) {
+            for (const entry of chat.entries) {
+              if (entry.kind !== 'trace' || entry.steps.length) continue;
+              const reference = storage[activityKey(chat, entry)];
+              if (!reference) continue;
+              traceKeys.set(entry.steps, reference);
+              const request = store.get(reference);
+              request.onsuccess = () => {
+                if (!Array.isArray(request.result)) return;
+                entry.steps = request.result;
+                traceKeys.set(entry.steps, reference);
+              };
+            }
+          }
+          await done;
+        } catch {
+          // Keep the transcript and its activity references if storage is temporarily unavailable.
+          for (const chat of saved.chats) {
+            for (const entry of chat.entries) {
+              if (entry.kind !== 'trace' || entry.steps.length) continue;
+              const reference = storage[activityKey(chat, entry)];
+              if (reference) traceKeys.set(entry.steps, reference);
+            }
+          }
+        }
+      }
       const chats: Chat[] = saved.chats.map((chat: Chat, index: number) => ({
         ...chat,
         mode: chat.mode === 'code' ? 'code' : 'chat',
         queuePaused: !!chat.queued?.length,
         entries: chat.entries.map(entry => entry.kind === 'trace' && entry.outcome === 'running'
-          ? { ...entry, outcome: 'interrupted' as const } : entry),
+          ? { ...entry, outcome: 'interrupted' as const }
+          : entry.kind === 'code-audit' && entry.status === 'running' ? { ...entry, status: 'interrupted' as const } : entry),
         group: typeof chat.group === 'string' ? chat.group.trim().slice(0, 60) || undefined : undefined,
         greeting: Number.isInteger(chat.greeting) && chat.greeting >= 0 && chat.greeting < greetings.length
           ? chat.greeting : (parseInt(chat.id.slice(0, 8), 16) || index) % greetings.length,
@@ -198,7 +278,54 @@ export function restoreChats(): { chats: Chat[]; active: string } {
 }
 
 export function storeChats(chats: Chat[], active: string) {
-  localStorage.setItem(key, JSON.stringify({ chats, active }));
+  const save = saveQueue.then(async () => {
+    const traceStorage: Record<string, string> = {};
+    const writes = new Map<string, TraceEntry['steps']>();
+    const snapshot: SavedWorkbench = {
+      active, traceStorage,
+      chats: chats.map(chat => ({
+        ...chat,
+        entries: chat.entries.map(entry => {
+          if (entry.kind !== 'trace') return entry;
+          let reference = traceKeys.get(entry.steps);
+          if (entry.steps.length && (!reference || !savedTraceKeys.has(reference))) {
+            reference = id();
+            writes.set(reference, entry.steps);
+          }
+          if (reference) traceStorage[activityKey(chat, entry)] = reference;
+          return { ...entry, steps: [] };
+        }),
+      })),
+    };
+    if (writes.size) {
+      const transaction = (await openTraceDatabase()).transaction('traces', 'readwrite');
+      const done = committed(transaction);
+      const store = transaction.objectStore('traces');
+      for (const [reference, steps] of writes) store.put(steps, reference);
+      await done;
+    }
+    // Keep the old snapshot readable until every new activity record is durable.
+    localStorage.setItem(key, JSON.stringify(snapshot));
+    for (const [reference, steps] of writes) {
+      traceKeys.set(steps, reference);
+    }
+    const currentKeys = new Set(Object.values(traceStorage));
+    const replaced = [...savedTraceKeys].filter(reference => !currentKeys.has(reference));
+    savedTraceKeys = currentKeys;
+    if (replaced.length) {
+      try {
+        const transaction = (await openTraceDatabase()).transaction('traces', 'readwrite');
+        const done = committed(transaction);
+        const store = transaction.objectStore('traces');
+        for (const reference of replaced) store.delete(reference);
+        await done;
+      } catch {
+        // Unreferenced activity records do not affect the saved conversation.
+      }
+    }
+  });
+  saveQueue = save.catch(() => undefined);
+  return save;
 }
 
 export function completedReplies(entries: Entry[]) {

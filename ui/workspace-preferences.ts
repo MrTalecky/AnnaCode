@@ -24,6 +24,7 @@ export type WorkspacePreferences = Choices & {
   useMemory: boolean;
   referenceHistory: boolean;
   webSearchMode?: WebSearchMode;
+  codeAudit?: 'on' | 'off';
 };
 
 const defaults: WorkspacePreferences = {
@@ -52,6 +53,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
     }
     return {
       webSearchMode,
+      codeAudit: saved.codeAudit === 'on' || saved.codeAudit === 'off' ? saved.codeAudit : undefined,
       fontSize: choice('fontSize'), interfaceFont: choice('interfaceFont'), responseFont: choice('responseFont'), transcriptWidth: choice('transcriptWidth'),
       motion: choice('motion'), contrast: choice('contrast'), profileName: copy('profileName', 80), preferredName: copy('preferredName', 80),
       instructions: copy('instructions', contextLimit), writingProfile: copy('writingProfile', writingProfileLimit), writingPreferences,

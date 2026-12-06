@@ -1,6 +1,6 @@
 {
   "productName": "AnnaCode",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "identifier": "com.mrtalecky.agentharness",
   "build": { "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
   "app": {
@@ -24,5 +24,5 @@
       "requireSignedVersion": true
     }
   },
-  "bundle": { "active": true, "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
+  "bundle": { "active": true, "resources": ["resources/voice/*", "../ui/vendor/blastcheck/LICENSE", "../ui/vendor/blastcheck/SOURCE.md"], "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
 }

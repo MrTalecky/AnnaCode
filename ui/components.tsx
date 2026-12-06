@@ -1,9 +1,11 @@
+import { CodeAuditCard } from './components/code-audit-card';
+import { InlineName } from './components/inline-name';
 import type { ProjectActivity } from './components/project-catalog';
 import { ProjectActions, type ProjectAction } from './components/project-actions';
 import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, FolderClosed, FolderOpen, FolderPlus, Folders, KeyRound, Keyboard, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings2, Trash2 } from 'lucide-react';
 import { Badge } from './components/arc/badge/badge';
 import { Button } from './components/arc/button/button';
@@ -39,7 +41,7 @@ const codeDestinations = [
 export type ChatDialogAction = 'rename' | 'delete';
 export type ChatAction = ChatDialogAction | 'pin' | 'choose-project' | 'create-project' | 'new-group' | 'archive' | 'restore' | 'open-in-split'
   | { kind: 'project'; folder: string } | { kind: 'group'; name?: string };
-export type ChatMenuData = { projects: string[]; groups: string[]; activity?: ProjectActivity };
+export type ChatMenuData = { projects: string[]; groups: string[]; activity?: ProjectActivity; renameChat: (id: string, title: string) => void; renameProject: (folder: string, name: string) => void };
 
 type MenuProps = { chat: Chat; busy: boolean; data: ChatMenuData; onAction: (action: ChatAction) => void };
 
@@ -92,13 +94,18 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
   chat: Chat; selected: boolean; status?: LiveChat; question?: AgentDecision | null; data: ChatMenuData;
   onSelect: () => void; onAction: (action: ChatAction) => void;
 }) {
+  const [renaming, setRenaming] = useState(false);
+  const selectAction = (action: ChatAction) => action === 'rename' ? setRenaming(true) : onAction(action);
   const label = `Actions for ${chat.title}`;
   const wait = chat.archived ? undefined : sessionWait(question, status);
   const dot = wait ? 'waiting' : status?.running ? 'working' : chat.unreadResult ? 'unread' : 'idle';
   const activity = wait ? (wait.kind === 'approval' ? 'Awaiting approval' : 'Waiting for your answer')
     : status?.running ? 'Working' : chat.unreadResult ? 'New result' : undefined;
   return <div className="chat-row" data-current={selected || undefined}>
-    <ContextMenu.Root>
+    {renaming ? <InlineName value={chat.title} label="Rename conversation" onFinish={title => {
+      if (title) data.renameChat(chat.id, title);
+      setRenaming(false);
+    }} /> : <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
         <button className="chat-item" type="button" aria-current={selected ? 'page' : undefined} title={chat.title} onClick={onSelect}>
           <span className="session-dot" data-state={dot} title={activity} role={activity ? 'img' : undefined}
@@ -109,11 +116,11 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content className="chat-context" aria-label={label} collisionPadding={8}>
-          <ChatMenuItems context chat={chat} busy={!!status?.running} data={data} onAction={onAction} />
+          <ChatMenuItems context chat={chat} busy={!!status?.running} data={data} onAction={selectAction} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
-    </ContextMenu.Root>
-    <ChatActionsMenu chat={chat} busy={!!status?.running} data={data} onAction={onAction} className="chat-more" label={label}>
+    </ContextMenu.Root>}
+    <ChatActionsMenu chat={chat} busy={!!status?.running} data={data} onAction={selectAction} className="chat-more" label={label}>
       <MoreHorizontal size={15} aria-hidden="true" />
     </ChatActionsMenu>
   </div>;
@@ -122,11 +129,12 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
 export function ChatActionsMenu({ chat, busy, data, onAction, className, label, children }: MenuProps & {
   className: string; label: string; children: ReactNode;
 }) {
+  const editing = useRef(false);
   return <DropdownMenu.Root>
     <DropdownMenu.Trigger className={className} type="button" aria-label={label} title={label}>{children}</DropdownMenu.Trigger>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content className="chat-context" aria-label={label} sideOffset={4} align="start" collisionPadding={8}>
-        <ChatMenuItems chat={chat} busy={busy} data={data} onAction={onAction} />
+      <DropdownMenu.Content className="chat-context" aria-label={label} sideOffset={4} align="start" collisionPadding={8} onCloseAutoFocus={event => { if (editing.current) event.preventDefault(); editing.current = false; }}>
+        <ChatMenuItems chat={chat} busy={busy} data={data} onAction={action => { editing.current = action === 'rename'; onAction(action); }} />
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>;
@@ -219,6 +227,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   onUpdates: () => void;
   onKeyboardShortcuts: () => void;
 }) {
+  const [renameFolder, setRenameFolder] = useState<string>();
   const [pinnedOpen, setPinnedOpen] = useState(true);
   const [avatarSrc] = useState(localWorkspacePortrait);
   const [projectsOpen, setProjectsOpen] = useState(true);
@@ -335,12 +344,15 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
             const expanded = !!term || !closedProjects.includes(folder);
             return <section className="code-project-group" key={folder} aria-label={'Code project ' + name}>
               <div className="conversation-heading">
-                <h2><button className="conversation-toggle" type="button" aria-expanded={expanded} aria-controls={section}
+                <h2>{renameFolder === folder ? <InlineName value={name} label="Rename project" onFinish={value => {
+                  if (value) data.renameProject(folder, value);
+                  setRenameFolder(undefined);
+                }} /> : <button className="conversation-toggle" type="button" aria-expanded={expanded} aria-controls={section}
                   title={folder} onClick={() => toggleProject(folder)}>
                   <ChevronRight className="project-chevron" size={13} aria-hidden="true"/>
                   <FolderOpen size={14} aria-hidden="true"/><span>{name}</span>
-                </button></h2>
-                <ProjectActions pinned={activity[folder]?.pinned} name={name} select={action => onProjectAction(folder,action)}/>
+                </button>}</h2>
+                <ProjectActions pinned={activity[folder]?.pinned} name={name} select={action => action === 'rename' ? setRenameFolder(folder) : onProjectAction(folder,action)}/>
                 <Button className="code-project-add" variant="ghost" size="sm" aria-label={'New session in ' + name}
                   title={'New session in ' + name} onClick={() => {
                     if (!expanded) toggleProject(folder);
@@ -427,22 +439,20 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   </aside>;
 }
 
-export function ChatActionDialog({ chat, action, onClose, onConfirm }: {
-  chat: Chat; action: ChatDialogAction; onClose: () => void; onConfirm: (title: string) => Promise<void>;
+export function ChatActionDialog({ chat, onClose, onConfirm }: {
+  chat: Chat; onClose: () => void; onConfirm: () => Promise<void>;
 }) {
-  const [title, setTitle] = useState(chat.title);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const rename = action === 'rename';
   const conversation = chat.mode === 'code' ? 'session' : 'chat';
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving || (rename && !title.trim())) return;
+    if (saving) return;
     setSaving(true);
     setError('');
     try {
-      await onConfirm(title.trim());
+      await onConfirm();
       onClose();
     } catch (error) {
       setError(String(error));
@@ -451,18 +461,15 @@ export function ChatActionDialog({ chat, action, onClose, onConfirm }: {
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
-    <DialogContent title={rename ? `Rename ${conversation}` : `Delete ${conversation}?`}
-      description={rename ? 'Choose a name that will help you find it later.'
-        : `The conversation and its draft will be permanently deleted. Files in the project stay on disk.`}>
+    <DialogContent title={`Delete ${conversation}?`}
+      description="The conversation and its draft will be permanently deleted. Files in the project stay on disk.">
       <form onSubmit={submit}>
-        {rename ? <Input label="Name" value={title} autoFocus maxLength={100}
-          onFocus={event => event.currentTarget.select()} onChange={event => setTitle(event.currentTarget.value)} />
-          : <p className="delete-chat-title">{chat.title}</p>}
+        <p className="delete-chat-title">{chat.title}</p>
         {error && <p className="activity-error" role="alert">{error}</p>}
         <div className="dialog-actions">
           <Button type="button" variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant={rename ? 'primary' : 'danger'} disabled={saving || (rename && !title.trim())}>
-            {rename ? 'Save name' : 'Delete'}
+          <Button type="submit" variant="danger" disabled={saving}>
+            Delete
           </Button>
         </div>
       </form>
@@ -497,6 +504,7 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
   onQuizProgress?: (value: QuizProgress) => void;
   onSaveVisual?: (title: string, html: string) => Promise<Artifact>;
 }) {
+  if (entry.kind === 'code-audit') return <CodeAuditCard entry={entry} />;
   if (entry.kind === 'trace') return <ThoughtTrace code={code} trace={entry} status={status} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
   if (entry.kind === 'thought') return <ThoughtLine duration={entry.duration} />;
   if (entry.kind === 'chat-card') return <><ChatCardView savedSkills={entry.savedSkills} onSaveSkill={onSaveSkill} progress={entry.quizProgress} onQuizProgress={onQuizProgress} card={entry.card} caption={entry.caption} onFollowUp={onVisualFollowUp} onSave={onSaveVisual} />
@@ -519,8 +527,8 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
   }
   if (entry.kind === 'decision') {
     if (pending) return null;
-    return <article data-message-id={entry.id} tabIndex={-1} className="message decision-card" aria-label="Agent question">
-        <p className="decision-question">{entry.prompt}</p>
+    return <details data-message-id={entry.id} tabIndex={-1} className="message decision-card" aria-label="Previous agent question">
+        <summary className="decision-question">{entry.prompt}</summary>
         <ol className="decision-options">
           {entry.options.map((option, index) => <li key={index}>
             <strong>{option.label}</strong>
@@ -528,7 +536,7 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
             <p>{option.detail}</p>
           </li>)}
         </ol>
-    </article>;
+    </details>;
   }
   if (entry.kind === 'task-start') {
     return <p className="task-start" role="status" aria-label={entry.mode === 'prepare_only' ? 'Preparation started' : 'Task started'}>{entry.text}{entry.assumption && <><br /><strong>Assumption</strong> · {entry.assumption}</>}</p>;
@@ -536,7 +544,7 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
   if (entry.kind === 'agent-message') {
     return <article data-message-id={entry.id} tabIndex={-1} className="message agent" aria-label="Agent update">
       <HistorySourceDetails source={historySource} />
-      <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} />
+      <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} />
     </article>;
   }
   if (entry.kind === 'artifact' || entry.kind === 'browser-page') return null;

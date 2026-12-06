@@ -23,6 +23,8 @@ struct Request {
 
 #[derive(Default, Deserialize, Serialize)]
 struct Receipt {
+    #[serde(default)]
+    paused: bool,
     error: Option<String>,
     history: Vec<Message>,
     inputs: Vec<(usize, String)>,
@@ -39,6 +41,7 @@ pub(super) struct Update {
     prompt: String,
     events: Vec<Value>,
     done: bool,
+    paused: bool,
     error: Option<String>,
     answer: Option<String>,
     question: Option<Decision>,
@@ -256,6 +259,7 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
             .persist(dir.join("events"))
             .map_err(err)?,
     );
+    let auditing = request.turn.code_audit;
     let events = Channel::new(move |body| {
         if let tauri::ipc::InvokeResponseBody::Json(data) = body {
             let mut event: Value = serde_json::from_str(&data)?;
@@ -270,10 +274,19 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
                     | "progress"
                     | "tool_finished"
                     | "turn_usage"
-            ) {
+                    | "code_audit_started"
+                    | "code_audit_finished"
+            ) || (auditing && (kind == "artifact_checked"
+                || (kind == "tool_started" && matches!(event["name"].as_str(), Some("run_check" | "read_skill"))))) {
                 if kind == "tool_finished" {
                     if let Some(fields) = event.as_object_mut() {
+                        let audit_exit = auditing && fields.get("name").and_then(Value::as_str) == Some("run_check")
+                            && fields.get("result").and_then(Value::as_str)
+                                .is_some_and(|text| text.starts_with("Tool error: exit status: "));
                         fields.remove("result");
+                        if audit_exit {
+                            fields.insert("result".into(), Value::String("Tool error: exit status: 1".into()));
+                        }
                     }
                 }
                 let mut out = journal.lock().expect("event journal");
@@ -311,6 +324,7 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
         .remove(&session)
         .ok_or("Missing worker session.")?;
     Ok(Receipt {
+        paused: matches!(&outcome, TurnCompletion::Saved { paused: true, .. }),
         error: match outcome {
             TurnCompletion::Failed { error } => Some(error),
             _ => None,
@@ -392,6 +406,7 @@ fn collect(state: &AppState) -> Result<Vec<Update>, String> {
             prompt: job.prompt,
             events: events(&dir)?,
             done: receipt.is_some(),
+            paused: receipt.as_ref().is_some_and(|receipt| receipt.paused),
             error: None,
             answer: None,
             question: None,

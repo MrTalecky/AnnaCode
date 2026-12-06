@@ -1,5 +1,5 @@
-.mound { display: block; width: 68px; height: 22px; color: var(--tone-violet); }
-.voiceLine { display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-2); min-height: 23px; }
+.mound { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; border-radius: inherit; color: var(--dictation-ink); }
+.voiceLine { position: relative; display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); padding-inline: var(--space-2); min-height: 23px; }
 .status { color: var(--text-secondary); font-size: var(--text-xs); }
 .error { color: var(--danger); font-size: var(--text-xs); padding-inline: var(--space-2); overflow-wrap: anywhere; }
 .progress { width: 84px; height: 5px; accent-color: var(--accent); }
@@ -21,10 +21,18 @@
 .word {
   display: inline-block;
   max-width: 100%;
-  animation: dictation-word 255ms var(--ease-enter) both;
 }
-@keyframes dictation-word {
-  from { transform: translateY(3px); opacity: .16; filter: blur(2px); color: var(--accent-strong); }
-  to { transform: translateY(0); opacity: 1; filter: blur(0); color: var(--foreground); }
+.timer { color: var(--text-secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+
+.field:has(~ .mound) { min-height: 82px; }
+
+.mound {
+  --dictation-ink: #383838;
+  --dictation-halo: rgb(56 56 56 / 39%);
+  --dictation-halo-soft: rgb(56 56 56 / 13%);
 }
-@media (prefers-reduced-motion: reduce) { .word { animation: none; } }
+:global([data-theme='dark']) .mound {
+  --dictation-ink: #fff;
+  --dictation-halo: rgb(255 255 255 / 53%);
+  --dictation-halo-soft: rgb(255 255 255 / 17%);
+}

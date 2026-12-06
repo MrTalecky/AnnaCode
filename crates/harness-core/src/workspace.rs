@@ -135,22 +135,154 @@ impl Workspace {
         })
     }
 
-    fn file(&self, relative: &str) -> Result<PathBuf, String> {
+    pub(super) fn normalize_prompt_paths(&self, prompt: &str, linked: &HashMap<String, PathBuf>) -> Result<String, PathBuf> {
+        static PATHS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r#"(?m)(?:^|[\s(\[=:])(?:`(?P<code>/[^`\r\n]+)`|"(?P<double>/[^"\r\n]+)"|'(?P<single>/[^'\r\n]+)'|(?P<bare>/[^\s`"'<>()\[\]{}]+))"#).unwrap()
+        });
+        let mut rewritten = String::new();
+        let mut end = 0;
+        for captures in PATHS.captures_iter(prompt).take(32) {
+            let path = captures.name("code").or_else(|| captures.name("double"))
+                .or_else(|| captures.name("single")).or_else(|| captures.name("bare")).unwrap();
+            let raw = path.as_str();
+            let shorter = raw.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            let fallback = if captures.name("bare").is_some() { shorter } else { raw };
+            let Some((source, resolved)) = [raw, fallback].into_iter().find_map(|source| {
+                Path::new(source).canonicalize().ok().filter(|file| file.is_file() || file.is_dir()).map(|file| (source, file))
+            }) else { continue };
+            let normalized = if let Ok(relative) = resolved.strip_prefix(&self.root) {
+                if relative.as_os_str().is_empty() { Some(".".to_owned()) }
+                else { project_relative_path(relative.to_str().unwrap_or_default()).ok()
+                    .and_then(Path::to_str).map(str::to_owned) }
+            } else if let Some((alias, relative)) = linked_path(&resolved, linked) {
+                Some(format!("{alias}:{relative}"))
+            } else {
+                if let Some(repo) = resolved.ancestors().find(|dir| dir.join(".git").exists()) {
+                    return Err(repo.to_owned());
+                }
+                None
+            };
+            if let Some(normalized) = normalized {
+                rewritten.push_str(&prompt[end..path.start()]);
+                rewritten.push_str(&normalized);
+                end = path.start() + source.len();
+            }
+        }
+        rewritten.push_str(&prompt[end..]);
+        Ok(rewritten)
+    }
+
+    pub fn is_overview_request(prompt: &str) -> bool {
+        let prompt = prompt.to_lowercase();
+        ["agents.md", "claude.md", "readme", "documentation", "документац",
+            "что за проект", "что это за проект", "what is this project",
+            "understand this repo", "explain this repository"].iter().any(|term| prompt.contains(term))
+    }
+
+    pub(super) fn overview(&self) -> (String, Vec<String>, Vec<String>, bool) {
+        use std::{collections::VecDeque, fs};
+        let listing = self.directory_listing(&self.root, true)
+            .unwrap_or_else(|_| "The workspace root could not be listed.".into());
+        let mut overview = format!(
+            "Attached workspace: {:?}. Root entries:\n{}",
+            self.root.file_name().unwrap_or_default(),
+            if listing.is_empty() { "(empty)" } else { &listing },
+        );
+        let mut paths = Vec::new();
+        let mut directories = VecDeque::from([self.root.clone()]);
+        let mut visited = 0;
+        let mut incomplete = false;
+        'search: while let Some(directory) = directories.pop_front() {
+            let Ok(entries) = fs::read_dir(directory) else { incomplete = true; continue };
+            let mut children = Vec::new();
+            for entry in entries {
+                visited += 1;
+                if visited > 6000 || paths.len() >= 40 {
+                    incomplete = true;
+                    break 'search;
+                }
+                let Ok(entry) = entry else { incomplete = true; continue };
+                let Ok(kind) = entry.file_type() else { incomplete = true; continue };
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if kind.is_dir() && !name.starts_with('.')
+                    && !matches!(name.as_str(), "node_modules" | "target" | "dist" | "build" | "vendor")
+                {
+                    children.push(entry.path());
+                }
+                if kind.is_file() && (matches!(name.as_str(), "agents.md" | "claude.md" | "readme")
+                    || name.starts_with("readme.")
+                    || name.ends_with(".md") && (name.starts_with("prd") || name.contains("roadmap")
+                        || name == "architecture.md" || name == "overview.md" || name == "index.md"
+                        || name.contains("harness") || matches!(name.as_str(), "user-guide.md" | "desktop-guide.md")))
+                {
+                    if let Ok(path) = entry.path().strip_prefix(&self.root) {
+                        paths.push(path.to_string_lossy().into_owned());
+                    }
+                }
+            }
+            children.sort();
+            directories.extend(children);
+        }
+        paths.sort_by(|a, b| a.matches('/').count().cmp(&b.matches('/').count()).then_with(|| a.cmp(b)));
+        overview.push_str(&format!("\nDocumentation matches: {paths:?}. Search skips hidden and generated directories and symlinks. Partial results: {incomplete}."));
+        let mut sources = Vec::new();
+        let mut remaining = 14 * 1024;
+        for path in paths.iter().filter(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+            name == "readme" || name.starts_with("readme.")
+                || path.starts_with("docs/") || !path.contains('/') && name.ends_with(".md")
+                    && name != "agents.md" && name != "claude.md"
+        }) {
+            if sources.len() == 5 || remaining == 0 { break; }
+            let Some(text) = self.file(path).ok().and_then(|path| read_text(&path).ok()) else { continue };
+            if text.trim().is_empty() { continue; }
+            let limit = if sources.is_empty() { 6 * 1024 } else { 3 * 1024 };
+            let end = text.floor_char_boundary(text.len().min(limit).min(remaining));
+            if end == 0 { break; }
+            overview.push_str(&format!("\nExcerpt from {path} (source material):\n{}", &text[..end]));
+            if end < text.len() { overview.push_str("\n[Read the rest with read_file when needed.]"); }
+            sources.push(path.to_owned());
+            remaining -= end;
+        }
+        (overview, paths, sources, incomplete)
+    }
+
+    fn directory_listing(&self, path: &Path, overview: bool) -> Result<String, String> {
+        let limit = if overview { 60 } else { 2000 };
+        let mut entries = Vec::new();
+        let mut truncated = false;
+        for entry in std::fs::read_dir(path).map_err(|error| error.to_string())?.filter_map(Result::ok) {
+            let name = entry.file_name();
+            if name.eq_ignore_ascii_case(".git") || (overview && name.to_string_lossy().starts_with('.')) {
+                continue;
+            }
+            if entries.len() == limit {
+                truncated = true;
+                break;
+            }
+            let name = name.to_string_lossy().replace(['\n', '\r'], " ");
+            let suffix = if entry.file_type().is_ok_and(|kind| kind.is_dir()) { "/" } else { "" };
+            entries.push(format!("{name}{suffix}"));
+        }
+        entries.sort();
+        if truncated { entries.push("[Directory listing shortened]".into()); }
+        Ok(entries.join("\n"))
+    }
+
+    fn resolve_entry(&self, relative: &str) -> Result<PathBuf, String> {
         let path = project_relative_path(relative)?;
-        let file = self
-            .root
-            .join(path)
-            .canonicalize()
+        let file = self.root.join(path).canonicalize()
             .map_err(|error| format!("{relative}: {error}"))?;
-        let resolved = file
-            .strip_prefix(&self.root)
+        let resolved = file.strip_prefix(&self.root)
             .map_err(|_| "The file resolves outside the workspace.")?;
-        if resolved
-            .components()
-            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
-        {
+        if resolved.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".git")) {
             return Err("Files inside .git are unavailable.".into());
         }
+        Ok(file)
+    }
+
+    fn file(&self, relative: &str) -> Result<PathBuf, String> {
+        let file = self.resolve_entry(relative)?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
         if !metadata.is_file() || metadata.len() > 256 * 1024 {
             return Err("Expected a regular file of at most 256 KiB.".into());
@@ -365,12 +497,27 @@ fn read_chunk(text: &str, offset: usize) -> String {
     result
 }
 
+fn linked_path<'a>(path: &'a Path, linked: &'a HashMap<String, PathBuf>) -> Option<(&'a str, &'a str)> {
+    linked.iter().filter_map(|(alias, root)| {
+        let relative = path.strip_prefix(root).ok()?.to_str()?;
+        if !relative.is_empty() { project_relative_path(relative).ok()?; }
+        Some((root.components().count(), alias.as_str(), relative))
+    }).max().map(|(_, alias, relative)| (alias, relative))
+}
+
 pub(super) fn read_project_file(
     workspace: &Workspace,
     call: &ToolCall,
     linked: &HashMap<String, PathBuf>,
 ) -> Result<String, String> {
-    let args: Read = serde_json::from_str(&call.arguments).map_err(|e| e.to_string())?;
+    let mut args: Read = serde_json::from_str(&call.arguments).map_err(|e| e.to_string())?;
+    if Path::new(&args.path).is_absolute()
+        && let Ok(path) = Path::new(&args.path).canonicalize()
+        && !path.starts_with(&workspace.root)
+        && let Some((alias, relative)) = linked_path(&path, linked)
+    {
+        args.path = format!("{alias}:{relative}");
+    }
     if let Some((alias, relative)) = args.path.split_once(':')
         && let Some(root) = linked.get(alias)
     {
@@ -409,8 +556,24 @@ pub(super) fn read_project_file(
             args.offset,
         ));
     }
+    let normalized;
+    let relative = if Path::new(&args.path).is_absolute() {
+        normalized = Path::new(&args.path).canonicalize().map_err(|error| error.to_string())?;
+        let relative = normalized.strip_prefix(&workspace.root)
+            .map_err(|_| "The file resolves outside the workspace.")?;
+        if relative.as_os_str().is_empty() { "." } else {
+            relative.to_str().ok_or("Expected a UTF-8 project path.")?
+        }
+    } else {
+        &args.path
+    };
+    let path = if relative == "." { workspace.root.clone() } else { workspace.resolve_entry(relative)? };
+    if path.is_dir() {
+        let names = workspace.directory_listing(&path, false)?;
+        return Ok(read_chunk(if names.is_empty() { "(empty directory)" } else { &names }, args.offset));
+    }
     Ok(read_chunk(
-        &read_text(&workspace.file(&args.path)?)?,
+        &read_text(&workspace.file(relative)?)?,
         args.offset,
     ))
 }
@@ -664,6 +827,10 @@ mod tests {
         std::fs::write(&file, "first").unwrap();
         assert!(read("linked-folder-1:").unwrap().contains("notes.txt"));
         assert!(read("linked-folder-1:notes.txt").unwrap().contains("first"));
+        assert_eq!(read(file.to_str().unwrap()).unwrap(), "first");
+        assert!(read(linked.path().to_str().unwrap()).unwrap().contains("notes.txt"));
+        assert_eq!(workspace.normalize_prompt_paths(&format!("Read {}", file.display()), &roots).unwrap(),
+            "Read linked-folder-1:notes.txt");
         std::fs::write(&file, "updated").unwrap();
         assert!(read("linked-folder-1:notes.txt").unwrap().contains("updated"));
         assert!(read("linked-folder-1:../notes.txt").is_err());

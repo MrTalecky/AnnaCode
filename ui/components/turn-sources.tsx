@@ -1,3 +1,4 @@
+import { FileText } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger } from './shadcn/trace';
 import { MessageLink } from './markdown-reply';
@@ -54,15 +55,19 @@ function SiteIcon({ host }: { host: string }) {
     : host.replace(/^www\./, '').slice(0, 1).toUpperCase()}</span>;
 }
 
-export function TurnSources({ steps }: { steps: TraceStep[] }) {
+export function TurnSources({ steps, onProjectLink }: { steps: TraceStep[]; onProjectLink?: (path: string) => void }) {
   const sources = useMemo(() => collect(steps), [steps]);
-  if (!sources.length) return null;
+  const files = [...new Set(steps.flatMap(step => step.kind === 'workspace-inspection' ? step.sources ?? [] : []))];
+  const count = sources.length + files.length;
+  if (!count) return null;
   const hosts = [...new Set(sources.map(item => item.url.hostname))];
   return <TraceCollapsible className="turn-sources">
-    <TraceCollapsibleTrigger><span className="source-stack">{hosts.slice(0,4).map(host => <SiteIcon key={host} host={host}/>)}</span>
-      {sources.length} {sources.length === 1 ? 'source' : 'sources'}</TraceCollapsibleTrigger>
+    <TraceCollapsibleTrigger><span className="source-stack">{files.length > 0 && <FileText size={14} aria-hidden="true" />}{hosts.slice(0,4).map(host => <SiteIcon key={host} host={host}/>)}</span>
+      {count} {count === 1 ? 'source' : 'sources'}</TraceCollapsibleTrigger>
     <TraceCollapsibleContent><ul>{sources.map(source => <li key={source.url.href}>
       <MessageLink href={source.url.href}>{source.title}</MessageLink> <small>{source.kind} · {source.url.hostname}</small>
+    </li>)}{files.map(path => <li key={path}>
+      <MessageLink href={path.split('/').map(encodeURIComponent).join('/')} onProjectLink={onProjectLink} showReference>{path}</MessageLink> <small>Excerpt read</small>
     </li>)}</ul></TraceCollapsibleContent>
   </TraceCollapsible>;
 }

@@ -20,6 +20,7 @@ use tauri::{State, async_runtime::spawn_blocking, ipc::Channel};
 use tokio::io::AsyncWriteExt;
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
+    WhisperVadContext, WhisperVadContextParams, WhisperVadParams,
 };
 
 const MODEL_FILE: &str = "ggml-small-q5_1.bin";
@@ -27,21 +28,25 @@ const MODEL_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin?download=true";
 const MODEL_SHA256: &str = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
 const MODEL_SIZE: u64 = 190_085_487;
+pub const VAD_RESOURCE: &str = "resources/voice/ggml-silero-v6.2.0.bin";
 const SAMPLE_RATE: usize = 16_000;
+const PHRASE_PAUSE_MS: usize = 700;
 const RECORD_LIMIT: usize = 120;
 const FINISH: u8 = 1;
 const DISCARD: u8 = 2;
 
 pub struct VoiceState {
     model: PathBuf,
+    vad: PathBuf,
     download: tokio::sync::Mutex<()>,
     active: Mutex<Option<(String, Arc<AtomicU8>)>>,
 }
 
 impl VoiceState {
-    pub fn new(app_data: &Path) -> Self {
+    pub fn new(app_data: &Path, vad: PathBuf) -> Self {
         Self {
             model: app_data.join("models").join(MODEL_FILE),
+            vad,
             download: tokio::sync::Mutex::new(()),
             active: Mutex::new(None),
         }
@@ -156,7 +161,8 @@ pub async fn record_dictation(
         *active = Some((capture_id, control.clone()));
     }
     let model = state.model.clone();
-    let result = spawn_blocking(move || capture(&model, language, &control, &events)).await;
+    let vad = state.vad.clone();
+    let result = spawn_blocking(move || capture(&model, &vad, language, &control, &events)).await;
     *state.active.lock().expect("dictation state") = None;
     result.map_err(|error| error.to_string())?
 }
@@ -217,7 +223,7 @@ where
                 if buffer.energy >= 0.002 {
                     let end = buffer.samples.len();
                     if let Some(phrase) = buffer.speech.last_mut()
-                        && start - phrase.end < rate / 2
+                        && start - phrase.end < rate * PHRASE_PAUSE_MS / 1000
                     {
                         phrase.end = end;
                     } else {
@@ -272,6 +278,7 @@ fn microphone_allowed(control: &AtomicU8) -> Result<bool, String> {
 
 fn capture(
     model: &Path,
+    vad_model: &Path,
     language: Language,
     control: &AtomicU8,
     events: &Channel<DictationEvent>,
@@ -284,6 +291,7 @@ fn capture(
         return Ok(None);
     }
     let mut decoder = create_decoder(model)?;
+    let mut vad = create_voice_detector(vad_model)?;
     if control.load(Ordering::Relaxed) == DISCARD {
         return Ok(None);
     }
@@ -337,8 +345,15 @@ fn capture(
         {
             return Ok(None);
         }
-        let latest = transcript.update(&recording, false, |samples| {
-            transcribe(&mut decoder, samples, language, control)
+        let latest = transcript.update(&recording, false, |samples, committed| {
+            transcribe_voice(
+                &mut vad,
+                &mut decoder,
+                samples,
+                language,
+                control,
+                committed,
+            )
         });
         if control.load(Ordering::Relaxed) == DISCARD {
             return Ok(None);
@@ -369,8 +384,15 @@ fn capture(
     if events.send(DictationEvent::Transcribing).is_err() {
         return Ok(None);
     }
-    let result = transcript.update(&recording, true, |samples| {
-        transcribe(&mut decoder, samples, language, control)
+    let result = transcript.update(&recording, true, |samples, committed| {
+        transcribe_voice(
+            &mut vad,
+            &mut decoder,
+            samples,
+            language,
+            control,
+            committed,
+        )
     });
     if control.load(Ordering::Relaxed) == DISCARD {
         return Ok(None);
@@ -384,6 +406,7 @@ struct StreamingTranscript {
     offset: usize,
     attempted: usize,
     candidate: String,
+    shown_phrase: String,
     stable: String,
     emitted: String,
     overlapping: bool,
@@ -396,6 +419,7 @@ impl StreamingTranscript {
             offset: 0,
             attempted: 0,
             candidate: String::new(),
+            shown_phrase: String::new(),
             stable: String::new(),
             emitted: String::new(),
             overlapping: false,
@@ -406,7 +430,7 @@ impl StreamingTranscript {
         &mut self,
         recording: &Mutex<Recording>,
         finishing: bool,
-        mut decode: impl FnMut(&[f32]) -> Result<String, String>,
+        mut decode: impl FnMut(&[f32], bool) -> Result<String, String>,
     ) -> Result<Option<String>, String> {
         loop {
             let buffer = recording.lock().expect("audio buffer");
@@ -421,7 +445,7 @@ impl StreamingTranscript {
             let size = buffer.samples.len();
             let start = self.offset.max(utterance.start.saturating_sub(rate / 8));
             let voiced = utterance.end - start;
-            let paused = size - utterance.end >= rate / 2;
+            let paused = size - utterance.end >= rate * PHRASE_PAUSE_MS / 1000;
             let limit = start + rate * 9;
             let forced = utterance.end > limit;
             let end = size.min(utterance.end + rate / 4).min(limit);
@@ -431,30 +455,44 @@ impl StreamingTranscript {
             if voiced < minimum && commit {
                 self.offset = end;
                 self.attempted = end;
+                self.candidate.clear();
+                self.shown_phrase.clear();
                 self.overlapping = false;
                 continue;
             }
-            if voiced < minimum || (!commit && new_audio < rate * 7 / 10) {
+            if voiced < minimum || (!commit && new_audio < rate * 6 / 10) {
                 return Ok(None);
             }
 
             // Copy only the current phrase. The microphone continues filling the recording during decoding.
-            let samples = if self.attempted != end {
-                Some(buffer.samples[start..end].to_vec())
-            } else {
-                None
-            };
+            let samples = buffer.samples[start..end].to_vec();
             drop(buffer);
-            if let Some(samples) = samples {
-                self.candidate = decode(&resample(samples, rate))?;
-                self.attempted = end;
-            }
-            let text = join_transcript(&self.stable, &self.candidate, self.overlapping);
+            let decoded = decode(&resample(samples, rate), commit)?;
+            let candidate = without_overlap(&self.stable, &decoded, self.overlapping);
+            // Show words after two successive readings agree, or when the phrase
+            // closes. Later passes can revise the unseen tail of the phrase.
+            let confirmed = if commit {
+                candidate.clone()
+            } else {
+                candidate
+                    .split_whitespace()
+                    .zip(self.candidate.split_whitespace())
+                    .take_while(|(new, previous)| new == previous)
+                    .map(|(word, _)| word)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            extend_phrase(&mut self.shown_phrase, &confirmed);
+            self.candidate = candidate;
+            self.attempted = end;
+            let mut text = self.stable.clone();
+            append_words(&mut text, self.shown_phrase.split_whitespace());
             if commit {
                 self.stable.clone_from(&text);
                 self.offset = if forced { end - rate / 3 } else { end };
                 self.overlapping = forced;
                 self.candidate.clear();
+                self.shown_phrase.clear();
                 self.attempted = self.offset;
             }
             // Stopping may leave several windows buffered while the worker was decoding.
@@ -469,27 +507,61 @@ impl StreamingTranscript {
     }
 }
 
-fn join_transcript(stable: &str, phrase: &str, overlapping: bool) -> String {
-    let phrase = phrase.trim();
-    if stable.is_empty() {
-        return phrase.to_owned();
+fn without_overlap(stable: &str, phrase: &str, overlapping: bool) -> String {
+    if !overlapping || stable.is_empty() {
+        return phrase.trim().to_owned();
     }
-    let novel = if overlapping {
-        let left: Vec<_> = stable.split_whitespace().map(normalize_word).collect();
-        let rights: Vec<_> = phrase.split_whitespace().collect();
-        let right: Vec<_> = rights.iter().map(|word| normalize_word(word)).collect();
-        let overlap = (1..=left.len().min(right.len()).min(5))
-            .rev()
-            .find(|count| left[left.len() - *count..] == right[..*count])
-            .unwrap_or(0);
-        rights[overlap..].join(" ")
+    let left: Vec<_> = stable.split_whitespace().map(normalize_word).collect();
+    let words: Vec<_> = phrase.split_whitespace().collect();
+    let right: Vec<_> = words.iter().map(|word| normalize_word(word)).collect();
+    let overlap = (1..=left.len().min(right.len()).min(5))
+        .rev()
+        .find(|count| left[left.len() - *count..] == right[..*count])
+        .unwrap_or(0);
+    words[overlap..].join(" ")
+}
+
+fn extend_phrase(shown: &mut String, candidate: &str) {
+    let count = shown.split_whitespace().count();
+    let words: Vec<_> = candidate.split_whitespace().collect();
+    if words.is_empty() {
+        return;
+    }
+    // A re-decode can insert or drop a word earlier in the phrase. Align to
+    // the most recent visible words near the old boundary before appending.
+    let anchor: Vec<_> = shown
+        .split_whitespace()
+        .skip(count.saturating_sub(3))
+        .map(normalize_word)
+        .collect();
+    let start = if anchor.is_empty() {
+        0
     } else {
-        phrase.to_owned()
+        let lower = count.saturating_sub(2).max(anchor.len());
+        let upper = (count + 2).min(words.len());
+        (lower..=upper)
+            .filter_map(|end| {
+                let matches = words[..end]
+                    .iter()
+                    .rev()
+                    .map(|word| normalize_word(word))
+                    .zip(anchor.iter().rev())
+                    .take_while(|(word, visible)| word == *visible)
+                    .count();
+                (matches >= anchor.len().min(2)).then_some((end, matches))
+            })
+            .max_by_key(|(end, matches)| (*matches, std::cmp::Reverse(end.abs_diff(count))))
+            .map_or(count.min(words.len()), |(end, _)| end)
     };
-    if novel.is_empty() {
-        stable.to_owned()
-    } else {
-        format!("{stable} {novel}")
+    append_words(shown, words[start..].iter().copied());
+}
+
+fn append_words<'a>(text: &mut String, words: impl Iterator<Item = &'a str>) {
+    for word in words {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(word);
     }
 }
 
@@ -526,16 +598,66 @@ fn create_decoder(model: &Path) -> Result<WhisperState, String> {
     context.create_state().map_err(|error| error.to_string())
 }
 
+fn create_voice_detector(model: &Path) -> Result<WhisperVadContext, String> {
+    let path = model.to_str().ok_or("Invalid speech detector path.")?;
+    let mut params = WhisperVadContextParams::new();
+    params.set_n_threads(1);
+    params.set_use_gpu(false);
+    WhisperVadContext::new(path, params)
+        .map_err(|error| format!("Could not load the speech detector: {error}"))
+}
+
+fn transcribe_voice(
+    vad: &mut WhisperVadContext,
+    state: &mut WhisperState,
+    samples: &[f32],
+    language: Language,
+    control: &AtomicU8,
+    committed: bool,
+) -> Result<String, String> {
+    let mut params = WhisperVadParams::new();
+    params.set_min_speech_duration(170);
+    params.set_speech_pad(160);
+    let regions = vad
+        .segments_from_samples(params, samples)
+        .map_err(|error| format!("Could not detect speech in the recording: {error}"))?;
+    let Some(start) = regions.get_segment_start_timestamp(0) else {
+        return Ok(String::new());
+    };
+    let end = regions
+        .get_segment_end_timestamp(regions.num_segments() - 1)
+        .unwrap_or(start);
+    let to_sample = |centiseconds: f32| {
+        ((centiseconds * (SAMPLE_RATE / 100) as f32) as usize).min(samples.len())
+    };
+    transcribe(
+        state,
+        &samples[to_sample(start)..to_sample(end).max(to_sample(start))],
+        language,
+        control,
+        committed,
+    )
+}
+
 fn transcribe(
     state: &mut WhisperState,
     samples: &[f32],
     language: Language,
     control: &AtomicU8,
+    committed: bool,
 ) -> Result<String, String> {
     if samples.is_empty() {
         return Ok(String::new());
     }
-    let mut parameters = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    let strategy = if committed {
+        SamplingStrategy::BeamSearch {
+            beam_size: 4,
+            patience: 1.0,
+        }
+    } else {
+        SamplingStrategy::Greedy { best_of: 1 }
+    };
+    let mut parameters = FullParams::new(strategy);
     parameters.set_language(Some(match language {
         Language::Auto => "auto",
         Language::En => "en",
@@ -545,8 +667,10 @@ fn transcribe(
     parameters.set_no_context(true);
     parameters.set_no_timestamps(true);
     // One encoder position covers 20 ms. Give short, in-flight windows a little padding.
-    parameters
-        .set_audio_ctx((samples.len().div_ceil(SAMPLE_RATE / 50) + 60).clamp(150, 1500) as i32);
+    let minimum_context = if committed { 375 } else { 225 };
+    parameters.set_audio_ctx(
+        (samples.len().div_ceil(SAMPLE_RATE / 50) + 60).clamp(minimum_context, 1500) as i32,
+    );
     parameters.set_print_special(false);
     parameters.set_print_progress(false);
     parameters.set_print_realtime(false);
@@ -567,13 +691,47 @@ fn transcribe(
         .as_iter()
         .map(|segment| segment.to_str().map(str::to_owned))
         .collect::<Result<Vec<_>, _>>()
-        .map(|segments| segments.concat().trim().to_owned())
+        .map(|segments| {
+            segments
+                .iter()
+                .map(String::as_str)
+                .filter(|text| !is_non_speech_annotation(text))
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
         .map_err(|error| error.to_string())
+}
+
+fn is_non_speech_annotation(text: &str) -> bool {
+    let text = text.trim();
+    let Some(label) = text
+        .strip_prefix('[')
+        .and_then(|text| text.strip_suffix(']'))
+        .or_else(|| {
+            text.strip_prefix('(')
+                .and_then(|text| text.strip_suffix(')'))
+        })
+    else {
+        return false;
+    };
+    matches!(
+        label.to_ascii_lowercase().as_str(),
+        "blank_audio" | "music playing" | "music" | "indistinct" | "inaudible" | "silence"
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_whisper_annotations_without_discarding_spoken_text() {
+        assert!(is_non_speech_annotation(" [BLANK_AUDIO] "));
+        assert!(is_non_speech_annotation("(indistinct)"));
+        assert!(!is_non_speech_annotation("Play some music."));
+        assert!(!is_non_speech_annotation("(See the document.)"));
+    }
 
     #[test]
     fn converts_capture_rates_to_16_khz_and_handles_silence() {
@@ -596,13 +754,14 @@ mod tests {
         let mut transcript = StreamingTranscript::new(rate);
         assert_eq!(
             transcript
-                .update(&recording, false, |audio| {
+                .update(&recording, false, |audio, committed| {
+                    assert!(!committed);
                     assert_eq!(audio.len(), rate + rate / 8);
                     Ok("hello".into())
                 })
                 .unwrap()
                 .as_deref(),
-            Some("hello")
+            None
         );
 
         {
@@ -612,15 +771,53 @@ mod tests {
         }
         let mut phrases = ["Hello.", "How are you?"].into_iter();
         transcript
-            .update(&recording, true, |_| Ok(phrases.next().unwrap().into()))
+            .update(&recording, true, |_, committed| {
+                assert!(committed);
+                Ok(phrases.next().unwrap().into())
+            })
             .unwrap();
         assert_eq!(transcript.stable, "Hello. How are you?");
         assert!(phrases.next().is_none());
         assert_eq!(
-            join_transcript("Open the folder.", "the folder and test", true),
-            "Open the folder. and test"
+            without_overlap("Open the folder.", "the folder and test", true),
+            "and test"
         );
-        assert_eq!(join_transcript("yes", "yes", false), "yes yes");
+        assert_eq!(without_overlap("yes", "yes", false), "yes");
+    }
+
+    #[test]
+    fn revised_hypotheses_only_append_to_visible_words() {
+        let rate = SAMPLE_RATE;
+        let recording = Mutex::new(Recording {
+            samples: vec![0.1; rate],
+            speech: Vec::from([0..rate]),
+            ..Recording::default()
+        });
+        let mut transcript = StreamingTranscript::new(rate);
+        let mut update = |size, hypothesis: &str| {
+            let mut buffer = recording.lock().unwrap();
+            buffer.samples.resize(size, 0.1);
+            buffer.speech[0].end = size;
+            drop(buffer);
+            transcript
+                .update(&recording, false, |_, _| Ok(hypothesis.into()))
+                .unwrap()
+        };
+        assert_eq!(update(rate, "Открой проект и проверь"), None);
+        assert_eq!(
+            update(rate * 2, "Открой проект и посмотри").as_deref(),
+            Some("Открой проект и")
+        );
+        assert_eq!(
+            update(rate * 3, "Открой мой проект и посмотри документ"),
+            None
+        );
+        transcript
+            .update(&recording, true, |_, _| {
+                Ok("Открой мой проект и посмотри документ.".into())
+            })
+            .unwrap();
+        assert_eq!(transcript.stable, "Открой проект и посмотри документ.");
     }
 
     #[test]
@@ -639,6 +836,18 @@ mod tests {
             for setting in [language, Language::Auto] {
                 let mut decoder = create_decoder(&fixtures.join(MODEL_FILE)).unwrap();
                 let control = AtomicU8::new(0);
+                let mut vad = create_voice_detector(
+                    &Path::new(env!("CARGO_MANIFEST_DIR")).join(VAD_RESOURCE),
+                )
+                .unwrap();
+                let noise: Vec<_> = (0..SAMPLE_RATE * 2)
+                    .map(|i| (i as f32 * 0.026).sin() * 0.018)
+                    .collect();
+                assert!(
+                    transcribe_voice(&mut vad, &mut decoder, &noise, setting, &control, true)
+                        .unwrap()
+                        .is_empty()
+                );
                 let mut stream = StreamingTranscript::new(SAMPLE_RATE);
                 let prefix = SAMPLE_RATE * 2;
                 let recording = Mutex::new(Recording {
@@ -647,20 +856,33 @@ mod tests {
                     ..Recording::default()
                 });
                 let partial = stream
-                    .update(&recording, false, |audio| {
-                        transcribe(&mut decoder, audio, setting, &control)
+                    .update(&recording, false, |audio, committed| {
+                        transcribe_voice(
+                            &mut vad,
+                            &mut decoder,
+                            audio,
+                            setting,
+                            &control,
+                            committed,
+                        )
                     })
-                    .unwrap()
-                    .expect("live transcript before stop");
-                assert!(!partial.is_empty());
+                    .unwrap();
+                assert!(partial.is_none());
                 {
                     let mut buffer = recording.lock().unwrap();
                     buffer.samples.clone_from(&samples);
                     buffer.speech[0].end = samples.len();
                 }
                 stream
-                    .update(&recording, true, |audio| {
-                        transcribe(&mut decoder, audio, setting, &control)
+                    .update(&recording, true, |audio, committed| {
+                        transcribe_voice(
+                            &mut vad,
+                            &mut decoder,
+                            audio,
+                            setting,
+                            &control,
+                            committed,
+                        )
                     })
                     .unwrap();
                 let text = stream.stable;

@@ -1,3 +1,4 @@
+import { ProjectFileList } from './components/project-file-list';
 import { Braces, CalendarClock, FileText, Grid2X2, List, ListFilter, Package, Palette, Plug, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Alert } from './components/arc/alert/alert';
@@ -15,7 +16,7 @@ const titles = {
   plugins: 'Plugins', scheduled: 'Scheduled', customize: 'Customize',
 };
 
-export function SidebarPage({ view, projects, activity, projectError, chat, picking, artifactRevision, onOpenProject, onPickProject, onNewProject, onPinProject, onProjectAction, onSettings, onExtensions, onUseSkill, onDeactivate, project, connector, onPreview, onStartDesign, onStartArtifact }: {
+export function SidebarPage({ view, projects, activity, projectError, chat, picking, artifactRevision, onOpenProject, onPickProject, onNewProject, onPinProject, onProjectAction, onRenameProject, onSettings, onExtensions, onUseSkill, onDeactivate, project, connector, onPreview, onStartDesign, onStartArtifact }: {
   view: Exclude<View, 'session'>;
   projects: string[];
   activity: ProjectActivity;
@@ -32,6 +33,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
   onPickProject: () => void;
   onNewProject: () => void;
   onProjectAction: (folder:string,action:ProjectAction)=>void;
+  onRenameProject: (folder: string, name: string) => void;
   onPinProject: (project: string) => void;
   onSettings: () => void;
   onExtensions: () => void;
@@ -43,7 +45,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
     case 'projects':
       content = <>
         {projectError && <p className="activity-error" role="alert">{projectError}</p>}
-        <ProjectCatalog mode={chat.mode} onAction={onProjectAction} projects={projects} activity={activity} busy={picking} onOpen={onOpenProject}
+        <ProjectCatalog mode={chat.mode} onAction={onProjectAction} onRename={onRenameProject} projects={projects} activity={activity} busy={picking} onOpen={onOpenProject}
           onNew={onNewProject} onPick={onPickProject} onPin={onPinProject} />
       </>;
       break;
@@ -215,7 +217,9 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
       </details>
     </div>}
     {result?.library ? (
-      files.length ? <ul className={design ? "catalog" : "catalog artifact-library"} data-grid={grid || undefined}>
+      files.length ? !grid ? <ProjectFileList rows={files.map(file => ({
+        id: JSON.stringify([file.project, file.path]), content: <ArtifactCard file={file} onPreview={onPreview} showSource />
+      }))} /> : <ul className={design ? "catalog" : "catalog artifact-library"} data-grid={grid || undefined}>
         {files.map(file => <li key={JSON.stringify([file.project, file.path])}>
           <ArtifactCard file={file} onPreview={onPreview} compact={grid} gallery={grid} showSource />
         </li>)}

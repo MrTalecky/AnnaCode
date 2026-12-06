@@ -71,7 +71,25 @@ function projectMention(text: string, caret: number) {
   return { start: caret - query.length - 1, end, query };
 }
 
-export function Composer({ projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onUseSkill, focusOnMount = true }: {
+function contextualFollowUp(entries: Chat['entries']) {
+  const turn = entries.slice(entries.findLastIndex(entry => entry.kind === 'user'));
+  const prompt = turn[0];
+  const answer = turn.findLast(entry => entry.kind === 'agent' && entry.complete && entry.text.trim());
+  if (prompt?.kind !== 'user' || answer?.kind !== 'agent') return;
+  const russian = /[А-Яа-яЁё]/u.test(prompt.text + answer.text);
+  const audit = turn.findLast(entry => entry.kind === 'code-audit' && entry.status === 'complete');
+  if (audit?.status === 'complete' && audit.report.rows.some(row => row.status === 'issue')) {
+    return russian ? 'Объясни, почему проверка не прошла и что нужно исправить.' : 'Explain why the check failed and what needs to change.';
+  }
+  if (/(?:осталось|следующ(?:ий|им) шаг)|\b(?:next step|still need)\b/iu.test(answer.text)) {
+    return russian ? 'Какой следующий шаг и что для него нужно?' : 'What is the next step, and what does it require?';
+  }
+  if (/\[[^\]\n]+\]\([^)\n]+\)/u.test(answer.text)) {
+    return russian ? 'Приведи ключевые выдержки из источников, которые подтверждают вывод.' : 'Show the key excerpts that support the conclusion.';
+  }
+}
+
+export function Composer({ projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
   chat: Chat; live: LiveChat; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -85,21 +103,32 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
   focusOnMount?: boolean;
   onPlan: (mode: string) => void; onOutput: (output?: OutputChoice) => void; onClearSkill: () => void;
   showStarterPrompts: boolean;
+  onStarter: (name?: string) => void;
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
-  onDraft: (prompt: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string) => void;
+  onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string) => void;
   onAnswer: (questionId: string, choice: number | 'skip') => void;
   onSendNow: () => void; onQueued: (input: QueuedMessage, edit: boolean) => void; onStop: () => void; onModelSettings: (trigger?: HTMLElement) => void;
 }) {
   const editor = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   const form = useRef<HTMLFormElement>(null);
-  const suggestionId = useId();
   const templatesId = useId();
   const projectFilesId = useId();
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
-  const [confirmBypass, setConfirmBypass] = useState(false);
+  const [bypassAnchor, setBypassAnchor] = useState<{ x: number; y: number }>();
+  const starter = starters.find(item => item.title === chat.starter);
   const permissionTrigger = useRef<HTMLButtonElement>(null);
   const cancelBypass = useRef<HTMLButtonElement>(null);
+  const bypassOpen = !!bypassAnchor;
+  useEffect(() => {
+    if (!bypassOpen) return;
+    function reposition() {
+      const bounds = permissionTrigger.current?.getBoundingClientRect();
+      if (bounds) setBypassAnchor({ x: bounds.left + bounds.width / 2, y: bounds.top });
+    }
+    window.addEventListener('resize', reposition);
+    return () => window.removeEventListener('resize', reposition);
+  }, [bypassOpen]);
   const [caret, setCaret] = useState<number | null>(null);
   const [mentionsDismissed, setMentionsDismissed] = useState(false);
   const [fileIndex, setFileIndex] = useState(0);
@@ -137,9 +166,10 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
   const [choosingFiles, setChoosingFiles] = useState(false);
   const [attachmentError, setAttachmentError] = useState('');
   const blocked = disabled || choosingFiles || !chat.connection.model.trim();
+  const withStarter = (text: string) => starter ? starter.prompt + text : text;
   const voice = useVoiceDictation(preferences.language, (text, send) => {
     const full = appendDictation(chat.prompt, text);
-    if (send && !blocked) onSend(full);
+    if (send && !blocked) { onSend(withStarter(full)); onStarter(); }
     else onDraft(full);
     editor.current?.focus();
   });
@@ -149,7 +179,12 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
   const templateQuery = !question && !blocked && !waveform && !templatesDismissed ? /^\/([a-z]*)$/i.exec(display) : null;
   const templates = templateQuery ? promptTemplates.filter(item => item.name.startsWith(templateQuery[1].toLowerCase())) : [];
   const activeTemplate = Math.min(templateIndex, templates.length - 1);
-  const suggestion = !blocked && !live.running && !waveform && !display ? question?.suggested_reply : null;
+  const suggestionKey = question?.id ?? chat.entries.findLast(entry => entry.kind === 'agent' && entry.complete)?.id;
+  const suggestion = suggestionKey && suggestionKey !== chat.consumedSuggestion
+    && !blocked && !live.running && !waveform && !display
+    ? question?.suggested_reply ?? (!incognito && !question && !files.length && !starter && !chat.queued?.length
+      ? contextualFollowUp(chat.entries) : undefined)
+    : undefined;
 
   const project = chat.folder;
   const remaining = attachmentLimit - files.length;
@@ -214,7 +249,10 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
     event.preventDefault();
     if (blocked) return;
     if (capturing) { void voice.finish(true); return; }
-    if (voice.phase === 'idle' && (chat.prompt.trim() || (!question && files.length))) onSend(chat.prompt);
+    if (voice.phase === 'idle' && (chat.prompt.trim() || (!question && files.length))) {
+      onSend(withStarter(chat.prompt));
+      onStarter();
+    }
   }
 
   async function addAttachments(load: () => Promise<ChatAttachment[]>, onAdded?: () => void) {
@@ -279,11 +317,9 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
     editor.current?.focus();
   }
 
-  function applyStarter(prompt: string, skill?: SelectedSkill) {
-    if (skill) onUseSkill(skill, prompt);
-    else onDraft(prompt);
+  function showStarter(choice: (typeof starters)[number]) {
+    onStarter(choice.title);
     editor.current?.focus();
-    editor.current?.setSelectionRange(prompt.length, prompt.length);
   }
 
   function onEditorKey(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -324,9 +360,14 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
         return;
       }
     }
+    if (event.key === 'Escape' && suggestion && !question) {
+      event.preventDefault();
+      onDraft(chat.prompt, suggestionKey);
+      return;
+    }
     if (event.key === 'Tab' && suggestion && !event.repeat && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
-      onDraft(suggestion);
+      onDraft(suggestion, suggestionKey);
       return;
     }
     if (event.key !== 'Enter'
@@ -414,6 +455,10 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
           <span>/{template.name}</span><small>{template.description}</small>
         </li>)}
       </ul>}
+      {starter && <div className="composer-skill">
+        <span className="composer-starter-chip" title={starter.prompt.trim()}><starter.Icon size={14} aria-hidden="true" />{starter.title}</span>
+        <Button type="button" size="sm" variant="ghost" aria-label="Clear prompt starter" onClick={() => { onStarter(); editor.current?.focus(); }}><X size={14} aria-hidden="true" /></Button>
+      </div>}
       {chat.skill && <div className="composer-skill">
         <ChatContextChip kind={chat.skill.kind ?? 'skill'} name={chat.skill.name} />
         <Button type="button" size="sm" variant="ghost" aria-label={chat.skill.kind === 'agent' ? 'Clear agent' : 'Clear skill'}
@@ -434,7 +479,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
       {attachmentError && <p className="attachment-error" role="alert">{attachmentError}</p>}
       <div className={styles.field}>
         <Textarea ref={editor} className={`composer-field ${voice.preview ? styles.masked : ''}`} label="Task" value={display}
-          aria-describedby={suggestion ? suggestionId : undefined} aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
+          aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
           aria-activedescendant={mention && !choosingFiles && activeFile >= 0 ? `${projectFilesId}-${activeFile}` : templates.length ? `${templatesId}-${activeTemplate}` : undefined} data-suggested={suggestion ? '' : undefined} readOnly={capturing}
           placeholder={waveform ? 'Your words appear here…' : suggestion ?? (question ? 'Reply to the agent…' : chat.mode === 'code' ? 'Ask about your code or describe a change…' : 'Ask anything…')}
           autoFocus={focusOnMount && chat.entries.length === 0} rows={1}
@@ -467,22 +512,18 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
         {voice.preview && <div ref={mirror} className={`${styles.words} chat-font`} aria-hidden="true">
           {chat.prompt}{chat.prompt && !/\s$/u.test(chat.prompt) ? ' ' : ''}
           {(voice.preview.match(/\S+|\s+/gu) ?? []).map((part, index) => /^\s/u.test(part) ? part
-            : <span key={`${index}:${part}`} className={styles.word}>{part}</span>)}
+            : <span key={`${index}:${part}`} className={styles.word} data-dictated-word>{part}</span>)}
         </div>}
       </div>
+      {capturing && <VoiceMound level={voice.level} listening={voice.phase === 'listening'} words={mirror} preview={voice.preview} />}
       {waveform && <div className={styles.voiceLine} aria-label="Voice input">
-        <VoiceMound level={voice.level} listening={voice.phase === 'listening'} />
         <span className={styles.status} role="status">{status}</span>
+        {voice.phase === 'listening' && <span className={styles.timer} aria-hidden="true">
+          {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, '0')}
+        </span>}
         {voice.phase === 'downloading' && <progress className={styles.progress} aria-label="Voice model download" max={1} value={voice.progress} />}
       </div>}
       {voice.error && <div className={styles.error} role="alert">{voice.error}</div>}
-      {suggestion && <div className="suggestion-row">
-        <span className="suggestion-description" id={suggestionId}>Suggested reply. {suggestion} Press Tab to insert it as a draft.</span>
-        <Button type="button" variant="ghost" size="sm" className="insert-suggestion"
-          onClick={() => { onDraft(suggestion); editor.current?.focus(); }}>
-          Use suggestion <kbd>Tab</kbd>
-        </Button>
-      </div>}
       <div className="composer-actions">
         <div className="composer-left">
           {!incognito && <DropdownMenu.Root open={actionsOpen} onOpenChange={setActionsOpen}>
@@ -587,8 +628,10 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="end" sideOffset={8}>
             <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : chat.bypassPermissions ? 'bypass' : 'manual'} onValueChange={mode => {
-              if (mode === 'bypass') setConfirmBypass(true);
-              else onPlan(mode);
+              if (mode === 'bypass') {
+                const bounds = permissionTrigger.current?.getBoundingClientRect();
+                if (bounds) setBypassAnchor({ x: bounds.left + bounds.width / 2, y: bounds.top });
+              } else onPlan(mode);
             }}>
               <DropdownMenu.RadioItem value="manual" className="chat-context-item permission-mode-option">
                 <span><strong>Manual</strong><small>Ask before edits and commands</small></span>
@@ -605,9 +648,10 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
             </DropdownMenu.RadioGroup>
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}
-        <Dialog open={confirmBypass} onOpenChange={setConfirmBypass}>
+        <Dialog open={!!bypassAnchor} onOpenChange={open => { if (!open) setBypassAnchor(undefined); }}>
           <DialogContent className="permission-confirmation" title="Enable bypass permissions?"
-            description="Edits and commands will run without approval in this session."
+            description="Edits and commands will run without approval."
+            style={bypassAnchor ? { '--approval-x': `${bypassAnchor.x}px`, '--approval-y': `${bypassAnchor.y}px` } as React.CSSProperties : undefined}
             onOpenAutoFocus={event => {
               event.preventDefault();
               cancelBypass.current?.focus();
@@ -616,25 +660,21 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
               event.preventDefault();
               permissionTrigger.current?.focus();
             }}>
-            <div className="permission-scope">
-              <Shield size={16} aria-hidden="true" />
-              <span>{chat.folder ? 'Workspace' : 'Session'}</span><code title={chat.worktree ?? chat.folder ?? chat.title}>{chat.worktree ?? chat.folder ?? chat.title}</code>
-            </div>
             <div className="dialog-actions">
-              <Button ref={cancelBypass} type="button" variant="secondary" onClick={() => setConfirmBypass(false)}>Cancel</Button>
+              <Button ref={cancelBypass} type="button" variant="secondary" onClick={() => setBypassAnchor(undefined)}>Cancel</Button>
               <Button type="button" disabled={disabled || live.running || chat.connection.chatOnly}
-                onClick={() => { onPlan('bypass'); setConfirmBypass(false); }}>Enable bypass</Button>
+                onClick={() => { onPlan('bypass'); setBypassAnchor(undefined); }}>Enable bypass</Button>
             </div>
           </DialogContent>
         </Dialog>
       </div>
     </div>
-    {showStarterPrompts && !display && !files.length && !waveform && !chat.skill && !live.running &&
+    {showStarterPrompts && !starter && !display && !files.length && !waveform && !chat.skill && !live.running &&
       <div className="composer-starters" role="group" aria-label="Start with a prompt or skill">
-        {starters.map(({ title, Icon, prompt }) => <Button key={title} type="button" size="sm" variant="ghost"
-          disabled={disabled} onClick={() => applyStarter(prompt)}><Icon size={15} aria-hidden="true" />{title}</Button>)}
+        {starters.map(choice => <Button key={choice.title} type="button" size="sm" variant="ghost"
+          disabled={disabled} onClick={() => showStarter(choice)}><choice.Icon size={15} aria-hidden="true" />{choice.title}</Button>)}
         {showSkills && skills.slice(0, 2).map(skill => <Button key={`${skill.folder}:${skill.id}`} type="button" size="sm" variant="ghost"
-          title={`Use skill: ${skill.name}`} disabled={disabled} onClick={() => applyStarter(`Use ${skill.name} to help me with `, skill)}>
+          title={`Use skill: ${skill.name}`} disabled={disabled} onClick={() => { onUseSkill(skill, ''); editor.current?.focus(); }}>
           <Sparkles size={15} aria-hidden="true" />{skill.name}
         </Button>)}
       </div>}

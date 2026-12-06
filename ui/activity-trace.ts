@@ -1,6 +1,6 @@
 import type { AgentEvent, ReviewVerdict, ScenarioActivity, ScenarioChange, ScenarioStepResult, SourceRoute, SubagentEvent, SubagentOutcome, ToolStatus, WebSearchAttempt } from './desktop';
 
-export type TraceOutcome = 'running' | 'complete' | 'prepared' | 'waiting' | 'canceled' | 'failed' | 'interrupted';
+export type TraceOutcome = 'running' | 'complete' | 'prepared' | 'paused' | 'waiting' | 'canceled' | 'failed' | 'interrupted';
 
 export type ToolActivity = {
   id: string;
@@ -93,6 +93,7 @@ export type TraceStep =
   | ModelActivity
   | ReasoningActivity
   | ContextActivity
+  | { id: string; kind: 'workspace-inspection'; at: number; paths: string[] | null; sources?: string[]; incomplete: boolean }
   | SubagentActivity
   | BrowserScenarioActivity
   | ({ id: string; kind: 'output-selected'; at: number } & Omit<Extract<AgentEvent, { type: 'output_selected' }>, 'type'>)
@@ -123,7 +124,24 @@ export function isEmptyReplyError(text: string) {
   return text.startsWith('The model did not return a reply.');
 }
 
-type FileAction = { verb: 'Read' | 'Edit' | 'Write'; path: string; lineDelta?: number };
+type FileAction = { verb: 'Read' | 'Edit' | 'Write'; path: string; lineDelta?: number; lines?: { added: number; removed: number } };
+
+function replacementLines(before: string, after: string) {
+  const lines = (text: string) => text.replace(/\r\n/g, '\n').match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const original = lines(before), updated = lines(after);
+  if (original.length * updated.length > 250_000) return;
+  const common = new Uint32Array(updated.length + 1);
+  for (const line of original) {
+    let diagonal = 0;
+    for (let column = 1; column < common.length; column++) {
+      const above = common[column];
+      common[column] = line === updated[column - 1] ? diagonal + 1 : Math.max(above, common[column - 1]);
+      diagonal = above;
+    }
+  }
+  const unchanged = common[updated.length];
+  return { added: updated.length - unchanged, removed: original.length - unchanged };
+}
 
 export function fileAction(name: string, input: string): FileAction | undefined {
   if (name !== 'read_file' && name !== 'replace_text' && name !== 'write_artifact') return;
@@ -136,7 +154,8 @@ export function fileAction(name: string, input: string): FileAction | undefined 
   const lineBreaks = (text: string) => text.split('\n').length - 1;
   const lineDelta = typeof args.before === 'string' && typeof args.after === 'string'
     ? lineBreaks(args.after) - lineBreaks(args.before) : undefined;
-  return { verb: 'Edit', path, lineDelta };
+  return { verb: 'Edit', path, lineDelta, lines: typeof args.before === 'string' && typeof args.after === 'string'
+    ? replacementLines(args.before, args.after) : undefined };
 }
 
 const displayLimit = 12_000;

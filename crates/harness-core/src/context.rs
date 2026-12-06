@@ -63,10 +63,11 @@ impl Context {
         tools: &[ToolSpec],
         host: &impl Host,
         cancel: &CancellationToken,
+        prefer_compaction: bool,
     ) -> Result<Option<Vec<Message>>, String> {
         let history = &messages[1..];
         let current = self.project(messages);
-        if self.failed {
+        if self.failed && !prefer_compaction {
             return Ok(current);
         }
         let fixed: usize = tools
@@ -78,7 +79,7 @@ impl Context {
         let before = fixed + request_tokens(current.as_deref().unwrap_or(messages));
         // Leave headroom for the reply and provider-specific framing in the estimated window.
         let trigger = self.window - self.window / 4;
-        if before <= trigger {
+        if before <= trigger && !prefer_compaction {
             return Ok(current);
         }
 
@@ -88,17 +89,30 @@ impl Context {
             .map_or(0, |checkpoint| checkpoint.covered);
         let groups = message_groups(&history[covered..]);
         let summary_budget = (self.window / 9).min(1_200);
-        let fixed_with_anchor =
-            fixed + message_tokens(&messages[0]) + request_tokens(&history[self.protected.clone()]);
+        let fixed_with_anchor = fixed + message_tokens(&messages[0]) + history.iter().enumerate()
+            .filter(|(index, message)| pinned(*index, message, &self.protected))
+            .map(|(_, message)| message_tokens(message))
+            .sum::<usize>();
         let tail_budget = trigger.saturating_sub(fixed_with_anchor + summary_budget + 32);
-        let protected_in_tail = self.protected.start.saturating_sub(covered)
-            ..self.protected.end.saturating_sub(covered);
-        let advance = choose_prefix(
-            &history[covered..],
-            &groups,
-            &protected_in_tail,
-            tail_budget,
-        );
+        let size_cutoff = if before > trigger {
+            choose_prefix(&history[covered..], &groups, &self.protected, covered, tail_budget)
+        } else {
+            0
+        };
+        // At work milestones, shorten a substantial prefix while keeping the four
+        // latest groups verbatim. A healthy request can proceed without compaction.
+        let milestone_cutoff = if prefer_compaction && groups.last().is_some_and(|group| group.end == history.len() - covered) {
+            groups.iter().rev().nth(4).map_or(0, |group| {
+                let removable = (0..group.end)
+                    .filter(|index| !pinned(covered + index, &history[covered + index], &self.protected))
+                    .map(|index| message_tokens(&history[covered + index]))
+                    .sum::<usize>();
+                if removable >= summary_budget + 512 { group.end } else { 0 }
+            })
+        } else {
+            0
+        };
+        let advance = size_cutoff.max(milestone_cutoff);
         if advance == 0 || summary_budget < 96 {
             return Ok(current);
         }
@@ -145,14 +159,20 @@ impl Context {
             summary: checkpoint.summary.clone(),
         });
         self.checkpoint = Some(checkpoint);
+        self.failed = false;
         Ok(Some(next))
     }
 
-    fn project(&self, messages: &[Message]) -> Option<Vec<Message>> {
+    pub(crate) fn project(&self, messages: &[Message]) -> Option<Vec<Message>> {
         self.checkpoint
             .as_ref()
             .map(|checkpoint| projected_messages(messages, checkpoint, &self.protected))
     }
+}
+
+fn pinned(index: usize, message: &Message, protected: &Range<usize>) -> bool {
+    protected.contains(&index)
+        || (index >= protected.end && matches!(message, Message::User(_) | Message::UserWithFiles { .. }))
 }
 
 fn projected_messages(
@@ -172,10 +192,9 @@ fn projected_messages(
             checkpoint.summary,
         )),
     ];
-    let pinned_end = protected.end.min(checkpoint.covered);
-    if protected.start < pinned_end {
-        request.extend_from_slice(&history[protected.start..pinned_end]);
-    }
+    request.extend(history[..checkpoint.covered].iter().enumerate()
+        .filter(|(index, message)| pinned(*index, message, protected))
+        .map(|(_, message)| message.clone()));
     request.extend_from_slice(&history[checkpoint.covered..]);
     request
 }
@@ -207,6 +226,7 @@ fn choose_prefix(
     history: &[Message],
     groups: &[Range<usize>],
     protected: &Range<usize>,
+    covered: usize,
     tail_budget: usize,
 ) -> usize {
     if groups.last().is_none_or(|last| last.end != history.len()) {
@@ -224,7 +244,7 @@ fn choose_prefix(
     for (index, group) in groups.iter().rev().enumerate() {
         let width: usize = group
             .clone()
-            .filter(|index| !protected.contains(index))
+            .filter(|index| !pinned(covered + index, &history[*index], protected))
             .map(|index| message_tokens(&history[index]))
             .sum();
         if index > 0 && tail + width > tail_budget {
@@ -591,6 +611,7 @@ mod tests {
                 &[],
                 &RecordingHost::default(),
                 &CancellationToken::new(),
+                false,
             )
             .await
             .unwrap()
@@ -649,7 +670,7 @@ mod tests {
         messages.push(Message::User("Continue.".into()));
         assert_eq!(
             context
-                .prepare(&provider, &messages, &[], &host, &cancel)
+                .prepare(&provider, &messages, &[], &host, &cancel, false)
                 .await
                 .unwrap_err(),
             "Turn canceled."

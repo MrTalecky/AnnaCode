@@ -2,10 +2,12 @@ import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, 
 import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground } from './desktop';
 import { TurnEntries } from './components/turn-entries';
+import { CodeAuditCard } from './components/code-audit-card';
+import { codeAuditId, codeAuditReport, pendingAuditTasks } from './code-audit';
 import { PanelDivider } from './components/panel-divider';
 import { WorkspaceMark } from './components/workspace-mark';
 import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Play, X } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -28,6 +30,7 @@ import { SettingsDialog, type SettingsTab } from './components/settings-dialog';
 import { ProjectActionDialog, type ProjectAction } from './components/project-actions';
 import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
 import type { ProjectActivity } from './components/project-catalog';
+import { TranscriptRail } from './components/transcript-rail';
 import { WorkspaceSearch } from './components/workspace-search';
 import { SessionLayout, SessionSplitPicker, readSplitPair, splitPairKey, type SplitPair } from './components/session-split';
 import { addScenarioEvent, addSubagentEvent, fileAction, isEmptyReplyError, recordReasoning, scenarioAttempt, traceText, type BrowserScenarioActivity, type SubagentActivity, type TraceEntry, type TraceOutcome, type TraceStep } from './activity-trace';
@@ -60,6 +63,8 @@ function ProjectDate({ at }: { at?: number }) {
 }
 
 type Location = { chatId: string; view: View; project?: string; connector?: string };
+const SavedFolder = lazy(() => import('./components/react-bits/Folder/Folder'));
+
 const sidebarKey = 'agent-harness/sidebar-hidden';
 const projectActivityKey = 'agent-harness/projects/activity/v1';
 
@@ -90,8 +95,7 @@ function isAboveLatest(element: HTMLElement) {
   return element.scrollHeight - element.scrollTop - element.clientHeight > 64;
 }
 
-function App() {
-  const [initial] = useState(restoreChats);
+function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> }) {
   const [theme, setTheme] = useState<ThemePreference>(initialTheme);
   const [chats, setChats] = useState(initial.chats);
   const latestChats = useRef(chats);
@@ -134,15 +138,16 @@ function App() {
   const [menuError, setMenuError] = useState('');
   const [projectError, setProjectError] = useState('');
   const [projectSettingsRequest, setProjectSettingsRequest] = useState<{ folder: string }>();
-  const [projectAction,setProjectAction] = useState<{folder:string;action:"rename"|"delete"}>();
+  const [projectAction,setProjectAction] = useState<{folder:string;action:"delete"}>();
   const [catalogProjectOpen, setCatalogProjectOpen] = useState<'hub'|'code'|false>(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchRevision, setSearchRevision] = useState(0);
   const searchTrigger = useRef<HTMLElement | null>(null);
   const searchMessage = useRef<HistoryAnchor | undefined>(undefined);
-  const [chatAction, setChatAction] = useState<{ id: string; action: Exclude<Extract<ChatAction, string>, 'pin' | 'archive' | 'restore' | 'open-in-split'> } | null>(null);
+  const [chatAction, setChatAction] = useState<{ id: string; action: Exclude<Extract<ChatAction, string>, 'pin' | 'archive' | 'restore' | 'open-in-split' | 'rename'> } | null>(null);
   const [picking, setPicking] = useState(false);
   const [storageError, setStorageError] = useState(false);
+  const [savedVisual, setSavedVisual] = useState<string>();
   const [artifactRevision, setArtifactRevision] = useState(0);
   const initialProject = initial.chats.find(item => item.id === initial.active)?.folder;
   const [view, setView] = useState<View>(() => initialProject && projectActivity[initialProject]?.rootChatId === initial.active
@@ -275,11 +280,15 @@ function App() {
   const catalogFolders = [...new Set([...knownProjects, ...chats.flatMap(item => item.folder ? [item.folder] : [])])];
   const groups = [...new Set(chats.flatMap(item => item.group ? [item.group] : []))].sort((a, b) => a.localeCompare(b));
   const projects = catalogFolders.filter(folder => !projectActivity[folder]?.removed && !projectActivity[folder]?.archived);
-  const chatMenu = { projects, groups, activity: projectActivity };
+  function renameProject(folder: string, name: string) {
+    setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], name } }));
+  }
+  const chatMenu = { projects, groups, activity: projectActivity, renameProject,
+    renameChat: (id: string, title: string) => updateChat(id, { title, renamed: true, titlePending: false }) };
   function manageProject(folder:string, action:ProjectAction) {
     if (action === 'pin') { pinProject(folder); return; }
     if (action === 'edit') { setProjectSettingsRequest({ folder }); openProject(folder); return; }
-    if (action === 'rename' || action === 'delete') { setProjectAction({folder,action}); return; }
+    if (action === 'delete') { setProjectAction({folder,action}); return; }
     setProjectActivity(items => ({...items, [folder]: {...items[folder], archived:action === 'archive'}}));
     if (action === 'archive' && selectedProject === folder) navigate('projects');
   }
@@ -287,6 +296,13 @@ function App() {
   const exists = (location: Location) => chats.some(item => item.id === location.chatId);
   const canBack = navigation.back.some(exists);
   const canForward = navigation.forward.some(exists);
+  const firstAudit = workspacePreferences.codeAudit === undefined
+    ? chats.reduce<Extract<Entry, { kind: 'code-audit'; status: 'complete' }> | undefined>((first, item) => {
+        for (const entry of item.entries) {
+          if (entry.kind === 'code-audit' && entry.status === 'complete' && (!first || entry.at < first.at)) first = entry;
+        }
+        return first;
+      }, undefined) : undefined;
   const canExport = !incognito && (chat.entries.some(entry => entry.kind === 'agent' || entry.kind === 'agent-message' || entry.kind === 'chat-card' || entry.kind === 'task-start' || entry.kind === 'user' || entry.kind === 'decision') || !!recoveredQuestion);
 
   useLayoutEffect(() => {
@@ -376,9 +392,9 @@ function App() {
   }, [initial]);
 
   useEffect(() => {
-    function save() {
+    async function save() {
       try {
-        storeChats(chats, active);
+        await storeChats(chats, active);
         for (const [session, turn] of awaitingStorage.current) {
           if (!chats.find(c => c.id === session)?.entries.some(e => e.kind === 'trace' && e.id === 'background-' + turn && e.outcome !== 'running' && e.outcome !== 'interrupted')) continue;
           void acknowledgeBackground(session, turn).then(() => {
@@ -962,16 +978,13 @@ function App() {
       updateChat(chatId, item => ({ pinned: !item.pinned }));
       return;
     }
+    if (action === 'rename') return;
     setPanel(null);
     setChatAction({ id: chatId, action });
   }
 
-  async function confirmChatAction(title: string) {
-    if (!chatAction || !actionChat || (chatAction.action !== 'rename' && chatAction.action !== 'delete')) return;
-    if (chatAction.action === 'rename') {
-      updateChat(actionChat.id, { title, renamed: true, titlePending: false });
-      return;
-    }
+  async function confirmChatAction() {
+    if (!chatAction || !actionChat || chatAction.action !== 'delete') return;
     const removed = actionChat.id;
     if (activeTurns.current.has(removed) || creating.current.has(removed) || picking) {
       throw new Error('Wait for the current operation to finish before deleting this conversation.');
@@ -1096,7 +1109,8 @@ function App() {
       if (!selected) return false;
       const folder = selected;
       const root = request.kind === 'new' && target.mode === 'code';
-      setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], openedAt: Date.now(), removed: false, archived: false, ...(root ? { rootChatId: target.id } : {}) } }));
+      setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], openedAt: Date.now(), removed: false, archived: false, ...(root ? { rootChatId: target.id } : {}),
+        ...(request.kind === 'new' && request.chooseLocation && request.name ? { name: request.name } : {}) } }));
       setKnownProjects(items => items.includes(folder) ? items : [...items, folder]);
       if (isNew) setChats(items => [{ ...target, folder }, ...items]);
       else updateChat(target.id, { folder });
@@ -1373,7 +1387,7 @@ function App() {
     }));
   }
 
-  async function submitTurn(chat: Chat, input: QueuedMessage, source: 'draft' | 'queue' | 'repeat' | 'decision' | 'skip' | 'review' | 'schedule', resume = false, reviewWorkspace?: string) {
+  async function submitTurn(chat: Chat, input: QueuedMessage, source: 'draft' | 'queue' | 'repeat' | 'decision' | 'skip' | 'review' | 'schedule' | 'continue', resume = false, reviewWorkspace?: string) {
     const chatId = chat.id;
     const incognito = privateId.current === chatId;
     const backgroundCommand = /^\/background(?:\s+|$)/i;
@@ -1473,12 +1487,23 @@ function App() {
     }
     let replyTo = input.id;
     const inputs = [input];
+    const auditId = codeAuditId(input.id);
+    const priorAuditTasks = pendingAuditTasks(chat.entries);
     const tools = new Map<string, string>();
     const turnArtifacts = new Set<string>();
     function receive(event: AgentEvent) {
       if (!isCurrent()) return;
       if (event.type !== 'text') flushText();
       switch (event.type) {
+        case 'code_audit_started':
+          append(chatId, { id: auditId, kind: 'code-audit', at: Date.now(), status: 'running' });
+          break;
+        case 'code_audit_finished': {
+          const report = codeAuditReport(event.evidence, [...priorAuditTasks, prompt, ...inputs.slice(1).map(item => item.text)], trace.steps);
+          updateChat(chatId, chat => ({ entries: chat.entries.map(entry => entry.id === auditId
+            ? { id: auditId, kind: 'code-audit', at: Date.now(), status: 'complete', report } : entry) }));
+          break;
+        }
         case 'chat_history_requested': {
           if (incognito) break;
           let result;
@@ -1497,6 +1522,16 @@ function App() {
           updateChat(chatId, current => current.entries.some(item =>
             item.kind === 'connector-suggestion' && item.suggestion.id === entry.suggestion.id
           ) ? {} : { entries: [...current.entries, entry] });
+          break;
+        }
+        case 'workspace_inspection': {
+          const previous = trace.steps.findLast(step => step.kind === 'workspace-inspection' && step.paths === null);
+          if (previous && event.paths !== null) {
+            updateTrace(trace.steps.map(step => step.id === previous.id
+              ? { ...previous, paths: event.paths, sources: event.sources, incomplete: event.incomplete } : step));
+          } else {
+            record({ id: id(), kind: 'workspace-inspection', at: elapsed(), paths: event.paths, sources: event.sources, incomplete: event.incomplete });
+          }
           break;
         }
         case 'context_compaction_started':
@@ -1738,11 +1773,11 @@ function App() {
     try {
       const preferences = readWorkspacePreferences();
       if (background) {
-        storeChats(latestChats.current.map(item => item.id === chatId && !item.entries.some(e => e.id === input.id)
+        await storeChats(latestChats.current.map(item => item.id === chatId && !item.entries.some(e => e.id === input.id)
           ? { ...item, ...registerInput(item) } : item), active);
       }
       const completion = await runTurn(chatId, connection,
-        { id: userEntry.id, prompt, background, bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
+        { id: userEntry.id, prompt, background, continuation: source === 'continue', code_audit: chat.mode === 'code' && !incognito && preferences.codeAudit !== 'off', bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code' && !!chat.folder,
           design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
           withheld_project_topics: incognito ? undefined : withheldTopicWords(prompt, preferences.suppressedTopics),
@@ -1762,12 +1797,12 @@ function App() {
         updateLive(chatId, { status: 'Working in background', streamingReply: undefined });
         return true;
       }
-      const { question: next, prepared } = completion;
+      const { question: next, prepared, paused } = completion;
       if (!isCurrent()) return;
       if (next) record({ id: next.id, kind: 'question', at: elapsed() });
-      updateTrace(trace.steps, next ? 'waiting' : prepared ? 'prepared' : 'complete');
-      if (prepared && !next) {
-        updateChat(chatId, current => current.queued?.length ? { queuePaused: true } : {});
+      updateTrace(trace.steps, next ? 'waiting' : paused ? 'paused' : prepared ? 'prepared' : 'complete');
+      if ((prepared || paused) && !next) {
+        updateChat(chatId, { queuePaused: true });
       }
       if (!incognito) setQuestions(items => ({ ...items, [chatId]: next }));
       if (next) append(chatId, { ...next, kind: 'decision' });
@@ -1801,12 +1836,13 @@ function App() {
       const canceled = details === 'Turn canceled.';
       updateTrace(trace.steps, canceled ? 'canceled' : 'failed');
       updateLive(chatId, { status: canceled ? 'Stopped' : 'Interrupted' });
+      updateChat(chatId, chat => ({ entries: chat.entries.filter(entry => entry.id !== auditId || entry.kind !== 'code-audit' || entry.status !== 'running') }));
       if (!canceled) append(chatId, { id: id(), kind: 'error', text: details });
       if (isEmptyReplyError(details)) {
         updateChat(chatId, { queuePaused: true });
         return;
       }
-      if (source === 'decision' || source === 'skip' || source === 'review' || source === 'schedule') return;
+      if (source === 'decision' || source === 'skip' || source === 'review' || source === 'schedule' || source === 'continue') return;
       const unsaved = inputs.map(message => ({ ...message, id: id() }));
       updateChat(chatId, current => {
         if (source === 'draft' && unsaved.length === 1 && !current.prompt.trim() && !current.attachments?.length) {
@@ -1986,7 +2022,13 @@ function App() {
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
                 {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
-                <TurnEntries code={chat.mode === "code"} entries={chat.entries} render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
+                <TurnEntries code={chat.mode === "code"} entries={chat.entries}
+                  onContinue={!incognito && !chat.archived && !state.running && !question && !workspaceHasTurn(chat) ? text => {
+                    void submitTurn(chat, { id: id(), text }, 'continue');
+                  } : undefined}
+                  onChanges={primary && chat.folder && !incognito ? () => openChanges() : undefined}
+                  onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? path => openProjectLink(chat, path) : undefined}
+                  render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
                   selected={primary && entry.id === browserPage?.id} onOpen={() => {
                     if (!primary) closeSplit(chat);
                     if (closedPageTabs.has(entry.id)) setClosedPageTabs(previous => {
@@ -1996,8 +2038,15 @@ function App() {
                     });
                     setPreviewTab({ chatId: chat.id, id: entry.id, focus: true });
                   }} />
-                  : entry.kind === 'artifact' ? <ArtifactCard compact key={entry.id} file={entry.file} onPreview={previewFile}
-                  selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} /> : <ActivityEntry code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} streaming={state.streamingReply === entry.id} pending={!chat.archived && !state.running && entry.id === question?.id}
+                  : entry.kind === 'code-audit' ? <CodeAuditCard key={entry.id} entry={entry}
+                    onChoice={entry.id === firstAudit?.id ? codeAudit => updateWorkspacePreferences({ codeAudit }) : undefined} />
+                  : entry.kind === 'artifact' ? <div key={entry.id}>
+                    {savedVisual === entry.id && !reduceMotion && <Suspense fallback={null}><div className="artifact-save-motion" inert aria-hidden="true">
+                      <SavedFolder intro draggable={false} size={.4} variant="solid" items={[{ title: entry.file.path.split('/').at(-1) }]} />
+                    </div></Suspense>}
+                    <ArtifactCard compact file={entry.file} onPreview={previewFile}
+                      selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} />
+                  </div> : <ActivityEntry code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} streaming={state.streamingReply === entry.id} pending={!chat.archived && entry.id === question?.id}
                   onSideQuestion={primary && canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
                     const text = entry.kind === 'chat-card' ? cardMarkdown(entry.card, entry.caption) : entry.text;
                     const anchor = { id: entry.id, role: entry.kind === 'user' ? 'You' : 'Agent', text: Array.from(text).slice(0, 800).join('') };
@@ -2022,7 +2071,9 @@ function App() {
                   }}
                   onSaveVisual={incognito || chat.archived || entry.kind !== 'chat-card' ? undefined : async (title, html) => {
                     const file = await saveVisualArtifact(chat.id, title, html);
-                    append(chat.id, { id: id(), kind: 'artifact', file });
+                    const artifactId = id();
+                    append(chat.id, { id: artifactId, kind: 'artifact', file });
+                    setSavedVisual(artifactId);
                     setArtifactRevision(revision => revision + 1);
                     previewFile(file);
                     return file;
@@ -2039,7 +2090,7 @@ function App() {
                         ? { ...step, saved: true } : step) } : item),
                   }))} />} />
                 <ApprovalDialog permission={state.permission} onDecide={(allow, forSession) => void decision(chat.id, allow, forSession)} />
-                {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived && !state.running} />}
+                {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived} />}
               </div>
             ) : (
               <div className="empty-lane tab-reveal" key={chat.id}>
@@ -2071,6 +2122,7 @@ function App() {
               </div>
             )}
           </div>
+          {!incognito && <TranscriptRail entries={chat.entries} transcript={sessionTranscript} />}
           {(primary ? showLatest : showSplitLatest) && <Button className="jump-latest" type="button" size="sm" variant="secondary" aria-label="Jump to latest message"
             title="Jump to latest message" onClick={() => {
               const element = sessionTranscript.current;
@@ -2089,10 +2141,10 @@ function App() {
           onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer', undefined, chat.id)}
           sources={workspacePreferences} onSourcePreferences={updateWorkspacePreferences}
           onSourceSettings={(tab, trigger) => openSettings(tab, trigger, chat.id)} onManagePlugins={() => navigate('plugins')}
-          projectName={chat.folder ? projectActivity[chat.folder]?.name : undefined} question={question} onPlan={mode => updateChat(chat.id, { plan: mode === 'plan', bypassPermissions: mode === 'bypass' })} onOutput={output => updateChat(chat.id, { output })}
+          projectName={chat.folder ? projectActivity[chat.folder]?.name : undefined} question={state.running ? undefined : question} onPlan={mode => updateChat(chat.id, { plan: mode === 'plan', bypassPermissions: mode === 'bypass' })} onOutput={output => updateChat(chat.id, { output })}
           onClearSkill={() => updateChat(chat.id, { skill: undefined })}
-          preferences={composerPreferences} onDraft={prompt => updateChat(chat.id, { prompt })}
-          showStarterPrompts={showStarterPrompts} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
+          preferences={composerPreferences} onDraft={(prompt, consumedSuggestion) => updateChat(chat.id, consumedSuggestion ? { prompt, consumedSuggestion } : { prompt })}
+          showStarterPrompts={showStarterPrompts} onStarter={starter => updateChat(chat.id, { starter })} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
           onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={text => sendDraft(chat, text)}
           onAnswer={(questionId, choice) => answerQuestion(chat, questionId, choice)} onSendNow={() => void sendNow(chat)}
           onQueued={(input, edit) => updateQueued(chat, input, edit)}
@@ -2158,7 +2210,7 @@ function App() {
           busy={picking || loadingCatalog} memoryRevision={artifactRevision} onBack={() => navigate('projects')}
           settingsRequest={projectSettingsRequest?.folder === selectedProject ? projectSettingsRequest : undefined}
           onSettingsOpened={() => setProjectSettingsRequest(undefined)}
-          onManage={action => manageProject(selectedProject, action)} connections={chats} threadModel={projectActivity[selectedProject]?.threadModel}
+          onManage={action => manageProject(selectedProject, action)} onRename={name => renameProject(selectedProject, name)} connections={chats} threadModel={projectActivity[selectedProject]?.threadModel}
           onCoordinatorModel={model => { if (projectRoot) updateChat(projectRoot.id, current => selectComposerModel(current, model)); }}
           onThreadModel={threadModel => setProjectActivity(items => ({ ...items, [selectedProject]: { ...items[selectedProject], threadModel } }))}
           onModelSettings={() => openSettings('models')}
@@ -2174,7 +2226,7 @@ function App() {
           onDesign={() => void createChat('chat', selectedProject, '', true)}
           onChat={item => select(item.id, item.mode)} onHistoryLink={openHistoryMessage} onFiles={() => navigate('artifacts', chat.id, selectedProject)} onScreenshot={previewFile} />
       ) : (
-        <SidebarPage onProjectAction={manageProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
+        <SidebarPage onProjectAction={manageProject} onRenameProject={renameProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
           project={selectedProject} connector={selectedConnector} onPreview={previewFile}
           onStartDesign={folder => void createChat('chat', folder, '', true)}
           onStartArtifact={output => void createChat('chat', selectedProject, '', output === 'design', output)}
@@ -2201,13 +2253,13 @@ function App() {
         }}
         onProject={openProject} onArtifact={file => { navigate('artifacts'); previewFile(file); }}
         onPage={navigate} onNew={() => void createChat()} returnFocus={returnSearchFocus} />
-      {projectAction && <ProjectActionDialog key={projectAction.folder} name={projectActivity[projectAction.folder]?.name || folderName(projectAction.folder)} action={projectAction.action}
-        close={()=>setProjectAction(undefined)} save={name=>{
-          const {action,folder}=projectAction;
-          setProjectActivity(items=>({...items,[folder]:action==='delete'?{removed:true}:{...items[folder],name}}));
-          if(action==='delete' && selectedProject===folder) navigate('projects');
+      {projectAction && <ProjectActionDialog key={projectAction.folder} name={projectActivity[projectAction.folder]?.name || folderName(projectAction.folder)}
+        close={() => setProjectAction(undefined)} remove={() => {
+          const {folder} = projectAction;
+          setProjectActivity(items => ({ ...items, [folder]: { ...items[folder], removed: true } }));
+          if (selectedProject === folder) navigate('projects');
           setProjectAction(undefined);
-        }}/>}
+        }} />}
       {catalogProjectOpen && <ProjectDialog activity={projectActivity} projects={projects} current={null} create
         onClose={() => setCatalogProjectOpen(false)} onCreate={() => undefined}
         onProject={request => assignProject(newChat(chat, catalogProjectOpen === 'code' ? 'code' : chat.mode), request, true)} />}
@@ -2256,8 +2308,8 @@ function App() {
           updateChat(actionChat.id, { group: name });
           setChatAction(null);
         }} />
-        : chatAction.action === 'rename' || chatAction.action === 'delete'
-        ? <ChatActionDialog key={actionChat.id} chat={actionChat} action={chatAction.action}
+        : chatAction.action === 'delete'
+        ? <ChatActionDialog key={actionChat.id} chat={actionChat}
           onClose={() => setChatAction(null)} onConfirm={confirmChatAction} />
         : <ProjectDialog activity={projectActivity} key={`${actionChat.id}:${chatAction.action}`} projects={projects} current={actionChat.folder} create={chatAction.action === 'create-project'}
           onClose={() => setChatAction(null)} onCreate={() => setChatAction({ id: actionChat.id, action: 'create-project' })}
@@ -2327,4 +2379,9 @@ const initialWorkspacePreferences = readWorkspacePreferences();
 applyWorkspaceAppearance(initialWorkspacePreferences);
 const initialTheme = readTheme();
 applyTheme(initialTheme);
-createRoot(document.getElementById('root')!).render((Reflect.get(globalThis, '__annacodeDetachedWorkspace') || location.hash === '#workspace-dock') ? <DetachedWorkspace /> : <App />);
+const root = createRoot(document.getElementById('root')!);
+if (Reflect.get(globalThis, '__annacodeDetachedWorkspace') || location.hash === '#workspace-dock') {
+  root.render(<DetachedWorkspace />);
+} else {
+  void restoreChats().then(initial => root.render(<App initial={initial} />));
+}

@@ -1,3 +1,4 @@
+import { InlineName } from './inline-name';
 import { ProjectActions, type ProjectAction } from './project-actions';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { ArrowDownUp, Check, FolderOpen, FolderPlus, Pin, Search, MessagesSquare, Files, GitBranch } from 'lucide-react';
@@ -13,7 +14,7 @@ const dateLabel = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 's
 const sortChoices = { recent: 'Recently opened', name: 'Name (A–Z)' } as const;
 type Sort = keyof typeof sortChoices;
 
-export function ProjectCatalog({ mode, projects, activity, busy, onOpen, onNew, onPick, onPin, onAction }: {
+export function ProjectCatalog({ mode, projects, activity, busy, onOpen, onNew, onPick, onPin, onAction, onRename }: {
   mode: 'chat' | 'code';
   projects: string[];
   activity: ProjectActivity;
@@ -22,8 +23,10 @@ export function ProjectCatalog({ mode, projects, activity, busy, onOpen, onNew, 
   onNew: () => void;
   onPick: () => void;
   onAction: (folder: string, action: ProjectAction) => void;
+  onRename: (folder: string, name: string) => void;
   onPin: (project: string) => void;
 }) {
+  const [renameFolder, setRenameFolder] = useState<string>();
   const [archived,setArchived] = useState(false);
   const [sort, setSort] = useState<Sort>('recent');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -69,12 +72,15 @@ export function ProjectCatalog({ mode, projects, activity, busy, onOpen, onNew, 
         const name = activity[folder]?.name || folderName(folder);
         const { openedAt, pinned } = activity[folder] ?? {};
         return <li key={folder} className="project-tile" data-pinned={pinned || undefined}>
-          <button type="button" className="project-link" title={folder} onClick={() => onOpen(folder)}>
+          {renameFolder === folder ? <div className="project-link"><InlineName value={name} label="Rename project" onFinish={value => {
+            if (value) onRename(folder, value);
+            setRenameFolder(undefined);
+          }} /></div> : <button type="button" className="project-link" title={folder} onClick={() => onOpen(folder)}>
             <span className="catalog-emblem"><FolderOpen size={18} aria-hidden="true" /></span>
             <span className="catalog-copy"><strong>{name}</strong><small>{openedAt ? dateLabel.format(openedAt) : folder}</small></span>
             {pinned && <Pin size={14} className="project-pin" role="img" aria-label="Pinned" />}
-          </button>
-          <ProjectActions name={name} archived={archived} pinned={pinned} select={action => action === 'pin' ? onPin(folder) : onAction(folder,action)}>
+          </button>}
+          <ProjectActions name={name} archived={archived} pinned={pinned} select={action => action === 'pin' ? onPin(folder) : action === 'rename' ? setRenameFolder(folder) : onAction(folder,action)}>
               <DropdownMenu.Item className="chat-context-item" onSelect={() => {
                 setError('');
                 void revealProject(folder).catch(error => setError(String(error)));

@@ -34,13 +34,12 @@ export function activityPhases(trace: TraceEntry): Phase[] {
   return phases;
 }
 
-const thinkingLabels = ['Thinking…', 'Considering options…', 'Working through it…', 'Putting it together…'];
-
-export function thinkingLabel(duration: number) {
-  return thinkingLabels[Math.floor(Math.max(0, duration) / 5000) % thinkingLabels.length];
+export function thinkingLabel(_duration: number) {
+  return 'Thinking…';
 }
 
-type Action = { icon: 'read' | 'edit' | 'terminal' | 'browser' | 'search' | 'integration' | 'tool'; live: string; done: string };
+type Action = { icon: 'docs' | 'read' | 'edit' | 'terminal' | 'browser' | 'search' | 'integration' | 'tool'; live: string; done: string };
+const documentation = { icon: 'docs', live: 'Finding project documentation…', done: 'Looked for project documentation' } satisfies Action;
 const read = { icon: 'read', live: 'Reading files…', done: 'Read files' } satisfies Action;
 const edit = { icon: 'edit', live: 'Editing files…', done: 'Edited files' } satisfies Action;
 const terminal = { icon: 'terminal', live: 'Running checks…', done: 'Ran checks' } satisfies Action;
@@ -65,12 +64,16 @@ const toolActions = new Map<string, Action>([
 ]);
 
 function toolAction(step: ToolActivity): Action {
+  if (step.name === 'read_file' && /(?:readme|agents\.md|claude\.md|docs\/)/i.test(step.input)) {
+    return { ...documentation, live: 'Reading project documentation…', done: 'Read project documentation' };
+  }
   return step.browserAt !== undefined ? browser : toolActions.get(step.name) ?? other;
 }
 
 export function actionInProgress(steps: TraceStep[]) {
   for (let index = steps.length - 1; index >= 0; index--) {
     const step = steps[index];
+    if (step.kind === 'workspace-inspection' && step.paths === null) return documentation;
     if (step.kind === 'tool' && step.finishedAt === undefined && step.result === undefined && step.status === undefined) {
       return { ...toolAction(step), detail: toolLabel(step.name) };
     }
@@ -92,6 +95,8 @@ export function actionSummary(steps: TraceStep[]) {
         && toolStatus(step.result, 'Interrupted') === 'Finished') {
         action = toolAction(step);
       }
+    } else if (step.kind === 'workspace-inspection' && step.paths !== null) {
+      action = documentation;
     } else if (step.kind === 'browser-scenario' && (step.retries?.at(-1) ?? step).finished) {
       action = browserScenario;
     } else if (step.kind === 'subagent' && step.outcome === 'complete') {

@@ -1,7 +1,7 @@
 import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from "./shadcn/trace";
 import { Marker, MarkerContent } from "./shadcn/marker";
 import ReasoningStatus from './react-bits/ThoughtLine';
-import { Activity, Brain, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
+import { Activity, BookOpen, Brain, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { fileAction, loadedSchemaNames, toolLabel, toolStatus, traceExtension, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
 import { actionInProgress, actionSummary, activityPhases, thinkingLabel } from '../activity-phases';
@@ -278,6 +278,15 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
       <p className="scenario-step-detail">{sourceLabel} · {operationLabel}. {reason}</p>
     </div>;
   }
+  if (step.kind === 'workspace-inspection') {
+    const { paths, incomplete } = step;
+    return <div className="workspace-inspection-step">
+      <div className="trace-event"><span>{paths === null ? (running ? 'Finding project documentation…' : 'Documentation search interrupted')
+        : paths.length ? 'Documentation found' : 'No documentation matches in the attached folder'}</span>{time}</div>
+      {paths && paths.length > 0 && <p className="scenario-step-detail">{paths.map(path => <code key={path}>{path}</code>)}</p>}
+      {incomplete && <p className="scenario-step-detail">Search returned partial results.</p>}
+    </div>;
+  }
   if (step.kind === 'context') {
     const { result } = step;
     if (result && 'summary' in result) return <details className="trace-context tool-row trace-tool">
@@ -353,8 +362,9 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
   </div>;
 }
 
-const actionIcons = { read: FileText, edit: Pencil, terminal: Terminal, browser: Globe, search: Search, integration: Monitor, tool: Activity };
-const outcomes = { prepared: 'Preparation complete', waiting: 'Paused for input', canceled: 'Stopped', failed: 'Turn failed', interrupted: 'Interrupted' };
+const actionIcons = {
+  docs: BookOpen, read: FileText, edit: Pencil, terminal: Terminal, browser: Globe, search: Search, integration: Monitor, tool: Activity };
+const outcomes = { paused: 'Ready to continue', prepared: 'Preparation complete', waiting: 'Paused for input', canceled: 'Stopped', failed: 'Turn failed', interrupted: 'Interrupted' };
 
 function systemStatus(status?: string) {
   switch (status) {

@@ -1,5 +1,7 @@
 import type { BackgroundUpdate } from './desktop';
 import type { Chat, Entry } from './sessions';
+import { auditToolEvent, codeAuditId, codeAuditReport, pendingAuditTasks } from './code-audit';
+import type { CodeAuditEvidence } from './desktop';
 import type { TraceEntry, TraceStep } from './activity-trace';
 
 // Turn and event IDs survive both sides of the native/webview delivery boundary.
@@ -11,9 +13,15 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   const steps: TraceStep[] = [];
   const files = new Set<string>();
   let outputTokens: number | undefined;
+  let auditing = false;
+  let evidence: CodeAuditEvidence | undefined;
+  const auditTrace: TraceStep[] = [];
   for (const [index, event] of job.events.entries()) {
     const id = traceId + '-' + index;
+    auditToolEvent(auditTrace, event);
     switch (event.type) {
+      case 'code_audit_started': auditing = true; break;
+      case 'code_audit_finished': evidence = event.evidence; break;
       case 'task_started':
         entries.push({ id, kind: 'task-start', mode: event.mode, text: event.text, assumption: event.assumption });
         steps.push({ id, kind: 'task-start', mode: event.mode, reason: event.reason, assumption: event.assumption, stopBefore: event.stop_before, at: 0 });
@@ -36,11 +44,20 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   if (job.answer) entries.push({ id: traceId + '-answer', kind: 'agent', text: job.answer, complete: true, replyTo: job.id, at });
   if (job.question) entries.push({ ...job.question, kind: 'decision' });
   const trace: TraceEntry = { id: traceId, kind: 'trace', startedAt: at, duration: Date.now() - at,
-    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : 'complete', steps, outputTokens };
+    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : job.paused ? 'paused' : 'complete', steps, outputTokens };
+  const auditId = codeAuditId(job.id);
+  const oldAudit = chat.entries.find(entry => entry.id === auditId);
   const existing = new Set(chat.entries.map(e => e.id));
-  const transcript = chat.entries.map(e => e.id === traceId ? trace : e);
+  const transcript = chat.entries.filter(entry => entry.id !== auditId).map(e => e.id === traceId ? trace : e);
   if (!existing.has(job.id)) transcript.push({ id: job.id, kind: 'user', text: job.prompt, at });
   if (!existing.has(traceId)) transcript.push(trace);
   transcript.push(...entries.filter(e => !existing.has(e.id)));
-  return { ...chat, entries: transcript, unreadResult: chat.unreadResult || (job.done && !visible), updatedAt: Date.now() };
+  if (auditing && !job.done) transcript.push({ id: auditId, kind: 'code-audit', status: 'running', at: at });
+  if (job.done && evidence && !job.error && !job.question) {
+    const currentInput = chat.entries.findIndex(entry => entry.id === job.id);
+    const prior = pendingAuditTasks(currentInput < 0 ? chat.entries : chat.entries.slice(0, currentInput));
+    transcript.push(oldAudit?.kind === 'code-audit' && oldAudit.status === 'complete' ? oldAudit
+      : { id: auditId, kind: 'code-audit', status: 'complete', at: Date.now(), report: codeAuditReport(evidence, [...prior, job.prompt], auditTrace) });
+  }
+  return { ...chat, ...(job.paused ? { queuePaused: true } : {}), entries: transcript, unreadResult: chat.unreadResult || (job.done && !visible), updatedAt: Date.now() };
 }

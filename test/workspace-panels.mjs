@@ -82,19 +82,43 @@ try {
             {id:'workspace-question',kind:'user',text:'Update the alignment grid and show the result'},
             {id:'workspace-trace',kind:'trace',startedAt:1,duration:3200,outcome:'complete',outputTokens:6320,steps:[
               {id:'write-file',kind:'tool',callId:'write-file',at:10,name:'replace_text',input:'{}',
-                fileAction:{verb:'Edit',path:'src/main.ts',lineDelta:2},status:'succeeded',result:'Updated src/main.ts',finishedAt:230}]},
+                fileAction:{verb:'Edit',path:'src/main.ts',lineDelta:2,lines:{added:3,removed:1}},status:'succeeded',result:'Updated src/main.ts',finishedAt:230}]},
             {id:'workspace-reply',kind:'agent',text:'Updated the grid.\n\n| Shape | Stiffness |\n| --- | ---: |\n| Rectangle | 0.85 |',complete:true},
             {id:'empty-question',kind:'user',text:'Explain the result'},
             {id:'empty-trace',kind:'trace',startedAt:2,duration:200,outcome:'complete',steps:[{id:'empty-model',kind:'model',at:1,round:1}]},
             {id:'linked-question',kind:'user',text:'## Ссылки по проекту\n\n1. [Карточка](https://example.test/issue?q=7#history)\n2. [Матрица](../../tools/matrix.py)\n\nhttps://example.test/docs\n\n[Небезопасная](javascript:alert(1))'},
-            {id:'failed-question',kind:'user',text:'Inspect the unavailable file'},
-            {id:'failed-trace',kind:'trace',startedAt:2,duration:200,outcome:'failed',steps:[{id:'failed-call',kind:'tool',at:1,name:'read_file',input:'{}',status:'failed',result:'Missing file'}]},
-            {id:'failed-alert',kind:'error',text:'Stopped at the model request limit. Use a more focused prompt to continue.'}],
+            {id:'failed-question',kind:'user',text:'Изучи документ'},
+            {id:'failed-trace',kind:'trace',startedAt:2,duration:200,outcome:'failed',steps:[
+              {id:'good-read',kind:'tool',at:0,name:'read_file',input:'{"path":"README.md"}',status:'succeeded',result:'Document read'},
+              {id:'failed-call',kind:'tool',at:1,name:'read_file',input:'{"path":"missing.md"}',status:'failed',result:'Missing file'}]},
+            {id:'failed-alert',kind:'error',text:'The model did not return a reply. Ask for a summary of the work so far.'},
+            {id:'suggest-question',kind:'user',text:'Что готово?'},
+            {id:'suggest-answer',kind:'agent',text:'Готово. Осталось проверить результат.',complete:true}],
         }]}));
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
           if(command==='copy_text'){window.copied=args.text;window.copiedHtml=args.html;return;}
           if(command==='open_message_link'){window.openedMessageLink=args.url;return;}
+          if(command==='voice_model_ready') return !!window.fixtureVoiceDownloaded;
+          if(command==='download_voice_model') {
+            window.fixtureVoiceDownloaded = true;
+            args.progress.onmessage(1);
+            return;
+          }
+          if(command==='record_dictation') {
+            window.extendFixtureVoice = text => {
+              window.fixtureVoiceText = text;
+              args.events.onmessage({type:'transcript',text});
+            };
+            args.events.onmessage({type:'listening'});
+            args.events.onmessage({type:'level',value:.65,seconds:1});
+            window.extendFixtureVoice('Live dictated words');
+            return new Promise(resolve => { window.finishFixtureVoice = resolve; });
+          }
+          if(command==='stop_dictation') {
+            window.finishFixtureVoice?.(args.discard ? null : window.fixtureVoiceText);
+            return;
+          }
           if(command==='background_updates')return [];
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
@@ -103,7 +127,7 @@ try {
           }
           if(command==='plan_project_threads') return args.prompt === 'Write the announcement and draft a separate FAQ'
             ? ['Write the announcement', 'Draft the FAQ'] : [];
-          if(command==='create_project') return '/tmp/'+args.name;
+          if(command==='create_project') { window.fixtureProjectRequest = args; return '/tmp/'+args.name; }
           if(['get_project_context','change_project_folder','save_project_context','import_project_references','import_project_source','import_project_artifact','pin_project_reference'].includes(command)){
             const key='fixture/context/'+args.project;
             const context=JSON.parse(localStorage.getItem(key) || '{"instructions":"","memory":"","files":[],"folders":[]}');
@@ -155,6 +179,18 @@ try {
           }
           if(command==='open_project') return args.path;
           if(command==='run_turn') {
+            if (['Verify the pause flow', 'Continue from here'].includes(args.request.prompt)) {
+              const {events, request}=args;
+              events.onmessage({type:'response_started'});
+              const paused = request.prompt === 'Verify the pause flow';
+              if (paused) {
+                events.onmessage({type:'tool_started',id:'paused-read',name:'read_file',input:'{"path":"saved-evidence.md"}'});
+                events.onmessage({type:'tool_finished',id:'paused-read',name:'read_file',status:'succeeded',result:'Saved evidence fixture'});
+              }
+              events.onmessage({type:'text',text: paused ? 'Saved the evidence before pausing.' : 'Resumed from the saved evidence.'});
+              events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused};
+            }
             if (args.request.prompt.includes('Original project request (for shared context):')) {
               window.fixtureThreadRuns ??= [];
               window.fixtureThreadRuns.push(args.sessionId);
@@ -176,16 +212,36 @@ try {
               window.splitRequests ??= [];
               window.splitRequests.push({sessionId,prompt:request.prompt,model:connection.model,background:request.background});
               events.onmessage({type:'response_started'});
+              if (sessionId.startsWith('e')) events.onmessage({type:'user_message',text:'Handoff read. Initial findings are available.'});
               if (sessionId.startsWith('f')) events.onmessage({type:'approval_requested',id:77,permission:{title:'Review Beta operation',details:'Fixture approval'}});
               window.finishSplit ??= {};
               await new Promise(resolve=>{window.finishSplit[sessionId]=resolve;});
               events.onmessage({type:'text',text:sessionId.startsWith('e') ? 'Alpha result' : 'Beta result'});
+              if (sessionId.startsWith('e') && request.code_audit) {
+                events.onmessage({type:'tool_started',id:'fixture-check',name:'run_check',input:JSON.stringify({executable:'npm',args:['test']})});
+                events.onmessage({type:'tool_finished',id:'fixture-check',name:'run_check',status:'succeeded',result:'exit status: 0'});
+                const browserCheck = (attempt, event) => events.onmessage({
+                  type:'preview_scenario_activity',id:'audit-weather',attempt,event,
+                });
+                for (const [attempt, passed] of [[1,false],[2,true]]) {
+                  browserCheck(attempt,{type:'started',title:'Weather lookup',viewport:'desktop',project:'/tmp/alpha-project',steps:['City search shows weather']});
+                  browserCheck(attempt,{type:'step_finished',index:0,step:{passed,detail:'Fixture result',duration_ms:20,screenshot:null}});
+                  browserCheck(attempt,{type:'finished',passed,error:passed?null:'Search failed'});
+                }
+                events.onmessage({type:'code_audit_started'});
+                await new Promise(resolve=>{window.finishAudit=resolve;});
+                events.onmessage({type:'code_audit_finished',evidence:{coverage:'complete',file_count:2,files:[
+                  {path:'src/alpha.ts',change:'modified'},{path:'outside.txt',change:'added'},
+                ]}});
+              }
               events.onmessage({type:'turn_finished'});
               return {status:'saved',question:null};
             }
             if (args.request.decision?.id==='decision-fixture') {
               window.sentDecision=args.request;
               args.events.onmessage({type:'text',text:'Choice received.'});
+              await new Promise(resolve=>{window.finishDecision=resolve;});
+              args.events.onmessage({type:'turn_finished'});
               return {status:'saved',question:null};
             }
             window.sentReview={...args.request, sessionId:args.sessionId};
@@ -233,8 +289,13 @@ try {
         }};
       },{origin,chatId,pdf:previewPdf()});
       await page.goto(origin);
-      await page.getByRole('alert').filter({hasText:'Turn request limit reached'}).waitFor();
-      await page.getByText('No reply was produced',{exact:true}).waitFor();
+      await page.getByText('Не удалось выполнить операцию по пути «missing.md».',{exact:true}).waitFor();
+      const journalLink=page.getByRole('link',{name:'Открыть журнал действий'});
+      const journalId=(await journalLink.getAttribute('href')).slice(1);
+      await journalLink.click();
+      const journal=page.locator(`[id=${JSON.stringify(journalId)}]`);
+      await journal.locator('.finished-activity > button[aria-expanded=true]').first().waitFor();
+      await journal.locator('.finished-activity > button').first().click();
       await page.getByRole('button',{name:'Model: fixture-model',exact:true}).evaluate(button=>button.click());
       const modelMenu = page.locator('.composer-model-menu[data-side=top]');
       await modelMenu.getByRole('menuitem',{name:'More models'}).press('ArrowRight');
@@ -274,6 +335,14 @@ try {
       assert.match(await page.evaluate(()=>window.copiedHtml),/<a href="https:\/\/example\.test\/issue\?q=7#history">Карточка<\/a>/);
       assert.match(await page.evaluate(()=>window.copied),/\[Матрица\]\(\.\.\/\.\.\/tools\/matrix\.py\)/);
       const editor=page.getByRole('textbox',{name:'Task'});
+      await editor.focus();
+      await editor.press('Tab');
+      assert.equal(await editor.inputValue(),'Какой следующий шаг и что для него нужно?');
+      await editor.fill('');
+      assert.equal(await editor.getAttribute('data-suggested'),null);
+      await editor.press('Tab');
+      assert.equal(await editor.inputValue(),'');
+      assert.equal(await page.getByRole('button',{name:/Use suggestion/}).count(),0);
       await editor.fill('До после');
       await editor.evaluate(input=>{
         input.setSelectionRange(3,3);
@@ -294,13 +363,46 @@ try {
       }
       const codeHeader=page.locator('.workspace-toolbar');
       await codeHeader.getByRole('button',{name:'example',exact:true}).waitFor();
+      const turnChanges=page.getByRole('region',{name:'Files changed in this turn'});
+      await turnChanges.getByText('1 file changed',{exact:true}).waitFor();
+      await turnChanges.getByRole('button',{name:'Open src/main.ts · +3 −1'}).waitFor();
+      await turnChanges.getByRole('button',{name:'View changes'}).waitFor();
+      const rail=page.locator('.transcript-rail');
+      const transcript=page.getByRole('region',{name:'Activity',exact:true});
+      await transcript.evaluate(el=>{ el.scrollTop=el.scrollTop > 0 ? 0 : el.scrollHeight; });
+      await rail.waitFor();
+      assert.equal(await rail.evaluate(el=>Math.round(el.getBoundingClientRect().left-el.parentElement.getBoundingClientRect().left)),4);
+      const marker=rail.getByRole('button').first();
+      await marker.focus();
+      const tooltip=marker.locator('.line-sidebar__label');
+      await tooltip.waitFor();
+      assert.equal(await tooltip.evaluate(el=>getComputedStyle(el).textOverflow),'ellipsis');
+      assert.ok((await tooltip.boundingBox()).x > (await marker.boundingBox()).x);
+      const colors=await turnChanges.evaluate((card) => {
+        const root=document.documentElement;
+        const previous=root.getAttribute('data-theme');
+        try {
+          return ['light','dark'].map(theme=>{
+            root.dataset.theme=theme;
+            return [getComputedStyle(card).backgroundColor,
+              getComputedStyle(document.querySelector('.transcript-rail .line-sidebar__label')).color];
+          });
+        } finally {
+          if (previous === null) root.removeAttribute('data-theme');
+          else root.dataset.theme=previous;
+        }
+      });
+      assert.deepEqual(colors.map(color=>color[0]),['rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)']);
+      assert.notEqual(colors[0][1],colors[1][1]);
+      await marker.blur();
+      await rail.waitFor({state:'hidden'});
       const metered=page.locator('.finished-activity').filter({hasText:'6.3K tokens'});
-      await metered.getByRole('button',{name:/Activity/}).waitFor();
+      await metered.getByRole('button',{name:/Worked for|Work complete/}).waitFor();
       assert.equal(await metered.getByText('src/main.ts',{exact:true}).count(),0);
-      await metered.getByRole('button',{name:/Activity/}).click();
+      await metered.getByRole('button',{name:/Worked for|Work complete/}).click();
       await metered.getByText('src/main.ts',{exact:true}).waitFor();
       assert.equal(await metered.locator('.trace-line-delta').textContent(),'+2');
-      await metered.getByRole('button',{name:/^Activity/}).click();
+      await metered.getByRole('button',{name:/^Worked for|^Work complete/}).click();
       await page.getByRole('table').filter({hasText:'Stiffness'}).getByRole('cell',{name:'0.85',exact:true}).waitFor();
 
       await page.keyboard.press('Meta+Shift+KeyP');
@@ -471,7 +573,7 @@ try {
       await prices.getByRole('button',{name:/Price/}).click();
       await prices.getByRole('cell',{name:'400',exact:true}).waitFor();
       await coffee.locator('summary').getByText('Data',{exact:true}).click();
-      const toggleCoffee=page.locator('.finished-activity > button').filter({hasText:'Thought for 1.1s'});
+      const toggleCoffee=page.locator('.finished-activity > button').filter({hasText:'Worked for 2s'});
       assert.equal(await page.getByText(/drew a chart/i).isVisible(),false);
       await toggleCoffee.click();
       await page.getByText(/drew a chart/i).waitFor();
@@ -538,6 +640,9 @@ try {
       const liveLabel=activity.locator('.rb-thought-line__text[data-active] .rb-thought-line__breath');
       assert.match(await liveLabel.innerText(),/Thinking|Considering|Working|Putting/);
       assert.equal(await liveLabel.evaluate(el=>getComputedStyle(el).color),await activity.evaluate(el=>getComputedStyle(el).color));
+      await page.evaluate(()=>window.traceEvent({type:'workspace_inspection',paths:null,incomplete:false}));
+      await activity.getByRole('button',{name:'Finding project documentation…',exact:true}).waitFor();
+      await page.evaluate(()=>window.traceEvent({type:'workspace_inspection',paths:['docs/agents.MD', 'README.md'],sources:['README.md'],incomplete:false}));
       await page.evaluate(()=>window.traceEvent({type:'tool_started',id:'sketch',name:'show_diagram',input:'{}'}));
       await activity.locator(':scope > button').getByText('Drawing a diagram…',{exact:true}).first().waitFor();
       assert.equal(await activity.locator('button:visible').count(),1);
@@ -546,7 +651,7 @@ try {
         window.traceEvent({type:'tool_started',id:'visit',name:'mcp_call',input:'{}'});
         window.traceEvent({type:'browser_started',id:'visit'});
       });
-      await activity.getByRole('button',{name:'Exploring…',exact:true}).waitFor();
+      await activity.getByRole('button',{name:'Using the browser…',exact:true}).waitFor();
       assert.equal(await activity.locator('button:visible').count(),1);
       await page.evaluate(()=>window.traceEvent({type:'tool_finished',id:'visit',name:'mcp_call',status:'succeeded',result:'{}'}));
       await activity.locator(':scope > button').click();
@@ -561,6 +666,12 @@ try {
       assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:17,allow:true,forSession:true});
       await page.evaluate(()=>window.finishReview());
       await composer.getByRole('button',{name:'Send',exact:true}).waitFor();
+      const localProof=activity.locator('..');
+      const localSources=localProof.getByRole('button',{name:'1 source',exact:true});
+      await localSources.click();
+      await localProof.getByRole('link',{name:'README.md',exact:true}).waitFor();
+      assert.equal(await localProof.getByRole('link',{name:'docs/agents.MD',exact:true}).count(),0);
+      await localSources.click();
       await reader.getByRole('button',{name:'Edit',exact:true}).click();
       const edit=reader.getByRole('textbox',{name:'Edit source'});
       await edit.fill('const result = 43;\n');
@@ -786,14 +897,24 @@ try {
       assert.equal(projectChildren.chats.find(chat=>chat.id===projectChildren.active).folder,'/tmp/example');
       await page.getByRole('button',{name:'Manage project example'}).click();
       await page.getByRole('menuitem',{name:'Rename',exact:true}).click();
-      await page.getByRole('textbox',{name:'Project name'}).fill('Tools demo');
-      await page.getByRole('button',{name:'Save name'}).click();
+      const projectName = page.getByRole('textbox',{name:'Rename project'});
+      await projectName.fill('Discarded name');
+      await projectName.press('Escape');
+      await page.getByRole('button',{name:'Manage project example'}).click();
+      await page.getByRole('menuitem',{name:'Rename',exact:true}).click();
+      await projectName.fill('Tools demo');
+      await projectName.press('Enter');
       await page.getByRole('region',{name:'Code project Tools demo'}).waitFor();
       await page.getByRole('button',{name:'Permission mode: Manual'}).evaluate(button=>button.click());
       await page.getByRole('menuitemradio',{name:/Bypass permissions/}).click();
       const bypass=page.getByRole('dialog',{name:'Enable bypass permissions?'});
-      await bypass.getByText('/tmp/example',{exact:true}).waitFor();
-      assert.ok(await bypass.evaluate(el => el.getBoundingClientRect().top + el.offsetHeight / 2 > innerHeight / 2));
+      await bypass.getByText('Edits and commands will run without approval.').waitFor();
+      assert.equal(await bypass.getByText('/tmp/example',{exact:true}).count(),0);
+      assert.ok(await bypass.evaluate(el => {
+        const panel = el.getBoundingClientRect();
+        const trigger = document.querySelector('.composer-permission').getBoundingClientRect();
+        return panel.left >= 0 && panel.right <= innerWidth && Math.abs(panel.bottom - trigger.top) < 20;
+      }));
       assert.equal(await bypass.getByRole('heading').evaluate(el => getComputedStyle(el).color),
         await bypass.getByRole('button',{name:'Enable bypass'}).evaluate(el => getComputedStyle(el).backgroundColor));
       assert.equal(await bypass.getByRole('button',{name:'Cancel'}).evaluate(el=>el===document.activeElement),true);
@@ -836,7 +957,8 @@ try {
         name:'release-brief.txt',mimeType:'text/plain',buffer:Buffer.from('Release checklist'),
       });
 
-      await page.getByRole('button',{name:'Create project',exact:true}).click();
+      await page.getByRole('button',{name:'Choose folder…',exact:true}).click();
+      assert.equal(await page.evaluate(()=>window.fixtureProjectRequest?.chooseLocation),true);
       const created=page.getByRole('region',{name:'Code project Code sandbox'});
       await created.waitFor();
       await page.getByRole('textbox',{name:'Task'}).waitFor();
@@ -1033,7 +1155,12 @@ try {
       assert.equal(await page.getByRole('textbox',{name:'Task'}).evaluate(el=>el===document.activeElement),true);
       await sendChoice.click();
       await page.getByText('Choice received.').waitFor();
+      await decision.waitFor({state:'hidden'});
+      await page.evaluate(()=>window.finishDecision());
       assert.equal(await page.evaluate(()=>window.sentDecision.prompt),'3. Plan only');
+      const previousQuestion = page.getByLabel('Previous agent question');
+      await previousQuestion.waitFor();
+      assert.equal(await previousQuestion.getAttribute('open'),null);
       await page.addInitScript(() => {
         if (window !== window.top || sessionStorage.getItem('sidebar-fixture-ready')) return;
         sessionStorage.setItem('sidebar-fixture-ready', 'true');
@@ -1080,10 +1207,98 @@ try {
       const query=search.getByRole('combobox');
       await query.waitFor();
       assert.equal(await query.evaluate(node=>node===document.activeElement),true);
+      const beforeFilter = await search.evaluate(node => node.offsetHeight);
       await query.press('Alt+ArrowRight');
+      assert.equal(await search.evaluate(node => node.offsetHeight), beforeFilter);
       assert.equal(await search.getByRole('button',{name:'Artifacts',exact:true}).getAttribute('aria-pressed'),'true');
       await query.press('Escape');
       await search.waitFor({state:'hidden'});
+
+      const dictationInput = page.getByRole('textbox',{name:'Task'});
+      await dictationInput.fill('Draft text');
+      await page.getByRole('button',{name:'Voice dictation'}).click();
+      await page.getByRole('button',{name:'Stop dictation'}).waitFor();
+      assert.equal(await dictationInput.inputValue(), 'Draft text Live dictated words');
+      assert.ok(await page.evaluate(() => window.fixtureVoiceDownloaded));
+      assert.equal(await page.locator('[data-dictated-word]').evaluateAll(words => words.flatMap(word => word.getAnimations()).length), 0);
+      await page.getByRole('button',{name:'Discard dictation'}).click();
+      assert.equal(await dictationInput.inputValue(), 'Draft text');
+      await dictationInput.fill('');
+
+      await dictationInput.fill('Verify the pause flow');
+      await dictationInput.press('Enter');
+      await page.getByText('Saved the evidence before pausing.',{exact:true}).waitFor();
+      const continueTurn=page.getByRole('button',{name:'Continue from here',exact:true});
+      await continueTurn.waitFor();
+      await page.waitForFunction(() => {
+        const state = JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+        const trace = state.chats.find(chat => chat.id === state.active)?.entries.findLast(entry => entry.kind === 'trace');
+        return trace?.outcome === 'paused' && trace.steps.length === 0 && Object.keys(state.traceStorage).some(key => key.endsWith('/' + trace.id));
+      });
+      await page.reload();
+      const savedSteps = await page.evaluate(async () => {
+        const state = JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+        const trace = state.chats.find(chat => chat.id === state.active).entries.findLast(entry => entry.kind === 'trace');
+        const reference = state.traceStorage[state.active + '/' + trace.id];
+        const database = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('agent-harness-activity', 1);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        try {
+          return await new Promise((resolve, reject) => {
+            const request = database.transaction('traces').objectStore('traces').get(reference);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+        } finally {
+          database.close();
+        }
+      });
+      assert.ok(savedSteps.some(step => step.kind === 'tool' && step.result === 'Saved evidence fixture'));
+      const pausedActions = page.locator('.turn-resume-actions').last();
+      const pausedJournalLink = pausedActions.getByRole('link',{name:'Open activity log'});
+      const pausedJournalId = (await pausedJournalLink.getAttribute('href')).slice(1);
+      await pausedJournalLink.click();
+      const pausedJournal = page.locator(`[id=${JSON.stringify(pausedJournalId)}]`);
+      await pausedJournal.getByRole('button',{name:/Read files/}).first().waitFor();
+      await continueTurn.click();
+      await page.getByText('Resumed from the saved evidence.',{exact:true}).waitFor();
+      await continueTurn.waitFor({state:'hidden'});
+
+      const motionPage = await context.newPage();
+      await motionPage.emulateMedia({reducedMotion:'no-preference'});
+      await motionPage.goto(origin);
+      const animatedInput = motionPage.getByRole('textbox',{name:'Task'});
+      await animatedInput.waitFor();
+      await motionPage.evaluate(() => {
+        const animate = Element.prototype.animate;
+        const stroke = CanvasRenderingContext2D.prototype.stroke;
+        window.dictationMotion = {words:[], pixels:0};
+        Element.prototype.animate = function(frames, options) {
+          if (this.hasAttribute('data-dictated-word')) window.dictationMotion.words.push([this.textContent, options.delay]);
+          return animate.call(this, frames, options);
+        };
+        CanvasRenderingContext2D.prototype.stroke = function(...args) {
+          if (this.canvas.matches('[aria-hidden=true]')) window.dictationMotion.pixels++;
+          return stroke.apply(this, args);
+        };
+      });
+      await motionPage.getByRole('button',{name:'Voice dictation'}).click();
+      await motionPage.waitForFunction(() => window.dictationMotion.pixels > 0);
+      assert.deepEqual(await motionPage.evaluate(() => window.dictationMotion.words), [['Live',0],['dictated',28],['words',56]]);
+      await motionPage.evaluate(() => {
+        window.firstDictatedWord = document.querySelector('[data-dictated-word]');
+        window.extendFixtureVoice('Live dictated words continue here');
+      });
+      await motionPage.waitForFunction(() => window.dictationMotion.words.length === 5);
+      assert.equal(await animatedInput.inputValue(), 'Live dictated words continue here');
+      assert.ok(await motionPage.evaluate(() => window.firstDictatedWord === document.querySelector('[data-dictated-word]')));
+      assert.deepEqual(await motionPage.evaluate(() => window.dictationMotion.words.slice(3)), [['continue',0],['here',28]]);
+      await motionPage.getByRole('button',{name:'Stop dictation'}).click();
+      await motionPage.getByRole('button',{name:'Voice dictation'}).waitFor();
+      assert.equal(await animatedInput.inputValue(), 'Live dictated words continue here');
+      await motionPage.close();
 
       await nav.getByRole('button',{name:'Projects',exact:true}).click();
       const main=page.getByRole('main');
@@ -1136,6 +1351,11 @@ try {
           entries:[{id:letter,kind:'user',text:'Previous '+title}]});
         const one=fixture('e','Alpha session','alpha-project');
         const two=fixture('f','Beta session','beta-project');
+        two.entries.push({id:'legacy-artifact-audit',kind:'code-audit',at:Number.MAX_SAFE_INTEGER,status:'complete',
+          report:{rows:[{label:'Workspace comparison unavailable',status:'unknown',details:[]},
+            {label:'Artifact checks',status:'observed',details:['passed · weather-clock.html · read back']}],
+            summary:'Evidence collected',tasks:[],skills:[]}});
+
         sessionStorage.setItem('fixture/split-state',JSON.stringify({active:one.id,chats:[one,two]}));
       });
       await page.setViewportSize({width:1440,height:900});
@@ -1154,9 +1374,10 @@ try {
       await beta.getByText('Previous Beta session').waitFor();
       const alphaInput=alpha.getByRole('textbox',{name:'Task'});
       const betaInput=beta.getByRole('textbox',{name:'Task'});
-      await alphaInput.fill('Alpha task');
+      const alphaPrompt = 'Проверь изменения\nAllowed files: src/**\nRun `npm test`';
+      await alphaInput.fill(alphaPrompt);
       await betaInput.fill('Beta task');
-      assert.equal(await alphaInput.inputValue(),'Alpha task');
+      assert.equal(await alphaInput.inputValue(),alphaPrompt);
       assert.equal(await betaInput.inputValue(),'Beta task');
       await alpha.getByRole('button',{name:'Send',exact:true}).click();
       await beta.getByRole('button',{name:'Send',exact:true}).click();
@@ -1165,14 +1386,40 @@ try {
       await beta.getByRole('button',{name:/Allow once/}).click();
       assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:'f'.repeat(32),id:77,allow:true,forSession:false});
       assert.deepEqual(await page.evaluate(()=>window.splitRequests),[
-        {sessionId:'e'.repeat(32),prompt:'Alpha task',model:'alpha-project',background:false},
+        {sessionId:'e'.repeat(32),prompt:alphaPrompt,model:'alpha-project',background:false},
         {sessionId:'f'.repeat(32),prompt:'Beta task',model:'beta-project',background:false},
       ]);
+      await alpha.getByText('Промежуточный итог',{exact:true}).waitFor();
+      const checkpoint=alpha.getByRole('article',{name:'Agent update'});
+      const continuing=alpha.getByRole('button',{name:'Продолжаю работу…',exact:true});
+      await continuing.waitFor();
+      assert.ok((await continuing.boundingBox()).y > (await checkpoint.boundingBox()).y);
       await page.evaluate(()=>Object.values(window.finishSplit).forEach(finish=>finish()));
       await alpha.getByText('Alpha result').waitFor();
       await beta.getByText('Beta result').waitFor();
       assert.equal(await alpha.getByText('Beta result').count(),0);
       assert.equal(await beta.getByText('Alpha result').count(),0);
+      await alpha.getByRole('status').filter({hasText:'Checking task result'}).waitFor();
+      await page.evaluate(()=>window.finishAudit());
+      await continuing.waitFor({state:'hidden'});
+      const audit=alpha.getByRole('region',{name:'Task check result'});
+      await audit.waitFor();
+      assert.equal(await audit.getAttribute('data-tone'), 'issue');
+      await audit.getByText('Check failed', {exact:true}).waitFor();
+      await audit.getByText('Есть изменения за пределами разрешённых файлов.', {exact:true}).waitFor();
+      await audit.getByText('Task check',{exact:true}).click();
+      await audit.getByText('Outside scope · outside.txt',{exact:true}).waitFor();
+      await audit.getByText('Ran successfully · npm test',{exact:true}).waitFor();
+      await audit.getByText('Passed · City search shows weather',{exact:true}).waitFor();
+      assert.equal(await audit.getByText('Failed · City search shows weather',{exact:true}).count(),0);
+      const artifactAudit = beta.getByRole('region',{name:'Task check result'});
+      await artifactAudit.getByText('Artifact checks passed',{exact:true}).waitFor();
+      await artifactAudit.getByText('Artifact verification passed.',{exact:true}).waitFor();
+      assert.equal(await artifactAudit.getAttribute('data-tone'), 'confirmed');
+      await audit.getByRole('button',{name:'Turn off',exact:true}).click();
+      assert.equal(await audit.getByRole('button',{name:'Keep checks on'}).count(),0);
+      assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('agent-harness/workspace-preferences/v1')).codeAudit),'off');
+
 
       const splitDivider=split.getByRole('separator',{name:'Resize Code sessions'});
       assert.equal(await splitDivider.getAttribute('aria-orientation'),'vertical');
@@ -1197,6 +1444,9 @@ try {
       await page.reload();
       await betaInput.waitFor();
       assert.equal(await betaInput.inputValue(),'Beta unsent draft');
+      await audit.waitFor();
+      assert.equal(await audit.getByRole('button',{name:'Keep checks on'}).count(),0);
+
       assert.ok((await beta.boundingBox()).x<(await alpha.boundingBox()).x);
       await page.setViewportSize({width:390,height:844});
       await page.waitForFunction(()=>document.querySelector('.session-split-divider')?.getAttribute('aria-orientation')==='horizontal');
