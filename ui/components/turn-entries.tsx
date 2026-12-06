@@ -38,13 +38,13 @@ function Activity({ code, entries, render }: { code?: boolean; entries: Entry[];
   const label = writing ? 'Responding' : action?.icon === 'browser' ? 'Exploring…' : action?.live ?? thinkingLabel(now - (trace?.startedAt ?? now));
   const Icon = !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
     : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
-  return <>
+  return <div className="turn-metadata">
     <TraceCollapsible className="finished-activity" data-code-activity={code || undefined} open={open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger aria-label={running ? label : undefined}>{writing
         ? <><PenLine size={15} aria-hidden="true" />{label}</> : running
         ? <ThoughtLine working label={label} glyph={<Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
             style={{ '--tl-font': 'var(--text-sm)' } as CSSProperties}/>
-        : <><Brain size={15} aria-hidden="true"/>{duration ? `Thought for ${Math.round(duration / 100) / 10}s` : 'Activity'}</>}
+        : duration ? `Thought for ${Math.round(duration / 100) / 10}s` : 'Activity'}
         {code && trace && <span className="code-turn-metrics">
           <span title="Elapsed time">{Math.max(0, Math.round((running ? now - trace.startedAt : trace.duration) / 1000))}s</span>
           {typeof trace.outputTokens === 'number' && <span title={trace.outputTokens.toLocaleString() + ' output tokens'}>
@@ -59,7 +59,7 @@ function Activity({ code, entries, render }: { code?: boolean; entries: Entry[];
       {readSkills.length > 3 && <span className="subtle">+{readSkills.length - 3}</span>}
     </div>}
     {!running && steps.length > 0 && <TurnSources steps={steps}/>}
-  </>;
+  </div>;
 }
 
 export function TurnEntries({ code, entries, render }: { code?: boolean; entries: Entry[]; render: (entry: Entry) => ReactNode }) {

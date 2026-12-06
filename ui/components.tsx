@@ -566,23 +566,33 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
       </details>
     );
   }
+  const messageTime = entry.kind === 'user' && entry.at ? new Date(entry.at) : undefined;
+  const hasTime = messageTime && Number.isFinite(messageTime.getTime());
   return <article data-message-id={entry.id} tabIndex={-1} className={'message ' + entry.kind} aria-label={entry.kind === 'user' ? 'You' : 'Agent'}>
-    <HistorySourceDetails source={historySource} />
-    {entry.kind === 'user' && !!entry.files?.length && <ul className="message-files" aria-label="Attached files">
-      {entry.files.map(file => <li key={file.id}><AttachmentTile file={file} sessionId={sessionId}/></li>)}
-    </ul>}
-    {entry.kind === 'user' && (entry.extension || entry.output) && <div className="chat-message-context" role="group" aria-label="Message context">
-      {entry.extension && <ChatContextChip kind={entry.extension.kind ?? 'skill'} name={entry.extension.name} />}
-      {entry.output && <ChatContextChip kind={entry.output} />}
-    </div>}
     {entry.kind === 'agent' ? <>
+      <HistorySourceDetails source={historySource} />
       <MarkdownReply text={entry.text} streaming={streaming} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
       {replyActions && <ReplyActions onSideQuestion={onSideQuestion} text={entry.text} onRepeat={onRepeat} />}
-    </> : entry.text && <>
-      <MarkdownReply text={entry.text} user onProjectLink={onProjectLink} />
-      {entry.text.trim() && <div className="reply-actions message-actions" role="group" aria-label="Message actions">
-        {onSideQuestion && <SideQuestionAction onClick={onSideQuestion}/>}
-        <CopyAction label="Copy message" getText={() => entry.text} richMessage />
+    </> : <>
+      <div className="user-message-body">
+        <HistorySourceDetails source={historySource} />
+        {!!entry.files?.length && <ul className="message-files" aria-label="Attached files">
+          {entry.files.map(file => <li key={file.id}><AttachmentTile file={file} sessionId={sessionId}/></li>)}
+        </ul>}
+        {(entry.extension || entry.output) && <div className="chat-message-context" role="group" aria-label="Message context">
+          {entry.extension && <ChatContextChip kind={entry.extension.kind ?? 'skill'} name={entry.extension.name} />}
+          {entry.output && <ChatContextChip kind={entry.output} />}
+        </div>}
+        {entry.text && <MarkdownReply text={entry.text} user onProjectLink={onProjectLink} />}
+      </div>
+      {(hasTime || entry.text.trim()) && <div className="reply-actions message-actions" role="group" aria-label="Message actions">
+        {hasTime && <time dateTime={messageTime.toISOString()} title={messageTime.toLocaleString()}>
+          {messageTime.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+        </time>}
+        {entry.text.trim() && <>
+          <CopyAction label="Copy message" getText={() => entry.text} richMessage />
+          {onSideQuestion && <SideQuestionAction onClick={onSideQuestion}/>}
+        </>}
       </div>}
     </>}
   </article>;

@@ -256,7 +256,21 @@ try {
       assert.equal(await links.getByRole('link',{name:'Небезопасная'}).count(),0);
       await links.getByRole('link',{name:'Карточка'}).click();
       assert.equal(await page.evaluate(()=>window.openedMessageLink),'https://example.test/issue?q=7#history');
-      await links.getByRole('button',{name:'Copy message'}).click();
+      const copyMessage = links.getByRole('button',{name:'Copy message'});
+      const actionsAreVisible = visible => page.waitForFunction(expected => {
+        const actions = document.querySelector('[data-message-id="linked-question"] .message-actions');
+        return actions && Number(getComputedStyle(actions).opacity) === Number(expected);
+      }, visible);
+      await page.getByRole('textbox',{name:'Task'}).hover();
+      await page.getByRole('textbox',{name:'Task'}).focus();
+      await actionsAreVisible(false);
+      await links.locator('.user-message-body').hover();
+      await actionsAreVisible(true);
+      assert.equal(await copyMessage.evaluate(el => !!el.closest('.user-message-body')), false);
+      await copyMessage.focus();
+      await page.getByRole('textbox',{name:'Task'}).hover();
+      await actionsAreVisible(true);
+      await copyMessage.click();
       assert.match(await page.evaluate(()=>window.copiedHtml),/<a href="https:\/\/example\.test\/issue\?q=7#history">Карточка<\/a>/);
       assert.match(await page.evaluate(()=>window.copied),/\[Матрица\]\(\.\.\/\.\.\/tools\/matrix\.py\)/);
       const editor=page.getByRole('textbox',{name:'Task'});
