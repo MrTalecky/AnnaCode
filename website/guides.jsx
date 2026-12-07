@@ -12,7 +12,7 @@ function Install() {
     </ol>
     <pre><code>{`shasum -a 256 -c ${dmgName}.sha256`}</code></pre>
     <h2>Update an existing installation</h2>
-    <p>If you have 0.1.2 or earlier, quit AnnaCode and install this DMG once. Older previews may appear as AnnieCode in Applications. Starting with 0.1.3, open Settings → Updates to install future releases and restart AnnaCode.</p>
+    <p>If you have 0.1.2 or earlier, quit AnnaCode and install this DMG once. Starting with 0.1.3, open Settings → Updates to install future releases and restart AnnaCode.</p>
     <h2>Build from source</h2>
     <p>The <a href={repository + '#from-source'}>GitHub README</a> lists prerequisites and the install command, including an installation prompt you can give to a coding agent with shell access.</p>
     <h2>Connect a model</h2>
