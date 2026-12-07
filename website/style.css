@@ -140,3 +140,10 @@ figcaption a:hover { text-decoration: underline; text-underline-offset: .18em; }
 .guide-content .download-button { margin-block: .5rem; }
 .guide-content figure { margin-top: 1.4rem; }
 .guide-content img { display: block; max-width: 100%; height: auto; border: 1px solid var(--stroke); border-radius: .55rem; }
+
+/* Keep all workspace views accessible on narrow screens. */
+@media (max-width: 760px) {
+  .workbench-toolbar { grid-template-columns: minmax(0, 1fr) max-content; }
+  .workspace-tabs { width: 100%; overflow-x: auto; min-width: 0; justify-self: stretch; }
+  .workspace-tabs button { flex: 0 0 auto; }
+}

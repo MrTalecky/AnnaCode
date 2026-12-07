@@ -45,9 +45,9 @@ Sitemap: ${site}/sitemap.xml
 const guideIndex = guidePages.map(({ title, path, description }) => `- [${title}](${site}${path}): ${description}`).join('\n');
 await writeFile(file('landing/llms.txt'), `# AnnaCode
 
-> AnnaCode is an MIT-licensed macOS coding-agent harness for a Claude Code-style workflow with your choice of cloud or local model.
+> AnnaCode is a free, MIT-licensed macOS app for a Claude Code-style workflow with compatible local and cloud models. Cloud providers may charge for API usage.
 
-AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoints, Ollama and LM Studio. Code mode needs tool calling. The workspace includes side-by-side sessions, Git worktrees, Plan mode, diffs and approvals, Live Preview, shared project context and memory, skills, supported Claude Code-style plugins, and MCP.
+AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoints, Ollama and LM Studio. Code mode needs tool calling. The workspace includes side-by-side sessions, Git worktrees, Plan mode, diffs and approvals, Live Preview, shared project context and memory, skills, supported Claude Code-style plugins, and MCP. On request, a built-in independent reviewer checks the result against the original task and available evidence. Chats support diagrams, charts, OHLC candles and dashboards with shared filters.
 
 ## Product and guides
 

@@ -8,14 +8,18 @@ import {
 
 import { desktopGuide, dmg, guideLinks, release, repository } from './site.js';
 const scenarios = [
-  { id: 'chat', label: 'Chat', icon: MessageSquare, light: 'chat-light', dark: 'chat-dark', alt: 'AnnaCode chat with a personal avatar, a skill badge and an inline source citation', caption: 'Model replies, skills, and sources in the same conversation.' },
-  { id: 'projects', label: 'Projects', icon: FolderOpen, light: 'projects-light', dark: 'projects-dark', alt: 'AnnaCode project conversation next to the Threads panel', caption: 'Project conversations, context, and threads in one place.' },
-  { id: 'split', label: 'Split sessions', icon: PanelsTopLeft, light: 'split', alt: 'Two AnnaCode coding sessions with separate conversations and composers', caption: 'Two sessions with their own context and composer.' },
-  { id: 'preview', label: 'Live Preview', icon: CirclePlay, light: 'preview', alt: 'AnnaCode conversation beside the local website running in Live Preview', caption: 'Review a running local site beside the conversation.' },
+  { id: 'chat', label: 'Answers', icon: MessageSquare, light: 'v016-chat-light', dark: 'v016-chat-dark', alt: 'AnnaCode answers a technical question with a comparison table', caption: 'Ask a technical question and get a structured answer in the workspace.' },
+  { id: 'code', label: 'Code', icon: Braces, light: 'v016-code-light', dark: 'v016-code-dark', alt: 'AnnaCode Code session with a Git diff and test results', caption: 'Read project files, review Git diffs, and verify changes in Code.' },
+  { id: 'split', label: 'Split', icon: PanelsTopLeft, light: 'v016-split-light', dark: 'v016-split-dark', alt: 'Two AnnaCode coding sessions with separate conversations and composers', caption: 'Run two Code sessions side by side, each with its own conversation and composer.' },
+  { id: 'diagram', label: 'Diagrams', icon: GitBranch, light: 'v016-diagram-light', dark: 'v016-diagram-dark', alt: 'AnnaCode diagram of checkout, payment and fulfillment', caption: 'Explore a process in an interactive diagram with selectable steps.' },
+  { id: 'chart', label: 'Charts', icon: Layers3, light: 'v016-chart-light', dark: 'v016-chart-dark', alt: 'Two-series line chart in an AnnaCode chat', caption: 'Compare trends with labeled axes and series controls.' },
+  { id: 'candles', label: 'OHLC', icon: Layers3, light: 'v016-candles-light', dark: 'v016-candles-dark', alt: 'Candlestick chart showing sample opening, high, low and closing prices', caption: 'Examine OHLC candles and individual sessions using sample data.' },
+  { id: 'dashboard', label: 'Dashboard', icon: PanelsTopLeft, light: 'v016-dashboard-light', dark: 'v016-dashboard-dark', alt: 'Operations dashboard with shared week and region filters', caption: 'Update metrics and charts together with shared filters.' },
 ];
 const features = [
   { icon: Braces, title: 'Choose your model and provider', text: 'Use Claude through Anthropic, GPT through OpenAI, or an OpenAI-compatible provider such as OpenRouter. Run local models with Ollama or LM Studio.', link: guideLinks.models, label: 'Connect a model' },
   { icon: GitBranch, title: 'Run agents in parallel', text: 'Open two Code sessions side by side or delegate independent tasks to agents in separate Git worktrees. Plan in read-only mode, inspect diffs, and approve changes.', link: guideLinks.sessions, label: 'Try parallel sessions' },
+  { icon: CirclePlay, title: 'Verify against the original task', text: 'Ask AnnaCode to run its built-in independent review agent. It checks the proposed result against your request and available evidence, including the Git diff and test results when present.' },
   { icon: CirclePlay, title: 'Build and verify in the browser', text: 'Preview a local site alongside the chat, check desktop and mobile layouts, and send a selected page element to an image-capable model.' },
   { icon: FolderOpen, title: 'Keep context with the project', text: 'Share instructions, reference files and memory across project chats. Open code, documents and HTML prototypes alongside the conversation.' },
   { icon: Layers3, title: 'Bring your skills, plugins and tools', text: 'Import SKILL.md folders and supported Claude Code-style plugins. Connect MCP servers and inspect tool calls in the activity trace.', link: desktopGuide + '#skills-and-mcp', label: 'Read the extensions guide' },
@@ -23,7 +27,7 @@ const features = [
 const faq = [
   ['Which Macs can run the preview?', 'The downloadable preview is for Apple Silicon. The installation guide covers first launch and the source build.', guideLinks.download, 'Installation guide'],
   ['Can I use a local model?', 'Yes. Use Ollama, LM Studio, or a local OpenAI-compatible server. Code needs a model and endpoint that support tool calls.', guideLinks.models, 'Local model setup'],
-  ['Is AnnaCode open source?', 'Yes. The source code and build instructions are available on GitHub under the MIT license.'],
+  ['Is AnnaCode free?', 'Yes. AnnaCode is free and open source under the MIT license. Local models run on your hardware, and cloud API providers may charge for usage.'],
 ];
 
 function Brand() {
@@ -103,7 +107,7 @@ export function Landing() {
       <section className="hero wrap" aria-labelledby="headline">
         <h1 id="headline">Your coding agents. <span>Your choice of model.</span></h1>
         <div className="hero-copy">
-          <p>An open-source macOS harness for a Claude Code-style workflow with your choice of models and providers. Run agents side by side, review their changes, and preview what they build.</p>
+          <p>A free, open-source macOS app for a Claude Code-style workflow with your choice of compatible models. Run agents side by side and ask a built-in independent reviewer to check the work against your original task.</p>
           <div className="hero-actions"><Download /><a href="#workspace" className="explore-link">Explore the workspace <ArrowDown size={16} aria-hidden="true" /></a></div>
           <p className="download-note">macOS preview for Apple Silicon <a href={guideLinks.download}>First-launch instructions <ArrowUpRight size={13} aria-hidden="true" /></a></p>
         </div>
