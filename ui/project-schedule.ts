@@ -9,6 +9,7 @@ export type ProjectSchedule = Recurrence & {
   prompt: string;
   enabled: boolean;
   next: number;
+  dispatch?: { id: string; retryAt: number };
 };
 
 export function parseSchedule(text: string): (Recurrence & { prompt: string }) | undefined {
@@ -33,13 +34,12 @@ export function parseSchedule(text: string): (Recurrence & { prompt: string }) |
 
 export function nextSchedule(schedule: Recurrence, after = Date.now()) {
   const date = new Date(after);
+  const days = schedule.day < 0 ? 0 : (schedule.day - date.getDay() + 7) % 7;
+  date.setDate(date.getDate() + days);
   date.setHours(schedule.hour, schedule.minute, 0, 0);
-  if (schedule.day < 0) {
-    if (+date <= after) date.setDate(date.getDate() + 1);
-  } else {
-    let days = (schedule.day - date.getDay() + 7) % 7;
-    if (!days && +date <= after) days = 7;
-    date.setDate(date.getDate() + days);
+  if (+date <= after) {
+    date.setDate(date.getDate() + (schedule.day < 0 ? 1 : 7));
+    date.setHours(schedule.hour, schedule.minute, 0, 0);
   }
   return +date;
 }

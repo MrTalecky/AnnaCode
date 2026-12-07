@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { ChevronRight, Folder, FolderOpen, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { SourceDiscussion } from './highlighted-code';
+import type { SourceDiscussion, SourceRange } from './highlighted-code';
 import { FileIcon } from '@react-symbols/icons/utils';
 import { DocumentReader } from './project-document';
 import { ProjectEditorMenu } from './project-editor-menu';
@@ -67,10 +67,11 @@ function Directory({ location, workspace, selected, select, onError }: {
   })}</ul>;
 }
 
-type SourceProps = { location: Location; workspace: string; actionsTarget?: HTMLDivElement | null; editable: boolean; discussion?: SourceDiscussion; onSave: () => void };
+type SourceProps = { location: Location; workspace: string; actionsTarget?: HTMLDivElement | null; editable: boolean; range?: SourceRange; discussion?: SourceDiscussion; onSave: () => void };
 
 export function Source(props: SourceProps) {
-  const [source, setSource] = useState(false);
+  const [source, setSource] = useState(!!props.range);
+  useEffect(() => { if (props.range) setSource(true); }, [props.range]);
   const [revision, setRevision] = useState(0);
   const { location, workspace } = props;
   const extension = location.path.split('.').at(-1)?.toLowerCase();
@@ -86,11 +87,11 @@ export function Source(props: SourceProps) {
   return <SourceText {...props}/>;
 }
 
-function SourceText({ location, editable, discussion, onSave, actionsTarget }: SourceProps) {
+function SourceText({ location, editable, discussion, onSave, actionsTarget, range }: SourceProps) {
   const { node, error } = useProjectNode(location);
   if (error) return <p role="alert">{error}</p>;
   if (node?.kind !== 'file') return <span role="status">Loading…</span>;
-  return <DocumentReader location={{...location, workingPath: node.working_path}} text={node.text} editable={editable} discussion={discussion} onSave={onSave} actionsTarget={actionsTarget}/>;
+  return <DocumentReader location={{...location, workingPath: node.working_path}} text={node.text} editable={editable} discussion={discussion} range={range} onSave={onSave} actionsTarget={actionsTarget}/>;
 }
 
 export function ProjectFiles({ sessionId, project, workspace, selected, select }: {

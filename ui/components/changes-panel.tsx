@@ -1,5 +1,5 @@
 import { CodeBlock, CodeBlockHeader, CodeBlockTitle, CodeBlockCopyButton } from './shadcn/code-block';
-import { highlightDiffLine, type SourceDiscussion } from './highlighted-code';
+import { highlightDiffLine, type SourceDiscussion, type SourceRange } from './highlighted-code';
 import { ProjectEditorMenu } from './project-editor-menu';
 import { WorkspaceDock } from './workspace-dock';
 import { ProjectFiles, ProjectTerminal, Source } from './project-tools';
@@ -17,7 +17,7 @@ export type ReviewChoice = { id: string; title: string };
 
 export function ChangesPanel({ panes, preview, sideChat, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, initialFile, fileRequest, onFileRequest, onDetach, onDock, onSelect, onClose, onCloseTerminal, onCloseSideChat, onRefresh }: {
   panes?: ProjectPane[]; preview?: ReactNode; sideChat?: ReactNode; project: string; workspace: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
-  discussion?: DiffDiscussion; initialFile?: string; fileRequest?: { path: string }; onFileRequest?: (request: { path: string }) => void;
+  discussion?: DiffDiscussion; initialFile?: string; fileRequest?: { path: string; range?: SourceRange }; onFileRequest?: (request: { path: string }) => void;
   onDetach?: () => void; onDock?: () => void;
   onCloseTerminal?: () => void; onCloseSideChat?: () => void;
   onSelect: (id: string) => void; onClose: () => void; onRefresh: () => void;
@@ -26,15 +26,18 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
   const [editorError, setEditorError] = useState('');
   const [fileActions, setFileActions] = useState<HTMLDivElement | null>(null);
   const [path, setPath] = useState(() => fileRequest?.path ?? localStorage.getItem(fileKey) ?? initialFile ?? '');
+  const [range, setRange] = useState(fileRequest?.range);
   useEffect(() => {
     if (!fileRequest) return;
     setPath(fileRequest.path);
+    setRange(fileRequest.range);
     setEditorError('');
     localStorage.setItem(fileKey, fileRequest.path);
     onFileRequest?.(fileRequest);
   }, [fileKey, fileRequest, onFileRequest]);
   function openFile(next: string) {
     setPath(next);
+    setRange(undefined);
     setEditorError('');
     if (next) localStorage.setItem(fileKey, next);
     else localStorage.removeItem(fileKey);
@@ -96,7 +99,7 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
       <Button variant="ghost" size="sm" aria-label="Close document" onClick={() => openFile('')}><X size={15}/></Button>
     </header>
     {editorError && <p className="activity-error" role="alert">{editorError}</p>}
-    <Source key={JSON.stringify([workspace, path])} location={{sessionId, project, path}} workspace={workspace} actionsTarget={fileActions} editable={consoleAvailable} discussion={sourceDiscussion} onSave={onRefresh}/>
+    <Source key={JSON.stringify([workspace, path])} location={{sessionId, project, path}} workspace={workspace} actionsTarget={fileActions} editable={consoleAvailable} range={range} discussion={sourceDiscussion} onSave={onRefresh}/>
     {discussion && <LineComments sessionId={sessionId} discussion={{...discussion, comments: discussion.comments.filter(comment =>
       comment.anchor.workspace === workspace && comment.anchor.path === path && !comment.anchor.base)}}/>}
   </aside>;

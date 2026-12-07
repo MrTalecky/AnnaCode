@@ -3,6 +3,14 @@ import type { HistoryRequest, HistoryResult } from './chat-history';
 import type { DiffLineAnchor } from './diff-review';
 import type { ChatCard, SkillProposal, VisualCaption } from './chat-cards';
 
+export function supportsScheduledWakeups() {
+  return isTauri() && /Mac/u.test(navigator.platform);
+}
+
+export function setScheduledWakeups(times: { day: number; hour: number; minute: number }[]) {
+  return invoke<void>('set_scheduled_wakeups', { times });
+}
+
 export type OutputChoice = 'docs' | 'design' | 'artifact';
 
 export type UsageTokens = { tokens: number; responses: number };
@@ -141,6 +149,7 @@ export type CodeAuditEvidence = {
 export type AgentEvent =
   | { type: 'code_audit_started' }
   | { type: 'code_audit_finished'; evidence: CodeAuditEvidence }
+  | { type: 'workspace_selected'; path: string; reassigned?: boolean }
   | { type: 'workspace_inspection'; paths: string[] | null; sources?: string[]; incomplete: boolean }
   | { type: 'context_compaction_started' }
   | { type: 'context_compacted'; messages: number; estimated_before: number; estimated_after: number; summary: string }
@@ -156,6 +165,8 @@ export type AgentEvent =
   | { type: 'text'; text: string }
   | { type: 'tool_started'; id: string; name: string; input: string }
   | { type: 'tool_finished'; id: string; name: string; result: string; status?: ToolStatus }
+  | { type: 'workspace_switch_suggested'; path: string }
+  | { type: 'external_action'; id: string; issue: string | null; url: string | null }
   | { type: 'source_routed'; decision: SourceRoute }
   | { type: 'browser_started'; id: string }
   | ({ type: 'browser_page' } & BrowserPage)
@@ -165,7 +176,7 @@ export type AgentEvent =
   | { type: 'chat_history_requested'; id: number; request: HistoryRequest }
   | { type: 'artifact_available' | 'chat_artifact_available'; path: string }
   | { type: 'document_updated'; path: string }
-  | { type: 'artifact_checked'; path: string; method: 'read_back' | 'parse_json' | 'parse_docx' | 'reopen_document'; status: 'passed' | 'failed' | 'blocked'; error: string | null }
+  | { type: 'artifact_checked'; path: string; method: 'read_back' | 'parse_json' | 'parse_docx' | 'parse_xlsx' | 'parse_pptx' | 'reopen_document'; status: 'passed' | 'failed' | 'blocked'; error: string | null }
   | { type: 'preview_draft'; source: string; error: string | null }
   | { type: 'dev_preview_ready'; url: string }
   | { type: 'preview_scenario_activity'; id: string; attempt: number; event: ScenarioActivity }
@@ -174,7 +185,7 @@ export type AgentEvent =
   | { type: 'subagent_started'; id: string; parent_call_id: string; title: string; task: string; editing?: boolean }
   | { type: 'subagent_review_ready'; id: string; review_id: string }
   | { type: 'independent_review_started'; id: string; task: string; candidate: string; evidence: string[]; history_messages: number }
-  | { type: 'independent_review_finished'; id: string; verdict: ReviewVerdict; summary: string }
+  | { type: 'independent_review_finished'; id: string; verdict: ReviewVerdict; summary: string; workspace_version?: string }
   | { type: 'subagent_activity'; id: string; event: SubagentEvent }
   | { type: 'subagent_finished'; id: string; outcome: SubagentOutcome; result: string };
 
@@ -279,7 +290,7 @@ export function respondChatHistory(sessionId: string, turnId: string, requestId:
 export async function runTurn(
   sessionId: string,
   connection: ProviderConnection,
-  request: { id: string; prompt: string; plan: boolean; code_audit?: boolean; bypass_permissions?: boolean; background?: boolean; continuation?: boolean; design?: boolean; output?: OutputChoice; preview?: boolean; personal_context?: string; withheld_project_topics?: string[][]; web_search_mode?: WebSearchMode; history_reference_off?: boolean; seen_connector_suggestions?: string[]; attachment_ids?: string[]; review_workspace?: string;
+  request: { id: string; prompt: string; plan: boolean; auto_workspace?: boolean; code_audit?: boolean; bypass_permissions?: boolean; background?: boolean; continuation?: boolean; design?: boolean; output?: OutputChoice; preview?: boolean; personal_context?: string; withheld_project_topics?: string[][]; web_search_mode?: WebSearchMode; history_reference_off?: boolean; seen_connector_suggestions?: string[]; attachment_ids?: string[]; review_workspace?: string;
     decision?: { id: string; skip: boolean }; selected_agent?: string },
   skillId: string | null,
   onEvent: (event: AgentEvent) => void,
@@ -548,8 +559,8 @@ export function createCodeWorktree(sessionId: string) {
   return invoke<string>('create_code_worktree', { sessionId });
 }
 
-export function openProjectSession(sessionId: string, path: string) {
-  return invoke<string>('open_project', { sessionId, path });
+export function openProjectSession(sessionId: string, path: string, addIfMissing = false) {
+  return invoke<string>('open_project', { sessionId, path, addIfMissing });
 }
 
 export function setCodeSessionArchived(sessionId: string, archived: boolean) {
@@ -566,7 +577,7 @@ export function createProjectSession(sessionId: string, name: string, chooseLoca
 
 export type ProjectMemoryEntry = {
   id: string;
-  kind: 'decision' | 'result';
+  kind: 'decision' | 'result' | 'note';
   topic: string;
   text: string;
   chat_id: string;
@@ -597,13 +608,13 @@ export type EditableDocument = {
   sections: { heading: string; body: string }[];
 };
 
-export type ArtifactPreview =
+export type ArtifactPreview = { revision?: string } & (
   | { kind: 'text'; content: string; format: string }
   | { kind: 'table'; sheets: { name: string; rows: string[][] }[]; truncated: boolean }
   | { kind: 'document'; paragraphs: { text: string; heading: number }[] }
   | { kind: 'editable_document'; document: EditableDocument; read_only: boolean }
   | { kind: 'media'; media_type: string; data: string }
-  | { kind: 'unavailable'; message: string };
+  | { kind: 'unavailable'; message: string });
 
 export function changeProjectFolder(project: string, remove?: string) {
   return invoke<ProjectContext | null>('change_project_folder', { project, remove });
@@ -617,8 +628,15 @@ export function saveProjectContext(project: string, instructions: string, memory
 export function setProjectMemory(project: string, enabled: boolean) {
   return invoke<ProjectContext>('set_project_memory', { project, enabled });
 }
-export function editProjectMemory(project: string, entryId: string, revision: number, change: { kind: 'edit'; text: string } | { kind: 'remove' }) {
+export function editProjectMemory(project: string, entryId: string, revision: number, change: { kind: 'edit'; text: string } | { kind: 'remove' } | { kind: 'merge'; topic: string; text: string; base_topic: string; base_text: string }) {
   return invoke<ProjectContext>('edit_project_memory', { project, entryId, revision, change });
+}
+
+export type ChatMemoryChange = { kind: 'remember'; topic: string; text: string; supports: string[] }
+  | { kind: 'correct'; topic: string; text: string } | { kind: 'forget'; topic: string };
+
+export function applyChatMemory(project: string, chatId: string, messageId: string, change: ChatMemoryChange) {
+  return invoke<ProjectContext>('apply_chat_memory', { project, chatId, messageId, change });
 }
 export function learnProjectHistory(project: string, sessionIds: string[], connection: ProviderConnection) {
   return invoke<ProjectContext>('learn_project_history', { project, sessionIds, connection });
@@ -647,6 +665,9 @@ export function saveDocument(file: Artifact, document: EditableDocument) {
 }
 export function exportArtifact(file: Artifact) {
   return invoke<boolean>('export_artifact', file);
+}
+export function openArtifactInEditor(file: Artifact, editor: string, expectedRevision: string) {
+  return invoke<string>('open_artifact_in_editor', { project: file.project, path: file.path, editor, expectedRevision });
 }
 export function openArtifact(file: Artifact) {
   return invoke<void>('open_artifact', file);

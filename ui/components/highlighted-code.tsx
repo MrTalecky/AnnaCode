@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { Button } from './arc/button/button';
 import { Textarea } from './arc/textarea/textarea';
@@ -25,6 +25,7 @@ export function highlightDiffLine(text: string, path: string) {
   return hljs.getLanguage(language) ? hljs.highlight(text, { language }).value : undefined;
 }
 
+export type SourceRange = readonly [start: number, end: number];
 export type SourceDiscussion = { add: (line: number, text: string, note: string) => void };
 
 function highlightedLines(text: string, grammar: string) {
@@ -47,19 +48,24 @@ function highlightedLines(text: string, grammar: string) {
   return lines;
 }
 
-export function HighlightedCode({ text, title, language = '', discussion }: {
-  text: string; title: string; language?: string; discussion?: SourceDiscussion;
+export function HighlightedCode({ text, title, language = '', discussion, range }: {
+  text: string; title: string; language?: string; discussion?: SourceDiscussion; range?: SourceRange;
 }) {
   const grammar = sourceLanguage(title);
   const lang = hljs.getLanguage(grammar) ? grammar : sourceLanguage(language);
   const lines = useMemo(() => text.replace(/\r?\n$/, '').split(/\r?\n/), [text]);
   const html = useMemo(() => highlightedLines(text, lang), [text, lang]);
+  const firstCitationLine = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    firstCitationLine.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [range, text]);
   const [selected, select] = useState<number>();
   const [note, setNote] = useState('');
   return <CodeBlock className="source-block">
     <CodeBlockHeader><CodeBlockTitle>{title}</CodeBlockTitle><CodeBlockCopyButton value={text}/></CodeBlockHeader>
     <CodeBlockContent lineNumbers aria-label="Source code">{lines.map((line, index) =>
-      <CodeBlockLine key={index} data-commented={selected === index || undefined}>
+      <CodeBlockLine key={index} ref={range?.[0] === index + 1 ? firstCitationLine : undefined}
+        data-cited-line={range && index + 1 >= range[0] && index + 1 <= range[1] ? index + 1 : undefined} data-commented={selected === index || undefined}>
         {discussion && <button className="source-comment" type="button" aria-label={'Comment on line ' + (index + 1)}
           aria-expanded={selected === index} onClick={() => { select(selected === index ? undefined : index); setNote(''); }}>
           <MessageSquarePlus size={13}/>

@@ -7,7 +7,11 @@ test('only an explicit standalone command saves a scoped writing preference', ()
     scope: 'workEmail', preference: 'рабочие письма пиши короче', russian: true,
   });
   assert.equal(writingPreferenceCommand('Remember: open personal emails informally')?.scope, 'personalEmail');
+  assert.deepEqual(writingPreferenceCommand('в рабочих письмах всегда пиши короче'), {
+    scope: 'workEmail', preference: 'в рабочих письмах всегда пиши короче', russian: true,
+  });
   for (const prompt of [
+    'сократи этот текст', '«в рабочих письмах всегда пиши короче»',
     'Сократи это письмо.', 'Перепиши рабочее письмо покороче',
     '«Запомни: рабочие письма пиши короче»',
     'Запомни: только в этом письме пиши короче',

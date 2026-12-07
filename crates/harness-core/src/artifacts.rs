@@ -16,6 +16,8 @@ pub enum ArtifactCheckMethod {
     ReadBack,
     ParseJson,
     ParseDocx,
+    ParseXlsx,
+    ParsePptx,
     ReopenDocument,
 }
 
@@ -163,7 +165,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn write_verified_artifact(
+    pub(crate) fn write_verified_artifact(
         &self,
         name: &str,
         content: &[u8],
@@ -228,6 +230,11 @@ fn verify_staged_artifact(
         ArtifactCheckMethod::ParseJson => serde_json::from_slice::<serde::de::IgnoredAny>(&saved)
             .map(|_| ())
             .map_err(|error| error.to_string()),
+        ArtifactCheckMethod::ParseXlsx => crate::office::reopen_workbook(&saved),
+        ArtifactCheckMethod::ParsePptx => crate::office::presentation_text(&saved).and_then(|slides| {
+            if slides.iter().any(Vec::is_empty) { Err("A slide did not reopen with readable text.".into()) }
+            else { Ok(()) }
+        }),
         ArtifactCheckMethod::ParseDocx => crate::docx::document_text(&saved).map(|_| ()),
     };
     parsed.map_err(|error| (ArtifactCheckStatus::Failed, error))
@@ -260,6 +267,17 @@ pub(crate) fn validate_text_artifact(name: &str, content: &str) -> Result<(), St
         return Err("Separate CSV records with actual line breaks. For literal backslash-n text, quote the field.".into());
     }
     Ok(())
+}
+
+pub(crate) fn office_method(name: &str) -> Result<ArtifactCheckMethod, String> {
+    if !valid_file_name(name) {
+        return Err("Supply a single Office filename without a directory.".into());
+    }
+    match Path::new(name).extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("xlsx") => Ok(ArtifactCheckMethod::ParseXlsx),
+        Some("pptx") => Ok(ArtifactCheckMethod::ParsePptx),
+        _ => Err("Use an .xlsx or .pptx filename.".into()),
+    }
 }
 
 pub(crate) fn validate_docx_name(name: &str) -> Result<(), String> {

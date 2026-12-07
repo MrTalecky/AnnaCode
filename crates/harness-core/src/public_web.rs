@@ -118,6 +118,54 @@ pub async fn source_icon(host: &str) -> Option<String> {
     }).await.ok().flatten()
 }
 
+fn product_image_url(page: &Url, input: &str) -> Option<Url> {
+    let document = Html::parse_document(input);
+    let meta = |selector| {
+        let selector = scraper::Selector::parse(selector).ok()?;
+        document.select(&selector).next()?.value().attr("content")
+    };
+    if !meta("meta[property='og:type']").is_some_and(|kind| kind.trim().eq_ignore_ascii_case("product"))
+        && meta("meta[property='product:price:amount']").is_none()
+    {
+        return None;
+    }
+    let candidate = page.join(meta("meta[property='og:image']")?.trim()).ok()?;
+    let image = url(candidate.as_str()).ok()?;
+    (page.origin() == image.origin()).then_some(image)
+}
+
+pub(crate) async fn product_thumbnail(image: &Url, cancel: &CancellationToken) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let fetch = async {
+        let mut response = public_client(image).await.ok()?.get(image.clone()).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if data.len() + chunk.len() > 96 * 1024 {
+                return None;
+            }
+            data.extend_from_slice(&chunk);
+        }
+        let mime = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "image/png"
+        } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
+            "image/jpeg"
+        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+            "image/webp"
+        } else {
+            return None;
+        };
+        Some(format!("data:{mime};base64,{}", STANDARD.encode(data)))
+    };
+    tokio::select! {
+        _ = cancel.cancelled() => None,
+        result = tokio::time::timeout(Duration::from_secs(3), fetch) => result.ok().flatten(),
+    }
+}
+
 async fn fetch(mut page: Url) -> Result<String, ToolFailure> {
     for _ in 0..5 {
         let client = public_client(&page).await?;
@@ -214,6 +262,8 @@ async fn document(page: &Url, response: &mut reqwest::Response) -> Result<String
     let downloaded = String::from_utf8_lossy(&bytes);
     let (content, evidence_truncated) = if html {
         html_evidence(&downloaded)
+    } else if !truncated && let Some(summary) = nhl_game_statistics(page, &downloaded) {
+        (summary, false)
     } else {
         bounded_text(&downloaded)
     };
@@ -223,9 +273,38 @@ async fn document(page: &Url, response: &mut reqwest::Response) -> Result<String
         "url": reference.as_str(),
         "content_type": content_type,
         "truncated": truncated || evidence_truncated,
+        "product_image": if html { product_image_url(page, &downloaded).map(|url| url.to_string()) } else { None },
         "content": content
     })
     .to_string())
+}
+
+fn nhl_game_statistics(page: &Url, input: &str) -> Option<String> {
+    if page.host_str()? != "api-web.nhle.com" {
+        return None;
+    }
+    let id = page.path().strip_prefix("/v1/gamecenter/")?.strip_suffix("/right-rail")?;
+    if id.len() != 10 || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let game: serde_json::Value = serde_json::from_str(input).ok()?;
+    let rows = game["teamGameStats"].as_array()?;
+    let mut summary = vec![format!("NHL GameCenter match {id}. Team statistics in home / away order.")];
+    for row in rows.iter().take(20) {
+        let Some(category) = row["category"].as_str().filter(|value| {
+            value.len() <= 60 && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        }) else { continue; };
+        let value = |key| match &row[key] {
+            serde_json::Value::Number(number) => Some(number.to_string()),
+            serde_json::Value::String(text) if text.len() <= 32 && text.bytes().all(|byte|
+                byte.is_ascii_digit() || matches!(byte, b'/' | b'.' | b'%' | b'-' | b':')) => Some(text.clone()),
+            _ => None,
+        };
+        if let (Some(home), Some(away)) = (value("homeValue"), value("awayValue")) {
+            summary.push(format!("{category}: home {home}; away {away}."));
+        }
+    }
+    (summary.len() > 1).then(|| summary.join("\n"))
 }
 
 fn html_evidence(input: &str) -> (String, bool) {
@@ -362,6 +441,32 @@ fn public_address(ip: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nhl_game_statistics_remain_bound_to_the_exact_match_and_team_order() {
+        let payload = r#"{"teamGameStats":[{"category":"sog","awayValue":35,"homeValue":25},{"category":"powerPlay","awayValue":"2/5","homeValue":"0/4"}]}"#;
+        let endpoint = url("https://api-web.nhle.com/v1/gamecenter/2023020204/right-rail").unwrap();
+        let stats = nhl_game_statistics(&endpoint, payload).unwrap();
+        assert!(stats.contains("match 2023020204"));
+        assert!(stats.contains("sog: home 25; away 35."));
+        assert!(stats.contains("powerPlay: home 0/4; away 2/5."));
+        assert!(nhl_game_statistics(&endpoint, "{}").is_none());
+        let other = url("https://example.com/v1/gamecenter/2023020204/right-rail").unwrap();
+        assert!(nhl_game_statistics(&other, payload).is_none());
+    }
+
+    #[test]
+    fn product_preview_uses_only_same_origin_product_metadata() {
+        let page = url("https://store.example/products/desk").unwrap();
+        let image = |kind, image| product_image_url(&page, &format!(
+            "<meta property='og:type' content='{kind}'><meta property='og:image' content='{image}'>"
+        ));
+        assert_eq!(image("product", "/thumb/desk.jpg").unwrap().as_str(),
+            "https://store.example/thumb/desk.jpg");
+        assert!(image("website", "/thumb/desk.jpg").is_none());
+        assert!(image("product", "https://other.example/desk.jpg").is_none());
+        assert!(image("product", "http://store.example/desk.jpg").is_none());
+    }
 
     #[test]
     fn html_evidence_keeps_headings_and_text_after_large_markup() {

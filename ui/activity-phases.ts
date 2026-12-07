@@ -1,4 +1,5 @@
-import { toolLabel, toolStatus, type ToolActivity, type TraceEntry, type TraceStep } from './activity-trace';
+import type { LiveChat } from './sessions';
+import { reusedCheckResult, toolLabel, toolStatus, type ToolActivity, type TraceEntry, type TraceStep } from './activity-trace';
 
 type PhaseKind = 'reasoning' | 'actions' | 'context' | 'response';
 type Phase = { id: string; kind: PhaseKind; at: number; end?: number; steps: TraceStep[] };
@@ -64,6 +65,9 @@ const toolActions = new Map<string, Action>([
 ]);
 
 function toolAction(step: ToolActivity): Action {
+  if (step.name === 'run_check' && reusedCheckResult(step.result)) {
+    return { ...terminal, done: 'Reused check result' };
+  }
   if (step.name === 'read_file' && /(?:readme|agents\.md|claude\.md|docs\/)/i.test(step.input)) {
     return { ...documentation, live: 'Reading project documentation…', done: 'Read project documentation' };
   }
@@ -112,4 +116,17 @@ export function actionSummary(steps: TraceStep[]) {
     ? completed.map(({ done }, index) => index ? done[0].toLowerCase() + done.slice(1) : done).join(', ')
     : 'Tool activity';
   return { icon: lead.icon, label };
+}
+
+export function liveTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, trace?: TraceEntry, continuing?: string) {
+  const action = trace?.outcome === 'running' ? actionInProgress(trace.steps) : undefined;
+  const writing = live.status === 'Responding' || trace?.steps.at(-1)?.kind === 'text';
+  if (live.status === 'Stopping') return { label: 'Stopping…' };
+  if (live.permission) return { label: 'Awaiting approval…', approval: true };
+  if (live.status === 'Compacting context' || live.status === 'Working in background' || live.status === 'Checking for independent tasks') {
+    return { label: live.status + '…' };
+  }
+  if (action) return { label: action.live, action };
+  if (writing) return { label: 'Writing response…', writing: true };
+  return { label: continuing ?? thinkingLabel(0) };
 }

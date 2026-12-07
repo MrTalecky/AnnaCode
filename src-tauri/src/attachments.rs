@@ -505,6 +505,33 @@ pub(super) fn hydrate(root: &Path, history: &mut [Message]) {
     }
 }
 
+pub(super) fn copy_for_branch(
+    state: &AppState,
+    source: &str,
+    branch: &str,
+    history: &[harness_core::Message],
+) -> Result<(), String> {
+    let ids = history.iter().filter_map(|message| match message {
+        harness_core::Message::UserWithFiles { files, .. } => Some(files.iter().map(|file| file.id.as_str())),
+        _ => None,
+    }).flatten().collect::<std::collections::BTreeSet<_>>();
+    if ids.is_empty() { return Ok(()); }
+    let source = directory(state, source)?;
+    let target = directory(state, branch)?;
+    let parent = target.parent().ok_or("Missing branch attachment directory.")?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let staging = tempfile::tempdir_in(parent).map_err(|error| error.to_string())?;
+    for id in ids {
+        load(&source, id)?;
+        let folder = staging.path().join(id);
+        fs::create_dir(&folder).map_err(|error| error.to_string())?;
+        for file in ["name", "payload"] {
+            fs::copy(source.join(id).join(file), folder.join(file)).map_err(|error| error.to_string())?;
+        }
+    }
+    fs::rename(staging.path(), target).map_err(|error| error.to_string())
+}
+
 pub(super) fn clear(state: &AppState, session: &str) -> Result<(), String> {
     if !valid_task_id(session) {
         return Ok(());

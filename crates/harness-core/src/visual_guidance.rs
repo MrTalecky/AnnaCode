@@ -27,6 +27,11 @@ pub(crate) fn guide(tool: &str, prompt: &str) -> Option<Guide> {
                 ("flow", base, None)
             }
         }
+        chat_cards::DASHBOARD => (
+            "dashboard",
+            "Use show_dashboard for a native dashboard in chat. Supply one common dataset. Each row has labels in dimension order and values in metric order. The app recomputes all metrics and charts from matching rows. Use sum for additive values and average for equally weighted observations. Preserve chronological order and label sample data.",
+            None,
+        ),
         chat_cards::CHART => {
             let profile = if contains(
                 prompt,
@@ -101,6 +106,15 @@ pub(crate) fn guide(tool: &str, prompt: &str) -> Option<Guide> {
 
 pub(crate) fn explicit_tool(prompt: &str) -> Option<&'static str> {
     let lower = prompt.trim_start().to_lowercase();
+    if contains(&lower, &["dashboard", "дашборд"])
+        && contains(&lower, &["build", "create", "show", "draw", "make", "сделай", "собери", "построй", "покажи", "нарисуй"])
+        && !contains(&lower, &["html", "artifact", "артефакт", "отдельн", "react", "код компонента", "в приложении", "in the app"])
+    {
+        return Some(chat_cards::DASHBOARD);
+    }
+    if contains(&lower, &["candlestick chart", "ohlc chart", "свечной график", "свечную диаграмму"]) {
+        return Some(chat_cards::CHART);
+    }
     if contains(
         &lower,
         &["круговая диаграмма", "круговую диаграмму", "pie chart"],

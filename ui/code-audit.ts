@@ -3,7 +3,7 @@ import { evaluateAudit, requiredChecksCheck, scopeAdhesionCheck, summarizeAudit,
 import type { Contract, TrajectoryEvent } from './vendor/blastcheck/types';
 import type { Entry } from './sessions';
 import type { AgentEvent, CodeAuditEvidence } from './desktop';
-import { traceExtension, type TraceStep } from './activity-trace';
+import { reusedCheckResult, traceExtension, type TraceStep } from './activity-trace';
 
 export type AuditRow = {
   label: string;
@@ -83,6 +83,7 @@ function checkRuns(steps: TraceStep[]) {
   const commands: { command: string; status: 'succeeded' | 'failed' | 'unknown' }[] = [];
   for (const step of steps) {
     if (step.kind !== 'tool' || step.name !== 'run_check' || !step.status) continue;
+    if (reusedCheckResult(step.result)) continue;
     // Declined, canceled and unavailable calls did not produce an executed check.
     if (step.status !== 'succeeded' && step.status !== 'failed') continue;
     try {
@@ -198,4 +199,14 @@ export function auditToolEvent(steps: TraceStep[], event: AgentEvent) {
     const { type: _type, ...evidence } = event;
     steps.push({ ...evidence, id: 'check-' + steps.length, kind: 'artifact-check', at: 0 });
   }
+}
+
+const publicWebTools = new Set(['web_search', 'web_read', 'submit_cited_answer']);
+const codeAuditTools = new Set(['read_file', 'list_files', 'replace_text', 'run_check', 'delegate_explore', 'delegate_code', 'run_review', 'write_artifact', 'run_preview_scenario']);
+
+export function shouldShowCodeAudit(steps: TraceStep[], filesChanged = 0): boolean {
+  const names = steps.flatMap(step => step.kind === 'tool' ? [step.name] : []);
+  return filesChanged > 0 || !names.some(name => publicWebTools.has(name))
+    || names.some(name => codeAuditTools.has(name))
+    || steps.some(step => step.kind === 'artifact-check');
 }

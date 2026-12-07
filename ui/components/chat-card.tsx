@@ -1,3 +1,6 @@
+import { DomainCardView } from './domain-card';
+import { MessageLink } from './markdown-reply';
+import { DashboardView } from './dashboard-view';
 import { useId } from 'react';
 import { ArrowUpRight, CloudSun, MapPin, Pencil } from 'lucide-react';
 import { weatherData, weatherPlace, type ChatCard, type QuizProgress, type SkillProposal, type DraftCard, type ItineraryCard, type TranslationCard, type VisualCaption, type WeatherCard } from '../chat-cards';
@@ -101,7 +104,12 @@ export function ChatCardView({ card, caption, onFollowUp, onSave, progress, onQu
   if (card.kind === 'images') return <ImageGallery card={card} />;
   return <>
     {caption?.lead_in && <p className="message agent visual-caption">{caption.lead_in}</p>}
-    {card.kind === 'weather' || card.kind === 'itinerary' || card.kind === 'instructions' || card.kind === 'drafts'
+    {card.kind === 'products' || card.kind === 'sports' || card.kind === 'recipe' ? <DomainCardView card={card}/> : card.kind === 'link_collection' ? <article className="message agent chat-card visual-card" data-card={card.kind} aria-labelledby={titleId}>
+      <header className="visual-card-head"><h3 id={titleId}>{card.title}</h3></header>
+      <ul className="link-collection">{card.links.map(link => <li key={link.url}>
+        <MessageLink href={link.url}><span>{link.title}<small>{link.source}</small></span><ArrowUpRight size={15} aria-hidden="true"/></MessageLink>
+      </li>)}</ul>
+    </article> : card.kind === 'dashboard' ? <DashboardView card={card}/> : card.kind === 'weather' || card.kind === 'itinerary' || card.kind === 'instructions' || card.kind === 'drafts'
       ? <article className="message agent chat-card" data-card={card.kind} aria-labelledby={titleId}>
         {card.kind === 'instructions' ? <><h3 id={titleId}>{card.title}</h3><ol className="instruction-list">{card.steps.map((step, i) => <li key={i}><strong>{step.action}</strong><p>{step.detail}</p></li>)}</ol></> : card.kind === 'drafts' ? <Drafts card={card} titleId={titleId} />
           : card.kind === 'itinerary' ? <Itinerary card={card} titleId={titleId} /> : <Weather card={card} titleId={titleId} />}

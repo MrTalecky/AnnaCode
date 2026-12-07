@@ -1,4 +1,4 @@
-import { chartData, diagramGraph, type DiagramCard, type ChartCard, type VisualCard } from './chat-cards';
+import { chartData, diagramGraph, type DiagramCard, type ChartCard, type NumericAxis, type VisualCard } from './chat-cards';
 
 const columns = ['#6445cc', '#08788b', '#a65322', '#875286', '#367347', '#5e6686'];
 const dashes = ['', '6 3', '2 3', '9 3 2 3', '12 4', '3 2 3 6'];
@@ -33,8 +33,30 @@ function wrap(text: string, width: number) {
 
 export type Snapshot = { width: number; height: number; svg: string };
 
-function svg(title: string, width: number, height: number, body: string, dark = false): Snapshot {
-  return { width, height, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><title>${escape(title)}</title><rect width="100%" height="100%" rx="12" fill="${dark ? '#1d1d21' : '#fff'}"/><g fill="${dark ? '#dedce6' : '#24233a'}" font-family="system-ui, sans-serif">${body}</g></svg>` };
+function svg(title: string, width: number, height: number, body: string, dark = false, transparent = false): Snapshot {
+  return { width, height, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><title>${escape(title)}</title>${transparent ? '' : `<rect width="100%" height="100%" rx="12" fill="${dark ? '#1d1d21' : '#fff'}"/>`}<g fill="${dark ? '#dedce6' : '#24233a'}" font-family="system-ui, sans-serif">${body}</g></svg>` };
+}
+
+function numericScale(axis: NumericAxis | undefined, lower: number, upper: number, dataLow: number, dataHigh: number) {
+  const log = axis?.scale === 'log';
+  const transform = log ? Math.log10 : (value: number) => value;
+  const inverse = log ? (value: number) => Math.pow(10, value) : (value: number) => value;
+  let min = axis?.min != null ? transform(axis.min) : log ? Math.floor(transform(dataLow)) : lower;
+  let max = axis?.max != null ? transform(axis.max) : log ? Math.ceil(transform(dataHigh)) : upper;
+  if (max <= min && (log || axis)) {
+    const span = log ? 1 : Math.abs(min) * .1 || 1;
+    if (axis?.max != null) min = max - span;
+    else max = min + span;
+  }
+  const whole = Math.floor(max) - Math.ceil(min) + 1;
+  const slots = log && whole >= 2 && whole <= 7
+    ? Array.from({ length: whole }, (_, index) => Math.ceil(min) + index)
+    : Array.from({ length: min === max ? 1 : 5 }, (_, index) => min + (max - min) * index / 4);
+  return {
+    low: inverse(min), high: inverse(max),
+    ticks: slots.map(inverse),
+    position: (value: number) => min === max ? .5 : (transform(value) - min) / (max - min),
+  };
 }
 
 export function plot(card: ChartCard, width: number, enabled: number[], selected: number | null, withTitle = false, dark = false) {
@@ -42,22 +64,40 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
   const series = enabled.map(index => ({
     index, points: card.series[index].values.map((y, i) => ({ x: card.series[index].x_values?.[i] ?? i, y })),
   }));
+  const candles = card.style === 'candlestick' ? card.candles ?? [] : [];
+  const labels = candles.length ? candles.map(candle => candle.label) : card.labels;
   const points = series.flatMap(item => item.points);
-  const ys = points.map(point => point.y);
+  const ys = candles.length ? candles.flatMap(candle => [candle.low, candle.high]) : points.map(point => point.y);
   if (card.style === 'bar') ys.push(0);
   const high = Math.max(...ys);
   const low = Math.min(...ys);
   const pad = (high - low) * 0.06 || Math.abs(high) * 0.1 || 1;
-  const min = card.style === 'bar' && low === 0 ? 0 : low - pad;
-  const max = high + pad;
+  let min = card.style === 'bar' && low === 0 ? 0 : low - pad;
+  let max = high + pad;
+  let ticks = Array.from({ length: 5 }, (_, i) => min + (max - min) * i / 4);
+  if (candles.length) {
+    const target = (max - min) / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(target));
+    const step = ([1, 2, 2.5, 5, 10].find(value => value >= target / magnitude) ?? 10) * magnitude;
+    if (Number.isFinite(step) && step > 0) {
+      const first = Math.floor(min / step);
+      const last = Math.ceil(max / step);
+      min = first * step;
+      max = last * step;
+      ticks = Array.from({ length: last - first + 1 }, (_, i) => (first + i) * step);
+    }
+  }
+  const ysScale = numericScale(card.y_axis, min, max, low, high);
+  if (card.y_axis) ticks = ysScale.ticks;
   const xs = points.map(point => point.x);
   const xMin = Math.min(...xs);
   const xMax = Math.max(...xs);
   const left = 57, right = width - 18, top = withTitle ? 72 : 17, bottom = height - (withTitle ? 89 : 39);
-  const slot = (right - left) / (card.labels?.length ?? 1);
-  const x = (n: number) => card.labels ? left + slot * (n + 0.5)
-    : xMin === xMax ? (left + right) / 2 : left + 5 + (right - left - 10) * (n - xMin) / (xMax - xMin);
-  const y = (n: number) => bottom - (bottom - top) * (n - min) / (max - min);
+  const slot = (right - left) / (labels?.length ?? 1);
+  const xsScale = numericScale(card.x_axis, xMin, xMax, xMin, xMax);
+  const x = (n: number) => labels ? left + slot * (n + 0.5)
+    : left + 5 + (right - left - 10) * xsScale.position(n);
+  const y = (n: number) => bottom - (bottom - top) * ysScale.position(n);
   const line = (x1: number, y1: number, x2: number, y2: number, stroke: string) =>
     `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}"/>`;
   const axisText = dark ? '#b7b3c7' : '#66647b';
@@ -67,22 +107,35 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
     if (card.y_label) content.push(label(card.y_label, left, top - 8, 11));
     if (card.x_label) content.push(label(card.x_label, (left + right) / 2, bottom + 45, 11, 'text-anchor="middle"'));
   }
-  for (let i = 0; i < 5; i++) {
-    const tick = min + (max - min) * i / 4;
+  for (const tick of ticks) {
     content.push(line(left, y(tick), right, y(tick), dark ? '#45434e' : '#e2e1ec'), label(formatAxis(tick), left - 7, y(tick) + 4, 11, `text-anchor="end" fill="${axisText}"`));
   }
-  const categories = card.labels ?? (xMin === xMax ? [formatAxis(xMin)] : [formatAxis(xMin), formatAxis(xMax)]);
+  const numericLabels = card.x_axis ? xsScale.ticks : xMin === xMax ? [xMin] : [xMin, xMax];
+  const categories = labels ?? numericLabels.map(formatAxis);
   const every = Math.ceil(categories.length / Math.max(2, Math.floor((right - left) / 67)));
   for (const [index, category] of categories.entries()) {
     if (index % every) continue;
-    const at = x(card.labels ? index : index === 0 ? xMin : xMax);
+    const at = x(labels ? index : numericLabels[index]);
     const chars = Array.from(category);
     const visible = chars.length > 10 ? chars.slice(0, 9).join('') + '…' : category;
     content.push(label(visible, Math.max(28, Math.min(width - 28, at)), bottom + 20, 11, `text-anchor="middle" fill="${axisText}"`));
   }
-  if (selected !== null && card.labels?.[selected]) {
+  const limited = card.x_axis?.min != null || card.x_axis?.max != null || card.y_axis?.min != null || card.y_axis?.max != null;
+  if (limited) content.push(`<defs><clipPath id="plot-region"><rect x="${left}" y="${top}" width="${right - left}" height="${bottom - top}"/></clipPath></defs><g clip-path="url(#plot-region)">`);
+  const legend: string[] = [];
+  if (selected !== null && labels?.[selected]) {
     const at = x(selected);
-    content.push(`<rect x="${at - slot / 2}" y="${top - 4}" width="${slot}" height="${bottom - top + 8}" fill="${dark ? '#383049' : '#ebe5ff'}" opacity=".8"/>`);
+    if (candles.length) {
+      const close = y(candles[selected].close);
+      content.push(`<path d="M${at},${top}V${bottom} M${left},${close}H${right}" fill="none" stroke="${axisText}" stroke-opacity=".55" stroke-dasharray="3 4"/>`);
+    } else content.push(`<rect x="${at - slot / 2}" y="${top - 4}" width="${slot}" height="${bottom - top + 8}" fill="${dark ? '#383049' : '#ebe5ff'}" opacity=".8"/>`);
+  }
+  for (const [index, candle] of candles.entries()) {
+    const ink = candle.close >= candle.open ? (dark ? '#68d7b1' : '#167a5b') : (dark ? '#ff899c' : '#b83251');
+    const center = x(index);
+    const bar = Math.min(20, slot * .58);
+    content.push(line(center, y(candle.high), center, y(candle.low), ink));
+    content.push(`<rect x="${center - bar / 2}" y="${Math.min(y(candle.open), y(candle.close))}" width="${bar}" height="${Math.max(1.5, Math.abs(y(candle.open) - y(candle.close)))}" rx="2" fill="${candle.close < candle.open ? ink : 'none'}" stroke="${ink}" stroke-width="1.5"/>`);
   }
   for (const [{ index, points }, order] of series.map((item, index) => [item, index] as const)) {
     const color = columns[index];
@@ -93,7 +146,8 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
     for (const [pointIndex, point] of points.entries()) {
       if (card.style === 'bar') {
         const bar = slot * 0.76 / series.length;
-        content.push(`<rect x="${x(point.x) + bar * (order - series.length / 2)}" y="${Math.min(y(point.y), y(0))}" width="${Math.max(1, bar - 1)}" height="${Math.abs(y(point.y) - y(0))}" rx="1" fill="${color}"/>`);
+        const baseline = y(Math.max(ysScale.low, Math.min(ysScale.high, 0)));
+        content.push(`<rect x="${x(point.x) + bar * (order - series.length / 2)}" y="${Math.min(y(point.y), baseline)}" width="${Math.max(1, bar - 1)}" height="${Math.abs(y(point.y) - baseline)}" rx="1" fill="${color}"/>`);
       } else {
         const radius = selected === pointIndex ? 5 : card.style === 'line' ? 2.8 : 4;
         content.push(`<circle cx="${x(point.x)}" cy="${y(point.y)}" r="${radius}" fill="${color}" stroke="#fff" stroke-width=".7"/>`);
@@ -104,15 +158,16 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
       const xLabel = 18 + cell * (order % 3);
       const yLabel = height - 23 + Math.floor(order / 3) * 15;
       const name = wrap(card.series[index].name, cell - 14)[0] ?? '';
-      content.push(`<circle cx="${xLabel + 4}" cy="${yLabel - 4}" r="3" fill="${color}"/>`, label(name, xLabel + 12, yLabel, 11));
+      legend.push(`<circle cx="${xLabel + 4}" cy="${yLabel - 4}" r="3" fill="${color}"/>`, label(name, xLabel + 12, yLabel, 11));
     }
   }
-  return svg(card.title, width, height, content.join(''), dark);
+  if (limited) content.push('</g>');
+  return svg(card.title, width, height, content.concat(legend).join(''), dark, candles.length > 0 && !withTitle);
 }
 
-export function visualSnapshot(card: Exclude<VisualCard, DiagramCard>, active: number, enabled?: number[]) {
+export function visualSnapshot(card: Exclude<VisualCard, DiagramCard>, active: number, enabled?: number[], dark = false) {
   if (card.kind === 'chart') {
-    return plot(card, 740, enabled ?? card.series.map((_, index) => index), active < 0 ? null : active, true);
+    return plot(card, 740, enabled ?? card.series.map((_, index) => index), active < 0 ? null : active, true, dark);
   }
   if (card.kind === 'interactive' && card.control === 'choices') {
     const perRow = Math.min(3, card.states.length);
@@ -166,7 +221,7 @@ export function visualSnapshot(card: Exclude<VisualCard, DiagramCard>, active: n
   return svg(card.title, width, y + 6, elements.join(''));
 }
 
-export function visualHtml(card: VisualCard, active: number, diagram?: Snapshot) {
+export function visualHtml(card: VisualCard, active: number, diagram?: Snapshot, enabled?: number[]) {
   if (card.kind === 'diagram') {
     if (!diagram) throw Error('Diagram layout is unavailable.');
     const graph = diagramGraph(card);
@@ -180,7 +235,7 @@ export function visualHtml(card: VisualCard, active: number, diagram?: Snapshot)
   const visibility = states.map((_, index) => `#s${index}:checked~#f${index}{display:block}`).join('');
   const figures = states.length
     ? states.map((_, index) => `<figure id="f${index}">${visualSnapshot(card, index).svg}</figure>`).join('')
-    : visualSnapshot(card, active).svg;
+    : visualSnapshot(card, active, enabled).svg;
   const data = card.kind === 'chart' ? chartData(card) : null;
   const table = data ? `<details><summary>Data</summary><table><thead><tr>${data[0].map(cell => `<th scope="col">${escape(cell)}</th>`).join('')}</tr></thead><tbody>${data[1].map(row => `<tr>${row.map(cell => `<td>${escape(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></details>` : '';
   return visualDocument(card.title, controls + figures + table, visibility);
@@ -194,4 +249,6 @@ export function visualImageUrl(image: Snapshot) {
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(image.svg);
 }
 
-export const visualSeriesColors = columns;
+export function seriesInk(index: number) {
+  return index === 0 ? 'var(--accent-strong)' : `var(--chart-${index + 1})`;
+}

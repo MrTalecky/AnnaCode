@@ -549,6 +549,74 @@ pub fn open_artifact(
     tauri_plugin_opener::open_path(file, None::<&str>).map_err(|error| error.to_string())
 }
 
+fn office_editor(extension: &str, editor: &str) -> Option<&'static str> {
+    match (extension, editor) {
+        ("xlsx", "numbers") => Some("com.apple.iWork.Numbers"),
+        ("xlsx", "excel") => Some("com.microsoft.Excel"),
+        ("pptx", "keynote") => Some("com.apple.iWork.Keynote"),
+        ("pptx", "powerpoint") => Some("com.microsoft.Powerpoint"),
+        ("docx", "pages") => Some("com.apple.iWork.Pages"),
+        ("docx", "word") => Some("com.microsoft.Word"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+pub fn open_artifact_in_editor(
+    state: State<'_, AppState>,
+    project: String,
+    path: String,
+    editor: String,
+    expected_revision: String,
+) -> Result<String, String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Opening in a named Office editor is available on macOS.".into());
+    }
+    let file = artifact_file(&state, &project, &path)?;
+    let bundle = office_editor(&extension(&file), &editor)
+        .ok_or("That editor does not support this file type.")?;
+    office_file_revision(&file).and_then(|revision| {
+        if revision != expected_revision {
+            return Err("The file changed after it was previewed. Refresh the preview before opening it.".into());
+        }
+        let status = std::process::Command::new("/usr/bin/open")
+            .args(["-b", bundle])
+            .arg(&file)
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !status.status.success() {
+            return Err("macOS could not open this file in the selected editor. Check that the editor is installed and can access the file.".into());
+        }
+        Ok(revision)
+    })
+}
+
+fn office_file_revision(file: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut source = File::open(file).map_err(|error| format!("Cannot read this file: {error}"))?;
+    let mut hash = Sha256::new();
+    io::copy(&mut source, &mut hash).map_err(|error| format!("Cannot verify this file version: {error}"))?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+#[cfg(test)]
+mod editor_handoff_tests {
+    use super::*;
+
+    #[test]
+    fn editor_handoff_checks_format_and_fingerprints_actual_bytes() {
+        assert_eq!(office_editor("xlsx", "numbers"), Some("com.apple.iWork.Numbers"));
+        assert_eq!(office_editor("pptx", "excel"), None);
+        let fixture = tempfile::NamedTempFile::new().unwrap();
+        fs::write(fixture.path(), b"first revision").unwrap();
+        let initial = office_file_revision(fixture.path()).unwrap();
+        fs::write(fixture.path(), b"next revision").unwrap();
+        let updated = office_file_revision(fixture.path()).unwrap();
+        assert_eq!(initial.len(), 64);
+        assert_ne!(initial, updated);
+    }
+}
+
 #[tauri::command]
 pub async fn export_artifact(
     app: AppHandle,
@@ -654,12 +722,20 @@ const ROWS: usize = 200;
 const COLUMNS: usize = 36;
 const SHEETS: usize = 12;
 
+#[derive(Serialize)]
+pub struct ArtifactPreview {
+    #[serde(flatten)]
+    preview: Preview,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
+}
+
 #[tauri::command]
 pub async fn preview_artifact(
     state: State<'_, AppState>,
     project: String,
     path: String,
-) -> Result<Preview, String> {
+) -> Result<ArtifactPreview, String> {
     let (file, read_only) = {
         let store = state.store.lock().expect("session state");
         (
@@ -667,7 +743,19 @@ pub async fn preview_artifact(
             artifact_is_archived(&store, &project),
         )
     };
-    tauri::async_runtime::spawn_blocking(move || preview(&file, read_only))
+    tauri::async_runtime::spawn_blocking(move || {
+        let office = matches!(extension(&file).as_str(), "xlsx" | "pptx" | "docx")
+            && fs::metadata(&file).is_ok_and(|metadata| metadata.len() <= 8 * 1024 * 1024);
+        let revision = office.then(|| office_file_revision(&file)).transpose()?;
+        let preview = preview(&file, read_only)?;
+        if let Some(expected) = &revision
+            && office_file_revision(&file)? != *expected
+        {
+            return Err("The file changed during preview. Refresh to see the current version.".into());
+        }
+        let revision = if matches!(preview, Preview::Unavailable { .. }) { None } else { revision };
+        Ok(ArtifactPreview { preview, revision })
+    })
         .await
         .map_err(|error| error.to_string())?
 }
@@ -715,7 +803,7 @@ fn preview(file: &Path, read_only: bool) -> Result<Preview, String> {
     };
     let limit = if media.is_some() {
         12 * 1024 * 1024
-    } else if matches!(ext.as_str(), "xlsx" | "docx" | "pdf") {
+    } else if matches!(ext.as_str(), "xlsx" | "docx" | "pptx" | "pdf") {
         8 * 1024 * 1024
     } else if matches!(ext.as_str(), "md" | "txt" | "json" | "html" | "htm" | "csv") {
         512 * 1024
@@ -747,6 +835,12 @@ fn preview(file: &Path, read_only: bool) -> Result<Preview, String> {
     }
     match ext.as_str() {
         "xlsx" => spreadsheet(bytes),
+        "pptx" => {
+            let paragraphs = harness_core::presentation_text(&bytes)?.into_iter().flat_map(|slide| {
+                slide.into_iter().enumerate().map(|(index, text)| Paragraph { text, heading: u8::from(index == 0) })
+            }).collect();
+            Ok(Preview::Document { paragraphs })
+        }
         "docx" => word_document(&bytes),
         "pdf" => {
             let text = pdf_extract::extract_text_from_mem_by_pages(&bytes)

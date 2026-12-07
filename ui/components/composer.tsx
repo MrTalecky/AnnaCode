@@ -1,7 +1,7 @@
 import { SkillGlyph } from './skill-glyph';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { Activity, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { AttachmentTile } from './attachment-tile';
 import { ChatContextChip } from './chat-context-chip';
 import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
@@ -11,6 +11,7 @@ import { Button } from './arc/button/button';
 import { Textarea } from './arc/textarea/textarea';
 import { CopyAction } from './reply-actions';
 import { linksFromClipboard } from '../message-clipboard';
+import { liveTurnPhase } from '../activity-phases';
 import { ComposerModelMenu } from './composer-model-menu';
 import { ComposerSourcesMenu } from './composer-sources-menu';
 import type { WorkspacePreferences } from '../workspace-preferences';
@@ -76,6 +77,12 @@ function contextualFollowUp(entries: Chat['entries']) {
   const prompt = turn[0];
   const answer = turn.findLast(entry => entry.kind === 'agent' && entry.complete && entry.text.trim());
   if (prompt?.kind !== 'user' || answer?.kind !== 'agent') return;
+  const trace = turn.findLast(entry => entry.kind === 'trace');
+  const steps = trace?.steps ?? [];
+  if (turn.some(entry => entry.kind === 'workspace-switch') || steps.some(step =>
+    step.kind === 'tool' && step.name === 'read_file' && step.status !== 'succeeded' &&
+    /resolves outside the workspace|project-relative file path outside \.git|not linked to the active project/i.test(step.result ?? '')
+  )) return;
   const russian = /[А-Яа-яЁё]/u.test(prompt.text + answer.text);
   const audit = turn.findLast(entry => entry.kind === 'code-audit' && entry.status === 'complete');
   if (audit?.status === 'complete' && audit.report.rows.some(row => row.status === 'issue')) {
@@ -84,13 +91,48 @@ function contextualFollowUp(entries: Chat['entries']) {
   if (/(?:осталось|следующ(?:ий|им) шаг)|\b(?:next step|still need)\b/iu.test(answer.text)) {
     return russian ? 'Какой следующий шаг и что для него нужно?' : 'What is the next step, and what does it require?';
   }
-  if (/\[[^\]\n]+\]\([^)\n]+\)/u.test(answer.text)) {
+  const citedEvidence = steps.some(step => step.kind === 'web-citations' && step.citations.length > 0
+    || step.kind === 'workspace-inspection' && !!step.sources?.length);
+  if (citedEvidence && /\[[^\]\n]+\]\([^\)\n]+\)/u.test(answer.text)) {
     return russian ? 'Приведи ключевые выдержки из источников, которые подтверждают вывод.' : 'Show the key excerpts that support the conclusion.';
   }
 }
 
-export function Composer({ projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
-  chat: Chat; live: LiveChat; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
+function ComposerActivity({ entries, live, transcript }: { entries: Chat['entries']; live: LiveChat; transcript: RefObject<HTMLDivElement | null> }) {
+  const trace = entries.findLast(entry => entry.kind === 'trace');
+  const [journalVisible, setJournalVisible] = useState(false);
+  useLayoutEffect(() => {
+    const root = transcript.current;
+    const phase = root?.querySelector('[data-live-turn-phase]');
+    if (!root || !phase) {
+      setJournalVisible(false);
+      return;
+    }
+    const viewport = root.getBoundingClientRect();
+    const bounds = phase.getBoundingClientRect();
+    setJournalVisible(bounds.height > 0 && bounds.top >= viewport.top && bounds.bottom <= viewport.bottom);
+    const observer = new IntersectionObserver(([entry]) => setJournalVisible(entry.isIntersecting && entry.intersectionRatio >= 0.99), {
+      root, threshold: 0.99,
+    });
+    observer.observe(phase);
+    return () => observer.disconnect();
+  }, [transcript, trace?.id, trace?.outcome]);
+  const prompt = entries.findLastIndex(entry => entry.kind === 'user');
+  const userEntry = entries[prompt];
+  const continuing = trace?.outcome === 'running' && entries.slice(prompt + 1).some(entry => entry.kind === 'agent-message')
+    ? (/[А-Яа-яЁё]/u.test(userEntry?.kind === 'user' ? userEntry.text : '') ? 'Продолжаю работу…' : 'Continuing the task…')
+    : undefined;
+  const { label, approval, action, writing } = liveTurnPhase(live, trace?.outcome === 'running' ? trace : undefined, continuing);
+  if (journalVisible) return null;
+  const Icon = approval ? Shield : action?.icon === 'terminal' ? Terminal : writing ? PenLine : Activity;
+  return <div className="composer-agent-status" role="status" aria-label="Agent status">
+    <Icon size={15} aria-hidden="true" />
+    <span>{label}</span>
+  </div>;
+}
+
+export function Composer({ transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
+  chat: Chat; live: LiveChat; transcript: RefObject<HTMLDivElement | null>; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
   onProject?: (action: 'choose-project' | 'create-project') => void; onComposerSettings: () => void;
@@ -426,6 +468,7 @@ export function Composer({ projectName, chat, codeHome, live, disabled, storageE
     {storageError && <p className="persistence-error" role="status">Could not save your chats on this device.</p>}
     {question && <DecisionPanel key={question.id} question={question} disabled={blocked || live.running || waveform}
       sending={live.running} onWrite={() => editor.current?.focus()} onChoose={choice => onAnswer(question.id, choice)} />}
+    {live.running && <ComposerActivity entries={chat.entries} live={live} transcript={transcript} />}
     <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}
       onDragOver={event => {
         if (!event.dataTransfer.types.includes('Files')) return;

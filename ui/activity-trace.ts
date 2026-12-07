@@ -30,6 +30,7 @@ export type SubagentActivity = {
     candidate: string;
     evidence: string[];
     historyMessages: number;
+    workspaceVersion?: string;
     verdict?: ReviewVerdict;
   };
   callId: string;
@@ -117,6 +118,7 @@ export type TraceEntry = {
   duration: number;
   outcome: TraceOutcome;
   outputTokens?: number;
+  workspace?: string;
   steps: TraceStep[];
 };
 
@@ -193,6 +195,10 @@ export const toolNames: Record<string, string> = {
 
 export function toolLabel(name: string) {
   return Object.hasOwn(toolNames, name) ? toolNames[name] : name;
+}
+
+export function reusedCheckResult(result?: string) {
+  return result?.startsWith('[Reused a successful pytest run') === true;
 }
 
 export function traceExtension(name: string, input: string): { kind: 'skill' | 'connector'; name: string } | undefined {

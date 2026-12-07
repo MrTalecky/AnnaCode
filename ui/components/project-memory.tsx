@@ -15,8 +15,9 @@ export function ProjectMemoryPanel({ project, memory, chats, saving, onChange, o
   onChat: (chat: Chat) => void;
   onHistoryLink: (anchor: HistoryAnchor) => boolean;
 }) {
-  const [action, setAction] = useState<{ id: string; revision: number; kind: 'edit' | 'remove' }>();
+  const [action, setAction] = useState<{ id: string; revision: number; kind: 'edit' | 'remove'; topic: string; text: string }>();
   const [draft, setDraft] = useState('');
+  const [topic, setTopic] = useState('');
   const previous = chats.filter(chat => chat.entries.some(entry => entry.kind === 'agent'))
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   const recent = previous[0];
@@ -49,20 +50,23 @@ export function ProjectMemoryPanel({ project, memory, chats, saving, onChange, o
             <h4>{entry.topic}</h4>
             {!active && <div className="project-memory-actions">
               <Button size="sm" variant="ghost" title="Edit memory" aria-label={'Edit ' + entry.topic} disabled={saving}
-                onClick={() => { setDraft(entry.text); setAction({ id: entry.id, revision: entry.revision, kind: 'edit' }); }}><Pencil size={14} /></Button>
+                onClick={() => { setDraft(entry.text); setTopic(entry.topic); setAction({ ...entry, kind: 'edit' }); }}><Pencil size={14} /></Button>
               <Button size="sm" variant="ghost" title="Remove from memory" aria-label={'Remove ' + entry.topic} disabled={saving}
-                onClick={() => setAction({ id: entry.id, revision: entry.revision, kind: 'remove' })}><Trash2 size={14} /></Button>
+                onClick={() => setAction({ ...entry, kind: 'remove' })}><Trash2 size={14} /></Button>
             </div>}
           </div>
-          {changed && <p className="subtle" role="status">This entry changed. Reopen it to review the latest version.</p>}
+          {changed && <p className="subtle" role="status">{active.kind === 'edit' ? 'This entry changed. Saving combines edits to different fields.' : 'This entry changed. Reopen it before removing it.'}</p>}
           {active?.kind === 'edit' ? <form onSubmit={async event => {
             event.preventDefault();
-            if (!saving && !changed && bytes > 0 && bytes <= 768
-              && await onChange(() => editProjectMemory(project, entry.id, active.revision, { kind: 'edit', text: draft }))) setAction(undefined);
+            if (!saving && topic.trim() && bytes > 0 && bytes <= 768
+              && await onChange(() => editProjectMemory(project, entry.id, active.revision, {
+                kind: 'merge', topic, text: draft, base_topic: active.topic, base_text: active.text,
+              }))) setAction(undefined);
           }}>
+            <label>Topic <input value={topic} onChange={event => setTopic(event.currentTarget.value)} maxLength={100} /></label>
             <textarea autoFocus aria-label={'Memory entry for ' + entry.topic} value={draft} maxLength={768} onChange={event => setDraft(event.currentTarget.value)} />
             <div className="project-hub-actions">
-              <Button size="sm" type="submit" disabled={saving || changed || bytes === 0 || bytes > 768}>Save</Button>
+              <Button size="sm" type="submit" disabled={saving || !topic.trim() || bytes === 0 || bytes > 768}>Save</Button>
               <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={() => setAction(undefined)}>Cancel</Button>
               {bytes > 768 && <small className="subtle">Use up to 768 bytes.</small>}
             </div>
@@ -73,7 +77,7 @@ export function ProjectMemoryPanel({ project, memory, chats, saving, onChange, o
             }}>Remove from memory</Button>
             <Button size="sm" variant="ghost" disabled={saving} onClick={() => setAction(undefined)}>Cancel</Button>
           </div> : <div className="project-memory-meta">
-            <span>{entry.kind === 'decision' ? 'Decision' : 'Result'}{entry.edited ? ' · Edited' : ''}</span>
+            <span>{entry.kind === 'decision' ? 'Decision' : entry.kind === 'result' ? 'Result' : 'Note'}{entry.edited && entry.kind !== 'note' ? ' · Edited' : ''}</span>
             {original && source ? <a className="project-memory-source" title={source.title}
               href={`chat-history://${original.chat_id}/${original.message_id}`}
               onClick={event => {

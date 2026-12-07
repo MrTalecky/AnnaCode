@@ -316,7 +316,7 @@ pub(crate) fn tools(background: bool) -> [ToolSpec; 2] {
         },
         ToolSpec {
             name: USER_MESSAGE,
-            description: "Deliver an intermediate result. Progress stays in the activity trace. Message shows Markdown as written in chat. Use ask_user to wait for input and a normal reply for the final answer.",
+            description: "Deliver an intermediate result. Use message for meaningful phase updates in chat and progress for shorter status notes. Use ask_user to wait for input and a normal reply for the final answer.",
             schema: json!({"type":"object","properties":{
                 "channel":{"type":"string","enum":["progress","message"]},
                 "text":{"type":"string","minLength":1,"maxLength":MESSAGE_LIMIT,"description":format!("Use the user's language. Progress: at most {PROGRESS_LIMIT} characters.")}
@@ -408,6 +408,7 @@ impl TurnCommunication {
                 | crate::web_search::TOOL
                 | crate::weather::CURRENT
                 | crate::chat_cards::CHART
+                | crate::chat_cards::DASHBOARD
                 | crate::chat_cards::ITINERARY
                 | crate::chat_history::SEARCH
                 | crate::chat_history::READ

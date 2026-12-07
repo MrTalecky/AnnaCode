@@ -237,18 +237,18 @@
 /* AnnaCode's default desktop palette. */
 :root[data-accent="aqua"] {
   --background: #f5f5f6;
-  --workspace-rail: #eeeef0;
-  --workspace-chrome: #fafafa;
+  --workspace-rail: #f6f5f4;
+  --workspace-chrome: #fdfcfb;
   --workspace-inspector: #f8f8f9;
-  --conversation-canvas: #fbfbfc;
-  --conversation-bubble: #eeeef1;
+  --conversation-canvas: #fefdfc;
+  --conversation-bubble: #f0efed;
   --surface: #fdfdfd;
   --surface-raised: #fff;
   --surface-muted: #ededf0;
-  --foreground: #22252b;
-  --text-secondary: #505663;
-  --text-muted: #626975;
-  --border: #dedfe4;
+  --foreground: #242322;
+  --text-secondary: #555351;
+  --text-muted: #666361;
+  --border: #e0ddda;
   --border-strong: #a9aeb9;
   --accent: #365f99;
   --accent-strong: #2e507f;

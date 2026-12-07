@@ -1,10 +1,10 @@
 import { Code2, FileText, Pencil } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RichTextEditor, markdownToHtml, htmlToMarkdown } from './arc/rich-text-editor/rich-text-editor';
 import { JsonViewer } from './arc/json-viewer/json-viewer';
-import { HighlightedCode, type SourceDiscussion } from './highlighted-code';
+import { HighlightedCode, type SourceDiscussion, type SourceRange } from './highlighted-code';
 import { MarkdownReply } from './markdown-reply';
 import { openMessageLink } from '../desktop';
 import { documentDraftKey, readDocumentDraft, storeDocumentDraft } from '../document-drafts';
@@ -12,13 +12,14 @@ import { documentDraftKey, readDocumentDraft, storeDocumentDraft } from '../docu
 type Location = { project: string; workingPath: string; path: string; sessionId: string };
 type SaveResult = { status: 'saved' } | { status: 'conflict'; current: string | null };
 
-export function DocumentReader({ location, text, editable, discussion, onSave, actionsTarget }: { location: Location; text: string; editable: boolean; discussion?: SourceDiscussion; onSave: () => void; actionsTarget?: HTMLDivElement | null }) {
+export function DocumentReader({ location, text, editable, discussion, onSave, actionsTarget, range }: { location: Location; text: string; editable: boolean; discussion?: SourceDiscussion; range?: SourceRange; onSave: () => void; actionsTarget?: HTMLDivElement | null }) {
   const key = documentDraftKey(location.sessionId, location.workingPath, location.path);
   const prior = readDocumentDraft(key);
   const [original, setOriginal] = useState(prior?.original ?? text);
   const [draft, setDraft] = useState(prior?.text ?? text);
   const [editing, setEditing] = useState(!!prior);
-  const [source, setSource] = useState(prior?.source ?? false);
+  const [source, setSource] = useState(prior?.source ?? !!range);
+  useEffect(() => { if (range && !editing) setSource(true); }, [range, editing]);
   const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -109,7 +110,7 @@ export function DocumentReader({ location, text, editable, discussion, onSave, a
       : <textarea aria-label="Edit source" autoFocus spellCheck={false} autoCapitalize="off" autoCorrect="off"
           disabled={saving} value={draft.replaceAll('\r\n', '\n')}
           onChange={event => change(crlf ? event.target.value.replaceAll('\n', '\r\n') : event.target.value)}/> :
-      source || (!document && !json) ? <HighlightedCode title={location.path} language={ext} text={original} discussion={discussion}/> :
+      source || (!document && !json) ? <HighlightedCode title={location.path} language={ext} text={original} discussion={discussion} range={range}/> :
       json ? <JsonViewer className="project-json-viewer" data={json.data} maxHeight="max(215px, calc(100dvh - 180px))"/> : <>
         {front && <details><summary>Document properties</summary><pre>{front}</pre></details>}
         {rich ? <RichTextEditor key={original} aria-label="Document" defaultMarkdown={body} readOnly/> :

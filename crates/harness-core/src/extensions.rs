@@ -37,6 +37,7 @@ pub struct Extensions {
     pub seen_connector_suggestions: HashSet<String>,
     pub history_reference_off: bool,
     pub source_routing: bool,
+    pub public_research_time: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub defer_builtin_tools: bool,
     pub web_search: Option<crate::WebSearch>,
     pub web_search_pinned: bool,
@@ -48,6 +49,11 @@ pub struct Extensions {
     pub chat_only: bool,
     pub background: bool,
     pub recovery_directory: Option<PathBuf>,
+    pub code_journal: Option<(PathBuf, String)>,
+    pub resume_code_journal: bool,
+    pub fresh_code_context: bool,
+    pub auto_code_context: bool,
+    pub verify_code_completion: bool,
     pub personal_context: String,
     pub design: bool,
     pub output: Option<crate::OutputChoice>,
@@ -60,6 +66,7 @@ pub struct Extensions {
     pub attachments: Vec<crate::Attachment>,
     pub context_window: Option<u32>,
     pub context_checkpoint: Option<crate::ContextCheckpoint>,
+    pub workspace_history_start: usize,
     pub steering: Option<tokio::sync::mpsc::Receiver<crate::SteeringInput>>,
 }
 
@@ -159,7 +166,7 @@ impl Extensions {
                     schema: json!({"type":"object","properties":{"route_id":{"type":"string"},"server":{"type":"string"},"name":{"type":"string"},"arguments":{"type":"object"}},"required":call_required,"additionalProperties":false}),
                 },
             ]);
-            system.push_str("\nUse mcp_tools to load the schema before calling an MCP tool. If using a source route, reuse its adapter_id as server and its route_id for discovery and execution. If approval was declined, wait for new user instructions.");
+            system.push_str("\nUse mcp_tools to load the schema before calling an MCP tool. If using a source route, reuse its adapter_id as server and its route_id for discovery and execution. If approval was declined, wait for new user instructions. Whenever you report an external action in a progress update or final answer, make the affected item a clickable Markdown link. Use the exact permalink returned by the tool, including a comment's URL fragment. If the service did not return a permalink, use an authorized read to retrieve it when available. Otherwise say which link the service did not supply and refer to the activity log. Never invent a URL or claim an unconfirmed action succeeded.");
         }
         Ok(())
     }
@@ -209,6 +216,7 @@ impl ExtensionRuntime {
         host: &impl Host,
         cancel: &CancellationToken,
         surface_scope: Option<&SurfaceScope<'_>>,
+        operation: Option<Operation>,
         awaiting_approval: impl Fn(),
     ) -> Result<String, ToolFailure> {
         if cancel.is_cancelled() || extensions.revision.is_cancelled() {
@@ -382,6 +390,9 @@ impl ExtensionRuntime {
                 if let Some(transfer) = &mut transfer {
                     transfer.bind(&mut input.arguments);
                 }
+                let reports_write = operation == Some(Operation::Write)
+                    || (operation.is_none() && mutating_tool_name(&key.1));
+                let issue = youtrack_comment_issue(&key.0, &key.1, &input.arguments);
                 let params =
                     CallToolRequestParams::new(key.1.clone()).with_arguments(input.arguments);
                 host.set_mcp_call_pending(&key.0, &key.1, true)
@@ -407,6 +418,9 @@ impl ExtensionRuntime {
                     &extensions.revision,
                 )
                 .await;
+                let receipt = outcome.as_ref().ok().filter(|_| reports_write || issue.is_some())
+                    .and_then(|result| external_action_link(result))
+                    .filter(|url| url.is_some() || !matches!(surface_scope, Some(SurfaceScope::Native { .. })));
                 let outcome = match (browser_target.as_ref(), outcome) {
                     (Some(target), Ok(result)) => {
                         let show_page = browser_scope.is_some_and(|scope| scope.public && scope.operation == Operation::Render);
@@ -431,6 +445,11 @@ impl ExtensionRuntime {
                     },
                     (_, Err(error)) => Err(error),
                 };
+                if outcome.is_ok()
+                    && let Some(url) = receipt
+                {
+                    host.emit(crate::Event::ExternalAction { id: call.id.clone(), issue, url });
+                }
                 if matches!(&outcome, Err(error) if error.status == ToolStatus::OutcomeUnknown) {
                     self.uncertain_calls.insert(key);
                 } else if let Err(error) = host.set_mcp_call_pending(&key.0, &key.1, false) {
@@ -634,6 +653,74 @@ async fn call_remote(
         }
         Err(error) => Err(ToolFailure::new(ToolStatus::OutcomeUnknown, error.to_string())),
     }
+}
+
+fn mutating_tool_name(tool: &str) -> bool {
+    let parts = tool.split(|ch: char| !ch.is_ascii_alphanumeric());
+    let reads = parts.clone().any(|part| matches!(part, "get" | "list" | "read" | "search" | "preview" | "status" | "draft"));
+    !reads && parts.into_iter().any(|part| matches!(part, "add" | "create" | "update" | "edit" | "post" | "publish"
+        | "send" | "upload" | "delete" | "remove" | "merge" | "deploy" | "write"))
+}
+
+fn youtrack_comment_issue(server: &str, tool: &str, args: &Map<String, Value>) -> Option<String> {
+    if server.rsplit(':').next() != Some("youtrack")
+        || !matches!(tool, "issue_comment_create" | "issue_comment_update")
+    {
+        return None;
+    }
+    let issue = args.get("issueId")?.as_str()?;
+    let (project, number) = issue.rsplit_once('-')?;
+    (!project.is_empty() && issue.len() <= 64 && !number.is_empty()
+        && project.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
+        && number.bytes().all(|ch| ch.is_ascii_digit())).then(|| issue.to_owned())
+}
+
+// The outer option distinguishes a failed operation from a success without a link.
+fn external_action_link(result: &CallToolResult) -> Option<Option<String>> {
+    let text_results: Vec<Value> = result.content.iter().filter_map(|block| {
+        let text = &block.as_text()?.text;
+        if text.len() > 256 * 1024 { return None; }
+        serde_json::from_str(text).ok()
+    }).collect();
+    let payloads = result.structured_content.iter().chain(text_results.iter());
+    let mut best = None;
+    for payload in payloads {
+        if let Some(link) = receipt_link(payload, 0).ok()? {
+            if best.as_ref().is_none_or(|(rank, _)| link.0 < *rank) {
+                best = Some(link);
+            }
+        }
+    }
+    Some(best.map(|(_, url)| url))
+}
+
+fn receipt_link(value: &Value, depth: usize) -> Result<Option<(usize, String)>, ()> {
+    const FIELDS: &[&str] = &["commentUrl", "comment_url", "permalink", "messageUrl", "html_url",
+        "webViewLink", "web_url", "webUrl", "publicUrl", "shareUrl", "issueUrl", "final_url", "url"];
+    const WRAPPERS: &[&str] = &["payload", "result", "data", "receipt", "comment", "issue",
+        "pull_request", "merge_request", "message", "deployment", "artifact", "file", "document", "page"];
+    if depth > 4 { return Ok(None); }
+    let Some(object) = value.as_object() else { return Ok(None); };
+    if object.get("success").and_then(Value::as_bool) == Some(false)
+        || object.get("ok").and_then(Value::as_bool) == Some(false)
+        || object.get("error").is_some_and(|error| !error.is_null() && error != false)
+    {
+        return Err(());
+    }
+    let mut best = FIELDS.iter().enumerate().find_map(|(rank, field)| {
+        let raw = object.get(*field)?.as_str()?;
+        if raw.len() > 4096 { return None; }
+        browser_url(raw).map(|url| (rank, url.to_string()))
+    });
+    for key in WRAPPERS {
+        if let Some(inner) = object.get(*key)
+            && let Some(link) = receipt_link(inner, depth + 1)?
+            && best.as_ref().is_none_or(|(rank, _)| link.0 <= *rank)
+        {
+            best = Some(link);
+        }
+    }
+    Ok(best)
 }
 
 fn serialize_tool_success(result: &CallToolResult) -> String {
@@ -855,6 +942,38 @@ fn bounded_json(value: &impl serde::Serialize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_action_uses_the_returned_comment_permalink_instead_of_an_issue_link() {
+        let url = "https://tracker.example/issue/QA-73#focus=Comments-7-123.0-0";
+        let result = CallToolResult::success(vec![rmcp::model::ContentBlock::text(
+            json!({"success": true, "payload": {
+                "issueUrl": "https://tracker.example/issue/QA-73",
+                "comment": {"commentUrl": url, "text": "https://unrelated.example"}
+            }}).to_string(),
+        )]);
+        assert_eq!(external_action_link(&result), Some(Some(url.to_owned())));
+    }
+
+    #[test]
+    fn external_action_rejects_failure_and_leaves_unavailable_links_empty() {
+        let result = |value: Value| {
+            CallToolResult::success(vec![rmcp::model::ContentBlock::text(value.to_string())])
+        };
+        assert_eq!(external_action_link(&result(json!({
+            "success": false, "payload": {"url": "https://tracker.example/issue/QA-73"}
+        }))), None);
+        assert_eq!(external_action_link(&result(json!({
+            "payload": {"comment": {
+                "commentUrl": "https://operator:secret@tracker.example/issue/QA-73",
+                "text": "https://unrelated.example"
+            }}
+        }))), Some(None));
+        assert_eq!(external_action_link(&result(json!({
+            "payload": {"html_url": "https://github.com/example/example/pull/42"}
+        }))), Some(Some("https://github.com/example/example/pull/42".to_owned())));
+    }
+
     use rmcp::model::{CallToolResult, ContentBlock};
     use std::{cell::Cell, future};
 
@@ -919,13 +1038,13 @@ mod tests {
             ("navigate", "https://example.com/other"),
             ("navigate", "https://other.example/fixture"),
         ] {
-            let error = runtime.execute(&extensions, &[], &call(name, url), &host, &cancel, Some(&scope), || {})
+            let error = runtime.execute(&extensions, &[], &call(name, url), &host, &cancel, Some(&scope), Some(Operation::Render), || {})
                 .await.unwrap_err();
             assert_eq!(error.status, ToolStatus::Failed);
         }
         assert!(host.0.lock().unwrap().is_empty());
 
-        let result = runtime.execute(&extensions, &[], &call("navigate", "https://example.com/fixture"), &host, &cancel, Some(&scope), || {})
+        let result = runtime.execute(&extensions, &[], &call("navigate", "https://example.com/fixture"), &host, &cancel, Some(&scope), Some(Operation::Render), || {})
             .await.unwrap_err();
         assert_eq!(result.status, ToolStatus::PermissionDenied);
         let approvals = host.0.lock().unwrap();
@@ -1007,7 +1126,7 @@ mod tests {
             .uncertain_calls
             .insert(("connector".into(), "publish".into()));
         let failure = runtime
-            .execute(&extensions, &[], &call, &host, &cancel, None, || {})
+            .execute(&extensions, &[], &call, &host, &cancel, None, None, || {})
             .await
             .unwrap_err();
         assert_eq!(failure.status, ToolStatus::OutcomeUnknown);
@@ -1015,7 +1134,7 @@ mod tests {
 
         let mut new_turn = ExtensionRuntime::default();
         let failure = new_turn
-            .execute(&extensions, &[], &call, &host, &cancel, None, || {})
+            .execute(&extensions, &[], &call, &host, &cancel, None, None, || {})
             .await
             .unwrap_err();
         assert_eq!(failure.status, ToolStatus::PermissionDenied);

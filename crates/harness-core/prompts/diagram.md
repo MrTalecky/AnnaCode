@@ -2,3 +2,9 @@ The requested deliverable is an inline diagram. Call show_diagram with nodes and
 
 For a simple process connect every transition and omit parent on top-level nodes. Use caption.complete true if the diagram answers the full request. Example call shape for a sequence, with the user's own language and content in the real call:
 {"title":"Обработка заказа","nodes":[{"id":"cart","label":"Корзина"},{"id":"payment","label":"Оплата"},{"id":"shipping","label":"Доставка"}],"edges":[{"from":"cart","to":"payment"},{"from":"payment","to":"shipping"}],"loading_messages":["Строим схему"],"caption":{"complete":true}}
+
+Group by genuine ownership boundaries such as client, application and storage. Keep titles short, use the subtitle for role, and keep operational detail in the node inspector. Label arrows with verbs, messages or protocols only when that changes how the diagram reads. Preserve all necessary branches and return edges.
+
+Fit the main path to the likely chat viewport. Use top-to-bottom for a longer process, put branches near their decision, and keep edge labels short. Avoid a single wide horizontal strip that needs extreme zoom-out.
+
+Mark the edges of a process’s main route with `primary: true` so it reads continuously through decision points. Place exception branches beside the step that triggers them and rejoin the normal route only where the process really resumes. Check that the diagram and prose agree about when state changes occur and which steps can undo those changes.

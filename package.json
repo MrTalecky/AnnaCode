@@ -1,6 +1,6 @@
 {
   "name": "anniecode",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "engines": {
@@ -38,6 +38,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
+    "recharts": "3.11.3",
     "remark-gfm": "4.0.1",
     "tailwind-merge": "^3.7.3"
   },

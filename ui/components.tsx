@@ -6,13 +6,14 @@ import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronRight, FolderClosed, FolderOpen, FolderPlus, Folders, KeyRound, Keyboard, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings2, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, KeyRound, Keyboard, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
 import { Badge } from './components/arc/badge/badge';
 import { Button } from './components/arc/button/button';
 import { Alert } from './components/arc/alert/alert';
 import { Dialog, DialogContent } from './components/arc/dialog/dialog';
 import { Input } from './components/arc/input/input';
 import { MarkdownReply } from './components/markdown-reply';
+import type { SourceRange } from './components/highlighted-code';
 import { ChatContextChip } from './components/chat-context-chip';
 import type { QuizProgress, SkillProposal } from './chat-cards';
 import { ChatCardView } from './components/chat-card';
@@ -39,7 +40,7 @@ const codeDestinations = [
 ] as const;
 
 export type ChatDialogAction = 'rename' | 'delete';
-export type ChatAction = ChatDialogAction | 'pin' | 'choose-project' | 'create-project' | 'new-group' | 'archive' | 'restore' | 'open-in-split'
+export type ChatAction = ChatDialogAction | 'pin' | 'choose-project' | 'create-project' | 'new-group' | 'archive' | 'restore' | 'open-in-split' | 'branch'
   | { kind: 'project'; folder: string } | { kind: 'group'; name?: string };
 export type ChatMenuData = { projects: string[]; groups: string[]; activity?: ProjectActivity; renameChat: (id: string, title: string) => void; renameProject: (folder: string, name: string) => void };
 
@@ -58,11 +59,13 @@ function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { co
     {chat.mode === 'code' && <Menu.Item className="chat-context-item" onSelect={() => onAction('open-in-split')}>
       <PanelsTopLeft size={15} aria-hidden="true" />Open in Split-screen
     </Menu.Item>}
+    {chat.mode === 'code' && chat.folder && chat.entries.length > 0 && <Menu.Item
+      className="chat-context-item" disabled={busy} onSelect={() => onAction('branch')}><GitFork size={15} aria-hidden="true" />Branch session</Menu.Item>}
     <Menu.Sub>
       <Menu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={busy}><FolderOpen size={15} aria-hidden="true" />
         <span>{chat.folder ? 'Change project…' : 'Add to project…'}</span><ChevronRight size={14} aria-hidden="true" />
       </Menu.SubTrigger>
-      <Menu.Portal><Menu.SubContent className="chat-context chat-submenu" collisionPadding={8} sideOffset={4}>
+      <Menu.Portal><Menu.SubContent className="chat-context chat-submenu sidebar-menu" collisionPadding={8} sideOffset={4}>
         <Menu.Item className="chat-context-item" onSelect={() => onAction('choose-project')}><Search size={15} aria-hidden="true" />Find or open a project…</Menu.Item>
         <Menu.Item className="chat-context-item" onSelect={() => onAction('create-project')}><FolderPlus size={15} aria-hidden="true" />New project…</Menu.Item>
         {!!data.projects.length && <Menu.Separator className="chat-context-divider" />}
@@ -74,7 +77,7 @@ function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { co
     </Menu.Sub>
     <Menu.Sub>
       <Menu.SubTrigger className="chat-context-item chat-sub-trigger"><Folders size={15} aria-hidden="true" /><span>Move to group</span><ChevronRight size={14} aria-hidden="true" /></Menu.SubTrigger>
-      <Menu.Portal><Menu.SubContent className="chat-context chat-submenu" collisionPadding={8} sideOffset={4}>
+      <Menu.Portal><Menu.SubContent className="chat-context chat-submenu sidebar-menu" collisionPadding={8} sideOffset={4}>
         <Menu.Item className="chat-context-item" onSelect={() => onAction('new-group')}><Plus size={15} aria-hidden="true" />New group…</Menu.Item>
         {chat.group && <Menu.Item className="chat-context-item" onSelect={() => onAction({ kind: 'group' })}>Remove from group</Menu.Item>}
         {!!data.groups.length && <Menu.Separator className="chat-context-divider" />}
@@ -88,6 +91,29 @@ function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { co
     </Menu.Item>}
     <Menu.Item className="chat-context-item" data-danger disabled={busy} onSelect={() => onAction('delete')}><Trash2 size={15} aria-hidden="true" />Delete</Menu.Item>
   </>;
+}
+
+function SidebarFilterOptions({ label, value, options, onChange }: {
+  label: string;
+  value: string;
+  options: ReadonlyArray<readonly [string, string]>;
+  onChange: (value: string) => void;
+}) {
+  return <DropdownMenu.Sub>
+    <DropdownMenu.SubTrigger className="chat-context-item sidebar-filter-option">
+      <span>{label}</span><small>{options.find(([key]) => key === value)?.[1]}</small>
+      <ChevronRight size={13} aria-hidden="true"/>
+    </DropdownMenu.SubTrigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.SubContent className="chat-context sidebar-menu" collisionPadding={8} sideOffset={6}>
+        <DropdownMenu.RadioGroup value={value} onValueChange={onChange}>
+          {options.map(([key, text]) => <DropdownMenu.RadioItem className="chat-context-item sidebar-filter-radio" key={key} value={key}>
+            {text}<DropdownMenu.ItemIndicator><Check size={14} aria-hidden="true"/></DropdownMenu.ItemIndicator>
+          </DropdownMenu.RadioItem>)}
+        </DropdownMenu.RadioGroup>
+      </DropdownMenu.SubContent>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Sub>;
 }
 
 function ConversationRow({ chat, selected, status, question, data, onSelect, onAction }: {
@@ -115,7 +141,7 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
         </button>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className="chat-context" aria-label={label} collisionPadding={8}>
+        <ContextMenu.Content className="chat-context sidebar-menu" aria-label={label} collisionPadding={8}>
           <ChatMenuItems context chat={chat} busy={!!status?.running} data={data} onAction={selectAction} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
@@ -133,7 +159,7 @@ export function ChatActionsMenu({ chat, busy, data, onAction, className, label, 
   return <DropdownMenu.Root>
     <DropdownMenu.Trigger className={className} type="button" aria-label={label} title={label}>{children}</DropdownMenu.Trigger>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content className="chat-context" aria-label={label} sideOffset={4} align="start" collisionPadding={8} onCloseAutoFocus={event => { if (editing.current) event.preventDefault(); editing.current = false; }}>
+      <DropdownMenu.Content className="chat-context sidebar-menu" aria-label={label} sideOffset={5} align="end" collisionPadding={8} onCloseAutoFocus={event => { if (editing.current) event.preventDefault(); editing.current = false; }}>
         <ChatMenuItems chat={chat} busy={busy} data={data} onAction={action => { editing.current = action === 'rename'; onAction(action); }} />
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
@@ -233,7 +259,11 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [recentOpen, setRecentOpen] = useState(true);
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [recency, setRecency] = useState('all');
+  const [sort, setSort] = useState('activity');
+  const [sessionStatus, setSessionStatus] = useState('active');
   const [filter, setFilter] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [codeGroupedByDate, setCodeGroupedByDate] = useState(() => {
@@ -262,13 +292,15 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const recentLimit = code ? 12 : 24;
   const shortcut = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
   const term = filter.trim().toLocaleLowerCase();
-  const conversations = chats.filter(chat => chat.mode === current.mode
+  const compare = (a: Chat, b: Chat) => sort === 'title' ? a.title.localeCompare(b.title) : chatActivityAt(b) - chatActivityAt(a);
+  const cutoff = recency === 'all' ? 0 : Date.now() - Number(recency) * 86_400_000;
+  const conversations = chats.filter(chat => chat.mode === current.mode && chatActivityAt(chat) >= cutoff
     && (!term || [chat.title, chat.folder, chat.folder && activity[chat.folder]?.name, chat.group].some(text => text?.toLocaleLowerCase().includes(term))));
-  const matches = conversations.filter(chat => !chat.archived);
-  const archived = conversations.filter(chat => chat.archived).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
+  const matches = conversations.filter(chat => !chat.archived && (!code || sessionStatus !== 'archived'));
+  const archived = conversations.filter(chat => chat.archived).sort(compare);
   const byProject = new Map<string, Chat[]>();
   if (code) {
-    const projectChats = [...matches].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || chatActivityAt(b) - chatActivityAt(a));
+    const projectChats = [...matches].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || compare(a, b));
     for (const folder of data.projects) {
       if (!term || [folder,activity[folder]?.name].some(v=>v?.toLocaleLowerCase().includes(term))) byProject.set(folder, []);
     }
@@ -280,7 +312,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     }
   }
   const pinned = matches.filter(chat => chat.pinned && (!code || !chat.folder || activity[chat.folder]?.removed));
-  const recent = matches.filter(chat => !chat.pinned && !chat.group && (!code || !chat.folder || activity[chat.folder]?.removed)).sort((a, b) => chatActivityAt(b) - chatActivityAt(a));
+  const recent = matches.filter(chat => !chat.pinned && !chat.group && (!code || !chat.folder || activity[chat.folder]?.removed)).sort(compare);
   const visible = showAll || term ? recent : recent.filter((chat, index) => index < recentLimit || chat.id === current.id);
   const row = (chat: Chat) => <ConversationRow key={chat.id} chat={chat} selected={view === 'session' && chat.id === current.id}
     status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
@@ -383,26 +415,41 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
             onClick={() => setRecentOpen(value => !value)}>
             <span title={conversationLabel}>{conversationLabel}</span><ChevronDown className="conversation-chevron" size={13} aria-hidden="true" />
           </button></h2>
-          <Button variant="ghost" size="sm" className="list-filter" aria-label={`Filter ${code ? 'sessions' : 'chats'}`}
-            title={`Filter ${code ? 'sessions' : 'chats'}`} aria-expanded={filterOpen} onClick={() => {
-              if (filterOpen) setFilter('');
-              setFilterOpen(value => !value);
-            }}><ListFilter size={15} aria-hidden="true" /></Button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild><Button variant="ghost" size="sm" className="list-filter"
+              aria-label={`Filter ${code ? 'sessions' : 'chats'}`} title={`Filter ${code ? 'sessions' : 'chats'}`}>
+              <ListFilter size={15} aria-hidden="true"/>
+            </Button></DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="chat-context sidebar-menu sidebar-filter-menu" align="end" sideOffset={5} collisionPadding={8}
+                onCloseAutoFocus={event => {
+                  if (searchOpen) { event.preventDefault(); searchInput.current?.focus(); }
+                }}>
+                <DropdownMenu.Item className="chat-context-item" onSelect={() => setSearchOpen(true)}>Search titles or projects</DropdownMenu.Item>
+                <DropdownMenu.Separator className="chat-context-divider"/>
+                {code && <SidebarFilterOptions label="Status" value={sessionStatus} options={ [['active','Active'], ['all','All'], ['archived','Archived']] }
+                  onChange={value => { setSessionStatus(value); setArchiveOpen(value !== 'active'); }}/>}
+                <SidebarFilterOptions label="Last activity" value={recency} options={ [['all','Any time'], ['7','Last 7 days'], ['30','Last 30 days']] } onChange={setRecency}/>
+                <DropdownMenu.Separator className="chat-context-divider"/>
+                <SidebarFilterOptions label="Group by" value={groupedByDate ? 'date' : 'none'} options={ [['none','None'], ['date','Date']] } onChange={value => {
+                  const next = value === 'date';
+                  if (code) setCodeGroupedByDate(next);
+                  else setChatGroupedByDate(next);
+                  try { localStorage.setItem(code ? 'annacode/group-code-sessions-by-date' : chatDateGroupingKey, String(next)); } catch { /* Optional preference. */ }
+                }}/>
+                <SidebarFilterOptions label="Sort by" value={sort} options={ [['activity','Last activity'], ['title','Title']] } onChange={setSort}/>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         </div>
-        {filterOpen && <div className="chat-filter">
-          <Input type="search" autoFocus label={code ? 'Search sessions' : 'Search chats'}
+        {searchOpen && <div className="chat-filter">
+          <Input ref={searchInput} type="search" autoFocus label={code ? 'Search sessions' : 'Search chats'}
             placeholder="Title or project" value={filter} onChange={event => {
               setFilter(event.currentTarget.value);
               setPinnedOpen(true);
               setRecentOpen(true);
             }}
-            onKeyDown={event => { if (event.key === 'Escape') { setFilter(''); setFilterOpen(false); } }} />
-          <Button variant="ghost" size="sm" aria-pressed={groupedByDate} onClick={() => {
-            const next = !groupedByDate;
-            if (code) setCodeGroupedByDate(next);
-            else setChatGroupedByDate(next);
-            try { localStorage.setItem(code ? 'annacode/group-code-sessions-by-date' : chatDateGroupingKey, String(next)); } catch { /* Optional preference. */ }
-          }}><CalendarClock size={14} aria-hidden="true"/>Group by date</Button>
+            onKeyDown={event => { if (event.key === 'Escape') { setFilter(''); setSearchOpen(false); } }} />
         </div>}
         {term && !conversations.length && <p className="sidebar-empty">No matches</p>}
         <div id={`${groupId}-recent`} hidden={!recentOpen}>
@@ -494,7 +541,7 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
   replyActions?: boolean; onSideQuestion?: () => void; onRepeat?: () => void; onPreview?: (file: Artifact) => void;
   onScenarioSaved?: (source: string) => void;
   onHistoryLink?: (anchor: HistoryAnchor) => boolean;
-  onProjectLink?: (path: string) => void;
+  onProjectLink?: (path: string, range?: SourceRange) => void;
   historySource?: HistorySource;
   artifactCards?: Artifact[];
   onReviewConnector?: (id: string) => void;
@@ -547,7 +594,7 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
       <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} />
     </article>;
   }
-  if (entry.kind === 'artifact' || entry.kind === 'browser-page') return null;
+  if (entry.kind === 'artifact' || entry.kind === 'browser-page' || entry.kind === 'external-action' || entry.kind === 'workspace-switch') return null;
   if (entry.kind === 'error') {
     const text = entry.text.trim();
     const limit = text.includes('model request limit');
@@ -610,6 +657,7 @@ export function ApprovalDialog({ permission, onDecide }: {
   permission: Permission | null; onDecide: (allow: boolean, forSession?: boolean) => void;
 }) {
   if (!permission) return null;
+  const command = /^Directory: ([^\r\n]+)\nExecutable: ([^\r\n]+)\nArguments: (\[[^\r\n]*\])(?:\nPreview: ([^\r\n]+))?$/.exec(permission.details);
   return <section key={permission.id} className="inline-approval" role="group" aria-label="Action approval" tabIndex={-1}
     ref={element => {
       if (!element || element.dataset.focused) return;
@@ -623,12 +671,22 @@ export function ApprovalDialog({ permission, onDecide }: {
         event.preventDefault(); onDecide(true, event.metaKey || event.ctrlKey);
       }
     }}>
-    <strong>{permission.title}</strong>
-    <pre className="permission-details">{permission.details}</pre>
-    <div className="dialog-actions">
-      <Button variant="ghost" onClick={() => onDecide(false)}>Deny <kbd>Esc</kbd></Button>
-      <Button variant="secondary" title="Allow repeats of this exact action in this session" aria-label="Allow for session" onClick={() => onDecide(true, true)}>Allow for session <kbd>⌘ ↵</kbd></Button>
-      <Button aria-label="Allow once" onClick={() => onDecide(true)}>Allow once <kbd>↵</kbd></Button>
-    </div>
+    <header className="inline-approval-heading">
+      <span className="inline-approval-icon" aria-hidden="true">{command ? <SquareTerminal size={18} /> : <Shield size={18} />}</span>
+      <strong>{permission.title}</strong>
+    </header>
+    {command ? <dl className="inline-approval-command">
+      <dt>Directory</dt><dd><code>{command[1]}</code></dd>
+      <dt>Executable</dt><dd><code>{command[2]}</code></dd>
+      <dt>Arguments</dt><dd><code>{command[3]}</code></dd>
+      {command[4] && <><dt>Preview</dt><dd><code>{command[4]}</code></dd></>}
+    </dl> : <pre className="permission-details">{permission.details}</pre>}
+    <footer className="inline-approval-actions">
+      <Button type="button" size="sm" variant="ghost" onClick={() => onDecide(false)}>Deny <kbd aria-hidden="true">Esc</kbd></Button>
+      <div>
+        <Button type="button" size="sm" variant="secondary" title="Allow repeats of this exact action in this session" onClick={() => onDecide(true, true)}>Allow for session <kbd aria-hidden="true">⌘ ↵</kbd></Button>
+        <Button type="button" size="sm" onClick={() => onDecide(true)}>Allow once <kbd aria-hidden="true">↵</kbd></Button>
+      </div>
+    </footer>
   </section>;
 }

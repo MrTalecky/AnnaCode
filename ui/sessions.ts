@@ -17,6 +17,8 @@ export type Entry =
   | { id: string; kind: 'agent-message'; text: string; replyTo?: string; at?: number }
   | { id: string; kind: 'chat-card'; card: ChatCard; caption?: VisualCaption; quizProgress?: QuizProgress; savedSkills?: string[] }
   | BrowserPageEntry
+  | { id: string; kind: 'workspace-switch'; path: string }
+  | { id: string; kind: 'external-action'; issue: string | null; url: string | null }
   | { id: string; kind: 'connector-suggestion'; suggestion: ConnectorSuggestion; dismissed?: boolean }
   | { id: string; kind: 'error'; text: string }
   | (AgentDecision & { kind: 'decision' })
@@ -185,7 +187,7 @@ type SavedWorkbench = {
   traceStorage?: Record<string, string>;
 };
 
-const traceKeys = new WeakMap<TraceEntry['steps'], string>();
+const activityKeys = new WeakMap<object, string>();
 let traceDatabase: Promise<IDBDatabase> | undefined;
 let savedTraceKeys = new Set<string>();
 let saveQueue = Promise.resolve();
@@ -216,7 +218,7 @@ function committed(transaction: IDBTransaction) {
   });
 }
 
-function activityKey(chat: Chat, entry: TraceEntry) {
+function activityKey(chat: Chat, entry: { id: string }) {
   return chat.id + '/' + entry.id;
 }
 
@@ -233,16 +235,29 @@ export async function restoreChats(): Promise<{ chats: Chat[]; active: string }>
           const store = transaction.objectStore('traces');
           for (const chat of saved.chats) {
             for (const entry of chat.entries) {
-              if (entry.kind !== 'trace' || entry.steps.length) continue;
               const reference = storage[activityKey(chat, entry)];
               if (!reference) continue;
-              traceKeys.set(entry.steps, reference);
-              const request = store.get(reference);
-              request.onsuccess = () => {
-                if (!Array.isArray(request.result)) return;
-                entry.steps = request.result;
-                traceKeys.set(entry.steps, reference);
-              };
+              if (entry.kind === 'chat-card' && entry.card.kind === 'products') {
+                const card = entry.card;
+                activityKeys.set(card.items, reference);
+                const request = store.get(reference);
+                request.onsuccess = () => {
+                  if (!Array.isArray(request.result)) return;
+                  card.items = card.items.map((item, index) => {
+                    const thumbnail = request.result[index];
+                    return typeof thumbnail === 'string' ? { ...item, thumbnail } : item;
+                  });
+                  activityKeys.set(card.items, reference);
+                };
+              } else if (entry.kind === 'trace' && !entry.steps.length) {
+                activityKeys.set(entry.steps, reference);
+                const request = store.get(reference);
+                request.onsuccess = () => {
+                  if (!Array.isArray(request.result)) return;
+                  entry.steps = request.result;
+                  activityKeys.set(entry.steps, reference);
+                };
+              }
             }
           }
           await done;
@@ -250,9 +265,10 @@ export async function restoreChats(): Promise<{ chats: Chat[]; active: string }>
           // Keep the transcript and its activity references if storage is temporarily unavailable.
           for (const chat of saved.chats) {
             for (const entry of chat.entries) {
-              if (entry.kind !== 'trace' || entry.steps.length) continue;
               const reference = storage[activityKey(chat, entry)];
-              if (reference) traceKeys.set(entry.steps, reference);
+              if (!reference) continue;
+              if (entry.kind === 'trace' && !entry.steps.length) activityKeys.set(entry.steps, reference);
+              if (entry.kind === 'chat-card' && entry.card.kind === 'products') activityKeys.set(entry.card.items, reference);
             }
           }
         }
@@ -280,17 +296,30 @@ export async function restoreChats(): Promise<{ chats: Chat[]; active: string }>
 export function storeChats(chats: Chat[], active: string) {
   const save = saveQueue.then(async () => {
     const traceStorage: Record<string, string> = {};
-    const writes = new Map<string, TraceEntry['steps']>();
+    const writes = new Map<string, { key: object; value: TraceEntry['steps'] | (string | undefined)[] }>();
     const snapshot: SavedWorkbench = {
       active, traceStorage,
       chats: chats.map(chat => ({
         ...chat,
         entries: chat.entries.map(entry => {
+          if (entry.kind === 'chat-card' && entry.card.kind === 'products') {
+            const card = entry.card;
+            let reference = activityKeys.get(card.items);
+            if (card.items.some(item => item.thumbnail) && (!reference || !savedTraceKeys.has(reference))) {
+              reference = id();
+              writes.set(reference, { key: card.items, value: card.items.map(item => item.thumbnail) });
+            }
+            if (reference) traceStorage[activityKey(chat, entry)] = reference;
+            return { ...entry, card: { ...card, items: card.items.map(item => {
+              const { thumbnail, ...metadata } = item;
+              return metadata;
+            }) } };
+          }
           if (entry.kind !== 'trace') return entry;
-          let reference = traceKeys.get(entry.steps);
+          let reference = activityKeys.get(entry.steps);
           if (entry.steps.length && (!reference || !savedTraceKeys.has(reference))) {
             reference = id();
-            writes.set(reference, entry.steps);
+            writes.set(reference, { key: entry.steps, value: entry.steps });
           }
           if (reference) traceStorage[activityKey(chat, entry)] = reference;
           return { ...entry, steps: [] };
@@ -301,13 +330,13 @@ export function storeChats(chats: Chat[], active: string) {
       const transaction = (await openTraceDatabase()).transaction('traces', 'readwrite');
       const done = committed(transaction);
       const store = transaction.objectStore('traces');
-      for (const [reference, steps] of writes) store.put(steps, reference);
+      for (const [reference, { value }] of writes) store.put(value, reference);
       await done;
     }
     // Keep the old snapshot readable until every new activity record is durable.
     localStorage.setItem(key, JSON.stringify(snapshot));
-    for (const [reference, steps] of writes) {
-      traceKeys.set(steps, reference);
+    for (const [reference, { key }] of writes) {
+      activityKeys.set(key, reference);
     }
     const currentKeys = new Set(Object.values(traceStorage));
     const replaced = [...savedTraceKeys].filter(reference => !currentKeys.has(reference));

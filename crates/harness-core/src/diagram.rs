@@ -87,6 +87,8 @@ struct Edge {
     label: Option<String>,
     #[serde(default)]
     kind: Connection,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -119,6 +121,7 @@ pub(crate) fn schema(caption: Value) -> Value {
             "from":{"type":"string","description":"Source node ID."},
             "to":{"type":"string","description":"Target node ID."},
             "label":{"type":"string","maxLength":54,"description":"Short branch, flow or line label."},
+            "primary":{"type":"boolean","description":"Mark edges on the main path of a process."},
             "kind":{"type":"string","enum":["flow","link","signal","feedback","power","neutral","ground"],"description":"Use labeled flow for decisions, or undirected link for physical connections. Shared wires can meet at a junction."}
         },"required":["from","to"],"additionalProperties":false}},
         "caption":caption,

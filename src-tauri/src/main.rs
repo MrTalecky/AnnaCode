@@ -15,7 +15,11 @@ mod preview_scenario;
 mod project_context;
 mod project_memory;
 mod model_profiles;
+#[cfg(target_os = "macos")]
+mod scheduled_wakeup;
 mod providers;
+#[cfg(test)]
+mod protei_queue_audit;
 mod scenario_library;
 mod usage;
 mod voice;
@@ -46,6 +50,8 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Default, Deserialize, Serialize)]
 struct Session {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branched_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background_job: Option<background::Job>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -246,6 +252,13 @@ impl AppState {
             return Err(error);
         }
         Ok(())
+    }
+
+    fn code_journal(&self, session_id: &str) -> Option<PathBuf> {
+        if self.worker || !valid_task_id(session_id) {
+            return None;
+        }
+        Some(self.path.parent()?.join("code-tasks").join(format!("{session_id}.json")))
     }
 
     fn reviews(&self, session_id: &str) -> Option<ReviewStore> {
@@ -529,6 +542,11 @@ fn assign_workspace(
     if registered && !store.projects.contains(path) {
         return Err("This project is unavailable.".into());
     }
+    if workspace_busy(&store.sessions, path)
+        && store.sessions.get(&session_id).and_then(Session::working_path) != Some(path)
+    {
+        return Err("Another task is already using this workspace. Wait for it to finish.".into());
+    }
     let existed = store.sessions.contains_key(&session_id);
     let session = store.sessions.entry(session_id.clone()).or_default();
     session.ensure_unarchived()?;
@@ -567,6 +585,19 @@ fn assign_workspace(
     }
     state.previews.remove(&session_id);
     Ok(path.display().to_string())
+}
+
+fn switch_workspace_for_prompt(state: &AppState, session_id: &str, prompt: &str) -> Result<Option<String>, String> {
+    let target = {
+        let store = state.store.lock().expect("session state");
+        let session = store.sessions.get(session_id);
+        if session.is_some_and(|session| session.worktree.is_some() || Message::pending_decision(&session.history).is_some()) {
+            None
+        } else {
+            Workspace::requested_from_prompt(prompt, session.and_then(Session::working_path), &store.projects)?
+        }
+    };
+    target.map(|target| assign_workspace(state, session_id.to_owned(), target, false)).transpose()
 }
 
 #[derive(Serialize)]
@@ -617,12 +648,13 @@ fn open_project(
     state: State<'_, AppState>,
     session_id: String,
     path: String,
+    add_if_missing: Option<bool>,
 ) -> Result<String, String> {
     assign_workspace(
         &state,
         session_id,
         Workspace::open(&PathBuf::from(path))?,
-        true,
+        !add_if_missing.unwrap_or_default(),
     )
 }
 
@@ -796,6 +828,63 @@ impl AppState {
 }
 
 #[tauri::command]
+async fn branch_code_session(app: tauri::AppHandle, source: String, branch: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().branch_code_session(&source, &branch))
+        .await.map_err(|error| error.to_string())?
+}
+
+impl AppState {
+    fn branch_code_session(&self, source: &str, branch: &str) -> Result<(), String> {
+        if self.worker || !valid_task_id(source) || !valid_task_id(branch) || source == branch {
+            return Err("Invalid branch session ID.".into());
+        }
+        let mut store = self.store.lock().expect("session state");
+        if store.sessions.contains_key(branch) || store.deleted.contains(branch) {
+            return Err("That branch ID has already been used.".into());
+        }
+        let original = store.sessions.get(source).ok_or("The source Code session is unavailable.")?;
+        original.ensure_unarchived()?;
+        if original.active.is_some() || original.background_job.is_some()
+            || !original.pending_mcp_calls.is_empty() || Message::pending_decision(&original.history).is_some()
+        {
+            return Err("Resolve the current task, decision or uncertain external operation before branching.".into());
+        }
+        if original.workspace.is_none() || original.history.is_empty() {
+            return Err("Start a Code session with a project and saved messages before branching.".into());
+        }
+        let session = Session {
+            branched_from: Some(source.into()),
+            workspace: original.workspace.clone(),
+            worktree: original.worktree.clone(),
+            history: original.history.clone(),
+            user_message_ids: original.user_message_ids.clone(),
+            project_history_start: original.project_history_start,
+            context_checkpoint: original.context_checkpoint.clone(),
+            provider: original.provider.clone(),
+            ..Session::default()
+        };
+        let target_journal = self.code_journal(branch).ok_or("Missing branch journal path.")?;
+        let source_journal = self.code_journal(source).ok_or("Missing source journal path.")?;
+        attachments::copy_for_branch(self, source, branch, &session.history)?;
+        if let Err(error) = std::fs::copy(&source_journal, &target_journal)
+            && error.kind() != ErrorKind::NotFound
+        {
+            let _ = attachments::clear(self, branch);
+            let _ = harness_core::clear_code_task(&target_journal);
+            return Err(error.to_string());
+        }
+        store.sessions.insert(branch.into(), session);
+        if let Err(error) = self.save(&store) {
+            store.sessions.remove(branch);
+            let _ = attachments::clear(self, branch);
+            let _ = harness_core::clear_code_task(&target_journal);
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
 fn delete_session(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
     state.delete_conversation(session_id)
 }
@@ -828,6 +917,9 @@ impl AppState {
     fn clear_session_files(&self, session_id: &str) -> Result<(), String> {
         if let Some(reviews) = self.reviews(session_id) {
             reviews.clear()?;
+        }
+        if let Some(journal) = self.code_journal(session_id) {
+            harness_core::clear_code_task(&journal)?;
         }
         library::clear_chat_artifacts(self, session_id)?;
         background::clear(self, session_id)?;
@@ -907,6 +999,8 @@ struct DesktopTurnInput {
     #[serde(default)]
     code_audit: bool,
     #[serde(default)]
+    auto_workspace: bool,
+    #[serde(default)]
     background: bool,
     #[serde(default)]
     continuation: bool,
@@ -962,9 +1056,11 @@ async fn run_turn(
     events: Channel<Event>,
 ) -> Result<TurnCompletion, String> {
     if request.background {
-        background::launch(&state, session_id, connection, request, skill_id)?;
+        let running = background::launch(&state, session_id, connection, request, skill_id)?;
         events.send(Event::TurnFinished).map_err(|e| e.to_string())?;
-        return Ok(TurnCompletion::Detached);
+        return Ok(if running { TurnCompletion::Detached } else {
+            TurnCompletion::Saved { question: None, prepared: false, paused: false }
+        });
     }
     execute_turn(Some(app), &state, session_id, connection, request, skill_id, events).await
 }
@@ -977,6 +1073,7 @@ async fn execute_turn(
     let DesktopTurnInput {
         bypass_permissions,
         code_audit,
+        auto_workspace,
         task: mut request,
         background,
         continuation,
@@ -1033,7 +1130,23 @@ async fn execute_turn(
         history: history.clone(),
     };
     let skipped_question = decision.as_ref().is_some_and(|answer| answer.skip);
-    let (workspace, mut turn, approval, extensions, memory_capture) = if private {
+    let fresh_code_context = request.prompt.trim().eq_ignore_ascii_case("/resume fresh");
+    let standard_code_context = request.prompt.trim().eq_ignore_ascii_case("/resume standard");
+    let resume_code_journal = fresh_code_context || standard_code_context || continuation || matches!(
+        request.prompt.trim().trim_end_matches(['.', '!', '?']).to_lowercase().as_str(),
+        "/resume" | "continue" | "continue from here" | "продолжи" | "продолжить с этого места"
+    );
+    let code_journal = (!private && !background && !request.plan && !connection.chat_only)
+        .then(|| state.code_journal(&session_id))
+        .flatten()
+        .map(|path| (path, serde_json::to_string(&identity).expect("serializable provider identity")));
+
+    let reassigned = if auto_workspace && !private && !background && !connection.chat_only
+        && !resume_code_journal && decision.is_none() && review_workspace.is_none()
+    {
+        switch_workspace_for_prompt(state, &session_id, &request.prompt)?
+    } else { None };
+    let (workspace, mut turn, approval, extensions, memory_capture, workspace_history_start) = if private {
         (
             None,
             state
@@ -1042,6 +1155,7 @@ async fn execute_turn(
             Arc::new(Approval::default()),
             None,
             None,
+            0,
         )
     } else {
         let mut store = state.store.lock().expect("session state");
@@ -1093,7 +1207,12 @@ async fn execute_turn(
         {
             return Err("Answer the pending question at the original model endpoint, or start a new session.".into());
         }
-        if continuation && (session.provider.as_ref() != Some(&identity) || session.history.is_empty()) {
+        let recoverable = resume_code_journal && code_journal.as_ref().zip(workspace.as_ref())
+            .is_some_and(|((path, provider), workspace)| harness_core::can_resume_code_task(path, workspace.path(), provider));
+        if fresh_code_context && (!recoverable || pending_question) {
+            return Err("Для /resume fresh нужна сохранённая задача Code в этой папке и модели без ожидающего ответа.".into());
+        }
+        if continuation && !recoverable && (session.provider.as_ref() != Some(&identity) || session.history.is_empty()) {
             let russian = request.prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
             return Err(if russian {
                 "Для продолжения выберите модель и подключение, с которыми началась работа."
@@ -1113,6 +1232,7 @@ async fn execute_turn(
         session.active = Some(cancel.clone());
         session.steering = Some(steering);
         let approval = session.approval.clone();
+        let workspace_history_start = workspace.as_ref().map_or(0, |_| session.project_history_start.min(turn.messages.len()));
         let project = session.workspace.clone();
         let generation = project.as_ref().and_then(|path| {
             store
@@ -1131,6 +1251,7 @@ async fn execute_turn(
             approval,
             Some((store.plugins.clone(), revision, project)),
             generation.map(|generation| (generation, context_window)),
+            workspace_history_start,
         )
     };
     let audit_enabled = code_audit && !private && !request.plan && !connection.chat_only;
@@ -1163,6 +1284,9 @@ async fn execute_turn(
             .filter(|_| preview && !private)
             .map(|workspace| (&state.previews, session_id.as_str(), workspace)),
     };
+    if let Some(path) = workspace.as_ref().and_then(|workspace| workspace.path().to_str()) {
+        host.emit(Event::WorkspaceSelected { path: path.into(), reassigned: reassigned.is_some() });
+    }
     let mut result = if let Err(error) = &output_workspace {
         Err(error.clone())
     } else if let Some((plugins, revision, project)) = extensions {
@@ -1188,6 +1312,7 @@ async fn execute_turn(
             let mut configured =
                 extensions::turn_extensions(plugins, revision, skill_id, connection.chat_only);
             configured.allow_skill_proposals = !private;
+            configured.workspace_history_start = workspace_history_start;
             configured.history_reference_off = history_reference_off;
             configured.seen_connector_suggestions = seen_connector_suggestions
                 .into_iter()
@@ -1206,7 +1331,7 @@ async fn execute_turn(
                     use sha2::{Digest, Sha256};
                     let digest = format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()));
                     let alias = format!("linked-folder-{}", &digest[..16]);
-                    configured.project_guidance.push_str(&format!("\nAdditional folder {}. Read its current directory listing or a text file using read_file with {alias}: or {alias}:relative/path.", path.display()));
+                    configured.project_guidance.push_str(&format!("\nAdditional read-only folder {}. Read its current directory listing or a text file using read_file with {alias}: or {alias}:relative/path. Git, commands and tests run only in the active workspace. If the task requires running commands in this additional repository, tell the user to switch the Code workspace to it before running anything.", path.display()));
                     configured.linked_folders.insert(alias, path.clone());
                 }
                 configured.project_files = context.into_files();
@@ -1216,7 +1341,7 @@ async fn execute_turn(
                     .checkpoint
                     .as_ref()
                     .map_or(0, |checkpoint| checkpoint.covered_messages(&turn.messages));
-                attachments::hydrate(&root, &mut turn.messages[start..]);
+                if !fresh_code_context { attachments::hydrate(&root, &mut turn.messages[start..]); }
                 configured.attachments =
                     attachments::load_turn(&root, &attachment_ids, connection.provider.is_some())?;
             } else if !attachment_ids.is_empty() {
@@ -1231,6 +1356,13 @@ async fn execute_turn(
                 configured.selected_agent = selected_agent;
                 configured.background = background;
                 configured.recovery_directory = state.recovery_directory.clone();
+                configured.code_journal = code_journal;
+                configured.resume_code_journal = resume_code_journal;
+                configured.fresh_code_context = fresh_code_context;
+                configured.auto_code_context = resume_code_journal && !fresh_code_context && !standard_code_context
+                    && state.store.lock().expect("session state").sessions.get(&session_id)
+                        .is_some_and(|session| session.pending_mcp_calls.is_empty());
+                configured.verify_code_completion = workspace.is_some();
                 configured.design = design;
                 configured.output = output;
                 configured.artifact_workspace = output_workspace.ok().flatten();
@@ -1721,6 +1853,7 @@ fn main() {
             background::ack_background,
             set_code_session_archived,
             delete_session,
+            branch_code_session,
             open_incognito,
             close_incognito,
             run_turn,
@@ -1745,6 +1878,8 @@ fn main() {
             providers::generate_title,
             providers::plan_project_threads,
             usage::list_usage,
+            #[cfg(target_os = "macos")]
+            scheduled_wakeup::set_scheduled_wakeups,
             providers::list_model_profiles,
             providers::provider_key_status,
             providers::set_provider_key,
@@ -1770,6 +1905,7 @@ fn main() {
             apply_worktree_review,
             project_memory::set_project_memory,
             project_memory::edit_project_memory,
+            project_memory::apply_chat_memory,
             project_memory::learn_project_history,
             project_context::get_project_context,
             project_context::save_project_context,
@@ -1784,6 +1920,7 @@ fn main() {
             library::reveal_artifact,
             library::reveal_project,
             library::open_artifact,
+            library::open_artifact_in_editor,
             library::preview_artifact,
             library::save_document,
             library::export_artifact,
@@ -1830,6 +1967,44 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_workspace_request_adds_and_switches_to_a_sibling() {
+        let data = tempfile::tempdir().unwrap();
+        let storage = data.path().join("sessions.json");
+        let (current, target) = match std::env::var_os("ANNACODE_WORKSPACE_REPLAY") {
+            Some(target) => {
+                let target = PathBuf::from(target);
+                (target.with_file_name("scp"), target)
+            }
+            None => {
+                let current = data.path().join("scp");
+                let target = data.path().join("scp-fix-mkd");
+                std::fs::create_dir(&current).unwrap();
+                std::fs::create_dir(&target).unwrap();
+                (current, target)
+            }
+        };
+        let state = AppState::load(storage.clone()).unwrap();
+        let target = target.canonicalize().unwrap();
+        assign_workspace(&state, "switch".into(), Workspace::open(&current).unwrap(), false).unwrap();
+        assert!(!state.store.lock().unwrap().projects.contains(&target));
+        let incidental = format!("Compare the current code with {}", target.display());
+        assert_eq!(switch_workspace_for_prompt(&state, "switch", &incidental).unwrap(), None);
+        let explicit = format!("Открой {} как рабочую папку в Code", target.display());
+        assert_eq!(switch_workspace_for_prompt(&state, "switch", &explicit).unwrap().as_deref(), target.to_str());
+        let restored = AppState::load(storage).unwrap();
+        let store = restored.store.lock().unwrap();
+        assert!(store.projects.contains(&target));
+        assert_eq!(store.sessions["switch"].working_path(), Some(target.as_path()));
+        drop(store);
+        assign_workspace(&state, "relative".into(), Workspace::open(&current).unwrap(), false).unwrap();
+        assert_eq!(switch_workspace_for_prompt(&state, "relative", "Работай в текущем workspace scp-fix-mkd").unwrap().as_deref(), target.to_str());
+        if std::env::var_os("ANNACODE_WORKSPACE_REPLAY").is_some() {
+            assign_workspace(&state, "qualified".into(), Workspace::open(&current).unwrap(), false).unwrap();
+            assert_eq!(switch_workspace_for_prompt(&state, "qualified", "Открой protei/scp-fix-mkd в Code").unwrap().as_deref(), target.to_str());
+        }
+    }
 
     #[tokio::test]
     async fn code_worktrees_isolate_two_sessions_and_survive_reload() {
@@ -1968,6 +2143,56 @@ mod tests {
         assert_eq!(std::fs::read_to_string(one.join(source)).unwrap(), "export const value = 3;\n");
         assert_eq!(std::fs::read_to_string(two.join(source)).unwrap(), "export const value = 1;\n");
         assert_eq!(std::fs::read_to_string(repo.join("value.txt")).unwrap(), "local root edit\n");
+    }
+
+    #[test]
+    fn branch_preserves_saved_context_without_sharing_session_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = temp.path().join("sessions.json");
+        let project = Workspace::open(temp.path()).unwrap();
+        let state = AppState::load(storage.clone()).unwrap();
+        let source = "a".repeat(32);
+        let branch = "b".repeat(32);
+        let rejected = "c".repeat(32);
+        let file = "file-abcdefghijklmnop";
+        let attachment = attachments::directory(&state, &source).unwrap().join(file);
+        std::fs::create_dir_all(&attachment).unwrap();
+        std::fs::write(attachment.join("name"), "note.txt").unwrap();
+        std::fs::write(attachment.join("payload"), "source attachment").unwrap();
+        {
+            let mut store = state.store.lock().unwrap();
+            store.sessions.insert(source.clone(), Session {
+                workspace: Some(project.path().into()),
+                history: vec![Message::UserWithFiles { text: "saved message".into(), files: vec![
+                    harness_core::Attachment { id: file.into(), name: "note.txt".into(), content: None }
+                ]}],
+                pending_mcp_calls: [("connector".into(), "write".into())].into_iter().collect(),
+                ..Session::default()
+            });
+        }
+        assert!(state.branch_code_session(&source, &rejected).is_err());
+        state.store.lock().unwrap().sessions.get_mut(&source).unwrap().pending_mcp_calls.clear();
+        let journal = state.code_journal(&source).unwrap();
+        std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        std::fs::write(&journal, "{}").unwrap();
+        state.branch_code_session(&source, &branch).unwrap();
+        assert!(state.branch_code_session(&source, &branch).is_err());
+        let reload = AppState::load(storage).unwrap();
+        {
+            let mut store = reload.store.lock().unwrap();
+            let copy = store.sessions.get_mut(&branch).unwrap();
+            assert_eq!(copy.branched_from.as_deref(), Some(source.as_str()));
+            assert_eq!(copy.workspace.as_deref(), Some(project.path()));
+            assert!(!copy.archived);
+            assert!(copy.active.is_none());
+            assert!(copy.approval.grants.lock().unwrap().is_empty());
+            copy.history.push(Message::User("branch-only message".into()));
+            assert_eq!(store.sessions[&source].history.len(), 1);
+        }
+        assert_eq!(std::fs::read_to_string(reload.code_journal(&branch).unwrap()).unwrap(), "{}");
+        reload.delete_conversation(source).unwrap();
+        let branch_file = attachments::directory(&reload, &branch).unwrap().join(file).join("payload");
+        assert_eq!(std::fs::read_to_string(branch_file).unwrap(), "source attachment");
     }
 
     #[test]

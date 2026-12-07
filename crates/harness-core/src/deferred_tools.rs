@@ -11,6 +11,11 @@ pub(crate) const LOAD: &str = "load_tools";
 
 fn catalog_hint(name: &str) -> Option<&'static str> {
     Some(match name {
+        crate::chat_cards::PRODUCTS => "Compare verified products or show them one at a time.",
+        crate::chat_cards::SPORTS => "Show sourced sports scores and standings.",
+        crate::chat_cards::RECIPE => "Show a recipe with adjustable portions.",
+        crate::chat_cards::LINKS => "Show a collection of verified external links already opened with web_read.",
+        "show_dashboard" => "Show key metrics and charts with shared filters in chat.",
         "show_chart" => "Plot numeric data as a line, bar, or scatter chart.",
         "show_diagram" => "Draw nodes, branches and nested groups.",
         "show_visual" => "Compare choices or explore a setting with a slider.",
@@ -29,6 +34,7 @@ fn catalog_hint(name: &str) -> Option<&'static str> {
         "replace_text" => "Propose a focused edit to a file already read.",
         "write_artifact" => "Write a file to the selected result route.",
         "run_check" => "Run a project test or check.",
+        crate::task_progress::TOOL => "Save ordered milestones of a long Code task for resumption.",
         "present_artifact" => "Show an existing project artifact.",
         "delegate_explore" => "Delegate a separate read-only investigation.",
         "delegate_code" => "Delegate a code edit in an isolated worktree.",

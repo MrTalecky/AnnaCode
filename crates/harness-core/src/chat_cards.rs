@@ -1,3 +1,12 @@
+mod domain_cards;
+pub(crate) use domain_cards::{PRODUCTS, RECIPE, SPORTS};
+
+mod links;
+pub(crate) use links::TOOL as LINKS;
+
+mod dashboard;
+pub(crate) use dashboard::TOOL as DASHBOARD;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -16,6 +25,11 @@ const STOP_LIMIT: usize = 12;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatCard {
     Chart(Chart),
+    Dashboard(dashboard::Dashboard),
+    LinkCollection(links::Collection),
+    Products(domain_cards::Products),
+    Sports(domain_cards::Sports),
+    Recipe(domain_cards::Recipe),
     Diagram(diagram::Diagram),
     Instructions(Instructions),
     SkillProposals(crate::skill_proposals::SkillProposals),
@@ -33,10 +47,34 @@ pub enum ChatCard {
 pub struct Chart {
     title: String,
     style: Style,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x_axis: Option<Axis>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    y_axis: Option<Axis>,
     x_label: Option<String>,
     y_label: Option<String>,
     labels: Option<Vec<String>>,
+    #[serde(default)]
     series: Vec<Series>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    candles: Option<Vec<Candle>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Axis {
+    #[serde(default)]
+    scale: AxisScale,
+    min: Option<f64>,
+    max: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AxisScale {
+    #[default]
+    Linear,
+    Log,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -101,6 +139,17 @@ enum Style {
     Line,
     Bar,
     Scatter,
+    Candlestick,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Candle {
+    label: String,
+    open: f64,
+    high: f64,
+    low: f64,
+    close: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -147,13 +196,21 @@ struct Instruction {
     detail: String,
 }
 
-pub(crate) fn tools() -> [ToolSpec; 7] {
+pub(crate) fn tools() -> [ToolSpec; 12] {
     let caption = json!({"type":"object","properties":{
         "lead_in":{"type":"string","maxLength":280,"description":"Optional sentence shown directly before this visual. Explain what to look for when the title and context do not suffice."},
         "takeaway":{"type":"string","maxLength":360,"description":"Optional new insight or implication shown directly after the visual. Omit if it would repeat labels, steps or data."},
         "complete":{"type":"boolean","description":"True on the final visual only if it completes the entire request, including any needed takeaway. The turn can end immediately. False if work or an answer remains."}
     },"required":["complete"],"additionalProperties":false});
+    let axis = json!({"type":"object","properties":{
+        "scale":{"type":"string","enum":["linear","log"]},
+        "min":{"type":"number"},"max":{"type":"number"}
+    },"additionalProperties":false});
+    let [products, sports, recipe] = domain_cards::specs();
     [
+        products, sports, recipe,
+        dashboard::spec(caption.clone()),
+        links::spec(),
         ToolSpec {
             name: VISUAL,
             description: "Show an interactive comparison or explore a concept by changing a setting. Use choices for side-by-side options, slider for ordered, precomputed states. Calculate values faithfully and label assumptions. Interactive controls run locally. Use show_chart for a dataset or show_diagram for a process or topology.",
@@ -179,19 +236,23 @@ pub(crate) fn tools() -> [ToolSpec; 7] {
         },
         ToolSpec {
             name: CHART,
-            description: "Draw a small line, bar or scatter chart in chat. Put numbers in each series's values. For line and bar, provide category labels or use 1, 2, 3 automatically. Only scatter needs numeric x_values. Use sample values only when requested.",
+            description: "Draw a line, bar, scatter or candlestick chart in chat. For candlestick provide ordered candles with label, open, high, low and close, and omit series and labels. Put numbers in each series's values. For line and bar, provide category labels or use 1, 2, 3 automatically. Only scatter needs numeric x_values. Use sample values only when requested.",
             schema: json!({"type":"object","properties":{
                 "title":{"type":"string","maxLength":120},
                 "caption":caption,
-                "style":{"type":"string","enum":["line","bar","scatter"]},
+                "style":{"type":"string","enum":["line","bar","scatter","candlestick"]},
                 "x_label":{"type":"string","maxLength":60},"y_label":{"type":"string","maxLength":60},
+                "x_axis":axis.clone(),"y_axis":axis,
                 "labels":{"type":"array","minItems":2,"maxItems":POINT_LIMIT,"items":{"type":"string","maxLength":60}},
+                "candles":{"type":"array","minItems":2,"maxItems":POINT_LIMIT,"items":{"type":"object","properties":{
+                    "label":{"type":"string","maxLength":60},"open":{"type":"number"},"high":{"type":"number"},"low":{"type":"number"},"close":{"type":"number"}
+                },"required":["label","open","high","low","close"],"additionalProperties":false}},
                 "series":{"type":"array","minItems":1,"maxItems":SERIES_LIMIT,"items":{"type":"object","properties":{
                     "name":{"type":"string","maxLength":60},
                     "values":{"type":"array","minItems":2,"maxItems":POINT_LIMIT,"items":{"type":"number"}},
                     "x_values":{"type":"array","minItems":2,"maxItems":POINT_LIMIT,"items":{"type":"number"},"description":"Scatter only. One x coordinate for each value."}
                 },"required":["name","values"],"additionalProperties":false}}
-            },"required":["title","style","series","caption"],"additionalProperties":false}),
+            },"required":["title","style","caption"],"oneOf":[{"properties":{"style":{"const":"candlestick"}},"required":["candles"]},{"properties":{"style":{"enum":["line","bar","scatter"]}},"required":["series"]}],"additionalProperties":false}),
         },
         crate::quiz::spec(),
         crate::translation::spec(),
@@ -217,11 +278,11 @@ pub(crate) fn tools() -> [ToolSpec; 7] {
 }
 
 pub(crate) fn handles(name: &str) -> bool {
-    is_visual(name) || matches!(name, ITINERARY | "show_instructions" | crate::translation::TOOL | crate::quiz::TOOL)
+    is_visual(name) || matches!(name, ITINERARY | LINKS | PRODUCTS | SPORTS | RECIPE | "show_instructions" | crate::translation::TOOL | crate::quiz::TOOL)
 }
 
 pub(crate) fn is_visual(name: &str) -> bool {
-    matches!(name, CHART | DIAGRAM | VISUAL)
+    matches!(name, CHART | DIAGRAM | VISUAL | DASHBOARD)
 }
 
 pub(crate) struct CaptionPolicy {
@@ -230,9 +291,9 @@ pub(crate) struct CaptionPolicy {
     pub russian: bool,
 }
 
-pub(crate) fn show(call: &ToolCall, host: &impl Host, policy: CaptionPolicy, prompt: &str) -> Result<(String, bool), String> {
+pub(crate) async fn show(call: &ToolCall, host: &impl Host, policy: CaptionPolicy, prompt: &str, evidence: &crate::web_evidence::WebEvidence, cancel: &tokio_util::sync::CancellationToken) -> Result<(String, bool), String> {
     let (card, mut caption) = match call.name.as_str() {
-        name @ (CHART | DIAGRAM | VISUAL) => {
+        name @ (CHART | DIAGRAM | VISUAL | DASHBOARD) => {
             let mut fields: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&call.arguments)
                     .map_err(|_| "Supply a visual as a JSON object.")?;
@@ -249,11 +310,22 @@ pub(crate) fn show(call: &ToolCall, host: &impl Host, policy: CaptionPolicy, pro
             }
             let arguments = serde_json::Value::Object(fields);
             let card = match name {
+                DASHBOARD => ChatCard::Dashboard(dashboard::parse(arguments)?),
                 CHART => ChatCard::Chart(chart(arguments)?),
                 DIAGRAM => ChatCard::Diagram(diagram::parse(arguments)?),
                 _ => ChatCard::Interactive(interactive(arguments)?),
             };
             (card, caption)
+        }
+        PRODUCTS | SPORTS | RECIPE => {
+            let value = serde_json::from_str(&call.arguments).map_err(|_| "Supply the card as a JSON object.")?;
+            let (card, complete) = domain_cards::parse(&call.name, value, evidence, cancel).await?;
+            (card, VisualCaption { complete, ..Default::default() })
+        }
+        LINKS => {
+            let value = serde_json::from_str(&call.arguments).map_err(|_| "Supply a link collection as a JSON object.")?;
+            let (card, complete) = links::parse(value, evidence)?;
+            (ChatCard::LinkCollection(card), VisualCaption { complete, ..Default::default() })
         }
         crate::quiz::TOOL => {
             let quiz = crate::quiz::parse(&call.arguments)?;
@@ -333,9 +405,42 @@ fn interactive(arguments: serde_json::Value) -> Result<InteractiveVisual, String
 fn chart(arguments: serde_json::Value) -> Result<Chart, String> {
     let mut chart: Chart = serde_json::from_value(arguments)
         .map_err(|_| "Supply title, style, and one or more named data series.")?;
+    let valid_axis = |axis: &Axis, mut points: &mut dyn Iterator<Item = f64>| {
+        let log = matches!(axis.scale, AxisScale::Log);
+        let bounds = |value: f64| number(value) && (!log || value > 0.0);
+        axis.min.is_none_or(bounds) && axis.max.is_none_or(bounds)
+            && !matches!((axis.min, axis.max), (Some(min), Some(max)) if min >= max)
+            && (!log || Iterator::all(&mut points, |value| value > 0.0))
+    };
+    if chart.x_axis.as_ref().is_some_and(|axis| !matches!(chart.style, Style::Scatter)
+        || !valid_axis(axis, &mut chart.series.iter().flat_map(|series| series.x_values.iter().flatten().copied())))
+        || chart.y_axis.as_ref().is_some_and(|axis| {
+            (matches!(chart.style, Style::Bar) && matches!(axis.scale, AxisScale::Log))
+                || !valid_axis(axis, &mut chart.series.iter().flat_map(|series| series.values.iter().copied())
+                    .chain(chart.candles.iter().flatten().flat_map(|candle| [candle.low, candle.high])))
+        })
+    {
+        return Err("Manual X axes require scatter data. Axis minimum must be below maximum. Log axes require positive values and are unavailable on bar charts.".into());
+    }
+    if matches!(chart.style, Style::Candlestick) {
+        let valid = chart.series.is_empty() && chart.labels.is_none()
+            && chart.candles.as_ref().is_some_and(|candles| {
+                (2..=POINT_LIMIT).contains(&candles.len()) && candles.iter().all(|candle| {
+                    line(&candle.label, 60)
+                        && [candle.open, candle.high, candle.low, candle.close].into_iter().all(number)
+                        && candle.low <= candle.open.min(candle.close)
+                        && candle.high >= candle.open.max(candle.close)
+                })
+            });
+        if valid && line(&chart.title, 120) && optional_line(&chart.x_label, 60) && optional_line(&chart.y_label, 60) {
+            return Ok(chart);
+        }
+        return Err("Supply ordered OHLC candles with low ≤ open and close ≤ high. Omit series and category labels.".into());
+    }
     if !line(&chart.title, 120)
         || !optional_line(&chart.x_label, 60)
         || !optional_line(&chart.y_label, 60)
+        || chart.candles.is_some()
         || !(1..=SERIES_LIMIT).contains(&chart.series.len())
         || chart.series.iter().any(|series| {
             !line(&series.name, 60)
@@ -358,6 +463,7 @@ fn chart(arguments: serde_json::Value) -> Result<Chart, String> {
                     .iter()
                     .all(|series| series.x_values.is_none() && series.values.len() == count)
         }
+        Style::Candlestick => unreachable!("validated separately"),
         Style::Scatter => {
             chart.labels.is_none()
                 && chart.series.iter().all(|series| {
@@ -431,6 +537,18 @@ fn number(value: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn candles_preserve_ohlc_and_reject_invalid_ranges() {
+        let mut input = json!({"title":"OHLC","style":"candlestick","candles":[
+            {"label":"Mon","open":100,"high":110,"low":95,"close":107},
+            {"label":"Tue","open":107,"high":112,"low":98,"close":102}
+        ]});
+        let parsed = chart(input.clone()).unwrap();
+        assert_eq!(parsed.candles.unwrap()[1].close, 102.0);
+        input["candles"][1]["low"] = json!(104);
+        assert!(chart(input).is_err());
+    }
 
     #[test]
     fn trend_takeaway_uses_consecutive_values_from_the_visible_chart() {

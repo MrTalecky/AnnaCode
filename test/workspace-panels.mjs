@@ -59,7 +59,7 @@ try {
         }
         if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({active:chatId,chats:[{
           id:chatId,mode:'code',greeting:0,title:'Artifact verification',folder:'/tmp/example',worktree:'/tmp/worktree',prompt:'',preset:'custom',
-          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished. [Read the project notes](src/README.md).',complete:true},
+          connection:{baseUrl:'http://127.0.0.1:11478/v1',model:'fixture-model'},entries:[{id:'q',kind:'user',text:'Inspect the project'},{id:'t',kind:'thought',duration:200},{id:'chart',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Weekly builds',y_label:null,x_label:'Day',labels:['Mon','Tue'],series:[{name:'Builds',values:[2,4],x_values:null}]}},{id:'r',kind:'agent',text:'Inspection finished. [Read the project notes](src/README.md). [Implementation notes](src/README.md#L3-L4).',complete:true},
             {id:'skill-drafts',kind:'chat-card',card:{kind:'skill_proposals',proposals:[
               {name:'release-brief',source_id:'builtin:release',description:'When writing a release brief.',instructions:'Summarize the change. Include verification.'},
               {name:'meeting-notes',description:'When recording a meeting.',instructions:'List decisions and owners.',target:'personal:meeting-notes',base_revision:'old-version'}
@@ -78,7 +78,27 @@ try {
               {id:'load',kind:'tool',at:1100,name:'load_tools',input:'{}',status:'succeeded',result:'Loaded'},
               {id:'site',kind:'tool',at:1120,name:'web_read',input:'{}',status:'succeeded',result:'{"url":"https://example.com/docs","content":"Coffee price."}'},
               {id:'draw',kind:'tool',at:1250,name:'show_chart',input:'{}',status:'succeeded',result:'Chart displayed'}]},
+            {id:'recipe',kind:'chat-card',card:{kind:'recipe',title:'Berry bowl',servings:2,ingredients:[{name:'Berries',quantity:150,unit:'g'},{name:'Mint',note:'To taste'}],steps:['Mix with the mint.']}},
+            {id:'products',kind:'chat-card',card:{kind:'products',title:'Desk lamps',view:'carousel',criteria:['Power'],items:[
+              {name:'Arc',price:'€49',thumbnail:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=',values:['8 W'],url:'https://example.com/arc',source:'example.com'},
+              {name:'Tilt',price:'€69',values:[null],url:'https://example.com/tilt',source:'example.com'}]}},
+            {id:'sports',kind:'chat-card',card:{kind:'sports',title:'Example league',as_of:'Round 2',source:'example.com',url:'https://example.com/league',
+              results:[{home:'A',away:'B',score:'2–1',status:'Final'}],standings:[{position:1,team:'A',played:2,points:6}],statistics:[{title:'A vs B',url:'https://example.com/league/match',source:'example.com',rows:[{label:'Shots',home:'12',away:'7'}]}]}},
+            {id:'links',kind:'chat-card',card:{kind:'link_collection',title:'Verified reading',links:[{title:'Project handbook',source:'example.com',url:'https://example.com/handbook'}]}},
             {id:'coffee',kind:'chat-card',card:{kind:'chart',style:'line',title:'Coffee price',x_label:'Day',y_label:'Price',labels:['Today','Tomorrow'],series:[{name:'Price',values:[100,400],x_values:null}]}},
+            {id:'capacity',kind:'chat-card',card:{kind:'chart',style:'bar',title:'Capacity by region',x_label:'Region',y_label:'Requests / s',labels:['North','South'],series:[{name:'Baseline',values:[-2,24],x_values:null},{name:'Proposed',values:[28,31],x_values:null}]}},
+            {id:'latency',kind:'chat-card',card:{kind:'chart',style:'scatter',title:'Load and latency',x_label:'Requests / s',y_label:'Latency (ms)',labels:null,series:[{name:'Baseline',values:[24,38],x_values:[100,240]},{name:'Proposed',values:[17,25],x_values:[120,260]}]}},
+            {id:'flow-visual',kind:'chat-card',card:{kind:'diagram',title:'Request flow',direction:'right',nodes:[{id:'gateway',label:'Gateway',detail:'Checks the session.'},{id:'service',label:'Service',kind:'data'}],edges:[{from:'gateway',to:'service',label:'Forward'}]}},
+            {id:'wide-flow',kind:'chat-card',card:{kind:'diagram',title:'Wide flow',direction:'right',
+              nodes:Array.from({length:10},(_,i)=>({id:'step-'+i,label:'Processing stage '+(i+1)})),
+              edges:Array.from({length:9},(_,i)=>({from:'step-'+i,to:'step-'+(i+1)}))}},
+            {id:'ohlc',kind:'chat-card',card:{kind:'chart',style:'candlestick',title:'Daily OHLC',x_label:'Day',y_label:'USD',labels:null,series:[],candles:[
+              {label:'Mon',open:100,high:110,low:95,close:107},{label:'Tue',open:107,high:112,low:98,close:102}]}},
+            {id:'dashboard',kind:'chat-card',card:{kind:'dashboard',title:'Orders dashboard',dimensions:['Week','Region'],
+              metrics:[{label:'Orders',aggregate:'sum'},{label:'Latency',unit:'ms',aggregate:'average'}],
+              rows:[{labels:['W1','North'],values:[3,100]},{labels:['W2','North'],values:[7,200]},{labels:['W1','South'],values:[20,300]}],
+              charts:[{title:'Orders by week',dimension:0,metric:0,style:'line'},{title:'Latency by region',dimension:1,metric:1,style:'bar'}]}},
+            {id:'scenario',kind:'chat-card',card:{kind:'interactive',title:'Cache scenarios',control:'slider',control_label:'Cache size',states:[{label:'64 MB',summary:null,metrics:[{label:'Hit rate',value:'40%'}]},{label:'128 MB',summary:null,metrics:[{label:'Hit rate',value:'65%'}]}]}},
             {id:'workspace-question',kind:'user',text:'Update the alignment grid and show the result'},
             {id:'workspace-trace',kind:'trace',startedAt:1,duration:3200,outcome:'complete',outputTokens:6320,steps:[
               {id:'write-file',kind:'tool',callId:'write-file',at:10,name:'replace_text',input:'{}',
@@ -119,9 +139,12 @@ try {
             window.finishFixtureVoice?.(args.discard ? null : window.fixtureVoiceText);
             return;
           }
-          if(command==='background_updates')return [];
+          if(command==='set_scheduled_wakeups') { window.fixtureWakeups = args.times; return {}; }
+          if(command==='background_updates')return window.fixtureScheduledJob ? [window.fixtureScheduledJob] : [];
+          if(command==='ack_background') { window.fixtureScheduledJob = undefined; return {}; }
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
+          if(command==='branch_code_session') { window.branchedCode = args; return; }
           if(command==='preview_artifact' && args.path==='release-notes.md') {
             return {kind:'text',format:'markdown',content:'# Release checklist\n\nVerify the project before publishing.'};
           }
@@ -177,8 +200,28 @@ try {
             window.sideRequests.push(args);
             return 'Side answer for the worktree';
           }
-          if(command==='open_project') return args.path;
+          if(command==='open_project') {
+            if (args.path === '/tmp/neighbor-repo') window.workspaceSwitch = args;
+            return args.path;
+          }
           if(command==='run_turn') {
+            if (args.request.prompt === 'Check the selected repository') {
+              args.events.onmessage({type:'workspace_selected',path:'/tmp/neighbor-repo'});
+              args.events.onmessage({type:'response_started'});
+              args.events.onmessage({type:'tool_started',id:'denied-read',name:'read_file',input:'{"path":"../other/AGENTS.md"}'});
+              args.events.onmessage({type:'tool_finished',id:'denied-read',name:'read_file',status:'failed',result:'Use a project-relative file path outside .git.'});
+              args.events.onmessage({type:'text',text:'Next step: confirm access. [Issue](https://tracker.example/issue/QA-73).'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused:false};
+            }
+            if (args.request.prompt === 'Inspect neighboring repository') {
+              window.workspaceGuardRuns = (window.workspaceGuardRuns ?? 0) + 1;
+              args.events.onmessage({type:'response_started'});
+              args.events.onmessage({type:'text',text:'Choose the other repository to run its checks.'});
+              args.events.onmessage({type:'workspace_switch_suggested',path:'/tmp/neighbor-repo'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:true,paused:false};
+            }
             if (['Verify the pause flow', 'Continue from here'].includes(args.request.prompt)) {
               const {events, request}=args;
               events.onmessage({type:'response_started'});
@@ -186,6 +229,8 @@ try {
               if (paused) {
                 events.onmessage({type:'tool_started',id:'paused-read',name:'read_file',input:'{"path":"saved-evidence.md"}'});
                 events.onmessage({type:'tool_finished',id:'paused-read',name:'read_file',status:'succeeded',result:'Saved evidence fixture'});
+                events.onmessage({type:'external_action',id:'comment-fixture',issue:'QA-73',url:'https://tracker.example/issue/QA-73#focus=Comments-7-123.0-0'});
+                await new Promise(resolve=>{window.finishExternalAction=resolve;});
               }
               events.onmessage({type:'text',text: paused ? 'Saved the evidence before pausing.' : 'Resumed from the saved evidence.'});
               events.onmessage({type:'turn_finished'});
@@ -201,21 +246,33 @@ try {
             }
             if (args.request.prompt === 'prepare the weekly release digest') {
               window.scheduledRequest = {sessionId: args.sessionId, request: args.request};
-              args.events.onmessage({type:'response_started'});
-              args.events.onmessage({type:'text',text:'Weekly release digest ready.'});
-              args.events.onmessage({type:'turn_usage',output_tokens:42});
+              window.fixtureScheduledJob = {session:args.sessionId,id:args.request.id,prompt:args.request.prompt,
+                events:[{type:'turn_usage',output_tokens:42}],done:true,paused:false,answer:'Weekly release digest ready.'};
               args.events.onmessage({type:'turn_finished'});
-              return {status:'saved',question:null};
+              return {status:'detached'};
             }
             if ([ 'e'.repeat(32), 'f'.repeat(32) ].includes(args.sessionId)) {
               const {sessionId,request,connection,events}=args;
               window.splitRequests ??= [];
               window.splitRequests.push({sessionId,prompt:request.prompt,model:connection.model,background:request.background});
               events.onmessage({type:'response_started'});
-              if (sessionId.startsWith('e')) events.onmessage({type:'user_message',text:'Handoff read. Initial findings are available.'});
+              if (sessionId.startsWith('e')) {
+                events.onmessage({type:'progress',text:'Проверка источников завершена.'});
+                events.onmessage({type:'user_message',text:'Handoff read. Initial findings are available.'});
+              }
               if (sessionId.startsWith('f')) events.onmessage({type:'approval_requested',id:77,permission:{title:'Review Beta operation',details:'Fixture approval'}});
               window.finishSplit ??= {};
               await new Promise(resolve=>{window.finishSplit[sessionId]=resolve;});
+              if (sessionId.startsWith('f')) {
+                window.betaAutoWorkspace = request.auto_workspace;
+                events.onmessage({type:'workspace_selected',path:'/tmp/beta-next',reassigned:true});
+              }
+              if (sessionId.startsWith('f') && request.code_audit) {
+                events.onmessage({type:'tool_started',id:'fixture-web',name:'web_read',input:JSON.stringify({url:'https://example.com'})});
+                events.onmessage({type:'tool_finished',id:'fixture-web',name:'web_read',status:'succeeded',result:'Public source'});
+                events.onmessage({type:'code_audit_started'});
+                events.onmessage({type:'code_audit_finished',evidence:{coverage:'complete',file_count:0,files:[]}});
+              }
               events.onmessage({type:'text',text:sessionId.startsWith('e') ? 'Alpha result' : 'Beta result'});
               if (sessionId.startsWith('e') && request.code_audit) {
                 events.onmessage({type:'tool_started',id:'fixture-check',name:'run_check',input:JSON.stringify({executable:'npm',args:['test']})});
@@ -373,6 +430,12 @@ try {
       await rail.waitFor();
       assert.equal(await rail.evaluate(el=>Math.round(el.getBoundingClientRect().left-el.parentElement.getBoundingClientRect().left)),4);
       const marker=rail.getByRole('button').first();
+      await marker.hover();
+      await rail.locator(':scope.is-scrolling').waitFor({state:'detached'});
+      assert.equal(await rail.isVisible(),true);
+      await page.mouse.move(0,0);
+      await rail.waitFor({state:'hidden'});
+      await transcript.evaluate(el=>{ el.scrollTop=el.scrollTop > 0 ? 0 : el.scrollHeight; });
       await marker.focus();
       const tooltip=marker.locator('.line-sidebar__label');
       await tooltip.waitFor();
@@ -559,11 +622,33 @@ try {
       const translationDraft = page.getByRole('textbox',{name:'Task',exact:true});
       assert.match(await translationDraft.inputValue(),/Japanese \(ja\):\nThank you for the invitation\./);
       await translationDraft.fill('');
+      await page.waitForFunction(() => {
+        const snapshot = localStorage.getItem('agent-harness/workbench/v1');
+        return snapshot?.includes('Desk lamps') && !snapshot.includes('data:image/png;base64,');
+      });
       await page.reload();
       await translation.getByText('A polite reply.').waitFor();
       const chart=page.getByRole('slider',{name:'Builds, explore by day'});
       await chart.press('Home');
       assert.match(await chart.getAttribute('aria-valuetext'),/Mon: 2/);
+      const recipe=page.getByRole('article',{name:'Berry bowl'});
+      await recipe.getByRole('button',{name:'More servings'}).click();
+      await recipe.getByRole('button',{name:'More servings'}).click();
+      await recipe.getByText('300 g',{exact:true}).waitFor();
+      await recipe.getByText('To taste',{exact:true}).waitFor();
+      const products=page.getByRole('article',{name:'Desk lamps'});
+      await products.getByRole('img',{name:'Arc'}).waitFor();
+      await products.getByRole('button',{name:'Next product'}).click();
+      assert.equal(await products.getByRole('img').count(),0);
+      await products.getByRole('status').filter({hasText:'2 / 2 · Tilt'}).waitFor();
+      await products.getByText('Unavailable',{exact:true}).waitFor();
+      const sports=page.getByRole('article',{name:'Example league'});
+      await sports.getByRole('region',{name:'Match results'}).getByRole('cell',{name:'2–1',exact:true}).waitFor();
+      await sports.getByRole('region',{name:'Standings'}).getByRole('cell',{name:'6',exact:true}).waitFor();
+      await sports.getByRole('region',{name:'A vs B'}).getByRole('cell',{name:'12',exact:true}).waitFor();
+      const reading=page.getByRole('article',{name:'Verified reading'});
+      assert.equal(await reading.getByRole('link',{name:/Project handbook/}).getAttribute('href'),'https://example.com/handbook');
+      await reading.getByText('example.com',{exact:true}).waitFor();
       const coffee=page.getByRole('article',{name:'Coffee price'});
       const inspect=coffee.getByRole('slider',{name:'Inspect point'});
       await inspect.press('End');
@@ -573,6 +658,80 @@ try {
       await prices.getByRole('button',{name:/Price/}).click();
       await prices.getByRole('cell',{name:'400',exact:true}).waitFor();
       await coffee.locator('summary').getByText('Data',{exact:true}).click();
+      const priceAxes=coffee.locator('.chart-axes');
+      await priceAxes.getByText('Axis settings',{exact:true}).click();
+      await priceAxes.getByLabel('Scale').selectOption('log');
+      await priceAxes.getByLabel('Minimum').fill('0');
+      await priceAxes.getByRole('button',{name:'Apply',exact:true}).click();
+      await priceAxes.getByRole('alert').getByText(/requires positive values/).waitFor();
+      await priceAxes.getByLabel('Minimum').fill('10');
+      await priceAxes.getByLabel('Maximum').fill('1000');
+      await priceAxes.getByRole('button',{name:'Apply',exact:true}).click();
+      await coffee.locator('img.visual-plot').waitFor();
+      const capacity=page.getByRole('article',{name:'Capacity by region'});
+      await capacity.locator('.recharts-bar-rectangle').first().waitFor();
+      assert.equal(await capacity.locator('.recharts-bar-rectangle').count(),4);
+      await capacity.getByRole('button',{name:'Baseline'}).click();
+      assert.equal(await capacity.getByRole('button',{name:'Baseline'}).getAttribute('aria-pressed'),'false');
+      assert.equal(await capacity.locator('.recharts-bar-rectangle').count(),2);
+      await capacity.getByRole('button',{name:'Expand visual'}).click();
+      const expandedChart=page.getByRole('dialog',{name:'Capacity by region'});
+      await expandedChart.locator('.recharts-bar-rectangle').first().waitFor();
+      assert.equal(await expandedChart.locator('.recharts-bar-rectangle').count(),2);
+      await page.keyboard.press('Escape');
+      const axes=capacity.locator('.chart-axes');
+      await axes.getByText('Axis settings',{exact:true}).click();
+      await axes.getByLabel('Minimum').fill('0');
+      await axes.getByLabel('Maximum').fill('40');
+      await axes.getByRole('button',{name:'Apply',exact:true}).click();
+      await capacity.locator('img.visual-plot').waitFor();
+      const scatter=page.getByRole('article',{name:'Load and latency'});
+      await scatter.locator('.recharts-scatter-symbol').first().waitFor();
+      assert.equal(await scatter.locator('.recharts-scatter-symbol').count(),4);
+      const diagram=page.getByRole('article',{name:'Request flow'});
+      await diagram.getByRole('button',{name:'Gateway',exact:true}).press('Enter');
+      await diagram.getByText('Checks the session.').waitFor();
+      await diagram.getByRole('list',{name:'Connections'}).getByRole('button',{name:'Service'}).press('Enter');
+      const serviceNode=diagram.getByRole('region',{name:'Diagram canvas'}).getByRole('button',{name:'Service'});
+      assert.equal(await serviceNode.getAttribute('aria-pressed'),'true');
+      assert.equal(await serviceNode.evaluate(node=>document.activeElement===node),true);
+      const wide=page.getByRole('article',{name:'Wide flow'});
+      const wideCanvas=wide.getByRole('region',{name:'Diagram canvas'});
+      await wideCanvas.locator('svg').waitFor();
+      await wide.getByRole('button',{name:'Zoom in'}).click();
+      await wide.getByRole('button',{name:'Fit diagram'}).click();
+      assert.equal(await wideCanvas.evaluate(el=>el.scrollWidth <= el.clientWidth),true);
+      assert.equal(await diagram.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
+
+      const candles=page.getByRole('article',{name:'Daily OHLC'});
+      await candles.getByRole('slider',{name:'Inspect point'}).press('End');
+      assert.match(await candles.locator('.visual-value').innerText(),/Tue[\s\S]*HIGH · 112[\s\S]*CLOSE · 102/);
+      await wide.getByRole('button',{name:'Switch to horizontal layout'}).click();
+      await wide.getByRole('button',{name:'Switch to vertical layout'}).click();
+      await wideCanvas.locator('svg').waitFor();
+      await page.waitForFunction(()=> {
+        const svg=document.querySelector('[aria-labelledby] .diagram-canvas-content svg[aria-label="Wide flow"]');
+        return svg && +svg.getAttribute('height') > +svg.getAttribute('width');
+      });
+      const scenario=page.getByRole('article',{name:'Cache scenarios'});
+      await scenario.getByRole('slider',{name:'Cache size'}).press('End');
+      await scenario.getByText('65%',{exact:true}).waitFor();
+      const dashboard=page.getByRole('article',{name:'Orders dashboard'});
+      const totals=dashboard.locator('.dashboard-metrics dd');
+      assert.deepEqual(await totals.allTextContents(),['30','200ms']);
+      await dashboard.getByLabel('Region',{exact:true}).selectOption({label:'North'});
+      assert.deepEqual(await totals.allTextContents(),['10','150ms']);
+      for (const [title,value] of [['Orders by week','7'],['Latency by region','150']]) {
+        const chart=dashboard.getByRole('region',{name:title});
+        await chart.getByText('Data',{exact:true}).click();
+        await chart.getByRole('region',{name:'Chart data'}).getByRole('cell',{name:value,exact:true}).waitFor();
+      }
+      await dashboard.getByLabel('Region',{exact:true}).selectOption({label:'South'});
+      await dashboard.getByLabel('Week',{exact:true}).selectOption({label:'W2'});
+      await dashboard.getByText('No data matches these filters.').waitFor();
+      assert.deepEqual(await totals.allTextContents(),['—','—']);
+      await dashboard.getByRole('button',{name:'Reset filters'}).click();
+      assert.deepEqual(await totals.allTextContents(),['30','200ms']);
       const toggleCoffee=page.locator('.finished-activity > button').filter({hasText:'Worked for 2s'});
       assert.equal(await page.getByText(/drew a chart/i).isVisible(),false);
       await toggleCoffee.click();
@@ -600,6 +759,13 @@ try {
       await linkedReader.getByRole('button',{name:'View source'}).waitFor();
       assert.equal(await panel.getByRole('button',{name:'README.md',exact:true}).getAttribute('aria-current'),'true');
       await linkedReader.getByRole('button',{name:'Close document'}).click();
+
+      await page.evaluate(()=>{window.documentText='# Welcome\n\nFirst cited line\nSecond cited line';});
+      await page.getByRole('link',{name:'Implementation notes',exact:true}).click();
+      await linkedReader.getByRole('button',{name:'Read document',exact:true}).waitFor();
+      assert.deepEqual(await linkedReader.locator('[data-cited-line]').allTextContents(),['First cited line','Second cited line']);
+      await linkedReader.getByRole('button',{name:'Close document'}).click();
+      await page.evaluate(()=>{delete window.documentText;});
 
       await panel.getByRole('button',{name:'Dockerfile.dev',exact:true}).click();
       await page.locator('.source-block .hljs-keyword').getByText('FROM',{exact:true}).waitFor();
@@ -630,6 +796,15 @@ try {
       await reader.getByRole('button',{name:'Send to agent'}).click();
       const composer=page.getByRole('form',{name:'Send a task'});
       await composer.getByRole('button',{name:'Stop',exact:true}).waitFor();
+      const agentStatus=composer.getByRole('status',{name:'Agent status'});
+      const livePhase=page.locator('[data-live-turn-phase]');
+      await page.getByRole('button',{name:'Thinking…',exact:true}).waitFor();
+      await livePhase.scrollIntoViewIfNeeded();
+      await agentStatus.waitFor({state:'hidden'});
+      await transcript.evaluate(el=>{ el.scrollTop=0; });
+      await agentStatus.getByText('Thinking…',{exact:true}).waitFor();
+      await livePhase.scrollIntoViewIfNeeded();
+      await agentStatus.waitFor({state:'hidden'});
       assert.equal(await composer.getByRole('button',{name:'Send',exact:true}).count(),0);
       const review=await page.evaluate(()=>window.sentReview);
       assert.equal(review.sessionId,chatId);
@@ -642,6 +817,7 @@ try {
       assert.equal(await liveLabel.evaluate(el=>getComputedStyle(el).color),await activity.evaluate(el=>getComputedStyle(el).color));
       await page.evaluate(()=>window.traceEvent({type:'workspace_inspection',paths:null,incomplete:false}));
       await activity.getByRole('button',{name:'Finding project documentation…',exact:true}).waitFor();
+      await agentStatus.waitFor({state:'hidden'});
       await page.evaluate(()=>window.traceEvent({type:'workspace_inspection',paths:['docs/agents.MD', 'README.md'],sources:['README.md'],incomplete:false}));
       await page.evaluate(()=>window.traceEvent({type:'tool_started',id:'sketch',name:'show_diagram',input:'{}'}));
       await activity.locator(':scope > button').getByText('Drawing a diagram…',{exact:true}).first().waitFor();
@@ -662,10 +838,41 @@ try {
       for (const width of await activity.locator('[data-slot=trace-collapsible-content-inner]:visible').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).borderInlineStartWidth))) assert.equal(width,'0px');
       await page.evaluate(()=>window.traceEvent({type:'approval_requested',id:17,permission:{title:'Read document',details:'/tmp/example/readme.md'}}));
       const approval=page.getByRole('region',{name:'Activity'}).getByRole('group',{name:'Action approval'});
+      await activity.getByRole('button',{name:'Awaiting approval…',exact:true}).waitFor();
+      await approval.getByText('/tmp/example/readme.md',{exact:true}).waitFor();
       await approval.getByRole('button',{name:'Allow for session'}).click();
       assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:17,allow:true,forSession:true});
+      const commandArgs = JSON.stringify(['grep', '-n', 'path with spaces', 'docs/' + 'long-segment'.repeat(12)]);
+      await page.evaluate(args=>window.traceEvent({type:'approval_requested',id:18,permission:{
+        title:'Run project command',details:'Directory: /tmp/example\nExecutable: /opt/homebrew/bin/git\nArguments: '+args
+      }}),commandArgs);
+      await approval.getByText('Run project command',{exact:true}).waitFor();
+      assert.deepEqual(await approval.locator('dt').allTextContents(),['Directory','Executable','Arguments']);
+      assert.deepEqual(await approval.locator('dd').allTextContents(),['/tmp/example','/opt/homebrew/bin/git',commandArgs]);
+      assert.equal(await approval.evaluate(el=>el.scrollWidth <= el.clientWidth),true);
+      await approval.press('Escape');
+      assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:18,allow:false,forSession:false});
+      await page.evaluate(()=>window.traceEvent({type:'text',text:'Progress so far.\n\n'.repeat(35)}));
+      await agentStatus.getByText('Writing response…',{exact:true}).waitFor();
+      const activeTurnInput=composer.getByRole('textbox',{name:'Task'});
+      await activeTurnInput.fill('Follow up after the checks');
+      await activeTurnInput.press('Enter');
+      const activeTurnQueue=composer.getByRole('region',{name:'Queued messages'});
+      await activeTurnQueue.getByText('Follow up after the checks',{exact:true}).waitFor();
+      await page.evaluate(()=>window.traceEvent({type:'tool_started',id:'long-check',name:'run_check',input:'{}'}));
+      await agentStatus.getByText('Running checks…',{exact:true}).waitFor();
+      assert.equal(await agentStatus.evaluate(el=>el.getBoundingClientRect().bottom <= innerHeight),true);
+      await activeTurnQueue.getByRole('button',{name:'Remove queued message'}).click();
+      await page.evaluate(()=>{
+        window.traceEvent({type:'tool_finished',id:'long-check',name:'run_check',status:'succeeded',result:'exit status: 0'});
+        window.traceEvent({type:'context_compaction_started'});
+      });
+      await agentStatus.getByText('Compacting context…',{exact:true}).waitFor();
+      await page.evaluate(()=>window.traceEvent({type:'context_compacted',messages:2,estimated_before:20,estimated_after:10,summary:'Fixture context'}));
+      await agentStatus.getByText(/Thinking…|Continuing the task…/).waitFor();
       await page.evaluate(()=>window.finishReview());
       await composer.getByRole('button',{name:'Send',exact:true}).waitFor();
+      assert.equal(await agentStatus.count(),0);
       const localProof=activity.locator('..');
       const localSources=localProof.getByRole('button',{name:'1 source',exact:true});
       await localSources.click();
@@ -1019,6 +1226,14 @@ try {
       await scheduledToggle.click();
       assert.equal(await scheduledToggle.getAttribute('aria-checked'),'true');
       const schedule = await page.evaluate(() => JSON.parse(localStorage.getItem('annacode-project-schedules'))[0]);
+      const wakeupToggle=projectWorkspace.getByRole('checkbox',{name:'Open AnnaCode in the background when a task is due'});
+      if (await wakeupToggle.count()) {
+        await wakeupToggle.check();
+        await page.waitForFunction(() => window.fixtureWakeups?.length === 1);
+        assert.deepEqual(await page.evaluate(() => window.fixtureWakeups),[{day:1,hour:8,minute:0}]);
+        await wakeupToggle.uncheck();
+        await page.waitForFunction(() => window.fixtureWakeups?.length === 0);
+      }
       try {
         await page.evaluate(next => {
           window.fixtureRealNow = Date.now;
@@ -1031,6 +1246,11 @@ try {
       const scheduledRequest = await page.evaluate(() => window.scheduledRequest);
       assert.equal(scheduledRequest.sessionId,schedule.chatId);
       assert.equal(scheduledRequest.request.bypass_permissions,false);
+      assert.equal(scheduledRequest.request.background,true);
+      await page.waitForFunction(previous => {
+        const updated=JSON.parse(localStorage.getItem('annacode-project-schedules'))[0];
+        return updated.next > previous && updated.dispatch === undefined;
+      },schedule.next);
       await scheduledToggle.click();
       await projectWorkspace.getByRole('button',{name:'Project menu'}).click();
       await page.getByRole('menuitem',{name:/Usage.*42 output tokens/}).click();
@@ -1189,13 +1409,14 @@ try {
       assert.equal(await sidebar.locator('.conversation-date').count(),0);
       const filterChats=sidebar.getByRole('button',{name:'Filter chats'});
       await filterChats.click();
-      const groupByDate=sidebar.getByRole('button',{name:'Group by date'});
-      await groupByDate.click();
+      await page.getByRole('menuitem',{name:'Group by None'}).hover();
+      await page.getByRole('menuitemradio',{name:'Date',exact:true}).click();
       assert.equal(await sidebar.locator('.conversation-date').count(),2);
       await page.reload();
       await recentChat.waitFor();
       assert.equal(await sidebar.locator('.conversation-date').count(),2);
       await filterChats.click();
+      await page.getByRole('menuitem',{name:'Search titles or projects'}).click();
       await sidebar.getByRole('searchbox',{name:'Search chats'}).fill('earlier');
       await sidebar.getByRole('button',{name:'Earlier chat',exact:true}).waitFor();
       assert.equal(await recentChat.count(),0);
@@ -1227,6 +1448,14 @@ try {
 
       await dictationInput.fill('Verify the pause flow');
       await dictationInput.press('Enter');
+      const commentReceipt = page.getByRole('link',{name:'Open comment in QA-73',exact:true});
+      await commentReceipt.waitFor();
+      const commentPermalink = 'https://tracker.example/issue/QA-73#focus=Comments-7-123.0-0';
+      assert.equal(await commentReceipt.getAttribute('href'),commentPermalink);
+      await commentReceipt.click();
+      assert.equal(await page.evaluate(()=>window.openedMessageLink),commentPermalink);
+      await page.getByRole('button',{name:'Stop',exact:true}).waitFor();
+      await page.evaluate(()=>window.finishExternalAction());
       await page.getByText('Saved the evidence before pausing.',{exact:true}).waitFor();
       const continueTurn=page.getByRole('button',{name:'Continue from here',exact:true});
       await continueTurn.waitFor();
@@ -1236,6 +1465,7 @@ try {
         return trace?.outcome === 'paused' && trace.steps.length === 0 && Object.keys(state.traceStorage).some(key => key.endsWith('/' + trace.id));
       });
       await page.reload();
+      await commentReceipt.waitFor();
       const savedSteps = await page.evaluate(async () => {
         const state = JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
         const trace = state.chats.find(chat => chat.id === state.active).entries.findLast(entry => entry.kind === 'trace');
@@ -1262,6 +1492,15 @@ try {
       await pausedJournalLink.click();
       const pausedJournal = page.locator(`[id=${JSON.stringify(pausedJournalId)}]`);
       await pausedJournal.getByRole('button',{name:/Read files/}).first().waitFor();
+      await page.evaluate(() => {
+        const key = 'agent-harness/workbench/v1';
+        const state = JSON.parse(localStorage.getItem(key));
+        const chat = state.chats.find(chat => chat.id === state.active);
+        chat.mode = 'code';
+        chat.entries.findLast(entry => entry.kind === 'trace').outcome = 'running';
+        localStorage.setItem(key, JSON.stringify(state));
+      });
+      await page.reload();
       await continueTurn.click();
       await page.getByText('Resumed from the saved evidence.',{exact:true}).waitFor();
       await continueTurn.waitFor({state:'hidden'});
@@ -1389,19 +1628,33 @@ try {
         {sessionId:'e'.repeat(32),prompt:alphaPrompt,model:'alpha-project',background:false},
         {sessionId:'f'.repeat(32),prompt:'Beta task',model:'beta-project',background:false},
       ]);
-      await alpha.getByText('Промежуточный итог',{exact:true}).waitFor();
-      const checkpoint=alpha.getByRole('article',{name:'Agent update'});
+      const phaseNote=alpha.getByText('Проверка источников завершена.',{exact:true});
+      assert.equal(await phaseNote.count(),0);
+      assert.equal(await beta.getByText('Проверка источников завершена.',{exact:true}).count(),0);
+      const checkpoint=alpha.getByRole('article',{name:'Agent update'}).filter({hasText:'Handoff read. Initial findings are available.'});
       const continuing=alpha.getByRole('button',{name:'Продолжаю работу…',exact:true});
       await continuing.waitFor();
+      await continuing.locator('.anna-thinking').waitFor();
       assert.ok((await continuing.boundingBox()).y > (await checkpoint.boundingBox()).y);
       await page.evaluate(()=>Object.values(window.finishSplit).forEach(finish=>finish()));
       await alpha.getByText('Alpha result').waitFor();
       await beta.getByText('Beta result').waitFor();
+      await beta.getByLabel('Working directory: /tmp/beta-next',{exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>window.betaAutoWorkspace),true);
+      await page.waitForFunction(()=>JSON.parse(localStorage.getItem('agent-harness/workbench/v1')).chats
+        .find(chat=>chat.id==='f'.repeat(32))?.folder==='/tmp/beta-next');
+      assert.equal(await beta.getByRole('region',{name:'Task check result'}).count(),1); // Only the legacy artifact audit remains.
       assert.equal(await alpha.getByText('Beta result').count(),0);
       assert.equal(await beta.getByText('Alpha result').count(),0);
       await alpha.getByRole('status').filter({hasText:'Checking task result'}).waitFor();
       await page.evaluate(()=>window.finishAudit());
       await continuing.waitFor({state:'hidden'});
+      await checkpoint.waitFor({state:'hidden'});
+      await alpha.locator('.finished-activity button').first().click();
+      await checkpoint.waitFor();
+      await alpha.locator('.thought-trace[data-phase=actions] button').first().click();
+      await phaseNote.waitFor();
+      await alpha.locator('.finished-activity button').first().click();
       const audit=alpha.getByRole('region',{name:'Task check result'});
       await audit.waitFor();
       assert.equal(await audit.getAttribute('data-tone'), 'issue');
@@ -1458,7 +1711,29 @@ try {
       await page.setViewportSize({width:1440,height:900});
       await alpha.getByRole('button',{name:'Close Alpha session pane'}).click();
       await split.waitFor({state:'hidden'});
-      assert.equal(await page.getByRole('textbox',{name:'Task'}).inputValue(),'Beta unsent draft');
+      const workspaceTask = page.getByRole('textbox',{name:'Task'});
+      assert.equal(await workspaceTask.inputValue(),'Beta unsent draft');
+      await workspaceTask.fill('Inspect neighboring repository');
+      await workspaceTask.press('Enter');
+      const switchToNeighbor = page.getByRole('button',{name:'Open this repository in Code',exact:true});
+      await switchToNeighbor.click();
+      await page.waitForFunction(() => window.workspaceSwitch?.path === '/tmp/neighbor-repo');
+      await switchToNeighbor.waitFor({state:'hidden'});
+      assert.equal(await workspaceTask.inputValue(),'Inspect neighboring repository');
+      assert.equal(await page.evaluate(()=>window.workspaceGuardRuns),1);
+      await workspaceTask.fill('Check the selected repository');
+      await workspaceTask.press('Enter');
+      await page.getByText('Next step: confirm access.',{exact:false}).waitFor();
+      await page.getByRole('button',{name:'Stop',exact:true}).waitFor({state:'hidden'});
+      await page.getByLabel('Working directory: /tmp/neighbor-repo',{exact:true}).waitFor();
+      const placeholder = await workspaceTask.getAttribute('placeholder');
+      assert.ok(placeholder?.startsWith('Ask about your code'),placeholder);
+      const branchSource = page.getByRole('button',{name:'Actions for Beta session',exact:true});
+      await branchSource.click();
+      await page.getByRole('menuitem',{name:'Branch session',exact:true}).click();
+      await page.getByText('Beta session · Branch',{exact:true}).first().waitFor();
+      assert.equal(await page.evaluate(()=>window.branchedCode.source),'f'.repeat(32));
+      await page.getByRole('region',{name:'Activity'}).getByText('Previous Beta session',{exact:true}).waitFor();
       console.log(engine+': catalog search, project filter, gallery, Docs starter and plugin filter passed');
       console.log(engine+': decision, project panes, side-by-side file preview and empty session reuse passed');
       console.log(engine+': Code Split-screen routes both turns, keeps approvals local and supports dragging, resizing and restoration');

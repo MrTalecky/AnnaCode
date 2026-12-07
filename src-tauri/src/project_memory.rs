@@ -60,6 +60,7 @@ impl Default for ProjectMemory {
 enum Kind {
     Decision,
     Result,
+    Note,
 }
 
 impl Kind {
@@ -67,6 +68,7 @@ impl Kind {
         match self {
             Self::Decision => "Decision",
             Self::Result => "Result",
+            Self::Note => "Note",
         }
     }
 }
@@ -83,6 +85,8 @@ pub struct Entry {
     edited: bool,
     #[serde(default)]
     revision: u64,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    supported_by: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +231,9 @@ impl ProjectMemory {
     fn merge(&mut self, candidates: Vec<Candidate>, sources: &[Source], backfill: bool) -> bool {
         let mut changed = false;
         for candidate in candidates.into_iter().take(MAX_CAPTURE) {
+            if matches!(candidate.kind, Kind::Note) {
+                continue;
+            }
             let index = candidate
                 .source
                 .or_else(|| (sources.len() == 1).then_some(1));
@@ -264,6 +271,7 @@ impl ProjectMemory {
             let key = id(candidate.kind, &topic);
             if self.dismissed.contains(&key)
                 || self.dismissed_content.contains(&memory_key(candidate.kind, &text))
+                || self.entries.iter().any(|entry| entry.edited && entry.topic.to_lowercase() == topic.to_lowercase())
             {
                 continue;
             }
@@ -282,7 +290,8 @@ impl ProjectMemory {
             }
 
             if self.entries.len() >= MAX_ENTRIES {
-                let Some(position) = self.entries.iter().position(|entry| !entry.edited) else {
+                let Some(position) = self.entries.iter().position(|entry| !entry.edited
+                    && !self.entries.iter().any(|dependent| dependent.supported_by.contains(&entry.id))) else {
                     continue;
                 };
                 self.entries.remove(position);
@@ -297,6 +306,7 @@ impl ProjectMemory {
                 source_message_id,
                 edited: false,
                 revision: self.revision,
+                supported_by: BTreeSet::new(),
             });
             changed = true;
         }
@@ -324,12 +334,115 @@ impl ProjectMemory {
             entry.edited = true;
             entry.revision = self.revision;
         } else {
-            let removed = self.entries.remove(position);
-            self.dismissed.insert(removed.id);
-            self.dismissed_content.insert(memory_key(removed.kind, &removed.text));
-            // A capture already in progress may still contain the deleted content.
-            self.generation = self.generation.saturating_add(1);
+            self.remove_with_dependents(position);
         }
+        Ok(())
+    }
+
+    fn remove_with_dependents(&mut self, position: usize) {
+        let mut pending = vec![self.entries.remove(position)];
+        while let Some(removed) = pending.pop() {
+            self.dismissed.insert(removed.id.clone());
+            self.dismissed_content.insert(memory_key(removed.kind, &removed.text));
+            if matches!(removed.kind, Kind::Note) {
+                for kind in [Kind::Decision, Kind::Result] {
+                    self.dismissed.insert(id(kind, &removed.topic));
+                    self.dismissed_content.insert(memory_key(kind, &removed.text));
+                }
+            }
+            let mut index = 0;
+            while index < self.entries.len() {
+                let entry = &mut self.entries[index];
+                if entry.supported_by.remove(&removed.id) {
+                    if entry.supported_by.is_empty() {
+                        pending.push(self.entries.remove(index));
+                        continue;
+                    }
+                    self.revision = self.revision.saturating_add(1);
+                    entry.revision = self.revision;
+                }
+                index += 1;
+            }
+        }
+        self.generation = self.generation.saturating_add(1);
+    }
+
+    fn merge_edit(&mut self, entry_id: &str, base_topic: &str, base_text: &str, topic: &str, text: &str) -> Result<(), String> {
+        fn merge_field(base: &str, current: &str, proposed: &str, field: &str) -> Result<String, String> {
+            if proposed == base {
+                return Ok(current.into());
+            }
+            if current == base || proposed == current {
+                return Ok(proposed.into());
+            }
+            Err(format!("Conflict in {field}. Reopen the entry and compare the latest version with your draft."))
+        }
+        let index = self.entries.iter().position(|entry| entry.id == entry_id)
+            .ok_or("This memory entry is unavailable.")?;
+        let current = &self.entries[index];
+        let topic = clean_note(topic, MAX_TOPIC).ok_or("Provide a topic up to 100 bytes.")?;
+        let text = clean_note(text, MAX_TEXT).ok_or("Write a memory note up to 768 bytes long.")?;
+        let topic = merge_field(base_topic, &current.topic, &topic, "topic")?;
+        let text = merge_field(base_text, &current.text, &text, "text")?;
+        if topic == current.topic && text == current.text {
+            return Ok(());
+        }
+        if topic != current.topic && self.topic_position(&topic)?.is_some_and(|other| other != index) {
+            return Err("Another memory entry already uses this topic.".into());
+        }
+        self.edit(entry_id, current.revision, Some(text))?;
+        self.entries[index].topic = topic;
+        self.generation = self.generation.saturating_add(1);
+        Ok(())
+    }
+
+    fn topic_position(&self, topic: &str) -> Result<Option<usize>, String> {
+        let topic = topic.to_lowercase();
+        let mut matches = self.entries.iter().enumerate()
+            .filter(|(_, entry)| entry.topic.to_lowercase() == topic);
+        let found = matches.next().map(|(index, _)| index);
+        if matches.next().is_some() {
+            return Err("Several entries have this topic. Choose the exact entry in project memory.".into());
+        }
+        Ok(found)
+    }
+
+    fn apply_chat_change(&mut self, change: ChatMemoryChange, chat_id: String, message_id: String) -> Result<(), String> {
+        let (topic, text, supports, create) = match change {
+            ChatMemoryChange::Remember { topic, text, supports } => (topic, text, supports, true),
+            ChatMemoryChange::Correct { topic, text } => (topic, text, Vec::new(), false),
+            ChatMemoryChange::Forget { topic } => {
+                let index = self.topic_position(topic.trim())?.ok_or("No memory entry has that exact topic.")?;
+                self.remove_with_dependents(index);
+                return Ok(());
+            }
+        };
+        let topic = clean_note(&topic, MAX_TOPIC).ok_or("Provide a topic up to 100 bytes.")?;
+        let text = clean_note(&text, MAX_TEXT).ok_or("Write a memory note up to 768 bytes long.")?;
+        let position = self.topic_position(&topic)?;
+        if create {
+            if position.is_some() {
+                return Err("This topic already exists. Use the correction command to update it.".into());
+            }
+            if self.entries.len() >= MAX_ENTRIES {
+                return Err("Project memory is full. Remove an entry before adding another.".into());
+            }
+            let supported_by = supports.iter().map(|support| {
+                self.topic_position(support.trim())?.map(|index| self.entries[index].id.clone())
+                    .ok_or_else(|| format!("No memory entry has the source topic {support:?}."))
+            }).collect::<Result<BTreeSet<_>, String>>()?;
+            self.revision = self.revision.saturating_add(1);
+            let key = id(Kind::Note, &format!("{}:{topic}", self.revision));
+            self.entries.push(Entry { id: key, kind: Kind::Note, topic, text, chat_id,
+                source_message_id: Some(message_id), edited: true, revision: self.revision, supported_by });
+        } else {
+            let index = position.ok_or("No memory entry has that exact topic.")?;
+            let entry_id = self.entries[index].id.clone();
+            self.edit(&entry_id, self.entries[index].revision, Some(text))?;
+            self.entries[index].chat_id = chat_id;
+            self.entries[index].source_message_id = Some(message_id);
+        }
+        self.generation = self.generation.saturating_add(1);
         Ok(())
     }
 }
@@ -749,6 +862,7 @@ pub fn set_project_memory(
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MemoryChange {
     Edit { text: String },
+    Merge { base_topic: String, base_text: String, topic: String, text: String },
     Remove {},
 }
 
@@ -760,13 +874,76 @@ pub fn edit_project_memory(
     revision: u64,
     change: MemoryChange,
 ) -> Result<Value, String> {
-    let text = match change {
-        MemoryChange::Edit { text } => Some(text),
-        MemoryChange::Remove {} => None,
-    };
-    project_context::edit(&state, &project, |context| {
-        context.learned.edit(&entry_id, revision, text)
+    project_context::edit(&state, &project, |context| match change {
+        MemoryChange::Edit { text } => context.learned.edit(&entry_id, revision, Some(text)),
+        MemoryChange::Remove {} => context.learned.edit(&entry_id, revision, None),
+        MemoryChange::Merge { base_topic, base_text, topic, text } => {
+            context.learned.merge_edit(&entry_id, &base_topic, &base_text, &topic, &text)
+        }
     })
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChatMemoryChange {
+    Remember { topic: String, text: String, supports: Vec<String> },
+    Correct { topic: String, text: String },
+    Forget { topic: String },
+}
+
+#[tauri::command]
+pub fn apply_chat_memory(
+    state: State<'_, AppState>,
+    project: PathBuf,
+    chat_id: String,
+    message_id: String,
+    change: ChatMemoryChange,
+) -> Result<Value, String> {
+    if !crate::valid_task_id(&chat_id) || !crate::valid_task_id(&message_id) {
+        return Err("Invalid chat source.".into());
+    }
+    project_context::edit(&state, &project, |context| {
+        context.learned.apply_chat_change(change, chat_id, message_id)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn chat_memory_removes_only_dependents_without_remaining_support() {
+    let mut memory = ProjectMemory::default();
+    let remember = |memory: &mut ProjectMemory, topic: &str, supports: &[&str]| {
+        memory.apply_chat_change(ChatMemoryChange::Remember {
+            topic: topic.into(), text: format!("Note for {topic}"),
+            supports: supports.iter().map(|value| (*value).into()).collect(),
+        }, "test-chat".into(), "test-message".into()).unwrap();
+    };
+    remember(&mut memory, "first", &[]);
+    remember(&mut memory, "second", &[]);
+    remember(&mut memory, "single", &["first"]);
+    remember(&mut memory, "transitive", &["single"]);
+    remember(&mut memory, "shared", &["first", "second"]);
+    let generation = memory.generation;
+    memory.apply_chat_change(ChatMemoryChange::Forget { topic: "first".into() }, String::new(), String::new()).unwrap();
+    assert!(memory.generation > generation);
+    assert_eq!(memory.entries.iter().map(|entry| entry.topic.as_str()).collect::<Vec<_>>(), ["second", "shared"]);
+    assert_eq!(memory.entries[1].supported_by.len(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn memory_edit_combines_disjoint_fields_and_conflicts_on_same_field() {
+    let mut memory = ProjectMemory::default();
+    memory.apply_chat_change(ChatMemoryChange::Remember {
+        topic: "Original topic".into(), text: "Original text".into(), supports: Vec::new(),
+    }, "test-chat".into(), "first-message".into()).unwrap();
+    let id = memory.entries[0].id.clone();
+    memory.merge_edit(&id, "Original topic", "Original text", "Updated topic", "Original text").unwrap();
+    memory.merge_edit(&id, "Original topic", "Original text", "Original topic", "Updated text").unwrap();
+    assert!(memory.merge_edit(&id, "Original topic", "Original text", "Original topic", "Conflicting text")
+        .unwrap_err().contains("Conflict in text"));
+    assert_eq!(memory.entries[0].topic, "Updated topic");
+    assert_eq!(memory.entries[0].text, "Updated text");
+    assert_eq!(memory.entries[0].source_message_id.as_deref(), Some("first-message"));
 }
 
 #[tauri::command]
@@ -926,6 +1103,54 @@ mod tests {
             entry.edited = true;
         }
         assert!(!memory.merge(vec![candidate(MAX_ENTRIES + 1)], &source, false));
+    }
+
+    #[tokio::test]
+    async fn chat_forget_discards_a_collector_already_waiting_for_its_model() {
+        struct PausedMemory<'a> {
+            started: &'a tokio::sync::Notify,
+            resume: &'a tokio::sync::Notify,
+        }
+        impl Provider for PausedMemory<'_> {
+            async fn complete(&self, messages: &[Message], tools: &[ToolSpec],
+                stream: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                self.started.notify_one();
+                self.resume.notified().await;
+                FixedMemory.complete(messages, tools, stream).await
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let storage = temp.path().join("sessions.json");
+        let project = temp.path().canonicalize().unwrap();
+        let state = AppState::load(storage.clone()).unwrap();
+        assign_workspace(&state, "one".into(), Workspace::open(&project).unwrap(), false).unwrap();
+        project_context::edit(&state, &project, |ctx| {
+            ctx.learned.apply_chat_change(ChatMemoryChange::Remember {
+                topic: "Verification".into(),
+                text: "Test run RX-6317 passed.".into(),
+                supports: Vec::new(),
+            }, "one".into(), "first-message".into())
+        }).unwrap();
+        let job = {
+            let mut store = state.store.lock().unwrap();
+            Job::reserve(&mut store, project.clone(),
+                vec![Source::completed("one", &exchange(), 2000, |_| None).unwrap()], false).unwrap()
+        };
+        let started = tokio::sync::Notify::new();
+        let resume = tokio::sync::Notify::new();
+        let provider = PausedMemory { started: &started, resume: &resume };
+        tokio::join!(job.process(&state, &provider), async {
+            started.notified().await;
+            project_context::edit(&state, &project, |ctx| {
+                ctx.learned.apply_chat_change(ChatMemoryChange::Forget { topic: "Verification".into() },
+                    "one".into(), "forget-message".into())
+            }).unwrap();
+            resume.notify_one();
+        });
+        let reloaded = AppState::load(storage).unwrap();
+        assert!(project_context::view(&reloaded, &project).unwrap()["learned_memory"]["entries"]
+            .as_array().unwrap().is_empty());
     }
 
     #[tokio::test]

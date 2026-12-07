@@ -15,7 +15,7 @@ import { ProjectSettings, projectUsage, type ProjectSettingsPage } from './proje
 import { scheduleLabel, type ProjectSchedule } from '../project-schedule';
 import { ProjectScenarios } from './project-scenarios';
 
-export function ProjectHub({ displayName, project, chats, root, related, live, conversation, renderThread, startWithContext, onNewThreads, onOpenThread, busy, memoryRevision, onBack, onNew, onDesign, onChat, onHistoryLink, onFiles, onScreenshot, schedules, onToggleSchedule, settingsRequest, onSettingsOpened, onManage, onRename, connections, threadModel, onCoordinatorModel, onThreadModel, onModelSettings }: {
+export function ProjectHub({ displayName, project, chats, root, related, live, conversation, renderThread, startWithContext, onNewThreads, onOpenThread, busy, memoryRevision, onBack, onNew, onDesign, onChat, onHistoryLink, onFiles, onScreenshot, schedules, onToggleSchedule, scheduledWakeups, settingsRequest, onSettingsOpened, onManage, onRename, connections, threadModel, onCoordinatorModel, onThreadModel, onModelSettings }: {
   displayName?: string;
   settingsRequest?: object;
   onSettingsOpened: () => void;
@@ -28,6 +28,7 @@ export function ProjectHub({ displayName, project, chats, root, related, live, c
   onModelSettings: () => void;
   schedules: ProjectSchedule[];
   onToggleSchedule: (task: ProjectSchedule) => void;
+  scheduledWakeups?: { enabled: boolean; error: string; toggle: () => void };
   project: string;
   chats: Chat[];
   root?: Chat;
@@ -254,13 +255,18 @@ export function ProjectHub({ displayName, project, chats, root, related, live, c
             {schedules.length ? <ul className="catalog">{schedules.map(task => <li className="catalog-row" key={task.id}>
               <Clock size={17} aria-hidden="true" />
               <div className="catalog-copy"><strong title={task.prompt}>{task.prompt}</strong>
-                <small>{scheduleLabel(task)} · {task.enabled ? `Next run ${new Date(task.next).toLocaleString()}` : 'Paused'}</small></div>
+                <small>{scheduleLabel(task)} · {task.enabled ? task.dispatch ? 'Waiting to dispatch' : `Next run ${new Date(task.next).toLocaleString()}` : 'Paused'}</small></div>
               <button type="button" className="project-schedule-switch" role="switch" aria-checked={task.enabled}
                 aria-label={task.prompt} onClick={() => onToggleSchedule(task)}><span /></button>
             </li>)}</ul> : <div className="project-side-empty"><Clock size={25} aria-hidden="true" />
               <p>Ask in a project conversation to schedule recurring work, like a daily digest or a weekly report.</p>
             </div>}
-            <p className="subtle project-schedule-note">Uses this device’s time zone. Runs while AnnaCode is open.</p>
+            {scheduledWakeups && <label className="project-schedule-wakeup">
+              <input type="checkbox" checked={scheduledWakeups.enabled} onChange={scheduledWakeups.toggle}/>
+              Open AnnaCode in the background when a task is due
+            </label>}
+            {scheduledWakeups?.error && <p className="subtle project-schedule-note" role="alert">{scheduledWakeups.error}</p>}
+            <p className="subtle project-schedule-note">Uses this device’s time zone. {scheduledWakeups ? 'Calendar wakeups apply to all enabled project schedules while you’re logged in to macOS.' : 'AnnaCode needs to be open at the scheduled time.'}</p>
           </section> : root && tab === 'threads' ? thread ? <div className="project-thread workspace-content-in" key={thread.id}>
             <div className="project-thread-heading"><Button variant="ghost" size="sm" onClick={() => setThreadId(undefined)}><ArrowLeft size={15} />Threads</Button><strong>{thread.title}</strong><Button size="sm" variant="ghost" aria-label="Open thread in workspace" onClick={() => onOpenThread(thread)}><ArrowUpRight size={16} /></Button></div>
             {renderThread(thread)}

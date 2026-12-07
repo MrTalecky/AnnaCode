@@ -1,9 +1,10 @@
 import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
 import { applyBackground } from './background';
-import { backgroundUpdates, acknowledgeBackground } from './desktop';
+import { backgroundUpdates, acknowledgeBackground, setScheduledWakeups, supportsScheduledWakeups } from './desktop';
 import { TurnEntries } from './components/turn-entries';
+import type { SourceRange } from './components/highlighted-code';
 import { CodeAuditCard } from './components/code-audit-card';
-import { codeAuditId, codeAuditReport, pendingAuditTasks } from './code-audit';
+import { codeAuditId, codeAuditReport, pendingAuditTasks, shouldShowCodeAudit } from './code-audit';
 import { PanelDivider } from './components/panel-divider';
 import { WorkspaceMark } from './components/workspace-mark';
 import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Play, X } from 'lucide-react';
@@ -49,6 +50,8 @@ import { ReducedWorkspaceMotion } from './workspace-motion';
 import { applyWorkspaceAppearance, personalContext, readWorkspacePreferences, storeWorkspacePreferences, type WorkspacePreferences } from './workspace-preferences';
 import { suppressedTopicCommand, withheldTopicWords } from './workspace-memory';
 import { writingPreferenceCommand, writingScopes } from './writing-preferences';
+import { projectMemoryCommand } from './project-memory-command';
+import { applyChatMemory } from './desktop';
 import { chatActivityAt, completedReplies, folderName, greetings, id, modelConnection, newChat, ready, restoreChats, selectComposerModel, sessionWait, storeChats, type Chat, type Entry, type LiveChat, type Mode, type ModeAttention, type QueuedMessage, type SessionWait, type UserEntry, type View } from './sessions';
 import '@fontsource-variable/geist';
 import './components/arc/foundation.css';
@@ -115,6 +118,45 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const [projectActivity, setProjectActivity] = useState(readProjectActivity);
   const [projectSchedules, setProjectSchedules] = useState(readProjectSchedules);
   const scheduleRef = useRef(projectSchedules);
+  const wakeupKey = 'annacode-scheduled-wakeups';
+  const [wakeups, setWakeups] = useState<boolean | undefined>(() => {
+    try {
+      const value = localStorage.getItem(wakeupKey);
+      return value === null ? undefined : value === 'enabled';
+    } catch { return undefined; }
+  });
+  const [wakeupError, setWakeupError] = useState('');
+  const wakeupQueue = useRef(Promise.resolve());
+  const wakeupSupported = supportsScheduledWakeups();
+  const wakeupCalendar = JSON.stringify(wakeups ? projectSchedules.filter(task => task.enabled
+    && !projectActivity[task.folder]?.removed && !projectActivity[task.folder]?.archived
+    && chats.some(candidate => candidate.id === task.chatId && candidate.folder === task.folder
+      && !candidate.archived && !candidate.connection.chatOnly && candidate.skill?.kind !== 'agent'))
+    .map(({ day, hour, minute }) => ({ day, hour, minute })) : []);
+  useEffect(() => {
+    if (!wakeupSupported || wakeups === undefined || loadingCatalog) return;
+    let active = true;
+    wakeupQueue.current = wakeupQueue.current.then(async () => {
+      if (!active) return;
+      try {
+        await setScheduledWakeups(JSON.parse(wakeupCalendar));
+        if (active) setWakeupError('');
+      } catch (error) {
+        if (active) setWakeupError(String(error));
+      }
+    });
+    return () => { active = false; };
+  }, [wakeupSupported, wakeups, wakeupCalendar, loadingCatalog]);
+
+  function toggleScheduledWakeups() {
+    try {
+      localStorage.setItem(wakeupKey, wakeups ? 'disabled' : 'enabled');
+      setWakeups(!wakeups);
+    } catch {
+      setWakeupError('Could not save the calendar wakeup setting.');
+    }
+  }
+
   const projectPlanning = useRef(new Map<string, { canceled: boolean }>());
 
   function saveSchedules(items: ProjectSchedule[]) {
@@ -131,7 +173,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   function toggleSchedule(task: ProjectSchedule) {
     saveSchedules(scheduleRef.current.map(item => item.id === task.id ? {
-      ...item, enabled: !item.enabled, next: nextSchedule(item),
+      ...item, enabled: !item.enabled, next: nextSchedule(item), dispatch: undefined,
     } : item));
   }
 
@@ -144,7 +186,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const [searchRevision, setSearchRevision] = useState(0);
   const searchTrigger = useRef<HTMLElement | null>(null);
   const searchMessage = useRef<HistoryAnchor | undefined>(undefined);
-  const [chatAction, setChatAction] = useState<{ id: string; action: Exclude<Extract<ChatAction, string>, 'pin' | 'archive' | 'restore' | 'open-in-split' | 'rename'> } | null>(null);
+  const [chatAction, setChatAction] = useState<{ id: string; action: Exclude<Extract<ChatAction, string>, 'pin' | 'archive' | 'restore' | 'open-in-split' | 'rename' | 'branch'> } | null>(null);
   const [picking, setPicking] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [savedVisual, setSavedVisual] = useState<string>();
@@ -193,7 +235,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const [sideOpen, setSideOpen] = useState<string>();
   const [sideThreads, setSideThreads] = useState<Record<string, SideThread>>({});
   const sidePending = useRef(new Set<string>());
-  const [fileRequest, setFileRequest] = useState<{ chatId: string; path: string }>();
+  const [fileRequest, setFileRequest] = useState<{ chatId: string; path: string; range?: SourceRange }>();
   const consumeFileRequest = useCallback((request: { path: string }) => {
     setFileRequest(current => current === request ? undefined : current);
   }, []);
@@ -769,7 +811,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     return true;
   }
 
-  async function createChat(mode: Mode = chat.mode, project?: string, draft = '', design = false, output?: OutputChoice) {
+  async function createChat(mode: Mode = chat.mode, project?: string, draft = '', design = false, output?: OutputChoice, addIfMissing = false) {
     if (!draft) {
       const reusable = [chat, ...latestChats.current].find(item =>
         item.mode === mode && (item.folder === (project ?? null) || (!project && item.id === chat.id)) && !!item.design === design && item.output === output &&
@@ -785,8 +827,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     select(next.id, mode);
     if (!project) return;
     try {
-      const folder = await openProjectSession(next.id, project);
+      const folder = await openProjectSession(next.id, project, addIfMissing);
       if (folder) {
+        if (addIfMissing) setKnownProjects(items => items.includes(folder) ? items : [...items, folder]);
         updateChat(next.id, item => ({ folder: item.folder ?? folder }));
         setProjectActivity(items => ({...items,[folder]:{...items[folder],archived:false,removed:false,openedAt:Date.now()}}));
       }
@@ -954,6 +997,24 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   function chatMenuAction(chatId: string, action: ChatAction) {
     setMenuError('');
+    if (action === 'branch') {
+      const source = chats.find(item => item.id === chatId && item.mode === 'code' && !item.archived);
+      if (!source || incognito || workspaceHasTurn(source)) return;
+      const branch: Chat = {
+        ...newChat(source, 'code'),
+        title: source.title + ' · Branch',
+        renamed: true,
+        entries: source.entries,
+        folder: source.folder,
+        worktree: source.worktree,
+        recentModels: source.recentModels,
+      };
+      void invoke<void>('branch_code_session', { source: source.id, branch: branch.id }).then(() => {
+        setChats(items => [branch, ...items]);
+        select(branch.id, 'code');
+      }).catch(error => setMenuError(String(error)));
+      return;
+    }
     if (action === 'open-in-split') {
       const target = chats.find(item => item.id === chatId && item.mode === 'code' && !item.archived);
       if (!target || incognito) return;
@@ -1045,20 +1106,20 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (!reviewId) void refreshDiff(chat.id);
   }
 
-  function openProjectLink(target: Chat, path: string) {
+  function openProjectLink(target: Chat, path: string, range?: SourceRange) {
     if (detached === target.id) {
-      void returnWorkspaceWindow().then(() => showProjectLink(target, path)).catch(reason => setMenuError(String(reason)));
+      void returnWorkspaceWindow().then(() => showProjectLink(target, path, range)).catch(reason => setMenuError(String(reason)));
     } else {
-      showProjectLink(target, path);
+      showProjectLink(target, path, range);
     }
   }
 
-  function showProjectLink(target: Chat, path: string) {
+  function showProjectLink(target: Chat, path: string, range?: SourceRange) {
     if (target.id !== chat.id) {
       setSplitPair({ primary: target.id, secondary: chat.id });
       select(target.id, target.mode);
     }
-    setFileRequest({ chatId: target.id, path });
+    setFileRequest({ chatId: target.id, path, range });
     setChanges(previous => ({
       chatId: target.id, reviewId: previous?.chatId === target.id ? previous.reviewId : '',
       panes: [...new Set<ProjectPane>([...(previous?.chatId === target.id ? previous.panes : []), 'files'])],
@@ -1102,7 +1163,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     try {
       let selected: string | null;
       switch (request.kind) {
-        case 'existing': selected = await openProjectSession(target.id, request.folder); break;
+        case 'existing': selected = await openProjectSession(target.id, request.folder, request.addIfMissing); break;
         case 'folder': selected = await openWorkspace(target.id); break;
         case 'new': selected = await createProjectSession(target.id, request.name, request.chooseLocation); break;
       }
@@ -1210,8 +1271,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             (duplicate.enabled ? 'This task is already scheduled.' : 'This task already exists and is paused.');
           else if (saveSchedules([...scheduleRef.current, task])) {
             const next = new Date(task.next).toLocaleString(russian ? 'ru' : undefined);
-            reply = russian ? `Задача запланирована. Следующий запуск — ${next}, если AnnaCode открыт.` :
-              `Task scheduled. The next run is ${next} while AnnaCode is open.`;
+            reply = russian ? `Задача запланирована. Следующий запуск — ${next}, если AnnaCode открыт. После запуска задача продолжится в фоне.` :
+              `Task scheduled. The next run is ${next} while AnnaCode is open. Once started, work continues in the background.`;
           } else reply = russian ? 'Сохранить расписание не удалось.' : 'The schedule could not be saved.';
         }
         updateChat(chat.id, current => ({
@@ -1280,14 +1341,20 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const timer = window.setInterval(() => {
       const now = Date.now();
       for (const task of scheduleRef.current) {
-        if (!task.enabled || task.next > now) continue;
+        if (!task.enabled || task.next > now || (task.dispatch?.retryAt ?? 0) > now) continue;
         const target = latestChats.current.find(item => item.id === task.chatId && item.folder === task.folder);
-        if (!target || target.archived || projectActivity[task.folder]?.removed || projectActivity[task.folder]?.archived) continue;
+        if (!target || target.archived || target.connection.chatOnly || target.skill?.kind === 'agent' || projectActivity[task.folder]?.removed || projectActivity[task.folder]?.archived) continue;
         if (questions[target.id] || activeTurns.current.has(target.id) || workspaceHasTurn(target) ||
           creating.current.has(target.id) || loadingCatalog || picking || !target.connection.model.trim() ||
           (target.queued?.length && !target.queuePaused)) continue;
-        if (!saveSchedules(scheduleRef.current.map(item => item.id === task.id ? { ...item, next: nextSchedule(item, now) } : item))) return;
-        void submitTurn({ ...target, bypassPermissions: false }, { id: id(), text: task.prompt }, 'schedule');
+        const runId = task.dispatch?.id ?? id();
+        const dispatch = { id: runId, retryAt: now + 60_000 };
+        if (!saveSchedules(scheduleRef.current.map(item => item.id === task.id ? { ...item, dispatch } : item))) return;
+        void submitTurn({ ...target, bypassPermissions: false }, { id: runId, text: task.prompt }, 'schedule').then(accepted => {
+          if (!accepted) return;
+          saveSchedules(scheduleRef.current.map(item => item.id === task.id && item.dispatch?.id === runId
+            ? { ...item, next: nextSchedule(item, now), dispatch: undefined } : item));
+        });
       }
     }, 1000);
     return () => window.clearInterval(timer);
@@ -1389,10 +1456,11 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   async function submitTurn(chat: Chat, input: QueuedMessage, source: 'draft' | 'queue' | 'repeat' | 'decision' | 'skip' | 'review' | 'schedule' | 'continue', resume = false, reviewWorkspace?: string) {
     const chatId = chat.id;
+    let turnFolder = chat.worktree ?? chat.folder;
     const incognito = privateId.current === chatId;
     const backgroundCommand = /^\/background(?:\s+|$)/i;
     const explicitBackground = !incognito && backgroundCommand.test(input.text);
-    const background = explicitBackground || (!incognito && !chat.connection.chatOnly && chat.skill?.kind !== 'agent' && source === 'queue' && !isSessionVisible(chatId));
+    const background = explicitBackground || (!incognito && source === 'schedule') || (!incognito && !chat.connection.chatOnly && chat.skill?.kind !== 'agent' && source === 'queue' && !isSessionVisible(chatId));
     const prompt = explicitBackground ? input.text.replace(backgroundCommand, '') : input.text;
     const files = incognito ? [] : input.files ?? [];
     if (chat.archived || activeTurns.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || (!prompt.trim() && !files.length) || !chat.connection.model.trim()) return;
@@ -1411,25 +1479,36 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const extension = selected ? { name: selected.name, kind: selected.kind } : undefined;
     const userEntry: UserEntry = { ...input, kind: 'user', at: updatedAt, model: connection.model, files: files.length ? files : undefined };
     const canSavePreference = !background && !incognito && !files.length && !input.output && !queuedQuestion && (source === 'draft' || source === 'queue');
-    const preference = canSavePreference ? writingPreferenceCommand(prompt) : undefined;
-    const topic = canSavePreference ? suppressedTopicCommand(prompt) : undefined;
-    if (preference || topic) {
+    const memoryChange = canSavePreference ? projectMemoryCommand(prompt) : undefined;
+    const preference = canSavePreference && !memoryChange ? writingPreferenceCommand(prompt) : undefined;
+    const topic = canSavePreference && !memoryChange ? suppressedTopicCommand(prompt) : undefined;
+    if (memoryChange || preference || topic) {
       let saved = false;
       const russian = preference?.russian ?? /^[а-я]/iu.test(prompt.trim());
       const scopes = { workEmail: 'рабочих писем', personalEmail: 'личных писем', workMessage: 'рабочих сообщений' };
       let text = russian ? 'Сохранить настройку не удалось.' : 'The preference could not be saved.';
       try {
-        const current = readWorkspacePreferences();
-        const updates = preference
-          ? { writingPreferences: { ...current.writingPreferences, [preference.scope]: preference.preference } }
-          : { suppressedTopics: [...new Set([...current.suppressedTopics, topic!])] };
-        storeWorkspacePreferences({ ...current, ...updates });
-        setWorkspacePreferences({ ...current, ...updates });
-        saved = true;
-        text = preference ? russian ? `Сохранил предпочтение для ${scopes[preference.scope]}.` : `Saved for ${writingScopes[preference.scope].toLowerCase()}.`
-          : russian ? 'В заметках рабочего пространства эта тема будет использоваться только при прямом вопросе.' : 'Workspace notes on this topic will be used only for a direct question.';
-      } catch {
-        setStorageError(true);
+        if (memoryChange) {
+          if (!chat.folder) throw new Error('Открой проект, чтобы изменить его память.');
+          await applyChatMemory(chat.folder, chatId, input.id, memoryChange);
+          saved = true;
+          text = memoryChange.kind === 'forget' ? 'Запись удалена из памяти проекта.'
+            : memoryChange.kind === 'correct' ? 'Запись в памяти проекта исправлена.'
+            : 'Запись сохранена в памяти проекта.';
+        } else {
+          const current = readWorkspacePreferences();
+          const updates = preference
+            ? { writingPreferences: { ...current.writingPreferences, [preference.scope]: preference.preference } }
+            : { suppressedTopics: [...new Set([...current.suppressedTopics, topic!])] };
+          storeWorkspacePreferences({ ...current, ...updates });
+          setWorkspacePreferences({ ...current, ...updates });
+          saved = true;
+          text = preference ? russian ? `Сохранил предпочтение для ${scopes[preference.scope]}.` : `Saved for ${writingScopes[preference.scope].toLowerCase()}.`
+            : russian ? 'В заметках рабочего пространства эта тема будет использоваться только при прямом вопросе.' : 'Workspace notes on this topic will be used only for a direct question.';
+        }
+      } catch (error) {
+        if (memoryChange) text = `Память проекта не изменена. ${error instanceof Error ? error.message : String(error)}`;
+        else setStorageError(true);
       }
       updateChat(chatId, current => ({
         ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined } : { queued: current.queued?.filter(item => item.id !== input.id) }),
@@ -1451,7 +1530,11 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       updatedAt,
       title: first ? Array.from((prompt.trim() || files.map(file => file.name).join(', ')).replace(/\s+/gu, ' ')).slice(0, 60).join('') : current.title,
       titlePending: first || current.titlePending,
-      entries: [...current.entries, ...(recoveredQuestion ? [recoveredQuestion] : []), { ...userEntry, extension }, initialTrace],
+      entries: source === 'schedule' && current.entries.some(entry => entry.id === input.id)
+        ? current.entries.some(entry => entry.id === initialTrace.id)
+          ? current.entries.map(entry => entry.id === initialTrace.id ? initialTrace : entry)
+          : [...current.entries, initialTrace]
+        : [...current.entries, ...(recoveredQuestion ? [recoveredQuestion] : []), { ...userEntry, extension }, initialTrace],
     });
     updateChat(chatId, registerInput);
     updateLive(chatId, { running: true, status: 'Preparing response' });
@@ -1499,6 +1582,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           append(chatId, { id: auditId, kind: 'code-audit', at: Date.now(), status: 'running' });
           break;
         case 'code_audit_finished': {
+          if (!shouldShowCodeAudit(trace.steps, event.evidence.file_count)) {
+            updateChat(chatId, chat => ({ entries: chat.entries.filter(entry => entry.id !== auditId) }));
+            break;
+          }
           const report = codeAuditReport(event.evidence, [...priorAuditTasks, prompt, ...inputs.slice(1).map(item => item.text)], trace.steps);
           updateChat(chatId, chat => ({ entries: chat.entries.map(entry => entry.id === auditId
             ? { id: auditId, kind: 'code-audit', at: Date.now(), status: 'complete', report } : entry) }));
@@ -1546,6 +1633,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             : { error: event.error };
           updateTrace(trace.steps.map(step => step.kind === 'context' && step.id === compactionId ? { ...step, result } : step));
           compactionId = undefined;
+          updateLive(chatId, { status: 'Preparing response' });
           break;
         }
         case 'input_steered': {
@@ -1611,13 +1699,29 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             append(chatId, {
               id: response, kind: 'agent', text: event.text, replyTo, at: Date.now(), complete: false,
               artifactDelivery: incognito ? undefined : {
-                turnId: input.id, project: chat.folder ?? `chat:${chatId}`,
+                turnId: input.id, project: turnFolder ?? `chat:${chatId}`,
                 keepLinks: inputs.some(message => mentionsLinks(message.text)) || undefined,
               },
             });
           }
           break;
         }
+        case 'workspace_selected':
+          turnFolder = event.path;
+          trace = { ...trace, workspace: event.path };
+          if (event.reassigned) {
+            updateChat(chatId, { folder: event.path });
+            setKnownProjects(items => items.includes(event.path) ? items : [...items, event.path]);
+            setProjectActivity(items => ({ ...items, [event.path]: { ...items[event.path], openedAt: Date.now(), removed: false, archived: false } }));
+          }
+          updateTrace(trace.steps);
+          break;
+        case 'workspace_switch_suggested':
+          append(chatId, { id: id(), kind: 'workspace-switch', path: event.path });
+          break;
+        case 'external_action':
+          append(chatId, { id: id(), kind: 'external-action', issue: event.issue, url: event.url });
+          break;
         case 'source_routed':
           record({ id: id(), kind: 'source-route', at: elapsed(), decision: event.decision });
           break;
@@ -1673,7 +1777,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           break;
         case 'independent_review_finished':
           updateTrace(trace.steps.map(step => step.kind === 'subagent' && step.agentId === event.id && step.verification
-            ? { ...step, outcome: 'complete', verification: { ...step.verification, verdict: event.verdict },
+            ? { ...step, outcome: 'complete', verification: { ...step.verification, verdict: event.verdict, workspaceVersion: event.workspace_version },
               result: traceText(event.summary), finishedAt: elapsed() } : step));
           break;
         case 'subagent_started': {
@@ -1746,7 +1850,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         case 'chat_artifact_available':
         case 'artifact_available': {
           if (incognito) break;
-          const project = background || event.type === 'chat_artifact_available' ? `chat:${chatId}` : chat.worktree ?? chat.folder ?? `chat:${chatId}`;
+          const project = background || event.type === 'chat_artifact_available' ? `chat:${chatId}` : turnFolder ?? `chat:${chatId}`;
           const artifactKey = JSON.stringify([project, event.path]);
           if (turnArtifacts.has(artifactKey)) break;
           turnArtifacts.add(artifactKey);
@@ -1777,8 +1881,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           ? { ...item, ...registerInput(item) } : item), active);
       }
       const completion = await runTurn(chatId, connection,
-        { id: userEntry.id, prompt, background, continuation: source === 'continue', code_audit: chat.mode === 'code' && !incognito && preferences.codeAudit !== 'off', bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
-          preview: !incognito && chat.mode === 'code' && !!chat.folder,
+        { id: userEntry.id, prompt, background, auto_workspace: chat.mode === 'code' && !incognito, continuation: source === 'continue', code_audit: chat.mode === 'code' && !incognito && preferences.codeAudit !== 'off', bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
+          preview: !incognito && chat.mode === 'code',
           design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
           withheld_project_topics: incognito ? undefined : withheldTopicWords(prompt, preferences.suppressedTopics),
           web_search_mode: incognito ? undefined : workspacePreferences.webSearchMode,
@@ -2022,12 +2126,29 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
                 {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
-                <TurnEntries code={chat.mode === "code"} entries={chat.entries}
+                <TurnEntries live={state} code={chat.mode === "code"} entries={chat.entries}
+                  onSwitchWorkspace={chat.mode === 'code' && !incognito && !chat.archived && !state.running && !picking && !question
+                    ? async (folder, draft) => {
+                      if (folder === (chat.worktree ?? chat.folder)) return;
+                      if (chat.worktree) {
+                        await createChat('code', folder, draft, false, undefined, true);
+                        return;
+                      }
+                      try {
+                        if (await assignProject(chat, { kind: 'existing', folder, addIfMissing: true })) {
+                          updateChat(chat.id, current => current.prompt.trim() || current.attachments?.length ? {} : { prompt: draft });
+                          focusSessionInput(chat.id);
+                        }
+                      } catch (error) {
+                        append(chat.id, { id: id(), kind: 'error', text: String(error) });
+                      }
+                    } : undefined}
+                  activeWorkspace={chat.worktree ?? chat.folder}
                   onContinue={!incognito && !chat.archived && !state.running && !question && !workspaceHasTurn(chat) ? text => {
                     void submitTurn(chat, { id: id(), text }, 'continue');
                   } : undefined}
                   onChanges={primary && chat.folder && !incognito ? () => openChanges() : undefined}
-                  onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? path => openProjectLink(chat, path) : undefined}
+                  onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? (path, range) => openProjectLink(chat, path, range) : undefined}
                   render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
                   selected={primary && entry.id === browserPage?.id} onOpen={() => {
                     if (!primary) closeSplit(chat);
@@ -2054,7 +2175,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                     setSideOpen(chat.id);
                   } : undefined} replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(chat, replies.get(entry.id)!) : undefined} onReview={primary && chat.folder && !incognito ? openChanges : undefined}
                   onPreview={incognito ? undefined : previewFile} onHistoryLink={incognito ? undefined : openHistoryMessage}
-                  onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? path => openProjectLink(chat, path) : undefined}
+                  onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? (path, range) => openProjectLink(chat, path, range) : undefined}
                   historySource={historySource?.chat_id === chat.id && historySource.message_id === entry.id ? historySource : undefined}
                   onVisualFollowUp={chat.archived ? undefined : text => {
                     updateChat(chat.id, current => ({ prompt: [current.prompt.trimEnd(), text].filter(Boolean).join('\n\n') }));
@@ -2136,7 +2257,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           <span><Archive size={16} aria-hidden="true" />Archived session</span>
           <Button size="sm" variant="secondary" disabled={loadingCatalog || picking}
             onClick={() => chatMenuAction(chat.id, 'restore')}>Restore session</Button>
-        </div> : <Composer key={chat.id} focusOnMount={primary && !splitChat} chat={chat} codeHome={codeHome} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
+        </div> : <Composer transcript={sessionTranscript} key={chat.id} focusOnMount={primary && !splitChat} chat={chat} codeHome={codeHome} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
           connections={incognito ? [] : chats}
           onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer', undefined, chat.id)}
           sources={workspacePreferences} onSourcePreferences={updateWorkspacePreferences}
@@ -2215,6 +2336,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           onThreadModel={threadModel => setProjectActivity(items => ({ ...items, [selectedProject]: { ...items[selectedProject], threadModel } }))}
           onModelSettings={() => openSettings('models')}
           schedules={projectSchedules.filter(task => task.folder === selectedProject)} onToggleSchedule={toggleSchedule}
+          scheduledWakeups={wakeupSupported ? { enabled: !!wakeups, error: wakeupError, toggle: toggleScheduledWakeups } : undefined}
           root={projectRoot || undefined} related={relatedTitles} live={live}
           startWithContext={projectContextStart === selectedProject}
           conversation={projectRoot ? renderSession(projectRoot, true, projectWelcome) : undefined}

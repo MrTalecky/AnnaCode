@@ -8,7 +8,7 @@ import { Textarea } from './arc/textarea/textarea';
 import { Input } from './arc/input/input';
 
 export type ProjectRequest =
-  | { kind: 'existing'; folder: string }
+  | { kind: 'existing'; folder: string; addIfMissing?: boolean }
   | { kind: 'folder' }
   | { kind: 'new'; name: string; chooseLocation: boolean; brief?: string; openContext?: boolean; files?: File[] };
 

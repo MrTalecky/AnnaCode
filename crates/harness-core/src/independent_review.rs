@@ -24,6 +24,7 @@ pub enum ReviewVerdict {
 struct Report {
     status: ReviewVerdict,
     summary: String,
+    revised_answer: Option<String>,
 }
 
 pub(crate) fn requested(task: &str) -> bool {
@@ -63,12 +64,21 @@ pub(crate) fn requested(task: &str) -> bool {
         })
 }
 
+pub(crate) struct VerifiedCheck {
+    pub input: String,
+    pub version: String,
+    pub command: String,
+    pub output: String,
+}
+
 pub(crate) struct Candidate<'a> {
     pub id: &'a str,
     pub result: &'a str,
     pub visual: Option<&'a str>,
     pub workspace: Option<&'a Workspace>,
     pub artifacts: Option<&'a Workspace>,
+    pub check: Option<&'a VerifiedCheck>,
+    pub baseline: Option<&'a workspace::ReviewSnapshot>,
 }
 
 pub(crate) async fn review(
@@ -83,6 +93,14 @@ pub(crate) async fn review(
         .chars()
         .any(|character| matches!(character, 'А'..='я' | 'ё' | 'Ё'));
     let id = format!("verifier-{}", input.id);
+    let snapshot = match input.workspace {
+        Some(workspace) => workspace.review_snapshot(cancel).await,
+        None => None,
+    };
+    let version = snapshot.as_ref().map(|snapshot| snapshot.version.clone());
+    let changes = snapshot.as_ref().zip(input.baseline).map(|(snapshot, baseline)| snapshot.changes_from(baseline));
+    let check = input.check.filter(|check| version.as_deref() == Some(check.version.as_str()));
+
     let diff = if let Some(workspace) = input.workspace {
         tokio::select! {
             biased;
@@ -123,6 +141,15 @@ pub(crate) async fn review(
     if let Some((_, path)) = named_source {
         evidence.push(path.into());
     }
+    if let Some(version) = &version {
+        evidence.push(format!("Workspace SHA-256 {version}"));
+    }
+    if changes.is_some() {
+        evidence.push("Changed workspace files compared with the pre-edit snapshot".into());
+    }
+    if check.is_some() {
+        evidence.push("Successful command from the same workspace version".into());
+    }
     host.emit(Event::IndependentReviewStarted {
         id: id.clone(),
         task: task.into(),
@@ -130,7 +157,9 @@ pub(crate) async fn review(
         evidence,
         history_messages: 0,
     });
-    let report = if input.result.trim().is_empty() && input.visual.is_none() && patch.is_none() {
+    let report = if input.workspace.is_some() && version.is_none() {
+        Err("Could not establish a stable snapshot of the workspace inputs.".into())
+    } else if input.result.trim().is_empty() && input.visual.is_none() && patch.is_none() {
         Err("No candidate result was available to verify.".into())
     } else if task.len() + input.result.len() + input.visual.map_or(0, str::len) > MAX_PACKET_TEXT {
         Err(
@@ -180,6 +209,11 @@ pub(crate) async fn review(
         };
         let text = json!({
             "original_task": task,
+            "acceptance_criteria_source": "original_task and user clarification",
+            "workspace_version": version,
+            "workspace_changes": changes,
+            "successful_check": check.map(|check| json!({"command":check.command, "output":check.output})),
+
             "candidate_result": input.result,
             "rendered_visual": input.visual,
             "named_source": named_file,
@@ -222,17 +256,32 @@ pub(crate) async fn review(
         .await;
         response.and_then(|reply| parse_report(&reply))
     };
+    let mut snapshot_changed = false;
+    if let (Some(workspace), Some(original)) = (input.workspace, version.as_deref()) {
+        snapshot_changed = workspace.review_version(cancel).await.as_deref() != Some(original);
+    }
     if cancel.is_cancelled() {
         return Err("Turn canceled.".into());
     }
+    let report = if snapshot_changed {
+        Err(if russian {
+            "Версия файлов изменилась во время проверки. Нужна повторная проверка текущей версии.".into()
+        } else {
+            "Workspace files changed during the review. Review the current version again.".into()
+        })
+    } else {
+        report
+    };
     let report = report.unwrap_or_else(|error| Report {
         status: ReviewVerdict::Blocked,
         summary: error.chars().take(500).collect(),
+        revised_answer: None,
     });
     host.emit(Event::IndependentReviewFinished {
         id,
         verdict: report.status,
         summary: report.summary.clone(),
+        workspace_version: if snapshot_changed { None } else { version },
     });
     let label = match (report.status, russian) {
         (ReviewVerdict::Passed, true) => "Независимая проверка пройдена",
@@ -245,7 +294,16 @@ pub(crate) async fn review(
     let summary = format!("**{label}.** {}", report.summary);
     Ok(match (report.status, input.result.trim()) {
         (_, "") => summary,
+        (ReviewVerdict::Passed, _) if input.workspace.is_some() => {
+            let revised = report.revised_answer.as_deref().map(str::trim).unwrap_or("");
+            if revised.is_empty() || revised == report.summary.trim() {
+                summary
+            } else {
+                format!("**{label}.**\n\n{revised}")
+            }
+        }
         (ReviewVerdict::Passed, text) => format!("{text}\n\n{summary}"),
+        (_, _) if input.workspace.is_some() => summary,
         (_, text) => format!("{summary}\n\n{text}"),
     })
 }
@@ -290,10 +348,90 @@ fn parse_report(text: &str) -> Result<Report, String> {
         .or_else(|| text.strip_prefix("```"))
         .and_then(|text| text.strip_suffix("```"))
         .map_or(text, str::trim);
-    let report: Report = serde_json::from_str(text)
+    let mut report: Report = serde_json::from_str(text)
         .map_err(|_| "The reviewer did not return a valid verdict.".to_owned())?;
     if report.summary.trim().is_empty() {
         return Err("The reviewer returned a verdict without evidence.".into());
     }
+    if report.revised_answer.as_ref().is_some_and(|text| text.chars().count() > 5_000) {
+        report.revised_answer = None;
+    }
     Ok(report)
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use crate::{Permission, Reply, ToolSpec};
+    use std::{path::PathBuf, sync::Mutex};
+
+    #[derive(Default)]
+    struct Trace(Mutex<Vec<Event>>);
+    impl Host for Trace {
+        fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
+        async fn approve(&self, _: Permission) -> bool { panic!("Verifier must remain read-only") }
+    }
+
+    struct Verifier {
+        mutation: Option<PathBuf>,
+        expected_check: bool,
+    }
+
+    impl Provider for Verifier {
+        async fn complete(
+            &self, history: &[Message], tools: &[ToolSpec], _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            assert!(tools.iter().all(|tool| tool.name == "read_file"));
+            let Some(Message::User(packet)) = history.get(1) else { panic!("Missing verifier packet") };
+            let packet: serde_json::Value = serde_json::from_str(packet).unwrap();
+            assert!(packet["original_task"].as_str().unwrap().contains("BLUE"));
+            assert_eq!(packet["workspace_version"].as_str().unwrap().len(), 64);
+            assert_eq!(packet["workspace_changes"]["changed_files"], json!(["result.txt"]));
+            assert_eq!(!packet["successful_check"].is_null(), self.expected_check);
+            if let Some(path) = &self.mutation {
+                std::fs::write(path, "changed input").unwrap();
+            }
+            Ok(Reply { text: r#"{"status":"passed","summary":"result.txt contains BLUE.","revised_answer":"Confirmed [result.txt](result.txt#L1). The deployment remains unchecked."}"#.into(), ..Reply::default() })
+        }
+    }
+
+    #[tokio::test]
+    async fn review_binds_receipts_and_rejects_a_mutated_snapshot() {
+        for (mutate, stale_check) in [(false, false), (false, true), (true, false)] {
+            let directory = tempfile::tempdir().unwrap();
+            let workspace = Workspace::open(directory.path()).unwrap();
+            std::fs::write(directory.path().join("result.txt"), "RED").unwrap();
+            let dependency = directory.path().join("input.txt");
+            std::fs::write(&dependency, "original input").unwrap();
+            let cancel = CancellationToken::new();
+            let baseline = workspace.review_snapshot(&cancel).await.unwrap();
+            std::fs::write(directory.path().join("result.txt"), "BLUE").unwrap();
+            let version = workspace.review_version(&cancel).await.unwrap();
+            let check = VerifiedCheck {
+                input: "review".into(), command: "pytest".into(), output: "1 passed".into(),
+                version: if stale_check { "different version".into() } else { version.clone() },
+            };
+            let host = Trace::default();
+            let answer = review(
+                &Verifier { mutation: mutate.then_some(dependency), expected_check: !stale_check },
+                &host, &cancel, "Verify that result.txt contains BLUE.", &[],
+                Candidate { id: "review", result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline) },
+            ).await.unwrap();
+            let events = host.0.lock().unwrap();
+            let outcome = events.iter().find_map(|event| match event {
+                Event::IndependentReviewFinished { verdict, workspace_version, .. } => Some((*verdict, workspace_version.as_deref())),
+                _ => None,
+            }).unwrap();
+            if mutate {
+                assert_eq!(outcome, (ReviewVerdict::Blocked, None));
+                assert!(answer.contains("Workspace files changed"));
+                assert!(!answer.contains("CANDIDATE_ASSERTED_SUCCESS"));
+            } else {
+                assert_eq!(outcome, (ReviewVerdict::Passed, Some(version.as_str())));
+                assert!(!answer.contains("Could not confirm BLUE"));
+                assert!(answer.contains("[result.txt](result.txt#L1)"));
+                assert!(answer.contains("deployment remains unchecked"));
+            }
+        }
+    }
 }

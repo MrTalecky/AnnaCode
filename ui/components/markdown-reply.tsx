@@ -3,7 +3,7 @@ import { FileText, SquareArrowOutUpRight } from 'lucide-react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openArtifact, openMessageLink, type Artifact } from '../desktop';
-import { HighlightedCode } from './highlighted-code';
+import { HighlightedCode, type SourceRange } from './highlighted-code';
 import { CopyAction } from './reply-actions';
 import { historyAnchor, type HistoryAnchor } from '../chat-history';
 import type { ArtifactDelivery } from '../sessions';
@@ -12,7 +12,7 @@ import { supportsStreamInk, useStreamInk } from './stream-ink';
 
 export function MessageLink({ href, children, onHistoryLink, artifact, showReference, onProjectLink, compactCitation }: {
   href?: string; children?: ReactNode; onHistoryLink?: (anchor: HistoryAnchor) => boolean; artifact?: Artifact; showReference?: boolean;
-  onProjectLink?: (path: string) => void; compactCitation?: boolean;
+  onProjectLink?: (path: string, range?: SourceRange) => void; compactCitation?: boolean;
 }) {
   const [error, setError] = useState('');
   const anchor = historyAnchor(href);
@@ -24,8 +24,11 @@ export function MessageLink({ href, children, onHistoryLink, artifact, showRefer
     {error && <span className="message-link-error" role="status"> {error}</span>}
   </>;
   const projectPath = !artifact && onProjectLink ? projectFilePath(href) : undefined;
-  if (projectPath && onProjectLink) return <a className="message-project-link" href={href} title={projectPath}
-    onClick={event => { event.preventDefault(); onProjectLink(projectPath); }}><FileText size="1em" aria-hidden="true" />{children}</a>;
+  if (projectPath && onProjectLink) {
+    const range = projectSourceRange(href);
+    return <a className="message-project-link" href={href} title={range ? projectPath + ':' + range.join('–') : projectPath}
+      onClick={event => { event.preventDefault(); onProjectLink(projectPath, range && [...range]); }}><FileText size="1em" aria-hidden="true" />{children}</a>;
+  }
   if (!href || (!artifact && !webLink(href))) return showReference && href && !/^(?:[\w+.-]+:|\/\/)/u.test(href)
     ? <span className="message-file-reference" title={href}>{children}</span> : <span>{children}</span>;
   const citation = compactCitation && !artifact && citationLabel(href, children);
@@ -61,7 +64,7 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 
 type MarkdownContextValue = {
   onHistoryLink?: (anchor: HistoryAnchor) => boolean;
-  onProjectLink?: (path: string) => void;
+  onProjectLink?: (path: string, range?: SourceRange) => void;
   artifactDelivery?: ArtifactDelivery;
   artifactCards?: Artifact[];
   user: boolean;
@@ -144,9 +147,17 @@ function projectFilePath(href?: string) {
   }
 }
 
+function projectSourceRange(href?: string): SourceRange | undefined {
+  const match = href?.match(/#L([1-9]\d*)(?:-L?([1-9]\d*))?$/u);
+  if (!match) return;
+  const start = Number(match[1]);
+  const end = match[2] ? Number(match[2]) : start;
+  if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start) return [start, end];
+}
+
 export const MarkdownReply = memo(function MarkdownReply({ text, onHistoryLink, artifactDelivery, artifactCards, onProjectLink, user = false, streaming = false }: {
   text: string; onHistoryLink?: (anchor: HistoryAnchor) => boolean;
-  artifactDelivery?: ArtifactDelivery; artifactCards?: Artifact[]; user?: boolean; onProjectLink?: (path: string) => void; streaming?: boolean;
+  artifactDelivery?: ArtifactDelivery; artifactCards?: Artifact[]; user?: boolean; onProjectLink?: (path: string, range?: SourceRange) => void; streaming?: boolean;
 }) {
   const ink = useStreamInk(text, streaming);
   return <div ref={ink} data-ink-reveal={streaming && supportsStreamInk || undefined} className={user ? 'assistant-markdown user-markdown' : 'assistant-markdown'} data-streaming={streaming || undefined}>

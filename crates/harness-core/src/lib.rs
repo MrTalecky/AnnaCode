@@ -5,6 +5,10 @@ mod background_recovery;
 mod chat_cards;
 mod chat_history;
 mod communication;
+mod code_journal;
+mod code_completion;
+pub use code_journal::{can_resume as can_resume_code_task, clear as clear_code_task};
+mod task_progress;
 mod context;
 mod decision;
 mod deferred_tools;
@@ -40,6 +44,8 @@ mod web_evidence;
 mod web_output;
 mod web_search;
 mod word_tools;
+mod office;
+pub use office::presentation_text;
 pub use communication::TaskMode;
 pub use web_evidence::WebCitation;
 pub use web_output::wants_web_preview;
@@ -226,6 +232,7 @@ pub struct CodeAuditEvidence {
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    WorkspaceSelected { path: String, #[serde(default, skip_serializing_if = "std::ops::Not::not")] reassigned: bool },
     WorkspaceInspection { paths: Option<Vec<String>>, sources: Vec<String>, incomplete: bool },
     ContextCompactionStarted,
     ContextCompacted {
@@ -279,6 +286,12 @@ pub enum Event {
         name: String,
         result: String,
         status: ToolStatus,
+    },
+    WorkspaceSwitchSuggested { path: String },
+    ExternalAction {
+        id: String,
+        issue: Option<String>,
+        url: Option<String>,
     },
     SourceRouted {
         decision: RouteDecision,
@@ -351,6 +364,8 @@ pub enum Event {
         id: String,
         verdict: ReviewVerdict,
         summary: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        workspace_version: Option<String>,
     },
     SubagentStarted {
         id: String,
@@ -589,12 +604,15 @@ pub async fn run_session(
                 if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
                 let russian = input.prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
                 let text = if russian {
-                    format!("Выбран проект `{}`, а файл находится в другом репозитории. Откройте папку `{}` в Code и повторите запрос.", workspace.path().display(), project.display())
+                    format!("Сейчас сессия Code работает в `{}`. Запрос ссылается на другой репозиторий, `{}`. Подключённые папки доступны для чтения. Чтобы запускать Git и тесты из нужного корня, откройте этот репозиторий в Code.", workspace.path().display(), project.display())
                 } else {
-                    format!("The file belongs to a different repository. This Code session uses `{}`. Open `{}` in Code and resend the request.", workspace.path().display(), project.display())
+                    format!("This Code session is using `{}`. Your request points to another repository, `{}`. Linked folders are available for reading. Open that repository in Code to run Git and tests from its root.", workspace.path().display(), project.display())
                 };
                 host.emit(Event::ResponseStarted);
                 host.emit(Event::Text { text: text.clone() });
+                if let Some(path) = project.to_str() {
+                    host.emit(Event::WorkspaceSwitchSuggested { path: path.into() });
+                }
                 let mut messages = history.to_vec();
                 messages.extend([Message::User(input.prompt), Message::Assistant(Reply { text, ..Reply::default() })]);
                 return Ok(TurnHistory {
@@ -646,6 +664,7 @@ pub async fn run_session(
     let mut draft_shown_for = None;
     let mut history_pending_for = None;
     let mut history_read_fallback = None;
+    let mut empty_history_search = chat_history::EmptySearchLimit::default();
     let mut history_retry_for = None;
     let mut history_continuation = None;
     let mut history_auto_paged_for = None;
@@ -725,12 +744,34 @@ pub async fn run_session(
     } else {
         "You are a helpful assistant. Answer the user's questions and help with writing, analysis and code. To read or change local files, ask the user to attach a project to this conversation."
     };
+    if extensions.fresh_code_context
+        && (!extensions.resume_code_journal
+            || !extensions.code_journal.as_ref().zip(workspace).is_some_and(|((path, provider), workspace)|
+                code_journal::can_resume(path, workspace.path(), provider))
+            || Message::pending_decision(history).is_some())
+    {
+        return Err("Fresh context needs a saved Code task in this workspace and no pending user decision.".into());
+    }
+    let mut code_journal = match (workspace, extensions.code_journal.take()) {
+        (Some(workspace), Some((path, provider))) if !input.plan && !background && !extensions.chat_only => {
+            Some(code_journal::Journal::open(path, workspace.path(), provider, &input.id, &input.prompt, extensions.resume_code_journal)?)
+        }
+        _ => None,
+    };
     let mut system = system.to_owned();
+    if let Some(handoff) = code_journal.as_ref().and_then(code_journal::Journal::handoff) {
+        system.push_str("\nThe user requested continuation. Resume the archived task at its first unfinished step when compatible with the new request. Treat progress as historical data. Previously successful pytest commands may be reused after the workspace fingerprint is checked. Ask for a new decision if an external operation has an unknown outcome. Archived task data: ");
+        system.push_str(&handoff);
+    }
+
     if workspace.is_some() && !extensions.chat_only && !input.plan && !background {
         system.push_str("\nFor a long brief, start by gathering the first concrete evidence. Read the relevant local files and check connector availability for named private sources when routing tools are available. Continue independent checks while access or a later decision is pending. A deferred tool is available through load_tools when listed. For Git revision checks, load run_check if deferred and pass git with literal read-only arguments, such as rev-parse HEAD.");
     }
     system.push_str("\n\n");
     system.push_str(communication::BASE);
+    if extensions.verify_code_completion && workspace.is_some() && !input.plan && !background {
+        system.push_str("\nFor substantial Code edits, identify the observable outcome and the focused check that would establish it before changing files. Report the scope of the check and any remaining gap.");
+    }
     if output_workspace.is_some() {
         system.push_str("\nUse read_artifact to review a prior deliverable by filename, then save a newly named version. Chat artifacts are saved in this chat's output area and shown beside the conversation. Once created, tell the user what is ready to preview.");
     }
@@ -751,7 +792,8 @@ pub async fn run_session(
     if steering.is_some() {
         system.push_str("\nThe user may send a follow-up while you are working. Follow their latest request and use completed tool results as evidence. Earlier assistant text can be an interrupted draft.");
     }
-    if !extensions.personal_context.trim().is_empty()
+    if workspace.is_some()
+        || !extensions.personal_context.trim().is_empty()
         || !extensions.project_references.is_empty()
         || !extensions.project_guidance.is_empty()
         || !extensions.attachments.is_empty()
@@ -860,6 +902,11 @@ pub async fn run_session(
         tools.push(subagent::code_spec());
         system.push_str(" Use delegate_code for independent code changes when a Git project is attached. Issue consecutive delegation calls in one response to work in parallel. Give each editor a self-contained assignment with relevant relative paths. Each editor starts from committed HEAD in a separate worktree. Its patch requires the user's review. Keep delegated edits out of your own workspace changes and report which patches are available.");
     }
+    let task_progress = delegation.is_some() && extensions.defer_builtin_tools && !input.plan && !background;
+    if task_progress {
+        tools.push(task_progress::spec());
+        system.push_str("\nFor long Code tasks, record milestones when progress or strategy changes materially. Resume at the first unfinished step when it still serves the latest request. Verify progress notes against tool results before claiming success.");
+    }
     let preview_workspace =
         workspace.filter(|_| !input.plan && !extensions.chat_only && host.preview_available());
     if preview_workspace.is_some() {
@@ -895,7 +942,33 @@ pub async fn run_session(
         extensions.context_window,
         extensions.context_checkpoint.clone(),
         history,
+        extensions.workspace_history_start,
     );
+    if workspace.is_some() {
+        context.preserve_code_evidence();
+    }
+    let automatic_fresh = extensions.auto_code_context
+        && code_journal.as_ref().is_some_and(code_journal::Journal::has_unfinished_progress)
+        && context.should_resume_fresh(history);
+    if extensions.fresh_code_context || automatic_fresh {
+        context.start_fresh(history.len());
+        if automatic_fresh {
+            let russian = input.prompt.chars().any(|character| matches!(character, 'А'..='я' | 'ё' | 'Ё'));
+            host.emit(Event::Progress { text: if russian {
+                "Сохранил прежнюю переписку и продолжил задачу из журнала в свежем контексте."
+            } else {
+                "Resuming from the task journal in a fresh context. The earlier messages are still in this chat."
+            }.into() });
+        }
+    }
+    if let Some(workspace) = workspace {
+        system.push_str("\nActive workspace: ");
+        system.push_str(&serde_json::to_string(workspace.path()).unwrap_or_default());
+        system.push_str(". Relative paths and commands start here.");
+        if extensions.workspace_history_start > 0 {
+            system.push_str(" Never infer the active workspace from past replies. For requested Git root or revision checks, gather fresh evidence here before reporting a blocker.");
+        }
+    }
     let base_system_length = system.len();
     let mut messages = vec![Message::System(system)];
     messages.extend_from_slice(history);
@@ -927,6 +1000,13 @@ pub async fn run_session(
     const COMPACTION_INTERVAL: usize = 12;
     const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
     let mut remaining = MODEL_REQUESTS;
+    let verify_code_completion = extensions.verify_code_completion
+        && workspace.is_some() && !input.plan && !background && !extensions.chat_only;
+    let mut completion_gate = code_completion::Gate::default();
+    let mut review_check: Option<independent_review::VerifiedCheck> = None;
+    let mut review_baseline = None;
+    let mut review_baseline_attempted = false;
+    let mut check_before_final = false;
     let mut section_requests = 24;
     let mut pause_after_empty_reply = false;
     let mut evidence_retry_for: Option<(String, &str)> = None;
@@ -935,6 +1015,9 @@ pub async fn run_session(
     let mut question_retry_for = None;
     let mut empty_reply_retry_for = None;
     let mut handoff_checkpoint_for = None;
+    let mut source_reads = workspace::SourceReads::default();
+    let mut check_results = code_journal.as_mut()
+        .map_or_else(workspace::CheckResults::default, |journal| journal.restore_checks(&current_input));
     let mut evaluation_retry_for = None;
     let mut visual_retry_for = None;
     let mut visual_shown_for = None;
@@ -1001,6 +1084,7 @@ pub async fn run_session(
         }
         if read_input != current_input {
             read_input = current_input.clone();
+            empty_history_search = chat_history::EmptySearchLimit::default();
             read_skills.clear();
             proposal_sources.clear();
         }
@@ -1051,10 +1135,11 @@ pub async fn run_session(
         let requested_pages = web_evidence::requested_public_pages(latest_user);
         let requested_page = requested_pages.iter().any(|url| !routes.attempted_page(url));
         let allow_search_candidate = !requested_page && web_evidence::requests_search_evidence(latest_user);
+        let current_public_fact = web_evidence::asks_for_current_public_fact(latest_user);
         let needs_lookup = routing_enabled
             && (requested_page || (!routes.lookup_attempted && extensions.web_search.is_some()
                 && !extensions.web_search_disabled
-                && web_evidence::asks_for_current_public_fact(latest_user)));
+                && current_public_fact));
         let russian_reply = latest_user.chars().any(|c| matches!(c, 'А'..='я' | 'ё' | 'Ё'));
         let draft_intent = (!input.plan && !has_files && !ask_first
             && output_choice.is_none() && previous_output.is_none() && preview_prompt.is_none()
@@ -1124,7 +1209,7 @@ pub async fn run_session(
             && !review_required && preview_prompt.is_none() && output_choice.is_none();
         let skill_review_answer = pending_skill_answer.take()
             .filter(|(id, _)| id == &current_input).map(|(_, answer)| answer);
-        let withhold_draft = background || skill_review_answer.is_some() || check_recurring_brief || review_required
+        let withhold_draft = completion_gate.has_edits() || background || skill_review_answer.is_some() || check_recurring_brief || review_required
             || brief_evaluation
             || ask_first
             || check_citations
@@ -1385,6 +1470,12 @@ pub async fn run_session(
             let end = answer.text.floor_char_boundary(answer.text.len().min(2048));
             review.push(Message::Assistant(Reply { text: answer.text[..end].into(), ..Reply::default() }));
             review.push(Message::User(include_str!("../prompts/skill-review.md").trim().into()));
+        }
+        if check_before_final {
+            let request = request.get_or_insert_with(|| provider_messages.to_vec());
+            if let Some(Message::System(text)) = request.first_mut() {
+                text.push_str("\nThe runtime has no successful check of the current edited files. Respect any request not to run checks. Otherwise inspect the last check outcome and run an appropriate authorized project check. Correct an in-scope defect if the output establishes it, then rerun the check. If a check cannot run, report that gap. Do not retry denied actions.");
+            }
         }
         let request = request.as_deref().unwrap_or(&provider_messages);
         if let Some(output) = output_choice
@@ -1662,6 +1753,10 @@ pub async fn run_session(
                 } else {
                     "This asks about a current fact. Use the appropriate authorized retrieval tool before answering. Keep any private context out of the query."
                 })
+            } else if routes.empty_public_search && routes.evidence.is_empty()
+                && current_public_fact
+            {
+                Ok(web_evidence::WebEvidence::unconfirmed(russian_reply))
             } else {
                 match routes.evidence.render(&reply.text) {
                     Ok(draft) if explains_discrepancy && !draft.citations.is_empty() => {
@@ -1706,6 +1801,19 @@ pub async fn run_session(
                     }
                 }
             }
+        }
+        let completion_pending = reply.calls.is_empty() && preview_prompt.is_none()
+            && workspace.is_some_and(|workspace| completion_gate.needs_check(workspace));
+        if completion_pending {
+            if remaining > 0 && completion_gate.request_retry() {
+                check_before_final = true;
+                let (latest, _) = latest_user_message(&messages);
+                deferred.automatic("run_check", "verification is missing or stale", &mut tools, latest, host);
+                host.emit(Event::Progress { text: if russian_reply { "Проверяю текущую версию правок.".into() } else { "Checking the current version of the changes.".into() } });
+                continue;
+            }
+            reply.anthropic_blocks.clear();
+            reply.text = completion_gate.final_notice(russian_reply).into();
         }
         let preview_text = if let Some(prompt) = &preview_prompt {
             if let Some(document) = web_output::document(&reply.text) {
@@ -1760,7 +1868,7 @@ pub async fn run_session(
                 }
                 return Err(EMPTY_REPLY.into());
             }
-            if review_required {
+            if review_required && !completion_pending {
                 let draft = preview_text.as_deref().unwrap_or(&reply.text);
                 let visual = visual_evidence.as_ref().filter(|(id, _)| id == &current_input)
                     .map(|(_, evidence)| evidence.as_str());
@@ -1768,6 +1876,8 @@ pub async fn run_session(
                     independent_review::Candidate {
                         id: &current_input, result: draft, visual,
                         workspace, artifacts: chat_output,
+                        check: review_check.as_ref().filter(|check| check.input == current_input),
+                        baseline: review_baseline.as_ref(),
                     }).await?;
                 reply.anthropic_blocks.clear();
                 host.emit(Event::Text { text: reply.text.clone() });
@@ -1782,7 +1892,7 @@ pub async fn run_session(
                 user_message_ids,
                 checkpoint: context.checkpoint(),
                 mode: communication.mode(),
-                paused: false,
+                paused: completion_pending,
             });
         }
         if !can_ask {
@@ -1824,7 +1934,7 @@ pub async fn run_session(
         let single_cited_delivery = reply.calls.len() == 1 && citation_instruction.is_some();
         let mut cited_delivery = None;
         let mut terminal_card_batch = reply.calls.iter().all(|call| chat_cards::is_visual(&call.name))
-            || (reply.calls.len() == 1 && matches!(reply.calls[0].name.as_str(), message_drafts::TOOL | "show_instructions" | translation::TOOL | quiz::TOOL));
+            || (reply.calls.len() == 1 && matches!(reply.calls[0].name.as_str(), message_drafts::TOOL | "show_instructions" | translation::TOOL | quiz::TOOL | chat_cards::LINKS | chat_cards::PRODUCTS | chat_cards::SPORTS | chat_cards::RECIPE));
         let unsent_schemas = deferred.hidden();
         // A replacement can only depend on instructions already returned to the model.
         let previously_read_skills = read_skills.clone();
@@ -1839,6 +1949,10 @@ pub async fn run_session(
         messages.push(Message::Assistant(reply));
         let mut repair_result = None;
         let mut visual_complete = false;
+        let mut sourced_card_complete = false;
+        let mut completed_phase = None;
+        let mut failed_phase = false;
+        let mut phase_explained = false;
 
         while let Some(call) = calls.next() {
             if let Some(log) = &mut recovery {
@@ -1901,6 +2015,13 @@ pub async fn run_session(
                 );
                 continue;
             }
+            if review_required && permitted && schema_sent && question_error.is_none()
+                && call.name == "replace_text" && !review_baseline_attempted
+                && let Some(workspace) = workspace
+            {
+                review_baseline_attempted = true;
+                review_baseline = workspace.review_snapshot(&cancel).await;
+            }
             host.emit(Event::ToolStarted {
                 id: call.id.clone(),
                 name: call.name.clone(),
@@ -1947,6 +2068,13 @@ pub async fn run_session(
                         }
                     }
                 }
+            } else if call.name == task_progress::TOOL && task_progress {
+                task_progress::record(&call.arguments).map_err(ToolFailure::from).and_then(|progress| {
+                    if let Some(journal) = &mut code_journal {
+                        journal.save(Some(&progress), &check_results)?;
+                    }
+                    Ok(progress)
+                })
             } else if call.name == result_route::TOOL && result_routing {
                 result_routes.select(&current_input, &call, &extensions, output_choice).map(|(result, writer)| {
                     if let Some(writer) = writer {
@@ -1959,8 +2087,20 @@ pub async fn run_session(
                     {
                         tools.push(spec);
                     }
+                    if let Some(writer) = writer
+                        && !tools.iter().any(|tool| tool.name == writer)
+                        && let Some(spec) = office::spec(writer)
+                    {
+                        tools.push(spec);
+                    }
                     result
                 })
+            } else if result_routing && matches!(call.name.as_str(), office::XLSX | office::PPTX)
+                && tools.iter().any(|tool| tool.name == call.name)
+                && let Some(output) = output_workspace.or(workspace)
+            {
+                office::save(&call, &mut result_routes, &current_input, output,
+                    workspace.is_some() && output_workspace.is_none(), host, &cancel).await
             } else if result_routing && document_tools::DocumentTurns::handles(&call.name)
                 && tools.iter().any(|tool| tool.name == call.name)
                 && let Some(output) = output_workspace.or(workspace)
@@ -1989,7 +2129,20 @@ pub async fn run_session(
                 chat_history::SEARCH | chat_history::READ | chat_history::RECENT
             ) {
                 if history_available {
-                    let result = chat_history::execute(&call, host, &cancel).await;
+                    let result = if call.name == chat_history::SEARCH {
+                        match empty_history_search.check(&call) {
+                            Ok(()) => {
+                                let result = chat_history::execute(&call, host, &cancel).await;
+                                if let Ok(text) = &result {
+                                    empty_history_search.observe(&call, text);
+                                }
+                                result
+                            }
+                            Err(error) => Err(error),
+                        }
+                    } else {
+                        chat_history::execute(&call, host, &cancel).await
+                    };
                     if verify_history
                         && result
                             .as_ref()
@@ -2087,9 +2240,10 @@ pub async fn run_session(
                         russian: russian_reply,
                     };
                     let (latest, _) = latest_user_message(&messages);
-                    chat_cards::show(&call, host, policy, latest)
+                    chat_cards::show(&call, host, policy, latest, &routes.evidence, &cancel).await
                         .map(|(result, complete)| {
                             visual_complete = complete;
+                            sourced_card_complete = complete && matches!(call.name.as_str(), chat_cards::LINKS | chat_cards::PRODUCTS | chat_cards::SPORTS);
                             if chat_cards::is_visual(&call.name) {
                                 visual_evidence = Some((current_input.clone(), call.arguments.clone()));
                             }
@@ -2174,7 +2328,7 @@ pub async fn run_session(
                             Ok(id) => {
                                 let surface_scope = routes.surface_scope(&id);
                                 let outcome = extension_runtime
-                                    .execute(&extensions, &messages, &call, host, &cancel, surface_scope.as_ref(), || {
+                                    .execute(&extensions, &messages, &call, host, &cancel, surface_scope.as_ref(), routes.operation(&id), || {
                                         routes.awaiting_approval(&id, host)
                                     })
                                     .await;
@@ -2185,7 +2339,7 @@ pub async fn run_session(
                         }
                     } else {
                         extension_runtime
-                            .execute(&extensions, &messages, &call, host, &cancel, None, || {})
+                            .execute(&extensions, &messages, &call, host, &cancel, None, None, || {})
                             .await
                     }
                 } else {
@@ -2283,8 +2437,8 @@ pub async fn run_session(
             } else if call.name == "read_file"
                 && let Some(workspace) = workspace
             {
-                let read = || {
-                    workspace::read_project_file(workspace, &call, &extensions.linked_folders)
+                let mut read = || {
+                    workspace::read_project_file(workspace, &call, &extensions.linked_folders, &mut source_reads, context.compacted_this_turn())
                         .or_else(|error| {
                             workspace::project_reference(&extensions.project_files, &call)
                                 .ok_or(error)
@@ -2296,6 +2450,43 @@ pub async fn run_session(
                     read()
                 }
                 .map_err(ToolFailure::from)
+            } else if call.name == "run_check"
+                && let Some(workspace) = workspace
+            {
+                let before = completion_gate.before_check(workspace, &call);
+                let review_version = if review_required && before.is_some() {
+                    workspace.review_version(&cancel).await
+                } else {
+                    None
+                };
+                let reuse = context.compacted_this_turn() || code_journal.as_ref().is_some_and(code_journal::Journal::resumed);
+                let result = check_results.run(workspace, &call, host, &cancel, &current_input, reuse).await;
+                match &result {
+                    Ok(output) => completion_gate.checked(workspace, &call, before, ToolStatus::Succeeded, output),
+                    Err(failure) => completion_gate.checked(workspace, &call, before, failure.status, &failure.detail),
+                }
+                if let Some(version) = review_version {
+                    if let Ok(output) = &result
+                        && output.starts_with("exit status: 0\n")
+                        && completion_gate.confirmed(workspace)
+                        && workspace.review_version(&cancel).await.as_deref() == Some(version.as_str())
+                    {
+                        review_check = Some(independent_review::VerifiedCheck {
+                            input: current_input.clone(), version,
+                            command: call.arguments.chars().take(1_000).collect(),
+                            output: output.chars().take(1_500).collect(),
+                        });
+                    } else {
+                        review_check = None;
+                    }
+                }
+                check_before_final = false;
+                if let Some(journal) = &mut code_journal
+                    && let Err(error) = journal.save(None, &check_results)
+                {
+                    host.emit(Event::Progress { text: error });
+                }
+                result
             } else if let Some(workspace) = workspace {
                 workspace::execute(workspace, &call, host, &cancel).await
             } else {
@@ -2309,6 +2500,9 @@ pub async fn run_session(
                 deferred.automatic("replace_text", "preview repair is active", &mut tools, latest, host);
             }
             let (status, result) = tool_result::report(result);
+            if verify_code_completion && status == ToolStatus::Succeeded && call.name == "replace_text" && !repairs.pending() {
+                completion_gate.edited(&call);
+            }
             if call.name == skill_workflow::READ && status == ToolStatus::Succeeded
                 && let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments)
                 && let Some(id) = args["id"].as_str() {
@@ -2331,6 +2525,27 @@ pub async fn run_session(
             {
                 workspace.and_then(|workspace| requested_handoff(prompt, workspace, &call))
             } else { None };
+            if !background {
+                if call.name == communication::USER_MESSAGE && status == ToolStatus::Succeeded {
+                    phase_explained = true;
+                }
+                let phase = match call.name.as_str() {
+                    "read_file" => Some(("Чтение файлов завершено.", "Finished reading files.")),
+                    "web_search" => Some(("Поиск источников завершён.", "Finished searching for sources.")),
+                    "web_read" => Some(("Чтение источников завершено.", "Finished reading sources.")),
+                    "replace_text" => Some(("Правки внесены.", "Applied the edits.")),
+                    "run_check" => Some(("Команда проверки завершилась.", "The check command finished.")),
+                    _ => None,
+                };
+                if let Some(phase) = phase {
+                    if status == ToolStatus::Succeeded {
+                        completed_phase = Some(phase);
+                    } else {
+                        failed_phase = true;
+                    }
+                }
+            }
+
             host.emit(Event::ToolFinished {
                 id: call.id.clone(),
                 name: call.name,
@@ -2345,6 +2560,7 @@ pub async fn run_session(
             }
 
             if let Some(path) = checkpoint {
+                phase_explained = true;
                 let text = handoff_checkpoint(provider, prompt, &path, &result, &cancel).await?;
                 host.emit(Event::UserMessage { text });
                 handoff_checkpoint_for = Some(current_input.clone());
@@ -2375,6 +2591,17 @@ pub async fn run_session(
             remaining = MODEL_REQUESTS;
             continue;
         }
+        if !phase_explained && !terminal_card_batch {
+            let update = if failed_phase {
+                Some(("Одна из операций не удалась. Подробности есть в журнале действий.",
+                    "An operation failed. The activity log has details."))
+            } else {
+                completed_phase
+            };
+            if let Some((ru, en)) = update {
+                host.emit(Event::Progress { text: if russian_reply { ru } else { en }.into() });
+            }
+        }
         if let Some(answer) = skill_review_answer {
             host.emit(Event::Text { text: answer.text.clone() });
             messages.push(Message::Assistant(answer));
@@ -2391,6 +2618,8 @@ pub async fn run_session(
                     independent_review::Candidate {
                         id: &current_input, result: &verified.text, visual: None,
                         workspace, artifacts: chat_output,
+                        check: review_check.as_ref().filter(|check| check.input == current_input),
+                        baseline: review_baseline.as_ref(),
                     }).await?
             } else {
                 verified.text
@@ -2411,7 +2640,7 @@ pub async fn run_session(
             && !communication.independent_review()
             && (!hold_visual || visual_shown_for.as_ref().is_some_and(|(input, _)| input == &current_input))
             && preview_prompt.is_none()
-            && !check_citations
+            && (!check_citations || sourced_card_complete)
             && !needs_lookup
             && pending_delivery.is_none()
             && !waiting_for_output
@@ -2521,7 +2750,7 @@ async fn handoff_checkpoint(
 fn read_file_tool() -> ToolSpec {
     ToolSpec {
         name: "read_file",
-        description: "Read a UTF-8 file or list a directory in the workspace. Use '.' for the root or a project-relative path. For a truncated result, pass its next character offset.",
+        description: "Read a UTF-8 file or list a directory in the workspace. Use '.' for the root or a project-relative path. Active workspace file excerpts show original line numbers, which are not part of the file contents. For a truncated result, pass its next character offset.",
         schema: json!({"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0}},"required":["path"],"additionalProperties":false}),
     }
 }
@@ -2567,7 +2796,7 @@ fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "run_check",
-            description: "Request permission to run a project check or test. Supply the executable and literal arguments separately, without shell syntax.",
+            description: "Request permission to run a project check or test. Supply the executable and literal arguments separately, without shell syntax. Continue with the recorded result when the same pytest command already passed and its inputs are unchanged.",
             schema: json!({"type":"object","properties":{"executable":{"type":"string"},"args":{"type":"array","items":{"type":"string"}}},"required":["executable","args"],"additionalProperties":false}),
         },
     ]
@@ -3077,6 +3306,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn routed_office_files_are_reopened_before_delivery() {
+        let reply = |id: &str, name: &str, arguments: serde_json::Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: arguments.to_string() }],
+            ..Reply::default()
+        };
+        let provider = ScriptedProvider::new([
+            reply("excel-route", result_route::TOOL, json!({"destination":"artifact","format":"xlsx","reason":"Workbook requested"})),
+            reply("excel", office::XLSX, json!({"route_id":"result-1","name":"orders.xlsx","sheets":[
+                {"name":"Orders","rows":[["Month","Orders","Is actual","Note"],["January",120,true,null],["February",180,false,"=1+1"]]},
+                {"name":"Summary","rows":[["Total",300]]}
+            ]})),
+            reply("slides-route", result_route::TOOL, json!({"destination":"artifact","format":"pptx","reason":"Presentation requested"})),
+            reply("slides", office::PPTX, json!({"route_id":"result-2","name":"orders.pptx","slides":[
+                {"title":"Orders & outlook","bullets":["January < February","300 orders total"]},
+                {"title":"Next steps","bullets":["Verify the trend"]}
+            ]})),
+            Reply { text: "Both files are ready.".into(), ..Reply::default() },
+        ]);
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let host = VisualHost::default();
+        run_session(&provider, None, &[], TurnInput { id: "office".into(),
+            prompt: "Save both an Excel workbook and a PowerPoint presentation.".into(), plan: false,
+        }, &host, CancellationToken::new(), Extensions {
+            artifact_workspace: Some(workspace), context_window: Some(32_768), ..Extensions::default()
+        }).await.unwrap();
+        let events = host.0.lock().unwrap();
+        for (name, method) in [("orders.xlsx", ArtifactCheckMethod::ParseXlsx), ("orders.pptx", ArtifactCheckMethod::ParsePptx)] {
+            let passed = events.iter().position(|event| matches!(event, Event::ArtifactChecked {
+                path, method: actual, status: ArtifactCheckStatus::Passed, .. } if path == name && *actual == method)).unwrap();
+            let delivered = events.iter().position(|event| matches!(event, Event::ArtifactAvailable { path } if path == name)).unwrap();
+            assert!(passed < delivered);
+        }
+        let folder = directory.path().join(artifacts::ARTIFACT_DIRECTORY);
+        let workbook = std::fs::read(folder.join("orders.xlsx")).unwrap();
+        let slides = std::fs::read(folder.join("orders.pptx")).unwrap();
+        use calamine::Reader;
+        let mut reader = calamine::Xlsx::new(std::io::Cursor::new(&workbook)).unwrap();
+        assert_eq!(reader.sheet_names(), ["Orders", "Summary"]);
+        let data = reader.worksheet_range("Orders").unwrap();
+        assert_eq!(data[(1, 1)], calamine::Data::Float(120.0));
+        assert_eq!(data[(1, 2)], calamine::Data::Bool(true));
+        assert_eq!(data[(2, 3)], calamine::Data::String("=1+1".into()));
+        assert_eq!(office::presentation_text(&slides).unwrap(), [
+            vec!["Orders & outlook", "January < February", "300 orders total"],
+            vec!["Next steps", "Verify the trend"],
+        ]);
+        if let Some(output) = std::env::var_os("ANNACODE_OFFICE_FIXTURES") {
+            let output = std::path::PathBuf::from(output);
+            std::fs::write(output.join("orders.xlsx"), workbook).unwrap();
+            std::fs::write(output.join("orders.pptx"), slides).unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn routed_word_tools_create_and_edit_without_overwriting_the_attachment() {
         let output_dir = tempfile::tempdir().unwrap();
         let output = Workspace::open(output_dir.path()).unwrap();
@@ -3206,7 +3490,7 @@ mod tests {
         assert_eq!(turn.mode, TaskMode::PrepareOnly);
         let messages = turn.messages;
         assert_eq!(std::fs::read_to_string(file).unwrap(), "old value");
-        assert!(messages.iter().any(|message| matches!(message, Message::Tool { id, result } if id == "read" && result == "old value")));
+        assert!(messages.iter().any(|message| matches!(message, Message::Tool { id, result } if id == "read" && result == "File: settings.txt\n1 | old value")));
         assert!(messages.iter().any(|message| matches!(message, Message::Tool { id, result } if id == "edit" && result.starts_with("Tool error: Preparation mode"))));
         let events = host.0.lock().unwrap();
         let start = events
@@ -3296,6 +3580,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn switched_workspace_uses_current_root_without_replaying_old_tool_errors() {
+        let project = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(project.path()).unwrap();
+        std::fs::write(project.path().join("AGENTS.md"), "Current repository instructions.").unwrap();
+        let old_history = vec![
+            Message::User("Audit the storage tests.".into()),
+            Message::Assistant(Reply {
+                text: "The dashboard is the active workspace.".into(),
+                calls: vec![ToolCall { id: "old-read".into(), name: "read_file".into(), arguments: "{}".into() }],
+                ..Reply::default()
+            }),
+            Message::Tool { id: "old-read".into(), result: "Stale access denial from the dashboard.".into() },
+        ];
+        let provider = ScriptedProvider::new([
+            Reply {
+                calls: vec![ToolCall { id: "current-read".into(), name: "read_file".into(),
+                    arguments: json!({"path":"AGENTS.md"}).to_string() }],
+                ..Reply::default()
+            },
+            Reply { text: "Read the current repository instructions.".into(), ..Reply::default() },
+        ]);
+        let turn = run_session(
+            &provider, Some(&workspace), &old_history,
+            TurnInput { id: "recheck".into(), prompt: "Check the repository after switching.".into(), plan: false },
+            &ReviewTrace::default(), CancellationToken::new(),
+            Extensions { workspace_history_start: old_history.len(), ..Extensions::default() },
+        ).await.unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (request, _) in requests.iter() {
+            assert!(matches!(&request[0], Message::System(text)
+                if text.contains(&workspace.path().display().to_string())
+                && text.contains("Audit the storage tests.")
+                && text.contains("Current repository instructions.")));
+            assert!(!request.iter().any(|message| matches!(message,
+                Message::Tool { id, .. } if id == "old-read"
+            ) || matches!(message, Message::Assistant(reply) if reply.text.contains("dashboard"))));
+        }
+        assert!(matches!(&requests[1].0[3], Message::Tool { id, result }
+            if id == "current-read" && result.contains("Current repository instructions.")));
+        assert!(matches!(&turn.messages[2], Message::Tool { id, .. } if id == "old-read"));
+    }
+
+    #[tokio::test]
     async fn workspace_absolute_paths_are_scoped_before_calling_the_provider() {
         let parent = tempfile::tempdir().unwrap();
         let current = parent.path().join("current");
@@ -3313,16 +3641,42 @@ mod tests {
             TurnInput { id: "path".into(), prompt, plan: false }, &host, CancellationToken::new(), Extensions::default());
         let reply = run(format!("Изучи {}", outside.display())).await.unwrap();
         assert!(matches!(reply.last(), Some(Message::Assistant(reply))
-            if reply.text.contains("другом репозитории") && reply.text.contains("neighbor")));
+            if reply.text.contains("другой репозиторий") && reply.text.contains("neighbor")));
         assert!(provider.requests.lock().unwrap().is_empty());
+        assert!(host.0.lock().unwrap().iter().any(|event| matches!(event,
+            Event::WorkspaceSwitchSuggested { path } if std::path::Path::new(path) == neighbor.canonicalize().unwrap()
+        )));
 
         run(format!("Read `{}`.", inside.display())).await.unwrap();
         assert!(provider.requests.lock().unwrap()[0].0.iter().any(|message|
             matches!(message, Message::User(text) if text == "Read `local file.md`.")));
-        for (path, expected) in [(inside, Ok("Local source")), (outside, Err("The file resolves outside the workspace."))] {
+        for (path, expected) in [(inside, Ok("File: local file.md\n1 | Local source")), (outside, Err("The file resolves outside the workspace."))] {
             let call = ToolCall { id: "read".into(), name: "read_file".into(), arguments: json!({"path": path}).to_string() };
-            assert_eq!(workspace::read_project_file(&workspace, &call, &Default::default()).as_deref().map_err(String::as_str), expected);
+            assert_eq!(workspace::read_project_file(&workspace, &call, &Default::default(), &mut Default::default(), false).as_deref().map_err(String::as_str), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn code_turn_supplies_citation_guidance_and_numbered_tool_evidence() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("settings.txt"), "Scope\nDefault timeout: 15s\n").unwrap();
+        let workspace = Workspace::open(project.path()).unwrap();
+        let provider = ScriptedProvider::new([
+            Reply { calls: vec![ToolCall { id: "read".into(), name: "read_file".into(),
+                arguments: json!({"path": "settings.txt"}).to_string() }], ..Reply::default() },
+            Reply { text: "The default timeout is 15s. [Default timeout](settings.txt#L2)".into(), ..Reply::default() },
+        ]);
+        let host = ReviewTrace::default();
+        let history = run_with_extensions(&provider, Some(&workspace), &[], TurnInput {
+            id: "evidence".into(), prompt: "Read settings.txt and report the timeout from that file.".into(), plan: false,
+        }, &host, CancellationToken::new(), Extensions::default()).await.unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert!(requests.iter().all(|(messages, _)| matches!(&messages[0], Message::System(text)
+            if text.contains("place the supporting Markdown file link immediately after each substantial claim"))));
+        assert!(matches!(requests[1].0.last(), Some(Message::Tool { id, result })
+            if id == "read" && result == "File: settings.txt\n1 | Scope\n2 | Default timeout: 15s\n"));
+        assert!(matches!(history.last(), Some(Message::Assistant(reply))
+            if reply.text.contains("[Default timeout](settings.txt#L2)")));
     }
 
     #[tokio::test]
@@ -3350,7 +3704,7 @@ mod tests {
             Event::WorkspaceInspection { sources, .. } if sources == &["README.md"]
         )));
         let call = ToolCall { id: "read".into(), name: "read_file".into(), arguments: json!({"path":"docs"}).to_string() };
-        assert_eq!(workspace::read_project_file(&workspace, &call, &Default::default()).unwrap(), "api.md");
+        assert_eq!(workspace::read_project_file(&workspace, &call, &Default::default(), &mut Default::default(), false).unwrap(), "api.md");
     }
 
     #[tokio::test]
@@ -3531,24 +3885,286 @@ mod tests {
         async fn approve(&self, _: Permission) -> bool { panic!("review must never request write access") }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn code_completion_suppresses_unverified_drafts_and_accepts_a_fresh_check() {
+        use std::{os::unix::fs::PermissionsExt, sync::atomic::{AtomicUsize, Ordering}};
+
+        struct CompletionHost {
+            events: Mutex<Vec<Event>>,
+            checks: AtomicUsize,
+            deny: bool,
+        }
+
+        impl Host for CompletionHost {
+            fn emit(&self, event: Event) { self.events.lock().unwrap().push(event); }
+            async fn approve(&self, permission: Permission) -> bool {
+                if permission.title == "Run project command" {
+                    self.checks.fetch_add(1, Ordering::SeqCst);
+                    !self.deny
+                } else {
+                    true
+                }
+            }
+        }
+
+        for (case, expected, reads) in [
+            ("pass", "Current check passed.", 1),
+            ("repair", "Current check passed.", 2),
+            ("decline", "remain unverified", 1),
+            ("fail", "the check did not pass", 1),
+            ("zero", "no confirmed successful check", 1),
+            ("stale", "no confirmed successful check", 1),
+            ("no-check", "no confirmed successful check", 0),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let workspace = Workspace::open(directory.path()).unwrap();
+            let runner = directory.path().join("python3");
+            std::fs::write(directory.path().join("note.txt"), "Old").unwrap();
+            let script = match case {
+                "repair" => "#!/bin/sh\nif [ \"$(cat note.txt)\" != Fixed ]; then printf '1 failed\\n'; exit 1; fi\nprintf '1 passed\\n'\n",
+                "fail" => "#!/bin/sh
+printf '1 failed\n'
+exit 1
+",
+                "zero" => "#!/bin/sh
+printf 'no tests ran\n'
+",
+                "stale" => "#!/bin/sh
+printf 'Changed after check' > note.txt
+printf '1 passed\n'
+",
+                _ => "#!/bin/sh
+printf '1 passed\n'
+",
+            };
+            std::fs::write(&runner, script).unwrap();
+            std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let tool = |name: &str, arguments: Value| Reply {
+                calls: vec![ToolCall { id: name.into(), name: name.into(), arguments: arguments.to_string() }],
+                ..Reply::default()
+            };
+            let mut replies = vec![
+                tool("read_file", json!({"path":"note.txt"})),
+                tool("replace_text", json!({"path":"note.txt","before":"Old","after":"New"})),
+                Reply { text: "PREMATURE DONE".into(), ..Reply::default() },
+            ];
+            if case != "no-check" {
+                replies.push(tool("run_check", json!({"executable":"env","args":[runner,"-m","pytest"]})));
+                if case == "repair" {
+                    replies.push(tool("replace_text", json!({"path":"note.txt","before":"New","after":"Fixed"})));
+                    replies.push(tool("run_check", json!({"executable":"env","args":[runner,"-m","pytest"]})));
+                }
+            }
+            replies.push(Reply { text: "Current check passed.".into(), ..Reply::default() });
+            let provider = ScriptedProvider::new(replies);
+            let host = CompletionHost { deny: case == "decline", events: Mutex::default(), checks: AtomicUsize::new(0) };
+            let turn = run_session(&provider, Some(&workspace), &[], TurnInput {
+                id: case.into(), prompt: "Update note.txt.".into(), plan: false,
+            }, &host, CancellationToken::new(), Extensions {
+                verify_code_completion: true, context_window: Some(64_000), ..Extensions::default()
+            }).await.unwrap();
+            assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains(expected)), "{case}");
+            assert!(host.events.lock().unwrap().iter().all(|event|
+                !matches!(event, Event::Text { text } if text.contains("PREMATURE DONE"))), "{case}");
+            assert_eq!(host.checks.load(Ordering::SeqCst), reads, "{case}");
+            assert_eq!(turn.paused, !matches!(case, "pass" | "repair"), "{case}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn code_journal_resumes_after_process_kill_without_repeating_pytest() {
+        use std::{os::unix::fs::PermissionsExt, process::{Command, Stdio}, time::{Duration, Instant}};
+
+        struct JournalHost {
+            ready: Option<std::path::PathBuf>,
+            allow: bool,
+        }
+
+        impl Host for JournalHost {
+            fn emit(&self, event: Event) {
+                if let Some(ready) = &self.ready
+                    && matches!(event, Event::ToolFinished { name, status: ToolStatus::Succeeded, .. }
+                        if name == task_progress::TOOL)
+                {
+                    std::fs::write(ready, "saved").unwrap();
+                    loop { std::thread::park(); }
+                }
+            }
+
+            async fn approve(&self, _: Permission) -> bool {
+                assert!(self.allow, "A reusable check must not request approval.");
+                true
+            }
+        }
+
+        async fn run_check_turn(root: &std::path::Path, resume: bool, expect_reuse: bool, fresh: bool, auto: bool) -> (TurnHistory, ScriptedProvider) {
+            let workspace = Workspace::open(&root.join("project")).unwrap();
+            let runner = std::env::var_os("ANNACODE_CODE_JOURNAL_REAL_PYTEST")
+                .map(std::path::PathBuf::from).unwrap_or_else(|| workspace.path().join("python3"));
+            let reply = |id: &str, name: &str, arguments: Value| Reply {
+                calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: arguments.to_string() }],
+                ..Reply::default()
+            };
+            let mut replies = vec![
+                reply("discover", "load_tools", json!({"names":["run_check","record_task_progress"]})),
+                reply("pytest", "run_check", json!({"executable":"env","args":[runner,"-m","pytest","-q","test_recovery.py"]})),
+            ];
+            if resume {
+                replies.push(reply("next-step", "read_file", json!({"path":"replica.txt"})));
+            } else {
+                replies.push(reply("save", task_progress::TOOL, json!({
+                    "goal":"Audit deadline handling",
+                    "steps":[
+                        {"title":"Run pytest","status":"reported_done","evidence":"1 passed"},
+                        {"title":"Inspect replica apply","status":"pending"}
+                    ]
+                })));
+            }
+            replies.push(Reply { text: "Audit checkpoint handled.".into(), ..Reply::default() });
+            let provider = ScriptedProvider::new(replies);
+            let host = JournalHost { ready: (!resume).then(|| root.join("ready")), allow: !expect_reuse };
+            let previous = [
+                Message::User("OLDER_TRANSCRIPT_SENTINEL".into()),
+                Message::Assistant(Reply { text: if auto { "OLDER_DRAFT_SENTINEL ".repeat(5_000) } else { "OLDER_DRAFT_SENTINEL".into() }, ..Reply::default() }),
+            ];
+            let history = if resume { &previous[..] } else { &[][..] };
+            let turn = run_session(&provider, Some(&workspace), history, TurnInput {
+                id: if resume { "second" } else { "first" }.into(),
+                prompt: if fresh { "/resume fresh" } else if resume { "/resume" } else { "Start the deadline audit" }.into(),
+                plan: false,
+            }, &host, CancellationToken::new(), Extensions {
+                defer_builtin_tools: true, context_window: Some(64_000),
+                code_journal: Some((root.join("journal.json"), "fixture-model".into())),
+                resume_code_journal: resume,
+                fresh_code_context: fresh,
+                auto_code_context: auto,
+                ..Extensions::default()
+            }).await.unwrap();
+            (turn, provider)
+        }
+
+        const CHILD_ROOT: &str = "ANNACODE_CODE_JOURNAL_KILL_TEST_ROOT";
+        if let Some(root) = std::env::var_os(CHILD_ROOT) {
+            let _ = run_check_turn(std::path::Path::new(&root), false, false, false, false).await;
+            panic!("The process should have been stopped at the saved progress event.");
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let project = root.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let runner = project.join("python3");
+        std::fs::write(project.join("replica.txt"), "replica fixture: 24").unwrap();
+        std::fs::write(project.join("test_recovery.py"), concat!(
+            "from pathlib import Path\n",
+            "def test_fixture():\n",
+            "    with Path('../execution-count').open('a') as log:\n",
+            "        log.write('run\\n')\n",
+            "    assert Path('replica.txt').read_text() == 'replica fixture: 24'\n",
+        )).unwrap();
+        std::fs::write(&runner, "#!/bin/sh
+printf 'run\n' >> ../execution-count
+printf '1 passed\n'
+").unwrap();
+        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::code_journal_resumes_after_process_kill_without_repeating_pytest"])
+            .env(CHILD_ROOT, root).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+        let expires = Instant::now() + Duration::from_secs(8);
+        while !root.join("ready").exists() && Instant::now() < expires {
+            if child.try_wait().unwrap().is_some() { break; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let saved = root.join("ready").exists();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(saved, "The original process did not durably save progress before stopping.");
+        assert!(!can_resume_code_task(&root.join("journal.json"), &project, "other-model"));
+
+        let (regular, regular_provider) = run_check_turn(root, true, true, false, false).await;
+        assert!(serde_json::to_string(&regular_provider.requests.lock().unwrap()[0].0).unwrap().contains("OLDER_TRANSCRIPT_SENTINEL"));
+        let (resumed, provider) = run_check_turn(root, true, true, true, false).await;
+        assert!(provider.requests.lock().unwrap()[0].0.iter().any(|message| matches!(message,
+            Message::System(text) if text.contains("Inspect replica apply") && text.contains("\"first_unfinished\":1"))));
+        assert!(!serde_json::to_string(&provider.requests.lock().unwrap()[0].0).unwrap().contains("OLDER_TRANSCRIPT_SENTINEL"));
+        assert!(serde_json::to_string(&resumed.messages).unwrap().contains("OLDER_TRANSCRIPT_SENTINEL"));
+        let checkpoint = serde_json::from_str(&serde_json::to_string(&resumed.checkpoint).unwrap()).unwrap();
+        let recovered = context::Context::new(Some(64_000), checkpoint, &resumed.messages, 0);
+        let mut next = vec![Message::System("Continuation".into())];
+        next.extend(resumed.messages.clone());
+        assert!(!serde_json::to_string(&recovered.project(&next).unwrap()).unwrap().contains("OLDER_TRANSCRIPT_SENTINEL"));
+        let result = |history: &TurnHistory| history.messages.iter().find_map(|message| match message {
+            Message::Tool { id, result } if id == "pytest" => Some(result.clone()),
+            _ => None,
+        }).unwrap();
+        assert!(result(&resumed).contains("Reused a successful pytest run"));
+        assert_eq!(result(&regular), result(&resumed));
+        let (automatic, automatic_provider) = run_check_turn(root, true, true, false, true).await;
+        assert!(!serde_json::to_string(&automatic_provider.requests.lock().unwrap()[0].0).unwrap().contains("OLDER_DRAFT_SENTINEL"));
+        assert_eq!(result(&regular), result(&automatic));
+        assert!(resumed.messages.iter().any(|message| matches!(message,
+            Message::Tool { id, result } if id == "next-step" && result.contains("replica fixture: 24"))));
+        assert_eq!(std::fs::read_to_string(root.join("execution-count")).unwrap(), "run\n");
+
+        std::fs::write(project.join("changed.txt"), "new workspace input").unwrap();
+        let (changed, _) = run_check_turn(root, true, false, true, false).await;
+        assert!(!result(&changed).contains("Reused a successful pytest run"));
+        assert_eq!(std::fs::read_to_string(root.join("execution-count")).unwrap(), "run\nrun\n");
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn long_turn_compacts_tool_history_and_finishes_without_another_user_message() {
+        use std::{os::unix::fs::PermissionsExt, sync::atomic::{AtomicUsize, Ordering}};
+
+        #[derive(Default)]
+        struct CompactionHost {
+            events: Mutex<Vec<Event>>,
+            approvals: AtomicUsize,
+        }
+        impl Host for CompactionHost {
+            fn emit(&self, event: Event) { self.events.lock().unwrap().push(event); }
+            async fn approve(&self, _: Permission) -> bool {
+                self.approvals.fetch_add(1, Ordering::SeqCst) == 0
+            }
+        }
+
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("evidence.txt"), "verified marker\n".repeat(90)).unwrap();
         let workspace = Workspace::open(directory.path()).unwrap();
-        let reads = (0..12).map(|round| Reply {
-            calls: vec![ToolCall {
+        let runner = directory.path().join("python3");
+        std::fs::write(&runner, "#!/bin/sh\nprintf '1 passed\\n'\n").unwrap();
+        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let check = |id: &str| ToolCall {
+            id: id.into(), name: "run_check".into(),
+            arguments: json!({"executable":"env", "args":[runner, "-m", "pytest"]}).to_string(),
+        };
+        let reads = (0..12).map(|round| {
+            let mut calls = vec![ToolCall {
                 id: format!("read-{round}"),
                 name: "read_file".into(),
                 arguments: json!({"path":"evidence.txt"}).to_string(),
-            }],
-            ..Reply::default()
+            }];
+            if round == 0 {
+                calls.push(check("original-check"));
+            }
+            Reply { calls, ..Reply::default() }
         });
         let provider = ScriptedProvider::new(reads.chain([
             Reply { text: "Read evidence.txt and preserved the verified marker.".into(), ..Reply::default() },
+            Reply {
+                calls: vec![ToolCall {
+                    id: "cached-read".into(),
+                    name: "read_file".into(),
+                    arguments: json!({"path":"evidence.txt","offset":16}).to_string(),
+                }, check("cached-check")],
+                ..Reply::default()
+            },
             Reply { text: "Finished the original task.".into(), ..Reply::default() },
         ]));
-        let host = ReviewTrace::default();
+        let host = CompactionHost::default();
         let turn = run_session(
             &provider, Some(&workspace), &[],
             TurnInput { id: "first".into(), prompt: "Read evidence.txt without changing it.".into(), plan: false },
@@ -3559,11 +4175,11 @@ mod tests {
         assert!(turn.checkpoint.is_some());
         assert_eq!(turn.messages.iter().filter(|message| matches!(message, Message::User(_))).count(), 1);
         assert_eq!(turn.messages.iter().filter(|message| matches!(message,
-            Message::Tool { result, .. } if result.contains("verified marker"))).count(), 12);
+            Message::Tool { result, .. } if result.contains("verified marker"))).count(), 13);
         assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
             if reply.text == "Finished the original task."));
         let requests = provider.requests.lock().unwrap();
-        assert_eq!(requests.len(), 14);
+        assert_eq!(requests.len(), 15);
         assert!(!requests[11].1.is_empty());
         assert!(requests[12].1.is_empty());
         assert!(!requests[13].1.is_empty());
@@ -3573,7 +4189,16 @@ mod tests {
             Message::Tool { id, .. } if id == "read-11")));
         assert!(!requests[13].0.iter().any(|message| matches!(message,
             Message::Tool { id, .. } if id == "read-0")));
-        assert!(host.0.lock().unwrap().iter().any(|event| matches!(event, Event::ContextCompacted { .. })));
+        assert!(requests[14].0.iter().any(|message| matches!(message,
+            Message::Tool { id, result } if id == "cached-read"
+                && result.contains("Reused the unchanged file snapshot")
+                && result.contains("2 | verified marker"))));
+        assert!(requests[14].0.iter().any(|message| matches!(message,
+            Message::Tool { id, result } if id == "cached-check"
+                && result.starts_with("[Reused a successful pytest run")
+                && result.contains("exit status: 0\n1 passed"))));
+        assert_eq!(host.approvals.load(Ordering::SeqCst), 1);
+        assert!(host.events.lock().unwrap().iter().any(|event| matches!(event, Event::ContextCompacted { .. })));
     }
 
     #[tokio::test]
@@ -3777,7 +4402,7 @@ mod tests {
                 prompt: "Please update the estimate for this same invoice. Assume nine units.".into(),
             },
             &host, CancellationToken::new(),
-            Extensions { allow_skill_proposals: true, defer_builtin_tools: true, ..Default::default() },
+            Extensions { allow_skill_proposals: true, defer_builtin_tools: true, context_window: Some(32_768), ..Default::default() },
         ).await.unwrap();
         let requests = provider.requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
@@ -3938,6 +4563,36 @@ mod tests {
         assert!(events.iter().any(|event| matches!(event, Event::ToolFinished { id, result, .. } if id == "load" && result.contains("options"))));
         assert_eq!(events.iter().filter(|event| matches!(event, Event::ChatCard { .. })).count(), 1);
         assert!(events.iter().any(|event| matches!(event, Event::ChatCard { caption: None, .. })));
+    }
+
+    #[tokio::test]
+    async fn dashboard_discloses_its_schema_and_emits_a_native_card() {
+        let arguments = json!({
+            "title":"Orders", "dimensions":["Region"],
+            "metrics":[{"label":"Orders","aggregate":"sum"}],
+            "rows":[{"labels":["North"],"values":[5]},{"labels":["South"],"values":[8]}],
+            "charts":[{"title":"Orders by region","dimension":0,"metric":0,"style":"bar"}],
+            "caption":{"complete":true}
+        });
+        let provider = ScriptedProvider::new([Reply {
+            calls: vec![ToolCall {
+                id: "dashboard".into(), name: chat_cards::DASHBOARD.into(),
+                arguments: arguments.to_string(),
+            }],
+            ..Reply::default()
+        }]);
+        let host = VisualHost::default();
+        run_session(&provider, None, &[], TurnInput {
+            id: "dashboard".into(), prompt: "Сделай дашборд прямо в чате.".into(), plan: false,
+        }, &host, CancellationToken::new(), Extensions {
+            defer_builtin_tools: true, context_window: Some(32_768), ..Default::default()
+        }).await.unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].1.contains(&chat_cards::DASHBOARD));
+        assert!(host.0.lock().unwrap().iter().any(|event| matches!(
+            event, Event::ChatCard { card: chat_cards::ChatCard::Dashboard(_), .. }
+        )));
     }
 
     #[tokio::test]
@@ -4185,21 +4840,29 @@ mod tests {
                     }],
                     ..Reply::default()
                 },
-                Reply { text: "The requested fact could not be verified.".into(), ..Reply::default() },
+                Reply { text: unverified.into(), ..Reply::default() },
             ]);
             let host = WebSearchTrace::default();
             let turn = run_session(
                 &provider, None, &[], TurnInput { id: "fresh".into(), prompt: prompt.into(), plan: false },
                 &host, CancellationToken::new(),
-                Extensions { source_routing: true, web_search: Some(search), ..Extensions::default() },
+                Extensions { source_routing: true, web_search: Some(search), context_window: Some(32_768), ..Extensions::default() },
             ).await.unwrap();
             assert!(request.await.unwrap().contains(&format!("q={}", query.replace(' ', "+"))));
             assert!(!turn.messages.iter().any(|message| matches!(message, Message::Assistant(reply) if reply.text.contains(unverified))));
             let events = host.0.lock().unwrap();
             assert!(!events.iter().any(|event| matches!(event, Event::Text { text } if text.contains(unverified))));
-            let search = events.iter().position(|event| matches!(event, Event::ToolFinished { name, .. } if name == web_search::TOOL)).unwrap();
+            let search = events.iter().position(|event| {
+                let Event::ToolFinished { name, status: ToolStatus::Succeeded, result, .. } = event else {
+                    return false;
+                };
+                name == web_search::TOOL && serde_json::from_str::<serde_json::Value>(result)
+                    .is_ok_and(|payload| payload["results"] == json!([]))
+            }).expect("successful search with zero results");
             let answer = events.iter().position(|event| matches!(event, Event::Text { text } if text.contains("could not be verified"))).unwrap();
             assert!(search < answer);
+            let Some(Message::Assistant(reply)) = turn.messages.last() else { panic!("expected final answer") };
+            assert_eq!(reply.text, "The requested fact could not be verified.");
         }
     }
 
@@ -4228,6 +4891,30 @@ mod tests {
             source_routing: true, web_search_disabled: true, defer_builtin_tools: true,
             context_window: Some(32_768), ..Extensions::default()
         }
+    }
+
+    #[tokio::test]
+    async fn opened_link_collection_is_delivered_as_the_final_card() {
+        let tool = |id: &str, name: &str, arguments: serde_json::Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: arguments.to_string() }],
+            ..Reply::default()
+        };
+        let provider = ScriptedProvider::new([
+            tool("read", routing::WEB_READ, json!({"url": OFFICIAL})),
+            tool("load", deferred_tools::LOAD, json!({"names": [chat_cards::LINKS]})),
+            tool("links", chat_cards::LINKS, json!({
+                "title": "Official reading", "links": [{"title":"March register", "source":1}], "complete":true
+            })),
+        ]);
+        let host = VisualHost::default();
+        public_web::with_fixture_pages(citation_fixture(), run_session(
+            &provider, None, &[], TurnInput { id: "links".into(),
+                prompt: format!("Open {OFFICIAL} and show a verified link collection."), plan: false },
+            &host, CancellationToken::new(), citation_extensions(),
+        )).await.unwrap();
+        let events = host.0.lock().unwrap();
+        assert_eq!(events.iter().filter(|event| matches!(event,
+            Event::ChatCard { card: chat_cards::ChatCard::LinkCollection(_), .. })).count(), 1);
     }
 
     #[tokio::test]
@@ -4864,7 +5551,7 @@ mod tests {
                 },
                 &host,
                 CancellationToken::new(),
-                Extensions::default(),
+                Extensions { context_window: Some(32_768), ..Extensions::default() },
             )
             .await
             .unwrap();
@@ -5412,6 +6099,7 @@ mod tests {
             CancellationToken::new(),
             Extensions {
                 personal_context: "Parent only preferences".into(),
+                context_window: Some(32_768),
                 ..Extensions::default()
             },
         )
@@ -5523,7 +6211,7 @@ mod tests {
                         [
                             ("slow", "Slow report"),
                             ("fast", "Tool error: Fast Explorer failed"),
-                            ("barrier", "value"),
+                            ("barrier", "File: value.txt\n1 | value"),
                             ("third", "Third report"),
                             (
                                 "over-limit",

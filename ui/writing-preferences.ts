@@ -21,6 +21,11 @@ function uniqueScope(text: string): WritingScope | undefined {
 
 export function writingPreferenceCommand(text: string) {
   // Whole-message commands keep quoted text, mixed requests and temporary edits out of durable settings.
+  const scopedBrevity = /^в (рабочих письмах|личных письмах|рабочих сообщениях) всегда пиши (?:короче|кратко)\.?$/iu.exec(text.trim());
+  if (scopedBrevity) {
+    const scope = uniqueScope(scopedBrevity[1]);
+    if (scope) return { scope, preference: text.trim(), russian: true };
+  }
   const match = /^(запомни|remember)\s*[:,]\s*([^\r\n]+)$/iu.exec(text.trim());
   if (!match) return;
   const preference = match[2].trim();

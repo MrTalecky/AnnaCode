@@ -70,7 +70,7 @@ pub(super) fn launch(
     connection: providers::Connection,
     turn: DesktopTurnInput,
     skill: Option<String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !valid_task_id(&session_id)
         || !valid_task_id(&turn.task.id)
         || turn.incognito
@@ -88,13 +88,13 @@ pub(super) fn launch(
     if let Some(s) = store.sessions.get(&session_id) {
         s.ensure_unarchived()?;
         if s.delivered_jobs.contains(&turn.task.id) {
-            return Err("This background task has already been delivered.".into());
+            return Ok(false);
         }
         if s.background_job
             .as_ref()
             .is_some_and(|job| job.id == turn.task.id)
         {
-            return Ok(());
+            return Ok(true);
         }
         if s.active.is_some()
             || s.background_job.is_some()
@@ -141,7 +141,7 @@ pub(super) fn launch(
         state.save(&store)?;
         let _ = fs::remove_dir_all(dir);
     }
-    result
+    result.map(|()| true)
 }
 
 fn spawn_supervisor(store_path: &Path, dir: &Path, lease: File) -> Result<(), String> {

@@ -1,6 +1,6 @@
 import type { BackgroundUpdate } from './desktop';
 import type { Chat, Entry } from './sessions';
-import { auditToolEvent, codeAuditId, codeAuditReport, pendingAuditTasks } from './code-audit';
+import { auditToolEvent, codeAuditId, codeAuditReport, pendingAuditTasks, shouldShowCodeAudit } from './code-audit';
 import type { CodeAuditEvidence } from './desktop';
 import type { TraceEntry, TraceStep } from './activity-trace';
 
@@ -13,6 +13,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   const steps: TraceStep[] = [];
   const files = new Set<string>();
   let outputTokens: number | undefined;
+  let workspace: string | undefined;
   let auditing = false;
   let evidence: CodeAuditEvidence | undefined;
   const auditTrace: TraceStep[] = [];
@@ -31,6 +32,9 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
       case 'tool_finished':
         steps.push({ id, kind: 'tool', name: event.name, callId: event.id, input: '', status: event.status, at: 0 });
         break;
+      case 'workspace_selected': workspace = event.path; break;
+      case 'workspace_switch_suggested': entries.push({ id, kind: 'workspace-switch', path: event.path }); break;
+      case 'external_action': entries.push({ id, kind: 'external-action', issue: event.issue, url: event.url }); break;
       case 'user_message': entries.push({ id, kind: 'agent-message', text: event.text, replyTo: job.id }); break;
       case 'chat_card': entries.push({ id, kind: 'chat-card', card: event.card, caption: event.caption }); break;
       case 'chat_artifact_available':
@@ -44,7 +48,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   if (job.answer) entries.push({ id: traceId + '-answer', kind: 'agent', text: job.answer, complete: true, replyTo: job.id, at });
   if (job.question) entries.push({ ...job.question, kind: 'decision' });
   const trace: TraceEntry = { id: traceId, kind: 'trace', startedAt: at, duration: Date.now() - at,
-    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : job.paused ? 'paused' : 'complete', steps, outputTokens };
+    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : job.paused ? 'paused' : 'complete', steps, outputTokens, workspace };
   const auditId = codeAuditId(job.id);
   const oldAudit = chat.entries.find(entry => entry.id === auditId);
   const existing = new Set(chat.entries.map(e => e.id));
@@ -53,7 +57,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   if (!existing.has(traceId)) transcript.push(trace);
   transcript.push(...entries.filter(e => !existing.has(e.id)));
   if (auditing && !job.done) transcript.push({ id: auditId, kind: 'code-audit', status: 'running', at: at });
-  if (job.done && evidence && !job.error && !job.question) {
+  if (job.done && evidence && !job.error && !job.question && shouldShowCodeAudit(steps, evidence.file_count)) {
     const currentInput = chat.entries.findIndex(entry => entry.id === job.id);
     const prior = pendingAuditTasks(currentInput < 0 ? chat.entries : chat.entries.slice(0, currentInput));
     transcript.push(oldAudit?.kind === 'code-audit' && oldAudit.status === 'complete' ? oldAudit

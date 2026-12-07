@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { LocateFixed, Minus, Plus } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { ArrowDown, ArrowRight, LocateFixed, Minus, Plus } from 'lucide-react';
 import type { DiagramLayout } from '../diagram-layout';
 import { diagramSnapshot } from '../diagram-svg';
 import { Button } from './arc/button/button';
@@ -17,8 +17,8 @@ export function useDiagramTheme(enabled: boolean) {
   return dark;
 }
 
-export function DiagramView({ layout, selected, select, dark }: {
-  layout: DiagramLayout; selected: string | null; select: (id: string | null) => void; dark: boolean;
+export function DiagramView({ layout, selected, select, dark, vertical, toggleDirection }: {
+  layout: DiagramLayout; selected: string | null; select: (id: string | null) => void; dark: boolean; vertical: boolean; toggleDirection: () => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -26,7 +26,8 @@ export function DiagramView({ layout, selected, select, dark }: {
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const [fit, setFit] = useState(1);
   const [zoom, setZoom] = useState(1);
-  const { svg } = useMemo(() => diagramSnapshot(layout, selected, dark, true), [layout, selected, dark]);
+  const gradientId = useId();
+  const { svg } = useMemo(() => diagramSnapshot(layout, selected, dark, gradientId), [layout, selected, dark, gradientId]);
   const node = layout.nodes.find(node => node.id === selected);
   const labels = new Map(layout.nodes.map(node => [node.id, node.label]));
   const connections = node ? layout.edges.filter(edge => edge.from === node.id || edge.to === node.id) : [];
@@ -35,7 +36,9 @@ export function DiagramView({ layout, selected, select, dark }: {
   useEffect(() => {
     const target = viewport.current;
     if (!target) return;
-    const adjust = () => setFit(Math.min(1.12, Math.max(.37, target.clientWidth / layout.width)));
+    const adjust = () => {
+      if (target.clientWidth > 0) setFit(Math.min(1.12, Math.max(1, target.clientWidth - 1) / layout.width));
+    };
     adjust();
     let frame = 0;
     const observer = new ResizeObserver(() => {
@@ -52,7 +55,10 @@ export function DiagramView({ layout, selected, select, dark }: {
   useLayoutEffect(() => {
     const id = keyboardNode.current;
     keyboardNode.current = null;
-    if (id) content.current?.querySelector<SVGElement>(`[data-node="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    if (!id) return;
+    const target = content.current?.querySelector<SVGElement>(`[data-node="${CSS.escape(id)}"]`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [svg]);
 
   function pick(target: EventTarget | null) {
@@ -75,6 +81,11 @@ export function DiagramView({ layout, selected, select, dark }: {
     }
   }
 
+  function inspectNode(id: string) {
+    keyboardNode.current = id;
+    select(id);
+  }
+
   function beginDrag(event: PointerEvent<HTMLDivElement>) {
     const target = viewport.current;
     if (!target || event.button !== 0 || event.pointerType === 'touch' ||
@@ -94,7 +105,13 @@ export function DiagramView({ layout, selected, select, dark }: {
 
   const scale = fit * zoom;
   return <section className="diagram-editor" aria-label="Interactive diagram">
-    <div className="diagram-canvas-tools" role="group" aria-label="Diagram zoom">
+    <div className="diagram-canvas-tools" role="group" aria-label="Diagram view controls">
+      <Button variant="ghost" size="sm" type="button" aria-label={vertical ? 'Switch to horizontal layout' : 'Switch to vertical layout'}
+        title={vertical ? 'Switch to horizontal layout' : 'Switch to vertical layout'} onClick={() => {
+          setZoom(1);
+          viewport.current?.scrollTo(0, 0);
+          toggleDirection();
+        }}>{vertical ? <ArrowRight size={15}/> : <ArrowDown size={15}/>}</Button>
       <Button variant="ghost" size="sm" type="button" aria-label="Zoom out" disabled={zoom <= .65}
         onClick={() => setZoom(value => Math.max(.65, value / 1.25))}><Minus size={15} /></Button>
       <Button variant="ghost" size="sm" type="button" aria-label="Fit diagram" onClick={() => {
@@ -106,19 +123,27 @@ export function DiagramView({ layout, selected, select, dark }: {
     </div>
     <div ref={viewport} className="diagram-canvas-scroll" tabIndex={0} role="region" aria-label="Diagram canvas"
       onPointerDown={beginDrag} onPointerMove={pan} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-      <div ref={content} className="diagram-canvas-content" style={{ width: Math.round(layout.width * scale) }}
+      <div ref={content} className="diagram-canvas-content" style={{ width: Math.floor(layout.width * scale) }}
         onClick={event => pick(event.target)} onKeyDown={keyboard}
         dangerouslySetInnerHTML={{ __html: svg }} />
     </div>
     {node ? <div className="diagram-inspector" aria-live="polite">
       <strong>{node.label}</strong>
       {node.detail && <p>{node.detail}</p>}
-      {children.length > 0 && <p>{children.map(child => child.label).join(' · ')}</p>}
+      {children.length > 0 && <div className="diagram-node-links">
+        {children.map(child => <button key={child.id} type="button" onClick={() => inspectNode(child.id)}>{child.label}</button>)}
+      </div>}
       {connections.length > 0 && <ul aria-label="Connections">
-        {connections.map((edge, index) => <li key={index}>
-          {labels.get(edge.from)} <span aria-hidden="true">{edge.kind === 'link' || edge.kind === 'power' || edge.kind === 'neutral' || edge.kind === 'ground' ? '—' : '→'}</span> {labels.get(edge.to)}
-          {edge.label && <span className="diagram-connection-label">{edge.label}</span>}
-        </li>)}
+        {connections.map((edge, index) => {
+          const outgoing = edge.from === node.id;
+          const destination = outgoing ? edge.to : edge.from;
+          const directed = !['link', 'power', 'neutral', 'ground'].includes(edge.kind ?? 'flow');
+          return <li key={index}>
+            <span aria-hidden="true">{directed ? outgoing ? '→' : '←' : '—'}</span>
+            <button type="button" onClick={() => inspectNode(destination)}>{labels.get(destination)}</button>
+            {edge.label && <span className="diagram-connection-label">{edge.label}</span>}
+          </li>;
+        })}
       </ul>}
     </div> : <p className="diagram-inspector-hint">Select a node to inspect its connections.</p>}
   </section>;

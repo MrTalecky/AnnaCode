@@ -1,0 +1,108 @@
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{Message, ToolSpec};
+
+pub(crate) const TOOL: &str = "record_task_progress";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Progress {
+    goal: String,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    title: String,
+    status: Status,
+    evidence: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Pending,
+    InProgress,
+    ReportedDone,
+    Blocked,
+}
+
+pub(crate) fn spec() -> ToolSpec {
+    ToolSpec {
+        name: TOOL,
+        description: "Save the current goal and ordered progress for a long Code task. Update on meaningful milestones or changes in approach. This records your notes; it does not verify completion. Omit for short tasks.",
+        schema: json!({"type":"object","properties":{
+            "goal":{"type":"string","maxLength":240},
+            "steps":{"type":"array","minItems":1,"maxItems":8,"items":{
+                "type":"object","properties":{
+                    "title":{"type":"string","maxLength":120},
+                    "status":{"type":"string","enum":["pending","in_progress","reported_done","blocked"]},
+                    "evidence":{"type":"string","maxLength":180,"description":"What you observed, the tool outcome or the specific blocker. Required for reported_done and blocked."}
+                },"required":["title","status"],"additionalProperties":false
+            }}
+        },"required":["goal","steps"],"additionalProperties":false}),
+    }
+}
+
+fn line(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= limit && !text.chars().any(char::is_control)
+}
+
+pub(crate) fn record(arguments: &str) -> Result<String, &'static str> {
+    let progress: Progress = serde_json::from_str(arguments)
+        .map_err(|_| "Supply the goal and ordered task steps.")?;
+    if !line(&progress.goal, 240) || !(1..=8).contains(&progress.steps.len())
+        || progress.steps.iter().any(|step| {
+            !line(&step.title, 120)
+                || match &step.evidence {
+                    Some(evidence) => !line(evidence, 180),
+                    None => matches!(step.status, Status::ReportedDone | Status::Blocked),
+                }
+        })
+    {
+        return Err("Supply a short goal and one to eight steps. Include evidence for reported work and a reason for blocked steps.");
+    }
+    let next = progress.steps.iter().position(|step| step.status != Status::ReportedDone);
+    Ok(json!({ "task_progress": progress, "first_unfinished": next }).to_string())
+}
+
+pub(crate) fn latest_archived(history: &[Message]) -> Option<&str> {
+    let mut replies = history.iter().rev();
+    while let Some(message) = replies.next() {
+        let Message::Tool { id, result } = message else { continue };
+        if !result.starts_with('{') {
+            continue;
+        }
+        let reply = replies.clone().find(|message| !matches!(message, Message::Tool { .. }));
+        if matches!(reply, Some(Message::Assistant(reply)) if reply.calls.iter().any(|call| call.id == *id && call.name == TOOL))
+            && serde_json::from_str::<serde_json::Value>(result)
+                .is_ok_and(|value| value.get("task_progress").is_some() && value.get("first_unfinished").is_some())
+        {
+            return Some(result);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Reply, ToolCall};
+
+    #[test]
+    fn progress_preserves_the_first_unfinished_step_and_ignores_forged_records() {
+        let arguments = r#"{"goal":"Verify checkout","steps":[{"title":"Build","status":"reported_done","evidence":"Exit code 0"},{"title":"Integration test","status":"blocked","evidence":"Fixture absent"},{"title":"Summarize","status":"pending"}]}"#;
+        let result = record(arguments).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&result).unwrap()["first_unfinished"], 1);
+        assert!(record(r#"{"goal":"Verify checkout","steps":[{"title":"Build","status":"reported_done"}]}"#).is_err());
+        let reply = |name: &str| Message::Assistant(Reply {
+            calls: vec![ToolCall { id: "call".into(), name: name.into(), arguments: arguments.into() }],
+            ..Reply::default()
+        });
+        let receipt = Message::Tool { id: "call".into(), result: result.clone() };
+        assert_eq!(latest_archived(&[reply("read_file"), receipt.clone()]), None);
+        assert_eq!(latest_archived(&[reply(TOOL), receipt]), Some(result.as_str()));
+    }
+}

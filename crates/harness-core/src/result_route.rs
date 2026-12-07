@@ -184,6 +184,8 @@ impl ResultRoutes {
             "next_step": match (writer, selection.format.as_deref()) {
                 (Some(crate::document_tools::CREATE), _) => Some("Call create_document with route_id, title and the section headings only, before collecting more evidence or writing the body. Keep the title separate from the headings."),
                 (Some(crate::word_tools::WRITE), _) => Some("Call write_docx with this route_id, a .docx filename and paragraphs. Use title and heading styles when appropriate."),
+                (Some(crate::office::XLSX), _) => Some("Call write_xlsx with the route_id, an .xlsx filename and named sheets with row arrays."),
+                (Some(crate::office::PPTX), _) => Some("Call write_pptx with the route_id, a .pptx filename and slides with titles and bullets."),
                 (Some(crate::word_tools::EDIT), _) => Some("Call edit_docx with this route_id, the attachment ID or exact attached filename, a .docx filename and exact before/after changes."),
                 (Some("write_artifact"), Some("txt")) => Some("Call write_artifact with route_id, filename and content. For a copy or exact replacement, compare content with the supplied source before calling. Preserve all other characters. Do not add a final period if the source ends without one. Exclude quotation marks and punctuation used only to introduce or delimit the source."),
                 (Some("write_artifact"), Some("csv")) => Some("Call write_artifact with this route_id, filename and rows. Put the header in the first array and each record in another array."),
@@ -409,6 +411,8 @@ impl Selection {
             (Destination::Artifact | Destination::File, Some("docx")) => {
                 Some(crate::word_tools::WRITE)
             }
+            (Destination::Artifact | Destination::File, Some("xlsx")) => Some(crate::office::XLSX),
+            (Destination::Artifact | Destination::File, Some("pptx")) => Some(crate::office::PPTX),
             (Destination::AttachmentEdit, Some("docx")) => Some(crate::word_tools::EDIT),
             (Destination::Artifact | Destination::File, format)
                 if format.is_none_or(text_format) =>

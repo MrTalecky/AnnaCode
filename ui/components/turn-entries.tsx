@@ -1,18 +1,21 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDown, BookOpen, Brain, CircleCheck, CircleX, CirclePause, FileText, Globe, Paintbrush, PenLine, Terminal, Wrench } from 'lucide-react';
-import { actionInProgress, thinkingLabel } from '../activity-phases';
-import type { Entry } from '../sessions';
+import { ArrowDown, SquareArrowOutUpRight, BookOpen, Brain, CircleCheck, CircleX, CirclePause, FileText, FolderOpen, Globe, Paintbrush, PenLine, Shield, Terminal, Wrench } from 'lucide-react';
+import { liveTurnPhase } from '../activity-phases';
+import { folderName, type Entry, type LiveChat } from '../sessions';
 import { fileAction, isEmptyReplyError, traceExtension, type TraceStep } from '../activity-trace';
 import { ChatContextChip } from './chat-context-chip';
 import ThoughtLine from './react-bits/ThoughtLine';
 import { TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from './shadcn/trace';
 import { TurnChanges } from './turn-changes';
+import type { SourceRange } from './highlighted-code';
+import { MessageLink } from './markdown-reply';
 import { Button } from './shadcn/button';
+import { shouldShowCodeAudit } from '../code-audit';
 import { TurnSources } from './turn-sources';
 
 const tokenCount = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
 
-function Activity({ code, entries, render, onProjectLink, journalId, openRequest, continuing }: { continuing?: string; journalId: string; openRequest?: object; code?: boolean; entries: Entry[]; onProjectLink?: (path: string) => void; render: (entry: Entry) => ReactNode }) {
+function Activity({ code, entries, render, onProjectLink, journalId, openRequest, continuing, live }: { live?: LiveChat; continuing?: string; journalId: string; openRequest?: object; code?: boolean; entries: Entry[]; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   const trace = entries.findLast(entry => entry.kind === 'trace');
   const steps = useMemo(() => entries.flatMap(entry => entry.kind === 'trace' ? entry.steps : []), [entries]);
   const running = trace?.outcome === 'running';
@@ -36,6 +39,7 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
     return () => window.clearInterval(timer);
   }, [running]);
   const seconds = Math.max(0, Math.round((trace?.duration ?? 0) / 1000));
+  const elapsedSeconds = Math.max(0, Math.round((now - (trace?.startedAt ?? now)) / 1000));
   const duration = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
   const outcome = trace?.outcome;
   const settled = outcome === 'complete' || outcome === 'prepared';
@@ -44,27 +48,30 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
     : outcome === 'canceled' || outcome === 'interrupted' ? 'Work stopped'
     : settled && seconds > 0 ? `Worked for ${duration}` : settled ? 'Work complete' : 'Activity';
   const FinishedIcon = settled ? CircleCheck : failed ? CircleX : outcome ? CirclePause : Brain;
-  const writing = running && trace?.steps.at(-1)?.kind === 'text';
-  const action = running && trace ? actionInProgress(trace.steps) : undefined;
-  const label = writing ? 'Writing response…' : action?.live ?? continuing ?? thinkingLabel(now - (trace?.startedAt ?? now));
-  const Icon = !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
+  const { action, approval, writing, label } = liveTurnPhase(live ?? { status: '', permission: null }, running ? trace : undefined, continuing);
+  const Icon = approval ? Shield : !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
     : action.icon === 'docs' ? BookOpen : action.icon === 'edit' ? PenLine : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
+  const emblem = <span className="anna-thinking" aria-hidden="true" />;
   return <div className="turn-metadata" id={journalId} ref={journal}>
     <TraceCollapsible className="finished-activity" data-code-activity={code || undefined} open={open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger aria-label={running ? label : undefined}>
-        {running ? <span className="agent-current-phase" key={label}>
-          {writing ? <><PenLine size={15} aria-hidden="true" />{label}</>
-            : <ThoughtLine working label={label} glyph={<Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
-                style={{ '--tl-font': 'var(--text-sm)' } as CSSProperties}/>}
+        {running ? <span className="agent-current-phase" data-live-turn-phase>
+          {writing ? <>{emblem}{label}</>
+            : <ThoughtLine working label={label} glyph={!approval && !action ? emblem : <Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
+                style={{ '--tl-font': 'var(--text-base)' } as CSSProperties}/>}
         </span> : <span className="agent-current-phase" key={finishedLabel} data-outcome={outcome}>
           <FinishedIcon size={15} aria-hidden="true" />{finishedLabel}
         </span>}
         {code && trace && <span className="code-turn-metrics">
-          {running && <span title="Elapsed time">{Math.max(0, Math.round((now - trace.startedAt) / 1000))}s</span>}
+          {trace.workspace && <span title={trace.workspace} aria-label={`Working directory: ${trace.workspace}`}>
+            <FolderOpen size={13} aria-hidden="true" />{folderName(trace.workspace)}
+          </span>}
+          {running && <span title="Elapsed time">{elapsedSeconds}s</span>}
           {typeof trace.outputTokens === 'number' && <span title={trace.outputTokens.toLocaleString() + ' output tokens'}>
             <ArrowDown size={12} aria-hidden="true" />{tokenCount.format(trace.outputTokens)} tokens
           </span>}
         </span>}
+        {!code && running && elapsedSeconds >= 15 && <span className="code-turn-metrics" title="Elapsed time">{elapsedSeconds}s</span>}
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>{open && entries.map(render)}</TraceCollapsibleContent>
     </TraceCollapsible>
@@ -98,34 +105,43 @@ function unfinishedReply(prompt: string, steps: TraceStep[], details = '') {
   return result.filter(Boolean).join('\n\n');
 }
 
-export function TurnEntries({ code, entries, render, onProjectLink, onChanges, onContinue }: { code?: boolean; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string) => void; render: (entry: Entry) => ReactNode }) {
+export function TurnEntries({ code, entries, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { live?: LiveChat; code?: boolean; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   const journalPrefix = useId();
   const [openRequest, setOpenRequest] = useState<{ id: string }>();
   const output: ReactNode[] = [];
   let turn: Entry[] = [];
+  const latestPrompt = entries.findLast(entry => entry.kind === 'user');
   const latestTrace = entries.findLast(entry => entry.kind === 'trace' && entry.outcome !== 'failed' && entry.outcome !== 'canceled');
   function flush() {
     if (!turn.length) return;
-    const activities = turn.filter(entry => ['thought', 'trace', 'tool', 'task-start'].includes(entry.kind));
+    const trace = turn.findLast(entry => entry.kind === 'trace');
+    const running = trace?.outcome === 'running';
+    const technicalNotes = new Set(turn.filter(entry => entry.kind === 'agent-message'
+      && trace?.steps.some(step => step.kind === 'progress' && step.text === entry.text)));
+    const updates = new Set(turn.filter(entry => !technicalNotes.has(entry)
+      && (entry.kind === 'agent-message' || entry.kind === 'task-start')));
+    const activities = turn.filter(entry => ['thought', 'trace', 'tool'].includes(entry.kind)
+      || (trace && !running && updates.has(entry)));
     const folded = new Set(activities);
     const steps = activities.flatMap(entry => entry.kind === 'trace' ? entry.steps : []);
     const prompt = turn[0]?.kind === 'user' ? turn[0].text : '';
-    const trace = activities.findLast(entry => entry.kind === 'trace');
     const journalId = `${journalPrefix}-${turn[0].id}`;
     const russian = /[А-Яа-яЁё]/u.test(prompt);
-    const showLiveBelow = trace?.outcome === 'running' && turn.some(entry => entry.kind === 'agent-message');
+    const showLiveBelow = running && updates.size > 0;
     const activity = activities.length > 0 && <Activity key={'activity-' + turn[0].id} code={code}
-      entries={activities} render={render} onProjectLink={onProjectLink} journalId={journalId}
+      entries={activities} live={trace?.outcome === 'running' ? live : undefined} render={render} onProjectLink={onProjectLink} journalId={journalId}
       openRequest={openRequest?.id === journalId ? openRequest : undefined}
       continuing={showLiveBelow ? russian ? 'Продолжаю работу…' : 'Continuing the task…' : undefined}/>;
+
+    const journalLink = <a className="turn-journal-link" href={`#${journalId}`} onClick={event => {
+      event.preventDefault();
+      setOpenRequest({ id: journalId });
+    }}>{russian ? 'Открыть журнал действий' : 'Open activity log'}</a>;
 
     function renderFailure(id: string, details?: string) {
       return <div key={id} className="turn-failure">
         {render({ id, kind: 'agent', text: unfinishedReply(prompt, steps, details) })}
-        {activities.length > 0 && <a className="turn-journal-link" href={`#${journalId}`} onClick={event => {
-          event.preventDefault();
-          setOpenRequest({ id: journalId });
-        }}>{/[А-Яа-яЁё]/u.test(prompt) ? 'Открыть журнал действий' : 'Open activity log'}</a>}
+        {activities.length > 0 && journalLink}
       </div>;
     }
     const audit = turn.findLast(entry => entry.kind === 'code-audit' && entry.status === 'complete');
@@ -134,34 +150,50 @@ export function TurnEntries({ code, entries, render, onProjectLink, onChanges, o
       evidence={audit?.status === 'complete' ? audit.report.changes : undefined} onOpenFile={onProjectLink} onChanges={onChanges}/>;
     let showedChanges = false;
     for (const entry of turn) {
+      if (technicalNotes.has(entry)) continue;
+      if (entry.kind === 'code-audit' && !shouldShowCodeAudit(steps, entry.status === 'complete' ? entry.report.changes?.file_count : 0)) continue;
       if (entry.kind === 'code-audit' && changes && !showedChanges) {
         output.push(changes);
         showedChanges = true;
       }
       if (entry.kind === 'error' && isEmptyReplyError(entry.text)) {
         output.push(renderFailure(entry.id, entry.text));
-      } else if (entry.kind === 'agent-message') {
-        output.push(<div key={entry.id} className="turn-interim">
-          <div className="turn-interim-label">{russian ? 'Промежуточный итог' : 'Progress update'}</div>
-          {render(entry)}
+      } else if (entry.kind === 'workspace-switch') {
+        if (onSwitchWorkspace && turn[0] === latestPrompt && entry.path !== activeWorkspace) {
+          output.push(<div key={entry.id}>
+            <Button variant="secondary" onClick={() => onSwitchWorkspace(entry.path, prompt)}>
+              {russian ? 'Открыть этот репозиторий в Code' : 'Open this repository in Code'}
+            </Button>
+          </div>);
+        }
+      } else if (entry.kind === 'external-action') {
+        const label = entry.issue
+          ? russian ? `Открыть комментарий в ${entry.issue}` : `Open comment in ${entry.issue}`
+          : russian ? 'Открыть результат действия' : 'Open action result';
+        output.push(<div key={entry.id} className="turn-external-action" role="status">
+          {entry.url ? <MessageLink href={entry.url}>
+            <SquareArrowOutUpRight size={14} aria-hidden="true" />{label}
+          </MessageLink> : <>
+            <span>{russian ? 'Сервис подтвердил действие без ссылки.' : 'The service confirmed the action without a link.'}</span>
+            {activities.length > 0 && journalLink}
+          </>}
         </div>);
+      } else if (running && updates.has(entry)) {
+        output.push(<div key={entry.id} className="turn-interim">{render(entry)}</div>);
       } else if (!folded.has(entry)) output.push(render(entry));
       else if (!showLiveBelow && entry === activities[0]) output.push(activity);
     }
-    if (trace?.outcome === 'paused') {
+    if (trace?.outcome === 'paused' || (code && trace?.outcome === 'interrupted')) {
       const label = russian ? 'Продолжить с этого места' : 'Continue from here';
       output.push(<div key={'paused-' + trace.id} className="turn-resume-actions">
-        <a className="turn-journal-link" href={`#${journalId}`} onClick={event => {
-          event.preventDefault();
-          setOpenRequest({ id: journalId });
-        }}>{russian ? 'Открыть журнал действий' : 'Open activity log'}</a>
+        {journalLink}
         {trace === latestTrace && onContinue && <Button variant="secondary" onClick={() => onContinue(label)}>{label}</Button>}
       </div>);
     }
     if (showLiveBelow) output.push(activity);
     if (changes && !showedChanges) output.push(changes);
-    const hasResult = turn.some(entry => ['artifact', 'browser-page', 'chat-card', 'error', 'decision', 'connector-suggestion'].includes(entry.kind)
-      || (entry.kind === 'agent' || entry.kind === 'agent-message') && entry.text.trim());
+    const hasResult = turn.some(entry => ['artifact', 'browser-page', 'chat-card', 'error', 'decision', 'connector-suggestion', 'external-action'].includes(entry.kind)
+      || entry.kind === 'agent' && entry.text.trim());
     if (trace?.outcome === 'complete' && !hasResult && trace.steps.some(step => step.kind === 'model')
       && !trace.steps.some(step => step.kind === 'steering')) {
       output.push(renderFailure('silent-' + trace.id));

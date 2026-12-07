@@ -1,0 +1,126 @@
+use std::collections::BTreeSet;
+
+use crate::{ToolCall, ToolStatus, Workspace, workspace::Check};
+
+#[derive(Default)]
+pub(crate) struct Gate {
+    paths: BTreeSet<String>,
+    receipt: Option<u64>,
+    retry_used: bool,
+    state: State,
+}
+
+#[derive(Default)]
+enum State {
+    #[default]
+    Missing,
+    Failed,
+    Declined,
+    Unverified,
+}
+
+impl Gate {
+    pub fn has_edits(&self) -> bool {
+        !self.paths.is_empty()
+    }
+
+    pub fn edited(&mut self, call: &ToolCall) {
+        let path = serde_json::from_str::<serde_json::Value>(&call.arguments)
+            .ok().and_then(|value| value["path"].as_str().map(str::to_owned));
+        if let Some(path) = path {
+            self.paths.insert(path);
+            self.receipt = None;
+            self.state = State::Missing;
+        }
+    }
+
+    pub fn before_check(&self, workspace: &Workspace, call: &ToolCall) -> Option<u64> {
+        (self.has_edits() && verification_command(call).is_some())
+            .then(|| workspace.completion_fingerprint(self.paths.iter().map(String::as_str)))
+            .flatten()
+    }
+
+    pub fn checked(&mut self, workspace: &Workspace, call: &ToolCall, before: Option<u64>, status: ToolStatus, output: &str) {
+        let Some(kind) = verification_command(call).filter(|_| self.has_edits()) else { return; };
+        let lower = output.to_ascii_lowercase();
+        let zero_tests = lower.lines().any(|line| {
+            line.contains("no tests ran") || line.contains("no tests to run")
+                || line.contains("running 0 tests") || line.contains("test result: ok. 0 passed")
+        });
+        let tests_ran = lower.lines().any(has_nonzero_test_summary);
+        let no_tests = (zero_tests || kind == CheckKind::Pytest) && !tests_ran;
+        let reused = output.starts_with("[Reused a successful pytest run");
+        if (status == ToolStatus::PermissionDenied || reused) && !self.needs_check(workspace) {
+            return;
+        }
+        self.receipt = before.filter(|fingerprint| {
+            status == ToolStatus::Succeeded && !no_tests
+                && output.starts_with("exit status: 0\n")
+                && workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) == Some(*fingerprint)
+        });
+        self.state = match status {
+            ToolStatus::PermissionDenied => State::Declined,
+            ToolStatus::Succeeded => State::Unverified,
+            _ => State::Failed,
+        };
+    }
+
+    pub fn needs_check(&self, workspace: &Workspace) -> bool {
+        self.has_edits() && self.receipt.is_none_or(|fingerprint| {
+            workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) != Some(fingerprint)
+        })
+    }
+
+    pub fn confirmed(&self, workspace: &Workspace) -> bool {
+        self.has_edits() && !self.needs_check(workspace)
+    }
+
+    pub fn request_retry(&mut self) -> bool {
+        if self.retry_used || matches!(self.state, State::Declined) {
+            return false;
+        }
+        self.retry_used = true;
+        true
+    }
+
+    pub fn final_notice(&self, russian: bool) -> &'static str {
+        match (&self.state, russian) {
+            (State::Declined, true) => "Правки сохранены. Запуск проверки отклонён, поэтому результат изменений остаётся неподтверждённым.",
+            (State::Declined, false) => "Changes were saved. Permission to run the check was declined, so the changes remain unverified.",
+            (State::Failed, true) => "Правки сохранены, но проверка не прошла. Последний результат команды доступен в журнале действий.",
+            (State::Failed, false) => "Changes were saved, but the check did not pass. The last command result is in the activity log.",
+            (_, true) => "Правки сохранены. Для текущей версии изменённых файлов нет подтверждённой успешной проверки.",
+            (_, false) => "Changes were saved. There is no confirmed successful check for the current version of the edited files.",
+        }
+    }
+}
+
+fn has_nonzero_test_summary(line: &str) -> bool {
+    line.split_once(" passed").and_then(|(prefix, _)| prefix.split_whitespace().last())
+        .and_then(|count| count.parse::<u32>().ok()).is_some_and(|count| count > 0)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckKind {
+    Pytest,
+    Project,
+}
+
+fn verification_command(call: &ToolCall) -> Option<CheckKind> {
+    let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
+    let args: Vec<_> = check.args.iter().map(String::as_str).collect();
+    let direct_pytest = matches!((check.executable.as_str(), args.as_slice()),
+        ("pytest", _) | ("python" | "python3", ["-m", "pytest", ..]));
+    let env_pytest = check.executable == "env" && matches!(args.as_slice(),
+        [program, "-m", "pytest", ..] if std::path::Path::new(program).file_name()
+            .and_then(|path| path.to_str()).is_some_and(|name| name.starts_with("python")));
+    if direct_pytest || env_pytest {
+        return Some(CheckKind::Pytest);
+    }
+    matches!((check.executable.as_str(), args.as_slice()),
+        ("cargo", ["test" | "check" | "clippy" | "build", ..])
+        | ("go" | "swift", ["test" | "build", ..])
+        | ("npm" | "pnpm" | "yarn", ["test", ..] | ["run", "test" | "build" | "lint" | "typecheck", ..])
+        | ("make", ["test" | "check", ..])
+    ).then_some(CheckKind::Project)
+}

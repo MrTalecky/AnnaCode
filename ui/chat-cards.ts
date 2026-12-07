@@ -1,11 +1,25 @@
+export type NumericAxis = { scale?: 'linear' | 'log'; min?: number | null; max?: number | null };
+
 export type ChartCard = {
   kind: 'chart';
   title: string;
-  style: 'line' | 'bar' | 'scatter';
+  style: 'line' | 'bar' | 'scatter' | 'candlestick';
+  x_axis?: NumericAxis;
+  y_axis?: NumericAxis;
+  candles?: { label: string; open: number; high: number; low: number; close: number }[];
   x_label: string | null;
   y_label: string | null;
   labels: string[] | null;
   series: { name: string; values: number[]; x_values: number[] | null }[];
+};
+
+export type DashboardCard = {
+  kind: 'dashboard';
+  title: string;
+  dimensions: string[];
+  metrics: { label: string; unit?: string | null; aggregate: 'sum' | 'average' }[];
+  rows: { labels: string[]; values: number[] }[];
+  charts: { title: string; dimension: number; metric: number; style: 'line' | 'bar' }[];
 };
 
 export type ItineraryCard = {
@@ -46,6 +60,7 @@ export type DiagramNode = {
 export type DiagramEdge = {
   from: string;
   to: string;
+  primary?: boolean;
   kind?: 'flow' | 'link' | 'signal' | 'feedback' | 'power' | 'neutral' | 'ground';
   label?: string;
 };
@@ -134,9 +149,33 @@ export type SkillProposalCard = { kind: 'skill_proposals'; proposals: SkillPropo
 export function skillMarkdown(draft: SkillProposal) {
   return `---\nname: ${draft.name}\ndescription: ${JSON.stringify(draft.description)}\n---\n\n${draft.instructions.trim()}\n`;
 }
-export type ChatCard = SkillProposalCard | QuizCard | TranslationCard | InstructionCard | VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
+type SourceLink = { url: string; source: string };
+export type ProductsCard = {
+  kind: 'products'; title: string; view: 'comparison' | 'carousel'; criteria: string[];
+  items: ({ name: string; price?: string | null; thumbnail?: string; values: (string | null)[] } & SourceLink)[];
+};
+export type SportsCard = SourceLink & {
+  kind: 'sports'; title: string; as_of: string;
+  results: { home: string; away: string; score?: string | null; status: string }[];
+  standings: { position: number; team: string; played: number; points: number }[];
+  statistics?: (SourceLink & { title: string; rows: { label: string; home: string; away: string }[] })[];
+};
+export type RecipeCard = {
+  kind: 'recipe'; title: string; servings: number;
+  ingredients: { name: string; quantity?: number | null; unit?: string | null; note?: string | null }[];
+  steps: string[];
+};
+export type DomainCard = ProductsCard | SportsCard | RecipeCard;
+export type LinkCollectionCard = {
+  kind: 'link_collection'; title: string; links: { title: string; source: string; url: string }[];
+};
+export type ChatCard = DomainCard | LinkCollectionCard | DashboardCard | SkillProposalCard | QuizCard | TranslationCard | InstructionCard | VisualCard | ItineraryCard | WeatherCard | ImageGalleryCard | DraftCard;
 
 export function chartData(card: ChartCard): [string[], (string | number)[][]] {
+  if (card.style === 'candlestick') {
+    return [[card.x_label || 'Period', 'Open', 'High', 'Low', 'Close'],
+      (card.candles ?? []).map(({ label, open, high, low, close }) => [label, open, high, low, close])];
+  }
   if (card.labels) {
     return [[card.x_label || 'Category', ...card.series.map(series => series.name)],
       card.labels.map((label, index) => [label, ...card.series.map(series => series.values[index])])];
@@ -193,6 +232,37 @@ function cardBodyMarkdown(card: ChatCard) {
         escape(variant.body), variant.tradeoff && escape(variant.tradeoff)].filter(Boolean).join('\n\n'))]
       .join('\n\n');
   }
+  if (card.kind === 'products') return [
+    `## ${escape(card.title)}`,
+    table([['Product', 'Price', ...card.criteria], card.items.map(item => [item.name, item.price ?? '—', ...item.values.map(value => value ?? '—')])]),
+    ...card.items.map(item => `- [${escape(item.name)} · ${escape(item.source)}](<${item.url}>)`),
+  ].join('\n\n');
+  if (card.kind === 'sports') return [
+    `## ${escape(card.title)}`, escape(card.as_of),
+    card.results.length ? table([['Home', 'Score', 'Away', 'Status'], card.results.map(row => [row.home, row.score ?? '—', row.away, row.status])]) : '',
+    card.standings.length ? table([['Position', 'Team', 'Played', 'Points'], card.standings.map(row => [row.position, row.team, row.played, row.points])]) : '',
+    ...(card.statistics ?? []).map(match => [
+      `### ${escape(match.title)}`,
+      table([['Metric', 'Home', 'Away'], match.rows.map(row => [row.label, row.home, row.away])]),
+      `[${escape(match.source)}](<${match.url}>)`,
+    ].join('\n\n')),
+    `[${escape(card.source)}](<${card.url}>)`,
+  ].filter(Boolean).join('\n\n');
+  if (card.kind === 'recipe') return [
+    `## ${escape(card.title)} · ${card.servings}`,
+    card.ingredients.map(item => '- ' + [item.name, item.quantity, item.unit, item.note].filter((value): value is string | number => value != null && value !== '').map(escape).join(' ')).join('\n'),
+    card.steps.map((step, index) => `${index + 1}. ${escape(step)}`).join('\n'),
+  ].join('\n\n');
+  if (card.kind === 'link_collection') return [
+    `## ${escape(card.title)}`,
+    ...(card.links.map(link => `- [${escape(link.title)}](<${link.url}>) · ${escape(link.source)}`)),
+  ].join('\n');
+  if (card.kind === 'dashboard') return `## ${escape(card.title)}
+
+${table([
+    [...card.dimensions, ...card.metrics.map(metric => metric.unit ? `${metric.label} (${metric.unit})` : metric.label)],
+    card.rows.map(row => [...row.labels, ...row.values]),
+  ])}`;
   if (card.kind === 'chart') return `## ${escape(card.title)}\n\n${table(chartData(card))}`;
   if (card.kind === 'diagram') {
     const graph = diagramGraph(card);

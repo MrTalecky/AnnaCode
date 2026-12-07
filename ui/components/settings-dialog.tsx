@@ -3,7 +3,7 @@ import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
 import type { Chat } from '../sessions';
-import { contextLimit, preferenceChoices, writingProfileLimit, type WorkspacePreferences } from '../workspace-preferences';
+import { contextLimit, paletteRoles, palettes, preferenceChoices, writingProfileLimit, type PaletteRole, type WorkspacePreferences } from '../workspace-preferences';
 import { writingPreferenceLimit, writingScopes, type WritingScope } from '../writing-preferences';
 import { AppUpdates, type useAppUpdates } from './app-updates';
 import { AnimatedChoices } from './animated-choices';
@@ -23,7 +23,7 @@ const braveSearch: CredentialTarget = { kind: 'brave_search' };
 
 const sections = [
   { id: 'profile', label: 'Profile', icon: UserRound, search: 'name local account avatar' },
-  { id: 'appearance', label: 'Appearance', icon: Palette, search: 'theme fonts interface response transcript width motion contrast accessibility dark light' },
+  { id: 'appearance', label: 'Appearance', icon: Palette, search: 'theme palette accent colors fonts interface response transcript width motion contrast accessibility dark light' },
   { id: 'assistant', label: 'Assistant', icon: Sparkles, search: 'instructions memory preferences personalization writing profile tone import export' },
   { id: 'models', label: 'Models & API keys', icon: Settings2, search: 'model connection provider key endpoint ollama anthropic openai context code brave search web' },
   { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn, search: 'tokens requests sessions models limits telemetry consumption billing cost' },
@@ -60,6 +60,21 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
   </SettingRow>;
   return <><h3>General</h3>
     <SettingRow title="Theme"><AnimatedChoices choices={themes} value={theme} label="Theme" onChange={onTheme} /></SettingRow>
+    <SettingRow title="Color palette" description="Choose the colors for actions, links, and your messages.">
+      <Select label="Color palette" value={preferences.palette}
+        options={[...Object.entries(palettes).map(([value, { label }]) => ({ value, label })), { value: 'custom', label: 'Custom' }]}
+        onValueChange={palette => onPreferences({ palette: palette as WorkspacePreferences['palette'] })} />
+    </SettingRow>
+    <div className="appearance-colors" aria-label="Palette colors">
+      {(Object.keys(paletteRoles) as PaletteRole[]).map(role => <label key={role}>
+        <input type="color" aria-label={paletteRoles[role]} value={(preferences.palette === 'custom' ? preferences.customPalette : palettes[preferences.palette])[role]}
+          onChange={event => {
+            const current = preferences.palette === 'custom' ? preferences.customPalette : palettes[preferences.palette];
+            onPreferences({ palette: 'custom', customPalette: { action: current.action, links: current.links, messages: current.messages, [role]: event.currentTarget.value } });
+          }} />
+        <span>{paletteRoles[role]}</span>
+      </label>)}
+    </div>
     {(['fontSize', 'interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
     <h3>Accessibility</h3>{(['motion', 'contrast'] as const).map(draw)}
   </>;

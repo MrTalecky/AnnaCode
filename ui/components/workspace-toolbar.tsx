@@ -2,7 +2,7 @@ import { InlineName } from './inline-name';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useState, type ReactNode } from 'react';
 import type { ProjectPane } from './changes-panel';
-import { Activity, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, Layers3, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
+import { Activity, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
 import { ChatActionsMenu, type ChatAction, type ChatMenuData } from '../components';
 import { folderName, type Chat, type Mode, type ModeAttention, type View } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
@@ -109,7 +109,6 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
   });
   return <header className="workspace-toolbar">
     <div className="toolbar-navigation">
-      <span className="brand-mark" role="img" aria-label="AnnieCode" title="AnnieCode"><Layers3 size={15} aria-hidden="true" /></span>
       <Button className="toolbar-icon" size="sm" variant="ghost" type="button" aria-label={sidebarLabel} title={sidebarLabel}
         aria-controls="workspace-sidebar" aria-expanded={!sidebarHidden} onClick={onSidebar}>
         <PanelLeft size={16} aria-hidden="true" />

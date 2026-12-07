@@ -241,6 +241,7 @@ pub(crate) struct RouteRuntime {
     pending_mcp_discovery: BTreeMap<String, String>,
     pub(crate) lookup_attempted: bool,
     pub(crate) built_in_public_attempted: bool,
+    pub(crate) empty_public_search: bool,
     pub(crate) evidence: crate::web_evidence::WebEvidence,
     evidence_candidates: Vec<String>,
     attempted_pages: HashSet<reqwest::Url>,
@@ -306,6 +307,7 @@ impl RouteRuntime {
             pending_mcp_discovery: BTreeMap::new(),
             lookup_attempted: false,
             built_in_public_attempted: false,
+            empty_public_search: false,
             evidence: Default::default(),
             evidence_candidates: Vec::new(),
             attempted_pages: HashSet::new(),
@@ -355,6 +357,9 @@ impl RouteRuntime {
         } else {
             "\nWhen asked to find a public source, check a reference, or verify a current public fact, use route_source with source public_web and operation search. Set target to a short query without private details. Open an exact public URL directly with web_read. If you select a route, execute its next_tool before answering. If results conflict, verify against the authority for the fact."
         });
+        let research_time = extensions.public_research_time
+            .unwrap_or_else(|| chrono::Local::now().fixed_offset());
+        system.push_str(&public_research_clock(research_time));
         system.push_str(include_str!("../prompts/web-research.md"));
         system.push_str(include_str!("../prompts/surface-selection.md"));
         system.push_str("\nUse separate routes for mixed sources. Preserve any explicitly chosen browser. Use browser routes for rendering, sign-in or interaction.");
@@ -663,6 +668,10 @@ impl RouteRuntime {
         Ok(args.route_id)
     }
 
+    pub(crate) fn operation(&self, id: &str) -> Option<Operation> {
+        self.plans.get(id).map(|plan| plan.request.operation)
+    }
+
     pub(crate) fn surface_scope(&self, id: &str) -> Option<SurfaceScope<'_>> {
         let plan = self.plans.get(id)?;
         if let Some(binding) = &plan.capability.profile.file_write {
@@ -701,6 +710,7 @@ impl RouteRuntime {
         self.pending_mcp_discovery.clear();
         self.lookup_attempted = false;
         self.built_in_public_attempted = false;
+        self.empty_public_search = false;
         self.evidence = Default::default();
         self.evidence_candidates.clear();
         self.attempted_pages.clear();
@@ -885,6 +895,7 @@ impl RouteRuntime {
                 && let Ok(value) = serde_json::from_str::<serde_json::Value>(result)
                 && let Some(results) = value["results"].as_array()
             {
+                self.empty_public_search = results.is_empty();
                 self.evidence_candidates = results.iter()
                     .filter_map(|hit| hit["url"].as_str())
                     .filter(|url| url.len() <= 400)
@@ -1071,8 +1082,28 @@ fn parse<T: for<'de> Deserialize<'de>>(arguments: &str) -> Result<T, ToolFailure
     serde_json::from_str(arguments).map_err(|_| "Invalid source routing arguments.".into())
 }
 
+fn public_research_clock(now: chrono::DateTime<chrono::FixedOffset>) -> String {
+    format!(
+        "\nLocal time at the start of this turn: {} (UTC{}). Resolve relative dates such as ‘this year’ against this local date unless the user specifies another time zone. Use the resulting year in searches when it affects the answer.\n",
+        now.format("%Y-%m-%d %H:%M:%S"),
+        now.format("%:z"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn public_research_uses_local_year_at_midnight() {
+        let instant = chrono::DateTime::parse_from_rfc3339("2026-12-31T21:00:00Z").unwrap();
+        let moscow = chrono::FixedOffset::east_opt(3 * 3600).unwrap();
+        let previous_second = instant - chrono::TimeDelta::seconds(1);
+        assert!(public_research_clock(previous_second.with_timezone(&moscow))
+            .contains("2026-12-31 23:59:59 (UTC+03:00)"));
+        assert!(public_research_clock(instant.with_timezone(&moscow))
+            .contains("2027-01-01 00:00:00 (UTC+03:00)"));
+        assert!(public_research_clock(instant).contains("2026-12-31 21:00:00 (UTC+00:00)"));
+    }
+
     use super::*;
     use crate::Permission;
     use std::sync::Mutex;
@@ -1120,6 +1151,46 @@ mod tests {
         routes.evidence_candidates.push("https://example.org/other".into());
         routes.restricted.insert("https://example.com/official".into(), RouteAccess::PermissionDenied);
         assert!(routes.pending_public_retrieval("other-turn", true).is_none());
+    }
+
+    #[test]
+    fn adapter_matrix_distinguishes_waiting_denial_and_outage() {
+        #[derive(Default)]
+        struct DecisionHost(Mutex<Vec<RouteAccess>>);
+        impl Host for DecisionHost {
+            fn emit(&self, event: Event) {
+                if let Event::SourceRouted { decision } = event {
+                    self.0.lock().unwrap().push(decision.access);
+                }
+            }
+            async fn approve(&self, _: Permission) -> bool { false }
+        }
+        let host = DecisionHost::default();
+        for service in ["Files", "Calendar", "Issue tracker"] {
+            let extensions = Extensions {
+                capabilities: vec![builtin(service, service, CapabilityKind::Connector, vec![Operation::Read], true)],
+                ..Extensions::default()
+            };
+            let call = ToolCall {
+                id: "route".into(), name: ROUTE.into(),
+                arguments: json!({"source":"user_data","operation":"read","target":"sample","service":service}).to_string(),
+            };
+            for (status, access) in [
+                (ToolStatus::PermissionDenied, RouteAccess::PermissionDenied),
+                (ToolStatus::Unavailable, RouteAccess::Unavailable),
+            ] {
+                let mut routes = RouteRuntime::new(&extensions, false);
+                routes.select(&call, &host).unwrap();
+                routes.awaiting_approval("source-1", &host);
+                routes.after("source-1", &Err(ToolFailure::new(status, "Fixture outcome.")), &host);
+                let mut events = host.0.lock().unwrap();
+                assert!(matches!(events.as_slice(), [_, RouteAccess::PermissionPending, actual] if *actual == access));
+                events.clear();
+                drop(events);
+                assert_eq!(routes.select(&call, &host).unwrap_err().status, status);
+                host.0.lock().unwrap().clear();
+            }
+        }
     }
 
     #[test]

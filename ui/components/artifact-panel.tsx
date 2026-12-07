@@ -1,7 +1,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, Minimize2, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { copyText, exportArtifact, openArtifact, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
+import { copyText, exportArtifact, openArtifact, openArtifactInEditor, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
 import { folderName } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
@@ -24,7 +24,7 @@ function artifactLabel(file: Artifact) {
 }
 
 export function opensInArtifactPreview(file: Artifact) {
-  return ['html', 'htm', 'md', 'txt', 'json', 'docx', 'pdf', 'csv', 'xlsx', 'docs'].includes(artifactExtension(file.path));
+  return ['html', 'htm', 'md', 'txt', 'json', 'docx', 'pdf', 'csv', 'xlsx', 'pptx', 'docs'].includes(artifactExtension(file.path));
 }
 
 export function artifactSource(file: Artifact) {
@@ -125,6 +125,12 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
   const [mode, setMode] = useState<'preview' | 'source'>('preview');
   const [copied, setCopied] = useState(false);
   const { name, extension, detail } = artifactLabel(file);
+  const [delivery, setDelivery] = useState<{ file: string; editor: string; revision: string }>();
+  const fileIdentity = JSON.stringify([file.project, file.path]);
+  const officeEditors = extension === 'xlsx' ? [['numbers', 'Numbers'], ['excel', 'Excel']]
+    : extension === 'pptx' ? [['keynote', 'Keynote'], ['powerpoint', 'PowerPoint']]
+    : extension === 'docx' ? [['pages', 'Pages'], ['word', 'Word']] : [];
+
   const html = preview?.kind === 'text' && (preview.format === 'html' || preview.format === 'htm');
   const editable = preview?.kind === 'editable_document' ? preview.document : undefined;
   const copyable = editable ? [`# ${editable.title}`, ...editable.sections.map(section => `## ${section.heading}\n\n${section.body}`)].join('\n\n')
@@ -182,6 +188,12 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
         <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" sideOffset={6}>
           <DropdownMenu.Item className="chat-context-item" onSelect={() => action(async () => { await exportArtifact(file); })}><Download size={15} />{editable ? 'Download Markdown' : 'Save a copy'}</DropdownMenu.Item>
           {!editable && <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => openArtifact(file))}><ExternalLink size={15} />{html ? 'Open in system browser' : 'Open original'}</DropdownMenu.Item>}
+          {officeEditors.map(([id, label]) => <DropdownMenu.Item key={id} disabled={!preview?.revision} className="chat-context-item" onSelect={() => action(async () => {
+            if (!preview?.revision) return;
+            setDelivery(undefined);
+            const revision = await openArtifactInEditor(file, id, preview.revision);
+            setDelivery({ file: fileIdentity, editor: label, revision });
+          })}><ExternalLink size={15} />Open in {label}</DropdownMenu.Item>)}
           <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => revealArtifact(file))}><FolderOpen size={15} />Show in Folder</DropdownMenu.Item>
           <DropdownMenu.Item className="chat-context-item" onSelect={() => {
             setLoadError('');
@@ -195,6 +207,9 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
       </Button>
       <Button size="sm" variant="ghost" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={17} /></Button>
     </header>
+    {delivery?.file === fileIdentity && <p className="artifact-announcement" role="status">
+      Sent to {delivery.editor} · <code title={delivery.revision}>SHA-256 {delivery.revision.slice(0, 12)}</code>
+    </p>}
     {(error || loadError) && <p className="activity-error" role="alert">{error || loadError}</p>}
     {!preview ? !loadError && <p className="subtle preview-message" role="status">Loading preview…</p>
       : preview.kind === 'unavailable' ? <p className="subtle preview-message">{preview.message}</p>

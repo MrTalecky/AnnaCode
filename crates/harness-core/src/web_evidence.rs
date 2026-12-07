@@ -1,5 +1,6 @@
-use std::fmt::Write as _;
+use std::{fmt::Write as _, sync::LazyLock};
 
+use regex::Regex;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -8,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 const MAX_PASSAGES: usize = 160;
 const MAX_PASSAGE_BYTES: usize = 480;
 const MAX_RANGE: usize = 4;
+const MAX_DRAFT_RANGE: usize = 12;
 pub(crate) const SUBMIT: &str = "submit_cited_answer";
 
 const NO_EVIDENCE: &str = "[[NO_WEB_EVIDENCE]]";
@@ -21,6 +23,8 @@ pub(crate) struct WebEvidence {
 struct Source {
     url: Url,
     passages: Vec<String>,
+    truncated: bool,
+    product_image: Option<Url>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -73,7 +77,7 @@ pub(crate) fn answer_spec() -> crate::ToolSpec {
         description: "Deliver a final web answer with verified passage references. Use one factual sentence per claim. For conflicting sources, include each source’s figure and the explanation as separate claims. Copy source and passage numbers from the numbered web reader output.",
         schema: json!({"type":"object","properties":{
             "claims":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","properties":{
-                "text":{"type":"string","maxLength":500,"description":"One factual sentence in the user's language. Paraphrase it and omit URLs and citation markers."},
+                "text":{"type":"string","maxLength":500,"description":"One factual sentence in the user's language. Omit citation markers and standalone URLs. A command may include a URL inside inline code if that exact URL appears in the cited passages."},
                 "passages":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{
                     "source":{"type":"integer","minimum":1,"description":"Source number. For W2 use 2."},
                     "first":{"type":"integer","minimum":1,"description":"First cited passage number."},
@@ -86,6 +90,26 @@ pub(crate) fn answer_spec() -> crate::ToolSpec {
 }
 
 impl WebEvidence {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+
+    pub(crate) fn unconfirmed(russian: bool) -> CitedDraft {
+        CitedDraft {
+            text: if russian { "Не удалось подтвердить факт по доступным источникам." }
+                else { "The requested fact could not be verified." }.into(),
+            citations: Vec::new(),
+        }
+    }
+
+    pub(crate) fn opened_url(&self, source: usize) -> Option<&Url> {
+        self.sources.get(source.checked_sub(1)?).map(|source| &source.url)
+    }
+
+    pub(crate) fn product_image(&self, source: usize) -> Option<&Url> {
+        self.sources.get(source.checked_sub(1)?)?.product_image.as_ref()
+    }
+
     pub(crate) fn annotate_read(&mut self, result: String) -> String {
         let Ok(Value::Object(mut document)) = serde_json::from_str::<Value>(&result) else {
             return result;
@@ -109,8 +133,13 @@ impl WebEvidence {
             fragments.next().is_some() || document.get("truncated") == Some(&Value::Bool(true));
         drop(fragments);
         let source = Source {
+            product_image: document.remove("product_image").and_then(|value| {
+                let image = crate::public_web::url(value.as_str()?).ok()?;
+                (image.origin() == url.origin()).then_some(image)
+            }),
             url,
             passages: numbered,
+            truncated,
         };
         let index = self
             .sources
@@ -161,6 +190,9 @@ impl WebEvidence {
                 let first = reference.first;
                 match reference.last {
                     Some(last) => {
+                        if !last.checked_sub(first).is_some_and(|span| span < MAX_RANGE) {
+                            return Err("Each structured reference can span at most four passages.");
+                        }
                         let _ = write!(line, " [[W{source}:{first}-{last}]]");
                     }
                     None => {
@@ -203,6 +235,24 @@ impl WebEvidence {
     }
 
     pub(crate) fn render(&self, draft: &str) -> Result<CitedDraft, &'static str> {
+        static COMMA_MARKER: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"\[\[W([1-9][0-9]*):([0-9]+(?:-[0-9]+)?(?:,\s*(?:W[1-9][0-9]*:)?[0-9]+(?:-[0-9]+)?){1,3})\]\]").unwrap()
+        });
+        static FENCED_CITATION: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?m)^([^\n]+)(\n(?:[ \t]*\n)*[ \t]*```(?:bash|sh|shell|zsh)?[ \t]*\n[^\n]+\n[ \t]*```)[ \t]*\n[ \t]*((?:\[\[W[^\n\]]+\]\][ \t]*)+)$").unwrap()
+        });
+        let normalized = COMMA_MARKER.replace_all(draft, |captures: &regex::Captures<'_>| {
+            captures[2].split(',').map(|passage| {
+                let passage = passage.trim();
+                if passage.starts_with('W') {
+                    format!("[[{passage}]]")
+                } else {
+                    format!("[[W{}:{passage}]]", &captures[1])
+                }
+            }).collect::<Vec<_>>().join(" ")
+        });
+        let normalized = FENCED_CITATION.replace_all(&normalized, "$1 $3$2");
+        let draft = normalized.as_ref();
         let has_links = self.validate_links(draft)?;
         if let Some((text, flag)) = draft.trim_end().rsplit_once('\n')
             && flag.trim() == NO_EVIDENCE
@@ -227,6 +277,7 @@ impl WebEvidence {
 
         let mut output = String::new();
         let mut citations = Vec::new();
+        let mut incomplete_release_lists = Vec::new();
         let mut tail = draft;
         let mut claim = "";
         while let Some((before, marker)) = tail.split_once("[[W") {
@@ -247,7 +298,13 @@ impl WebEvidence {
                 before.trim().is_empty() && !before.contains('\n') && !claim.is_empty();
             if !same_claim {
                 claim = before.rsplit('\n').next().unwrap_or_default().trim();
-                if claim.ends_with(':') || !claim.chars().any(char::is_alphanumeric) {
+                let mut after_claim = after.trim_start_matches([' ', '\t']);
+                while let Some(next) = after_claim.strip_prefix("[[W").and_then(|marker| marker.split_once("]]").map(|(_, next)| next)) {
+                    after_claim = next.trim_start_matches([' ', '\t']);
+                }
+                let introduces_code = after_claim.trim_start_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+                    .starts_with("```") && after_claim.lines().next().is_some_and(|line| line.trim().is_empty());
+                if (claim.ends_with(':') && !introduces_code) || !claim.chars().any(char::is_alphanumeric) {
                     return Err(
                         "Place a citation on the same line immediately after the claim it supports.",
                     );
@@ -267,6 +324,9 @@ impl WebEvidence {
             };
             let _ = write!(output, "[{host} · {range}](<{url}>)");
             let claim_text = claim.unicode_sentences().last().unwrap_or(claim);
+            if truncated_release_list_claim(claim_text) {
+                incomplete_release_lists.push((claim_text, source.truncated));
+            }
             citations.push(WebCitation {
                 marker: format!("W{id}"),
                 claim: claim_text.chars().take(360).collect(),
@@ -281,6 +341,13 @@ impl WebEvidence {
                 "The web reader returned passages. Cite the passage that supports the claim, or explicitly report the evidence gap.",
             );
         }
+        if incomplete_release_lists.iter().any(|(claim, _)| {
+            incomplete_release_lists.iter().filter(|(other, _)| other == claim)
+                .all(|(_, truncated)| *truncated)
+        }) {
+            return Err("The cited release listing is truncated and cannot establish a complete list or that no other versions are listed. Open evidence covering the full listing or move the unverified scope to the limitation.");
+        }
+        verify_version_claims(&citations)?;
         output.push_str(tail);
         Ok(CitedDraft {
             text: output,
@@ -311,12 +378,67 @@ impl WebEvidence {
                 })
                 .next()
                 .unwrap_or_default();
-            if !self.matches(raw) && !self.matches(raw.trim_end_matches(['.', ',', ';', '!'])) {
-                return Err("A link in the answer was not verified by reading its source.");
+            let address_start = start - scheme;
+            if !self.matches(raw)
+                && !self.matches(raw.trim_end_matches(['.', ',', ';', '!']))
+                && !self.cited_code_url(draft, address_start, raw)
+            {
+                return Err("Use a link to a page you read. For a URL inside a command, use inline code and cite the passage containing that exact URL.");
             }
             has_links = true;
         }
         Ok(has_links)
+    }
+
+    fn cited_code_url(&self, draft: &str, address_start: usize, raw: &str) -> bool {
+        if crate::public_web::url(raw).is_err() {
+            return false;
+        }
+        let mut lines_before = draft[..address_start].rsplit('\n');
+        let before = lines_before.next().unwrap_or_default();
+        let mut lines_after = draft[address_start + raw.len()..].split('\n');
+        let after = lines_after.next().unwrap_or_default();
+        if before.matches('`').count() % 2 == 1
+            && let Some((_, cited)) = after.split_once('`')
+        {
+            return self.passages_contain_url(cited, raw);
+        }
+
+        // A single command on its own fenced line inherits the citations on
+        // the immediately preceding introduction, with blank lines allowed.
+        let opening = lines_before.next().unwrap_or_default().trim();
+        if matches!(opening, "```" | "```bash" | "```sh" | "```shell" | "```zsh")
+            && lines_after.next().is_some_and(|line| line.trim() == "```")
+            && let Some(introduction) = lines_before.find(|line| !line.trim().is_empty())
+        {
+            if self.passages_contain_url(introduction, raw) {
+                return true;
+            }
+            return lines_after.find(|line| !line.trim().is_empty())
+                .is_some_and(|line| self.passages_contain_url(line, raw));
+        }
+        false
+    }
+
+    fn passages_contain_url(&self, claim: &str, raw: &str) -> bool {
+        for item in claim.split("[[W").skip(1) {
+            let Some((marker, suffix)) = item.split_once("]]") else {
+                break;
+            };
+            let found = parse_marker(marker)
+                .and_then(|(id, first, last)| self.sources.get(id - 1)?.passages.get(first - 1..last))
+                .is_some_and(|passages| passages.iter().any(|passage| {
+                    passage.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '"' | '\'' | '`'))
+                        .any(|token| token == raw)
+                }));
+            if found {
+                return true;
+            }
+            if !suffix.trim().is_empty() {
+                break;
+            }
+        }
+        false
     }
 
     fn matches(&self, text: &str) -> bool {
@@ -332,7 +454,7 @@ fn parse_marker(id: &str) -> Option<(usize, usize, usize)> {
     let source = positive(source)?;
     let first = positive(first)?;
     let last = positive(last)?;
-    (last.checked_sub(first)? < MAX_RANGE).then_some((source, first, last))
+    (last.checked_sub(first)? < MAX_DRAFT_RANGE).then_some((source, first, last))
 }
 
 fn positive(s: &str) -> Option<usize> {
@@ -365,6 +487,35 @@ fn passages(text: &str) -> impl Iterator<Item = String> + '_ {
                 Some(fragment)
             })
         })
+}
+
+fn truncated_release_list_claim(text: &str) -> bool {
+    static LIST: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"(?i)(?:stable versions|downloads? (?:page|list)|стабильн\p{L}* верси\p{L}*|(?:страниц|спис)\p{L}* загрузок)"
+    ).unwrap());
+    static EXHAUSTIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"(?i)\b(?:only|all (?:listed|available)|no other|complete list|exactly|только|единственн\p{L}*|других\b.{0,50}\b(?:нет|не видно|не указано)|полный список|все (?:указанные|доступные))\b"
+    ).unwrap());
+    LIST.is_match(text) && EXHAUSTIVE.is_match(text)
+}
+
+fn release_versions(text: &str) -> impl Iterator<Item = &str> {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:go|v)?(\d+\.\d+\.\d+)$").unwrap());
+    text.split(|character: char| !character.is_alphanumeric() && !matches!(character, '.' | '_'))
+        .filter_map(|word| VERSION.captures(word.trim_matches('.')).and_then(|capture| capture.get(1)).map(|version| version.as_str()))
+}
+
+fn verify_version_claims(citations: &[WebCitation]) -> Result<(), &'static str> {
+    for citation in citations {
+        for version in release_versions(&citation.claim) {
+            let supported = citations.iter().filter(|other| other.claim == citation.claim)
+                .any(|other| release_versions(&other.excerpt).any(|found| found == version));
+            if !supported {
+                return Err("A release number does not appear in the passages cited for that claim. Open the relevant release entry or omit the unsupported version.");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn highlight_link(url: &Url, excerpts: &[String]) -> String {
@@ -569,6 +720,31 @@ mod tests {
     }
 
     #[test]
+    fn release_number_must_appear_in_the_passages_for_its_claim() {
+        let mut evidence = WebEvidence::default();
+        evidence.annotate_read(json!({
+            "url":"https://releases.example/changelog",
+            "content":"Version 1.26.11 was released on Tuesday. Go1.27.4 was released on Friday."
+        }).to_string());
+        assert!(evidence.render("The release is 1.27.4. [[W1:1]]").is_err());
+        assert!(evidence.render("The release is 1.27.4. [[W1:2]]").is_ok());
+        assert_eq!(release_versions("v1.26.11/go1.27.4 127.0.0.1").collect::<Vec<_>>(), ["1.26.11", "1.27.4"]);
+    }
+
+    #[test]
+    fn truncated_release_listing_does_not_establish_exhaustiveness() {
+        let mut evidence = WebEvidence::default();
+        evidence.annotate_read(json!({
+            "url":"https://releases.example/download",
+            "content":"Stable versions. Go1.27.4.",
+            "truncated":true
+        }).to_string());
+        assert!(evidence.render("The downloads page lists only Go1.27.4. [[W1:1-2]]").is_err());
+        assert!(evidence.render("В разделе «Stable versions» других версий не видно. [[W1:1-2]]").is_err());
+        assert!(evidence.render("The downloads page lists Go1.27.4. [[W1:1-2]]").is_ok());
+    }
+
+    #[test]
     fn numbered_passages_are_bound_to_the_claim_and_opened_source() {
         let mut evidence = WebEvidence::default();
         for host in ["office.example", "register.example"] {
@@ -619,6 +795,36 @@ mod tests {
             .unwrap();
         assert_eq!(gap.text, "The numbers could not be verified.");
         assert!(gap.citations.is_empty());
+    }
+
+    #[test]
+    fn inline_install_command_can_quote_an_exact_url_from_its_cited_passage() {
+        let mut evidence = WebEvidence::default();
+        evidence.annotate_read(json!({
+            "url": "https://docs.example/install",
+            "content": "Open Terminal on macOS.\ncurl -fsSL https://downloads.example/install.sh | bash",
+        }).to_string());
+
+        let text = "Run `curl -fsSL https://downloads.example/install.sh | bash`.";
+        let answer = evidence.submit(&json!({"claims": [{
+            "text": text, "passages": [{"source": 1, "first": 2}]
+        }]}).to_string()).unwrap();
+        assert!(answer.text.contains(text));
+        assert_eq!(answer.citations[0].host, "docs.example");
+        let fenced = "Run this command. [[W1:2]]\n\n```bash\ncurl -fsSL https://downloads.example/install.sh | bash\n```";
+        assert!(evidence.render(fenced).unwrap().text.contains("```bash\ncurl"));
+        let after = "1. Install:\n   ```bash\n   curl -fsSL https://downloads.example/install.sh | bash\n   ```\n   Wait for installation. [[W1:1,2]]";
+        assert_eq!(evidence.render(after).unwrap().citations.len(), 2);
+        let marker_only = "1. Install:\n   ```bash\n   curl -fsSL https://downloads.example/install.sh | bash\n   ```\n   [[W1:1, W1:2-2]]";
+        assert_eq!(evidence.render(marker_only).unwrap().citations.len(), 2);
+        for invalid in [
+            "Run `curl -fsSL https://downloads.example/install.sh | bash`. [[W1:1]]",
+            "Run `curl -fsSL https://downloads.example/install.sh.fake | bash`. [[W1:2]]",
+            "Run this command. [[W1:1]]\n\n```bash\ncurl -fsSL https://downloads.example/install.sh | bash\n```",
+            "Download [the script](https://downloads.example/install.sh). [[W1:2]]",
+        ] {
+            assert!(evidence.render(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

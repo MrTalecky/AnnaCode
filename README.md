@@ -1,21 +1,37 @@
 # AnnaCode
 
-AnnaCode is an MIT-licensed macOS coding-agent harness for a Claude Code-style workflow with your choice of models and providers. Connect Claude through Anthropic, GPT through OpenAI, an OpenAI-compatible provider such as OpenRouter, or a local model through Ollama or LM Studio. Code mode requires a model and endpoint with tool calling.
+AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** with your choice of compatible models. Connect Claude, GPT, OpenRouter or another OpenAI-compatible provider, or run local models through Ollama and LM Studio. Code mode requires tool calling. AnnaCode is free to use. Cloud API providers may charge for model usage.
 
 [Download for Mac](https://annacode.dev/download/) · [Model setup](https://annacode.dev/docs/local-models/) · [Parallel sessions](https://annacode.dev/docs/parallel-sessions/) · [Build from source](#from-source)
 
-![AnnaCode running two Code sessions side by side](docs/images/split.png)
+![AnnaCode Code session with Git diff and test results](docs/images/0.1.6/code-light.webp)
+
+## See AnnaCode in action
+
+Each screenshot shows the AnnaCode UI with example projects and sample data.
+
+| Workflow | Light | Dark |
+| --- | --- | --- |
+| Code and Git diffs | [Screenshot](docs/images/0.1.6/code-light.webp) | [Screenshot](docs/images/0.1.6/code-dark.webp) |
+| Side-by-side Code sessions | [Screenshot](docs/images/0.1.6/split-light.webp) | [Screenshot](docs/images/0.1.6/split-dark.webp) |
+| Technical answers | [Screenshot](docs/images/0.1.6/chat-light.webp) | [Screenshot](docs/images/0.1.6/chat-dark.webp) |
+| Interactive diagrams | [Screenshot](docs/images/0.1.6/diagram-light.webp) | [Screenshot](docs/images/0.1.6/diagram-dark.webp) |
+| Line charts | [Screenshot](docs/images/0.1.6/chart-light.webp) | [Screenshot](docs/images/0.1.6/chart-dark.webp) |
+| OHLC candlesticks | [Screenshot](docs/images/0.1.6/candles-light.webp) | [Screenshot](docs/images/0.1.6/candles-dark.webp) |
+| Dashboards with shared filters | [Screenshot](docs/images/0.1.6/dashboard-light.webp) | [Screenshot](docs/images/0.1.6/dashboard-dark.webp) |
 
 ## What you can do
 
 - **Run coding agents in parallel.** Open independent sessions side by side or delegate tasks to read-only Explorers and Editors. Isolate edits in Git worktrees, inspect diffs, and approve changes. Use Plan mode to explore before editing.
+- **Call an independent review agent.** Ask the built-in reviewer to compare the proposed result with the original task and flag missing criteria or unrelated changes. It uses available evidence such as diffs and test results.
+- **Explore data in chat.** Create interactive diagrams, line charts, OHLC candlesticks, and dashboards with shared filters.
 - **Build and verify in the browser.** Preview a local site alongside the chat, check mobile and desktop layouts, and send a selected page element to an image-capable model. Save and rerun browser scenarios in your project.
 - **Keep work together in Projects.** Share instructions, reference files and memory across chats. Open documents, code and HTML artifacts next to the conversation. The current source also supports model-coordinated threads and recurring tasks that run while the app is open.
 - **Bring your skills, plugins and tools.** Import `SKILL.md` folders and supported Claude Code-style plugins. Connect MCP servers and inspect tool arguments and results in the activity trace.
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.0) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.6) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 

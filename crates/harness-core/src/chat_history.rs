@@ -36,6 +36,64 @@ pub(crate) fn has_messages(result: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Default)]
+pub(crate) struct EmptySearchLimit {
+    first_empty: Option<String>,
+    retried: bool,
+}
+
+impl EmptySearchLimit {
+    fn topic(call: &ToolCall) -> String {
+        serde_json::from_str::<serde_json::Value>(&call.arguments).ok()
+            .and_then(|args| args["query"].as_str().map(|query| {
+                query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+            })).unwrap_or_default()
+    }
+
+    pub(crate) fn check(&self, call: &ToolCall) -> Result<(), ToolFailure> {
+        if self.retried {
+            return Err("The history search and its one reformulation returned no matches. Stop searching and report that the accessible history did not confirm the requested fact.".into());
+        }
+        if let Some(first) = &self.first_empty {
+            let topic = Self::topic(call);
+            if topic.is_empty() || &topic == first {
+                return Err("The first history search returned no matches. Use at most one different, nonempty topic supported by the conversation, or report no matches now.".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn observe(&mut self, call: &ToolCall, result: &str) {
+        if has_messages(result) {
+            *self = Self::default();
+        } else if self.first_empty.is_some() {
+            self.retried = true;
+        } else {
+            self.first_empty = Some(Self::topic(call));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn empty_search_allows_only_one_distinct_nonempty_retry() {
+    let search = |query| ToolCall {
+        id: "history".into(),
+        name: SEARCH.into(),
+        arguments: json!({"query":query}).to_string(),
+    };
+    let mut limit = EmptySearchLimit::default();
+    let first = search("Латунный Фонарь 6382");
+    let retry = search("Латунный Фонарь");
+    let empty = r#"{"matches":[]}"#;
+    limit.observe(&first, empty);
+    assert!(limit.check(&search("")).is_err());
+    assert!(limit.check(&search("латунный  фонарь 6382")).is_err());
+    assert!(limit.check(&retry).is_ok());
+    limit.observe(&retry, empty);
+    assert!(limit.check(&search("6382")).is_err());
+}
+
 pub(crate) fn read_only_hit(result: &str, id: &str) -> Option<ToolCall> {
     let value: serde_json::Value = serde_json::from_str(result).ok()?;
     let [hit] = value["matches"].as_array()?.as_slice() else {

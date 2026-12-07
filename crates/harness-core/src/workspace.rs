@@ -5,7 +5,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
+    hash::{DefaultHasher, Hash, Hasher},
     io::Write,
     path::{Component, Path, PathBuf},
     process::Stdio,
@@ -45,6 +46,27 @@ pub struct DiffSource {
     pub lines: Vec<String>,
 }
 
+pub(super) struct ReviewSnapshot {
+    pub version: String,
+    files: std::collections::BTreeMap<PathBuf, [u8; 32]>,
+}
+
+impl ReviewSnapshot {
+    pub fn changes_from(&self, before: &Self) -> serde_json::Value {
+        let paths = self.files.keys().chain(before.files.keys()).collect::<std::collections::BTreeSet<_>>();
+        let mut changed_files = Vec::new();
+        let mut count = 0;
+        for path in paths {
+            if self.files.get(path) == before.files.get(path) { continue; }
+            count += 1;
+            if changed_files.len() < 64 {
+                changed_files.push(path.to_string_lossy());
+            }
+        }
+        serde_json::json!({"changed_files":changed_files,"count":count,"truncated":count > changed_files.len(),"baseline_version":before.version})
+    }
+}
+
 impl Workspace {
     pub fn open(path: &Path) -> Result<Self, String> {
         let root = path.canonicalize().map_err(|error| error.to_string())?;
@@ -52,6 +74,79 @@ impl Workspace {
             return Err("Select a directory.".into());
         }
         Ok(Self { root })
+    }
+
+    pub(super) fn completion_fingerprint<'a>(&self, paths: impl Iterator<Item = &'a str>) -> Option<u64> {
+        let mut digest = DefaultHasher::new();
+        let mut total = 0;
+        for path in paths {
+            let file = std::fs::File::open(self.file(path).ok()?).ok()?;
+            let mut bytes = Vec::new();
+            use std::io::Read;
+            file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+            total += bytes.len();
+            if bytes.len() > 4 * 1024 * 1024 || total > 16 * 1024 * 1024 {
+                return None;
+            }
+            path.hash(&mut digest);
+            bytes.hash(&mut digest);
+        }
+        Some(digest.finish())
+    }
+
+    pub(super) async fn review_version(&self, cancel: &CancellationToken) -> Option<String> {
+        self.review_snapshot(cancel).await.map(|snapshot| snapshot.version)
+    }
+
+    pub(super) async fn review_snapshot(&self, cancel: &CancellationToken) -> Option<ReviewSnapshot> {
+        let root = self.root.clone();
+        let cancel = cancel.clone();
+        tokio::task::spawn_blocking(move || {
+            use sha2::{Digest, Sha256};
+            const MAX_BYTES: u64 = 128 * 1024 * 1024;
+            let mut used = 0u64;
+            let mut files = std::collections::BTreeMap::new();
+            let mut digest = Sha256::new();
+            if let Ok(revision) = std::process::Command::new("git").arg("-C").arg(&root)
+                .args(["rev-parse", "--verify", "HEAD"]).output()
+                && revision.status.success()
+            {
+                digest.update(b"git-head\0");
+                digest.update(&revision.stdout);
+            } else if root.join(".git").exists() {
+                return None;
+            }
+            let entries = walkdir::WalkDir::new(&root).sort_by_file_name().into_iter()
+                .filter_entry(|entry| entry.depth() == 0 || !matches!(
+                    entry.file_name().to_str(),
+                    Some(".git" | ".pytest_cache" | "__pycache__" | "node_modules" | ".venv" | "target")
+                ));
+            for (index, entry) in entries.enumerate() {
+                if index >= 60_000 || cancel.is_cancelled() { return None; }
+                let entry = entry.ok()?;
+                if entry.file_type().is_dir() { continue; }
+                if !entry.file_type().is_file() { return None; }
+                let relative = entry.path().strip_prefix(&root).ok()?;
+                let path = relative.as_os_str().as_encoded_bytes();
+                let mut file = std::fs::File::open(entry.path()).ok()?;
+                let before = file.metadata().ok()?;
+                used = used.checked_add(before.len())?;
+                if used > MAX_BYTES { return None; }
+                digest.update((path.len() as u64).to_le_bytes());
+                digest.update(path);
+                digest.update(before.len().to_le_bytes());
+                let mut file_digest = Sha256::new();
+                if std::io::copy(&mut std::io::Read::take(&mut file, before.len() + 1), &mut file_digest).ok()? != before.len()
+                    || SourceVersion::from_metadata(&before) != SourceVersion::from_metadata(&file.metadata().ok()?)
+                {
+                    return None;
+                }
+                let bytes: [u8; 32] = file_digest.finalize().into();
+                digest.update(bytes);
+                files.insert(relative.to_path_buf(), bytes);
+            }
+            Some(ReviewSnapshot { version: format!("{:x}", digest.finalize()), files })
+        }).await.ok().flatten()
     }
 
     pub fn path(&self) -> &Path {
@@ -170,6 +265,81 @@ impl Workspace {
         }
         rewritten.push_str(&prompt[end..]);
         Ok(rewritten)
+    }
+
+    // Only the user's explicit workspace directive can open a new project.
+    pub fn requested_from_prompt(
+        prompt: &str,
+        current: Option<&Path>,
+        projects: &std::collections::BTreeSet<PathBuf>,
+    ) -> Result<Option<Workspace>, String> {
+        use std::sync::LazyLock;
+        static DIRECTIVE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
+            r#"(?im)^\s*(?:(?:open|switch\s+to|work\s+in|use)\s+(?:(?:the\s+)?(?:current\s+)?(?:workspace|project|folder)\s+)?|(?:открой(?:те)?|переключись\s+на|работай(?:те)?\s+в)\s+(?:(?:текущем\s+)?(?:workspace|папке|проекте|репозитории|папку|проект|репозиторий)\s+)?|workspace\s*[:=]\s*)(?:`([^`\r\n]+)`|"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s,;]+))"#
+        ).expect("workspace directive"));
+        static NAMED_FOLDER: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r"^[\p{L}\p{N}_-]+(?:[./][\p{L}\p{N}_-]+)*$").unwrap()
+        });
+        let first = prompt.trim_start().lines().next().unwrap_or_default();
+        let Some(captures) = DIRECTIVE.captures(first) else {
+            return Ok(None);
+        };
+        let raw = (1..=4).find_map(|index| captures.get(index)).unwrap().as_str()
+            .trim_end_matches(['.', ':', '!', '?']);
+        let path = Path::new(raw);
+        let absolute = path.is_absolute();
+        let explicit_suffix = captures.get(0).is_some_and(|matched| {
+            let trailing = first[matched.end()..].lines().next().unwrap_or("").trim_start().to_lowercase();
+            ["как рабочую папку", "as the workspace", "as a workspace", "в code", "in code"].iter().any(|suffix| trailing.starts_with(suffix))
+        });
+        let directive = captures.get(0).unwrap().as_str().to_lowercase();
+        let named = explicit_suffix || ["workspace", "switch to", "work in", "переключись", "работай", "папк", "проект", "репозитори"]
+            .iter().any(|word| directive.contains(word));
+        let open_directory = absolute && (directive.starts_with("открой") || directive.starts_with("open "))
+            && path.is_dir();
+        if (!named && !open_directory) || (!absolute && !NAMED_FOLDER.is_match(raw)) {
+            return Ok(None);
+        }
+        let mut candidates = std::collections::BTreeSet::new();
+        if absolute {
+            if let Ok(path) = path.canonicalize() && path.is_dir() {
+                candidates.insert(path);
+            }
+        } else {
+            let roots = current.into_iter().chain(projects.iter().map(PathBuf::as_path));
+            for base in roots.flat_map(|root| root.ancestors().take(if path.components().count() > 1 { 3 } else { 2 }))
+            {
+                if let Ok(path) = base.join(path).canonicalize() && path.is_dir() {
+                    candidates.insert(path);
+                }
+            }
+            candidates.extend(projects.iter().filter(|project| project.ends_with(path) && project.is_dir()).cloned());
+            if let Some(current) = current && current.ends_with(path) {
+                candidates.insert(current.to_path_buf());
+            }
+        }
+        let russian = prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
+        if candidates.len() > 1 {
+            return Err(if russian {
+                format!("Нашёл несколько папок для «{raw}». Укажите полный путь к нужной.")
+            } else {
+                format!("Found several folders for “{raw}”. Specify the full path.")
+            });
+        }
+        let Some(candidate) = candidates.into_iter().next() else {
+            if !absolute && !raw.contains(['/', '-', '_']) && !explicit_suffix {
+                return Ok(None);
+            }
+            return Err(if russian {
+                format!("Не нашёл рабочую папку «{raw}». Проверьте путь.")
+            } else {
+                format!("Couldn't find workspace “{raw}”. Check the path.")
+            });
+        };
+        if current == Some(candidate.as_path()) {
+            return Ok(None);
+        }
+        Workspace::open(&candidate).map(Some)
     }
 
     pub fn is_overview_request(prompt: &str) -> bool {
@@ -443,11 +613,11 @@ struct Edit {
     after: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize, Eq, Hash, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Check {
-    executable: String,
-    args: Vec<String>,
+pub(super) struct Check {
+    pub executable: String,
+    pub args: Vec<String>,
 }
 
 pub(super) fn resolve_project_command(
@@ -497,6 +667,92 @@ fn read_chunk(text: &str, offset: usize) -> String {
     result
 }
 
+fn read_numbered_source(text: &str, path: &str, offset: usize) -> String {
+    use std::fmt::Write as _;
+
+    let start = text.char_indices().nth(offset).map_or(text.len(), |(index, _)| index);
+    let first_line = text.as_bytes()[..start].iter().filter(|&&byte| byte == b'\n').count() + 1;
+    let excerpt = &text[start..];
+    let visible = excerpt.char_indices().nth(16_000).map_or(excerpt, |(end, _)| &excerpt[..end]);
+    let visible = visible.match_indices('\n').nth(499).map_or(visible, |(end, _)| &visible[..=end]);
+    let mut result = format!("File: {path}\n");
+    for (index, line) in visible.split_inclusive('\n').enumerate() {
+        let _ = write!(result, "{} | {line}", first_line + index);
+    }
+    if visible.len() < excerpt.len() {
+        let _ = write!(result, "\n[File output truncated. Next offset: {}]", offset + visible.chars().count());
+    }
+    result
+}
+
+#[derive(Default)]
+pub(super) struct SourceReads(VecDeque<SourceRead>);
+
+struct SourceRead {
+    path: PathBuf,
+    version: SourceVersion,
+    text: String,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct SourceVersion([u64; 7]);
+
+impl SourceVersion {
+    #[cfg(unix)]
+    fn from_metadata(metadata: &std::fs::Metadata) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        Some(Self([
+            metadata.dev(), metadata.ino(), metadata.len(),
+            metadata.mtime() as u64, metadata.mtime_nsec() as u64,
+            metadata.ctime() as u64, metadata.ctime_nsec() as u64,
+        ]))
+    }
+
+    #[cfg(not(unix))]
+    fn from_metadata(_: &std::fs::Metadata) -> Option<Self> {
+        None
+    }
+}
+
+impl SourceReads {
+    fn read(&mut self, path: PathBuf, relative: &str, offset: usize, reuse: bool) -> Result<String, String> {
+        use std::io::Read as _;
+
+        const MAX_SOURCE_BYTES: u64 = 256 * 1024;
+        const MAX_FILES: usize = 32;
+        let mut file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+        let metadata = file.metadata().map_err(|error| error.to_string())?;
+        if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES {
+            return Err("Expected a regular file of at most 256 KiB.".into());
+        }
+        let version = SourceVersion::from_metadata(&metadata);
+        let previous = self.0.iter().position(|entry| entry.path == path)
+            .and_then(|index| self.0.remove(index));
+        if reuse && let (Some(entry), Some(version)) = (previous, version.as_ref())
+            && entry.version == *version
+        {
+            let mut result = read_numbered_source(&entry.text, relative, offset);
+            result.insert_str("File: ".len() + relative.len() + 1,
+                "[Reused the unchanged file snapshot from this turn.]\n");
+            self.0.push_back(entry);
+            return Ok(result);
+        }
+        let mut text = String::new();
+        (&mut file).take(MAX_SOURCE_BYTES + 1).read_to_string(&mut text).map_err(|error| error.to_string())?;
+        if text.len() as u64 > MAX_SOURCE_BYTES || text.contains('\0') {
+            return Err("Expected a UTF-8 text file of at most 256 KiB.".into());
+        }
+        let result = read_numbered_source(&text, relative, offset);
+        if let Some(version) = version
+            && file.metadata().ok().and_then(|metadata| SourceVersion::from_metadata(&metadata)).as_ref() == Some(&version)
+        {
+            if self.0.len() == MAX_FILES { self.0.pop_front(); }
+            self.0.push_back(SourceRead { path, version, text });
+        }
+        Ok(result)
+    }
+}
+
 fn linked_path<'a>(path: &'a Path, linked: &'a HashMap<String, PathBuf>) -> Option<(&'a str, &'a str)> {
     linked.iter().filter_map(|(alias, root)| {
         let relative = path.strip_prefix(root).ok()?.to_str()?;
@@ -509,6 +765,8 @@ pub(super) fn read_project_file(
     workspace: &Workspace,
     call: &ToolCall,
     linked: &HashMap<String, PathBuf>,
+    reads: &mut SourceReads,
+    reuse: bool,
 ) -> Result<String, String> {
     let mut args: Read = serde_json::from_str(&call.arguments).map_err(|e| e.to_string())?;
     if Path::new(&args.path).is_absolute()
@@ -517,6 +775,12 @@ pub(super) fn read_project_file(
         && let Some((alias, relative)) = linked_path(&path, linked)
     {
         args.path = format!("{alias}:{relative}");
+    }
+    if let Some((alias, _)) = args.path.split_once(':')
+        && alias.strip_prefix("linked-folder-").is_some_and(|id| id.len() == 16 && id.bytes().all(|ch| ch.is_ascii_hexdigit()))
+        && !linked.contains_key(alias)
+    {
+        return Err("That folder is not linked to the active project. Use a current linked folder or read a path relative to the active workspace.".into());
     }
     if let Some((alias, relative)) = args.path.split_once(':')
         && let Some(root) = linked.get(alias)
@@ -572,10 +836,7 @@ pub(super) fn read_project_file(
         let names = workspace.directory_listing(&path, false)?;
         return Ok(read_chunk(if names.is_empty() { "(empty directory)" } else { &names }, args.offset));
     }
-    Ok(read_chunk(
-        &read_text(&workspace.file(relative)?)?,
-        args.offset,
-    ))
+    reads.read(path, relative, args.offset, reuse)
 }
 
 pub(super) fn project_reference(
@@ -713,7 +974,7 @@ pub(super) async fn save_docx(
     Ok(publish_output(&document.name, relative, host))
 }
 
-async fn authorize_save(
+pub(super) async fn authorize_save(
     workspace: &Workspace, name: &str, preview: &str, host: &impl Host,
     cancel: &CancellationToken, approval: bool,
 ) -> Result<String, ToolFailure> {
@@ -744,6 +1005,168 @@ pub(super) fn publish_output(name: &str, relative: String, host: &impl Host) -> 
     format!("Saved {relative} after passing the file check. Requested a file card.")
 }
 
+#[derive(Default)]
+pub(super) struct CheckResults {
+    input: String,
+    passed: HashMap<Check, (u64, String)>,
+}
+
+fn pytest_runner(check: &Check, executable: &Path) -> Option<PathBuf> {
+    if check.executable == "pytest" {
+        return Some(executable.to_owned());
+    }
+    let python = if check.executable == "env" {
+        let mut args = check.args.iter().map(String::as_str)
+            .skip_while(|arg| arg.split_once('=').is_some_and(|(key, _)| {
+                !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            }));
+        let python = Path::new(args.next()?);
+        if !python.is_absolute() || args.next()? != "-m" || args.next()? != "pytest" {
+            return None;
+        }
+        python
+    } else {
+        if !matches!(check.args.as_slice(), [module, name, ..] if module == "-m" && name == "pytest") {
+            return None;
+        }
+        Path::new(&check.executable)
+    };
+    let version = python.file_name()?.to_str()?.strip_prefix("python")?;
+    if !version.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+        return None;
+    }
+    Some(if python.is_absolute() { python } else { executable }.to_owned())
+}
+
+async fn check_snapshot(root: &Path, executable: &Path, runner: &Path) -> Option<u64> {
+    let (root, executable, runner) = (root.to_owned(), executable.to_owned(), runner.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let mut digest = DefaultHasher::new();
+        root.hash(&mut digest);
+        if root.join(".git").exists() {
+            let head = std::process::Command::new("git").arg("-C").arg(&root)
+                .args(["rev-parse", "--verify", "HEAD"]).output().ok()?;
+            if !head.status.success() { return None; }
+            head.stdout.hash(&mut digest);
+        }
+        for path in [&executable, &runner] {
+            path.canonicalize().ok()?.hash(&mut digest);
+            SourceVersion::from_metadata(&std::fs::metadata(path).ok()?)?.hash(&mut digest);
+        }
+        // Compare project inputs without reading their contents or generated pytest caches.
+        let entries = walkdir::WalkDir::new(&root).sort_by_file_name().into_iter()
+            .filter_entry(|entry| entry.depth() == 0 || !matches!(
+                entry.file_name().to_str(), Some(".git" | ".pytest_cache" | "__pycache__")
+            ));
+        for (index, entry) in entries.enumerate() {
+            if index >= 120_000 {
+                return None;
+            }
+            let entry = entry.ok()?;
+            entry.path().strip_prefix(&root).ok()?.hash(&mut digest);
+            entry.file_type().is_dir().hash(&mut digest);
+            if entry.file_type().is_symlink() && !entry.path().canonicalize().ok()?.starts_with(&root) {
+                return None;
+            }
+            if entry.file_type().is_file() || entry.file_type().is_symlink() {
+                SourceVersion::from_metadata(&entry.metadata().ok()?)?.hash(&mut digest);
+            } else if !entry.file_type().is_dir() {
+                return None;
+            }
+        }
+        Some(digest.finish())
+    }).await.ok().flatten()
+}
+
+impl CheckResults {
+    pub(super) fn restore(input: &str, receipts: Vec<(Check, u64, String)>) -> Self {
+        Self {
+            input: input.into(),
+            passed: receipts.into_iter().take(8).map(|(check, fingerprint, output)|
+                (check, (fingerprint, output))).collect(),
+        }
+    }
+
+    pub(super) fn snapshot(&self) -> Vec<(Check, u64, String)> {
+        self.passed.iter().map(|(check, (fingerprint, output))|
+            (check.clone(), *fingerprint, output.clone())).collect()
+    }
+
+    pub(super) async fn run(
+        &mut self,
+        workspace: &Workspace,
+        call: &ToolCall,
+        host: &impl Host,
+        cancel: &CancellationToken,
+        input: &str,
+        compacted: bool,
+    ) -> Result<String, ToolFailure> {
+        if self.input != input {
+            self.input = input.to_owned();
+            self.passed.clear();
+        }
+        let check: Check = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
+        let executable = resolve_project_command(&check.executable, &check.args)?;
+        let runner = pytest_runner(&check, &executable);
+        let prior = self.passed.get(&check);
+        if let (true, Some((previous, output)), Some(runner)) = (compacted, prior, runner.as_ref())
+            && check_snapshot(&workspace.root, &executable, runner).await == Some(*previous)
+        {
+            if cancel.is_cancelled() {
+                return Err(ToolFailure::canceled());
+            }
+            return Ok(format!("[Reused a successful pytest run from this task. No new process was started.]\n{output}"));
+        }
+
+        let display = serde_json::to_string(&check.args).map_err(|error| error.to_string())?;
+        if let Err(mut failure) = request_approval(
+            host,
+            cancel,
+            Permission {
+                title: "Run project command".into(),
+                details: format!(
+                    "Directory: {}\nExecutable: {}\nArguments: {display}",
+                    workspace.root.display(),
+                    executable.display()
+                ),
+            },
+        ).await {
+            if failure.status == ToolStatus::PermissionDenied {
+                failure.detail.push_str(" This attempt did not start. Any earlier completed run is a separate result.");
+                if let Some((_, output)) = prior {
+                    failure.detail.push_str(&format!("\nEarlier successful run (valid for its original workspace state):\n{output}"));
+                }
+            }
+            return Err(failure);
+        }
+        let before = match &runner {
+            Some(runner) => check_snapshot(&workspace.root, &executable, runner).await,
+            None => None,
+        };
+        if cancel.is_cancelled() {
+            return Err(ToolFailure::canceled());
+        }
+        let program = executable.to_str().ok_or("Executable path is not representable as UTF-8.")?;
+        let args: Vec<_> = check.args.iter().map(String::as_str).collect();
+        let output = workspace.command(program, &args, cancel).await?;
+        let text: String = output.text.chars().take(16_000).collect();
+        let summary = format!("{}\n{text}", output.status);
+        self.passed.remove(&check);
+        if !output.success {
+            return Err(summary.into());
+        }
+        if let (Some(before), Some(runner)) = (before, runner)
+            && check_snapshot(&workspace.root, &executable, &runner).await == Some(before)
+        {
+            if self.passed.len() == 8 {
+                self.passed.clear();
+            }
+            self.passed.insert(check, (before, summary.clone()));
+        }
+        Ok(summary)
+    }
+}
+
 pub(super) async fn execute(
     workspace: &Workspace,
     call: &ToolCall,
@@ -768,40 +1191,6 @@ pub(super) async fn execute(
             host.emit(Event::ArtifactAvailable { path: args.path });
             Ok("Artifact shown in the conversation.".into())
         }
-        "run_check" => {
-            let args: Check =
-                serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
-            let executable = resolve_project_command(&args.executable, &args.args)?;
-            let display = serde_json::to_string(&args.args).map_err(|error| error.to_string())?;
-            request_approval(
-                host,
-                cancel,
-                Permission {
-                    title: "Run project command".into(),
-                    details: format!(
-                        "Directory: {}\nExecutable: {}\nArguments: {display}",
-                        workspace.root.display(),
-                        executable.display()
-                    ),
-                },
-            )
-            .await?;
-            if cancel.is_cancelled() {
-                return Err(ToolFailure::canceled());
-            }
-            let executable = executable
-                .to_str()
-                .ok_or("Executable path is not representable as UTF-8.")?;
-            let flags: Vec<_> = args.args.iter().map(String::as_str).collect();
-            let output = workspace.command(executable, &flags, cancel).await?;
-            let text: String = output.text.chars().take(16_000).collect();
-            let summary = format!("{}\n{text}", output.status);
-            if output.success {
-                Ok(summary)
-            } else {
-                Err(summary.into())
-            }
-        }
         _ => Err(ToolFailure::new(
             ToolStatus::Unavailable,
             format!("Unknown tool: {}", call.name),
@@ -815,6 +1204,18 @@ mod tests {
     use crate::Event;
 
     #[test]
+    fn numbered_source_preserves_line_numbers_across_character_offsets() {
+        assert_eq!(read_numbered_source("é\r\nsecond\nlast", "source.txt", 5),
+            "File: source.txt\n2 | cond\n3 | last");
+        let long = format!("{}\nnext", "é".repeat(16_000));
+        assert!(read_numbered_source(&long, "source.txt", 0).ends_with("[File output truncated. Next offset: 16000]"));
+        assert_eq!(read_numbered_source(&long, "source.txt", 16_000), "File: source.txt\n1 | \n2 | next");
+        let many_lines = format!("{}next", "\n".repeat(500));
+        assert!(read_numbered_source(&many_lines, "source.txt", 0).ends_with("[File output truncated. Next offset: 500]"));
+        assert_eq!(read_numbered_source(&many_lines, "source.txt", 500), "File: source.txt\n501 | next");
+    }
+
+    #[test]
     fn linked_project_folders_read_live_files_within_their_root() {
         let primary = tempfile::tempdir().unwrap();
         let linked = tempfile::tempdir().unwrap();
@@ -822,7 +1223,7 @@ mod tests {
         let roots = HashMap::from([("linked-folder-1".into(), linked.path().canonicalize().unwrap())]);
         let read = |path: &str| read_project_file(&workspace, &ToolCall {
             id: "read".into(), name: "read_file".into(), arguments: serde_json::json!({"path": path}).to_string(),
-        }, &roots);
+        }, &roots, &mut SourceReads::default(), false);
         let file = linked.path().join("notes.txt");
         std::fs::write(&file, "first").unwrap();
         assert!(read("linked-folder-1:").unwrap().contains("notes.txt"));
@@ -841,6 +1242,32 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn source_reads_reuse_an_unchanged_file_at_any_offset_and_invalidate_replacements() {
+        let project = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(project.path()).unwrap();
+        let path = workspace.path().join("matrix.txt");
+        std::fs::write(&path, "original\nline two").unwrap();
+        let mut reads = SourceReads::default();
+        let read = |reads: &mut SourceReads, offset: usize, reuse: bool| read_project_file(
+            &workspace,
+            &ToolCall { id: "read".into(), name: "read_file".into(),
+                arguments: serde_json::json!({"path": "matrix.txt", "offset": offset}).to_string() },
+            &HashMap::new(), reads, reuse,
+        ).unwrap();
+        assert_eq!(read(&mut reads, 0, false), "File: matrix.txt\n1 | original\n2 | line two");
+        assert!(read(&mut reads, 0, true).contains("Reused the unchanged file snapshot"));
+        let tail = read(&mut reads, 9, true);
+        assert!(tail.contains("Reused the unchanged file snapshot"));
+        assert!(tail.ends_with("2 | line two"));
+        let replacement = workspace.path().join("replacement.txt");
+        std::fs::write(&replacement, "modified\nline two").unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        assert_eq!(read(&mut reads, 0, true), "File: matrix.txt\n1 | modified\n2 | line two");
+        assert!(read(&mut reads, 0, true).contains("Reused the unchanged file snapshot"));
+    }
+
     struct Decline;
 
     impl Host for Decline {
@@ -848,6 +1275,48 @@ mod tests {
         async fn approve(&self, _: Permission) -> bool {
             false
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn compacted_pytest_reuses_one_execution_until_project_files_change() {
+        use std::{os::unix::fs::PermissionsExt, sync::atomic::{AtomicUsize, Ordering}};
+
+        #[derive(Default)]
+        struct ApproveOnce(AtomicUsize);
+        impl Host for ApproveOnce {
+            fn emit(&self, _: Event) {}
+            async fn approve(&self, _: Permission) -> bool {
+                self.0.fetch_add(1, Ordering::SeqCst) == 0
+            }
+        }
+
+        let project = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(project.path()).unwrap();
+        let runner = project.path().join("python3");
+        std::fs::write(&runner, "#!/bin/sh\n[ \"$*\" = '-m pytest -q' ] || exit 1\nprintf '24 passed\\n'\n").unwrap();
+        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let source = project.path().join("test_sample.py");
+        std::fs::write(&source, "before").unwrap();
+        let call = ToolCall {
+            id: "check".into(), name: "run_check".into(),
+            arguments: serde_json::json!({"executable":"env", "args":[runner, "-m", "pytest", "-q"]}).to_string(),
+        };
+        let host = ApproveOnce::default();
+        let cancel = CancellationToken::new();
+        let mut results = CheckResults::default();
+        let original = results.run(&workspace, &call, &host, &cancel, "input", false).await.unwrap();
+        assert_eq!(original, "exit status: 0\n24 passed\n");
+        let repeat = results.run(&workspace, &call, &host, &cancel, "input", true).await.unwrap();
+        assert!(repeat.starts_with("[Reused a successful pytest run"));
+        assert!(repeat.ends_with(&original));
+        assert_eq!(host.0.load(Ordering::SeqCst), 1);
+        std::fs::write(&source, "change").unwrap();
+        let denied = results.run(&workspace, &call, &host, &cancel, "input", true).await.unwrap_err();
+        assert_eq!(denied.status, ToolStatus::PermissionDenied);
+        assert!(denied.detail.contains("This attempt did not start."));
+        assert!(denied.detail.contains(&original));
+        assert_eq!(host.0.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
