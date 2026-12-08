@@ -11,7 +11,7 @@ use crate::{ChatCard, Event, Host, ToolCall, ToolSpec, ToolStatus, tool_result::
 pub(crate) const TOOL: &str = "search_images";
 pub(crate) const SOURCE: &str = "Wikimedia Commons";
 const ENDPOINT: &str = "https://commons.wikimedia.org/w/api.php";
-const USER_AGENT: &str = "AnnieCode/0.1 (https://github.com/MrTalecky/AnnieCode)";
+const USER_AGENT: &str = "AnnaCode/0.1 (https://github.com/MrTalecky/AnnaCode)";
 const DEADLINE: Duration = Duration::from_secs(12);
 const MAX_THUMBNAIL: usize = 1024 * 1024;
 

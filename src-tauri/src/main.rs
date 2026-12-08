@@ -1946,7 +1946,7 @@ fn main() {
             voice::stop_dictation
         ])
         .build(tauri::generate_context!())
-        .expect("error while building AnnieCode")
+        .expect("error while building AnnaCode")
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Reopen { .. })

@@ -1,4 +1,4 @@
-# Contributing to AnnieCode
+# Contributing to AnnaCode
 
 Keep each commit focused on one change. Use a short imperative title that describes the behavior or area changed, for example `Refine conversation and personalization prompts`. Explain the reason for the change or important trade-offs in the body when the title needs context.
 

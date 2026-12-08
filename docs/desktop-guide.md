@@ -1,6 +1,6 @@
 # AnnaCode desktop guide
 
-See the [quick start](../README.md) to install AnnieCode and connect a model.
+See the [quick start](../README.md) to install AnnaCode and connect a model.
 
 ## Model connections
 
@@ -66,7 +66,7 @@ To test a user journey, ask the agent to run a browser scenario on the live prev
 
 Expand the scenario in the activity trace to see which steps are running, passed, failed, or skipped. The browser stops at the first failed step. **View screenshot** opens the failure or final success image in the right pane. Ask the agent to capture every step when you need a full visual record.
 
-When a scenario fails, the agent receives the failed steps and, with an image-capable model, observations from the failure screenshot. The agent can propose focused edits through the inline approval. After approved edits, AnnieCode reruns the original route, device, steps and expectations in a fresh browser. The trace groups the original failure and up to two retries, with the applied before/after snippets and screenshots on each attempt. Ask for verification only to disable automatic repair for a scenario.
+When a scenario fails, the agent receives the failed steps and, with an image-capable model, observations from the failure screenshot. The agent can propose focused edits through the inline approval. After approved edits, AnnaCode reruns the original route, device, steps and expectations in a fresh browser. The trace groups the original failure and up to two retries, with the applied before/after snippets and screenshots on each attempt. Ask for verification only to disable automatic repair for a scenario.
 
 Choose **Save scenario** in a Code trace to save its steps, fixture values, route and viewport in the project. Open **Projects → Saved scenarios** to run it directly or browse the history of runs. Each attempt keeps its step results and screenshot links. Saved reruns use the running project preview or start the previously approved server command in a temporary session. A copied scenario on a new machine can use an approved preview once to remember its local launch command. Definitions and run history live under the project's `.agent-harness/` directory.
 
@@ -76,7 +76,7 @@ Open a project and add **Instructions**, **Manual memory**, or **Reference files
 
 Use **Edit project → Additional folders → Add folder…** to link another directory on this Mac. Project chats can list and read its current files. Removing a link revokes that source of context. Code changes use the session’s primary worktree.
 
-**Automatic memory** captures important decisions and concrete results after a project turn is saved. AnnieCode asks that turn's selected model to review a bounded excerpt without tools, and stores the returned notes locally with links to their source chats. Later project turns use the relevant notes. The project panel shows progress and lets you edit or remove individual entries, or pause reading and learning. Edits take precedence over future automatic updates. **Learn from past chats** uses the most recent project chat's model connection to review up to four project chats with up to three recent completed exchanges from each. Standalone and incognito chats do not contribute to any project's memory.
+**Automatic memory** captures important decisions and concrete results after a project turn is saved. AnnaCode asks that turn's selected model to review a bounded excerpt without tools, and stores the returned notes locally with links to their source chats. Later project turns use the relevant notes. The project panel shows progress and lets you edit or remove individual entries, or pause reading and learning. Edits take precedence over future automatic updates. **Learn from past chats** uses the most recent project chat's model connection to review up to four project chats with up to three recent completed exchanges from each. Standalone and incognito chats do not contribute to any project's memory.
 
 Open **Design** from Chat or Code, or select **New design** from a project. With a tool-capable model, approve saving an HTML artifact to get a card in the conversation. Open it for an isolated canvas, viewport presets, and presentation mode. A prototype can define CSS variables for **Tweaks**. Save them as local preview defaults, refine the prototype in chat, or use **Implement in Code** to prefill a new Code session with the artifact path and selected defaults. The original HTML file stays unchanged until an edit is approved.
 
@@ -96,7 +96,7 @@ The transcript shows model reasoning, tool actions, and context compaction in se
 
 While the agent is working, send a message to queue it for the next turn. **Send now** passes the first queued message to the active agent. It interrupts model streaming or waits for the current tool action to finish, then applies the follow-up with the completed tool results in context. Outstanding tools from the previous request are skipped. The queue stays available if you stop a response or reopen a conversation. A question from the agent pauses automatic delivery until you answer. Edit and remove messages from the queue above the composer.
 
-Start a tool-enabled turn with `/background <task>` to let AnnieCode work while you are away. Queued turns that start in an inactive chat also use this mode. The agent states its working assumption, can read project files and saves drafts in the chat’s artifacts. Before a consequential action it asks for your decision in the original chat. You can reopen the question, keep the draft or authorize the next step. On macOS a separate worker continues after you quit the app. Reopen the original chat to see its result or answer its question. If the worker itself stops unexpectedly, the chat shows the interruption.
+Start a tool-enabled turn with `/background <task>` to let AnnaCode work while you are away. Queued turns that start in an inactive chat also use this mode. The agent states its working assumption, can read project files and saves drafts in the chat’s artifacts. Before a consequential action it asks for your decision in the original chat. You can reopen the question, keep the draft or authorize the next step. On macOS a separate worker continues after you quit the app. Reopen the original chat to see its result or answer its question. If the worker itself stops unexpectedly, the chat shows the interruption.
 
 
 Finished answers include **Copy response** and **Repeat request**. Repeat sends the associated prompt and its attachments again using the current conversation and model. GFM tables use lightweight row separators, preserve numeric alignment and highlight rows whose cells are all bold. **Copy table** puts tab-separated values on the clipboard.
@@ -107,7 +107,7 @@ Use the ghost button in a new chat or Cmd+Shift+I / Ctrl+Shift+I to open Incogni
 
 ## Context in long conversations
 
-AnnieCode compacts older conversation context automatically when the estimated request exceeds 75% of the model's configured context window. Set the limit in **Models & API keys**, or apply an available limit reported by the model server. The fallback estimate is 8,192 tokens.
+AnnaCode compacts older conversation context automatically when the estimated request exceeds 75% of the model's configured context window. Set the limit in **Models & API keys**, or apply an available limit reported by the model server. The fallback estimate is 8,192 tokens.
 
 The selected model summarizes the earlier goal, decisions, tool findings and unfinished work in a separate request. The active user request and recent conversation stay available alongside the handoff. Expand **Context compacted** in the turn trace to see the summary, the number of messages covered in that step and the estimated token counts. The original conversation still opens in full. If the summary request fails, the agent continues with its previous context. Incognito keeps both the conversation and the handoff in memory.
 
@@ -133,7 +133,7 @@ harness_workflow:
 
 Desktop includes assembly guides for XLSX and PPTX and an outline guide for new DOCX files. The DOCX writer inserts the prepared headings and fills them with the section bodies supplied by the model. XLSX and PPTX exports require an editor or an approved workspace workflow capable of writing the format.
 
-The package can declare MCP servers in `.mcp.json` or the manifest's `mcpServers` entry. Supported transports are stdio and Streamable HTTP. AnnieCode shows the destination when it requests permission to connect, then shows the tool and arguments before a call. Connections last for the turn. Disabling a package closes its active extension connections and removes its skills and servers from future turns. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [Claude Code manifest](https://code.claude.com/docs/en/plugins/manifest-reference)
+The package can declare MCP servers in `.mcp.json` or the manifest's `mcpServers` entry. Supported transports are stdio and Streamable HTTP. AnnaCode shows the destination when it requests permission to connect, then shows the tool and arguments before a call. Connections last for the turn. Disabling a package closes its active extension connections and removes its skills and servers from future turns. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [Claude Code manifest](https://code.claude.com/docs/en/plugins/manifest-reference)
 
 In Code, attach a Git repository and choose **Create Git worktree** in the toolbar before sending the first request. The session gets its own checkout of committed HEAD. The app keeps local uncommitted changes in the original folder. Changes and local previews use the session’s checkout, while project memory remains shared by the project.
 
@@ -171,11 +171,11 @@ For a native macOS window, install an app-specific MCP adapter and declare its t
 }
 ```
 
-The server implements the named tool and handles macOS permissions. AnnieCode discovers the tools for the selected operation and returns any MCP initialization instructions with their schemas. The model can request an action after receiving that result. The approval inside the chat shows the adapter, tool and arguments.
+The server implements the named tool and handles macOS permissions. AnnaCode discovers the tools for the selected operation and returns any MCP initialization instructions with their schemas. The model can request an action after receiving that result. The approval inside the chat shows the adapter, tool and arguments.
 
-For file connectors, `harnessCapabilities.file_write` can bind an existing MCP writer to its destination argument. For example, `{"tool":"store_file","destination_arg":"path"}` identifies a writer that takes a string path. Include `write` in the connector’s operations when the connection supports writing. AnnieCode checks the discovered schema and the exact path against the selected route before requesting approval. A read-only connection can use the same binding to keep the writer out of discovery. Attaching a copy from another environment leaves its original untouched.
+For file connectors, `harnessCapabilities.file_write` can bind an existing MCP writer to its destination argument. For example, `{"tool":"store_file","destination_arg":"path"}` identifies a writer that takes a string path. Include `write` in the connector’s operations when the connection supports writing. AnnaCode checks the discovered schema and the exact path against the selected route before requesting approval. A read-only connection can use the same binding to keep the writer out of discovery. Attaching a copy from another environment leaves its original untouched.
 
-For binary copies, add `"base64_arg":"data"` to the binding, using the actual name of the writer’s string payload field. AnnieCode exposes an `attachment_id` to the model and resolves that ID against the chat’s saved attachments. After approval, the connector receives the original bytes encoded as standard base64. After writing, the connector must reopen the destination and return MCP `structuredContent` with the exact `destination` string, the integer `bytes` count, and the hex `sha256` of the bytes read back. AnnieCode compares all three to the requested transfer. A missing or mismatched receipt leaves the write unresolved and blocks another attempt in the same turn.
+For binary copies, add `"base64_arg":"data"` to the binding, using the actual name of the writer’s string payload field. AnnaCode exposes an `attachment_id` to the model and resolves that ID against the chat’s saved attachments. After approval, the connector receives the original bytes encoded as standard base64. After writing, the connector must reopen the destination and return MCP `structuredContent` with the exact `destination` string, the integer `bytes` count, and the hex `sha256` of the bytes read back. AnnaCode compares all three to the requested transfer. A missing or mismatched receipt leaves the write unresolved and blocks another attempt in the same turn.
 
 ## Voice dictation
 

@@ -43,7 +43,7 @@ cd AnnaCode
 sh scripts/install-macos.sh --open
 ```
 
-This builds and verifies the app, installs it in `~/Applications`, and opens it. Set `ANNIECODE_INSTALL_DIR` to use another directory. To build without installing, run `sh scripts/install-macos.sh --build-only`.
+This builds and verifies the app, installs it in `~/Applications`, and opens it. Set `ANNACODE_INSTALL_DIR` to use another directory. To build without installing, run `sh scripts/install-macos.sh --build-only`.
 
 ### For agents
 
@@ -67,7 +67,7 @@ AnnaCode saves chats and workspace state on your Mac. Model requests, including 
 npm ci
 npm run build
 CMAKE_POLICY_VERSION_MINIMUM=3.5 MACOSX_DEPLOYMENT_TARGET=11.0 \
-  cargo test --locked -p harness-core -p anniecode
+  cargo test --locked -p harness-core -p annacode
 ```
 
 `crates/harness-core` contains the Rust agent loop, model adapters and tools. `src-tauri` connects the core to macOS. `ui` contains the React desktop interface.

@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>AnnieCode uses your microphone for on-device dictation.</string>
+  <string>AnnaCode uses your microphone for on-device dictation.</string>
 </dict>
 </plist>

@@ -5,8 +5,8 @@ usage() {
   cat <<'EOF'
 Usage: sh scripts/install-macos.sh [--build-only] [--open]
 
-Build AnnieCode from this checkout and install it in ~/Applications.
-Set ANNIECODE_INSTALL_DIR to choose a different installation directory.
+Build AnnaCode from this checkout and install it in ~/Applications.
+Set ANNACODE_INSTALL_DIR to choose a different installation directory.
 Use --build-only to leave the app in Cargo's build directory.
 Use --open to launch the app after verification.
 EOF
@@ -37,10 +37,10 @@ node -e 'const [major, minor] = process.versions.node.split(".").map(Number); pr
   || fail 'Node.js 22.12 or newer is required. Put it on PATH and try again.'
 
 cd "$(dirname "$0")/.."
-install_dir=${ANNIECODE_INSTALL_DIR:-"$HOME/Applications"}
-install_app="$install_dir/AnnieCode.app"
+install_dir=${ANNACODE_INSTALL_DIR:-"$HOME/Applications"}
+install_app="$install_dir/AnnaCode.app"
 if [ "$build_only" = false ] && { [ -e "$install_app" ] || [ -L "$install_app" ]; }; then
-  fail "AnnieCode already exists at $install_app. Move it or set ANNIECODE_INSTALL_DIR."
+  fail "AnnaCode already exists at $install_app. Move it or set ANNACODE_INSTALL_DIR."
 fi
 
 metadata=$(cargo metadata --locked --no-deps --format-version 1)
@@ -58,16 +58,16 @@ codesign --verify --deep --strict "$app"
 
 if [ "$build_only" = false ]; then
   mkdir -p "$install_dir"
-  staging_dir=$(mktemp -d "$install_dir/.anniecode-install.XXXXXX")
+  staging_dir=$(mktemp -d "$install_dir/.annacode-install.XXXXXX")
   trap 'rm -rf "$staging_dir"' EXIT
-  ditto "$app" "$staging_dir/AnnieCode.app"
-  codesign --verify --deep --strict "$staging_dir/AnnieCode.app"
-  mv -n "$staging_dir/AnnieCode.app" "$install_dir/"
-  [ ! -e "$staging_dir/AnnieCode.app" ] || fail "AnnieCode already exists at $install_app."
+  ditto "$app" "$staging_dir/AnnaCode.app"
+  codesign --verify --deep --strict "$staging_dir/AnnaCode.app"
+  mv -n "$staging_dir/AnnaCode.app" "$install_dir/"
+  [ ! -e "$staging_dir/AnnaCode.app" ] || fail "AnnaCode already exists at $install_app."
   app=$install_app
 fi
 
-printf 'AnnieCode app: %s\n' "$app"
+printf 'AnnaCode app: %s\n' "$app"
 if [ "$open_app" = true ]; then
   open "$app"
 fi

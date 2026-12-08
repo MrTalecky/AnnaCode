@@ -246,7 +246,7 @@ fn microphone_allowed(control: &AtomicU8) -> Result<bool, String> {
     use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
     use std::sync::mpsc::{self, RecvTimeoutError};
 
-    let denied = "Allow AnnieCode to use the microphone in System Settings → Privacy & Security → Microphone.";
+    let denied = "Allow AnnaCode to use the microphone in System Settings → Privacy & Security → Microphone.";
     // The exported constant is AVFoundation's supported media type for audio.
     let media = unsafe { AVMediaTypeAudio }.ok_or("Microphone authorization is unavailable.")?;
     match unsafe { AVCaptureDevice::authorizationStatusForMediaType(media) } {

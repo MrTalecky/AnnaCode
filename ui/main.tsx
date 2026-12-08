@@ -2223,7 +2223,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                 </header> : <EmptyState key={chat.id} className="workspace-empty" title={greeting}
                   titleContent={<ArcadePixel key={chat.id} text={greeting} animate={reduceMotion ? 'none' : 'type'}
                     speed={1.8} pixelSize={2.5} gap={0.6} palette={['transparent', 'var(--greeting-pixel)']} />}
-                  description={chat.design && !incognito ? chat.folder ? 'Describe a prototype to create in ' + folderName(chat.folder) + '.' : 'Describe a prototype to preview beside this chat.' : incognito ? 'This chat is cleared when you close it and stays out of AnnieCode history and search.' : chat.folder ? 'Tell me what you’re building, fixing, or figuring out.' : 'Start a conversation, or add a project to work with files.'}
+                  description={chat.design && !incognito ? chat.folder ? 'Describe a prototype to create in ' + folderName(chat.folder) + '.' : 'Describe a prototype to preview beside this chat.' : incognito ? 'This chat is cleared when you close it and stays out of AnnaCode history and search.' : chat.folder ? 'Tell me what you’re building, fixing, or figuring out.' : 'Start a conversation, or add a project to work with files.'}
                   icon={incognito ? <Ghost size={24} aria-hidden="true" /> : <WorkspaceMark />}
                   action={incognito || chat.archived || chat.folder ? undefined : <>
                     <Button variant="secondary" onClick={() => chatMenuAction(chat.id, 'choose-project')} disabled={picking}>
