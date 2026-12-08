@@ -4,7 +4,10 @@ import { desktopGuide, release, repository, site } from './site.js';
 
 const root = new URL('../', import.meta.url);
 const file = path => new URL(path, root);
-const template = await readFile(file('.website-build/index.html'), 'utf8');
+await cp(file('website/analytics.js'), file('landing/analytics.js'));
+await cp(file('website/analytics-config.js'), file('landing/analytics-config.js'));
+const builtTemplate = await readFile(file('.website-build/index.html'), 'utf8');
+const template = builtTemplate.replace('</head>', '<script type="module" src="/analytics.js"></script></head>');
 const mount = '<div id="root"></div>';
 if (!template.includes(mount)) throw new Error('Missing landing mount');
 await cp(file('.website-build/assets/'), file('landing/assets/'), { recursive: true });

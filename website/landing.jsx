@@ -131,6 +131,6 @@ export function Landing() {
         </details>)}</div>
       </section>
     </main>
-    <footer className="wrap footer"><Brand /><div><a href={repository}>Source</a><a href={release}>Release notes</a><a href="/llms.txt">For AI agents</a><a href={repository + '/blob/main/LICENSE'}>MIT License</a></div></footer>
+    <footer className="wrap footer"><Brand /><div><a href={repository}>Source</a><a href={release}>Release notes</a><a href="/llms.txt">For AI agents</a><a href="/privacy/">Privacy</a><a href={repository + '/blob/main/LICENSE'}>MIT License</a></div></footer>
   </>;
 }

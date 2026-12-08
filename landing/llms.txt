@@ -7,6 +7,7 @@ AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoint
 ## Product and guides
 
 - [AnnaCode](https://annacode.dev/): Product overview and workspace screenshots.
+- [Privacy and anonymous statistics](https://annacode.dev/privacy/): What AnnaCode counts, what is excluded, and how to turn statistics off.
 - [Download AnnaCode for macOS](https://annacode.dev/download/): Install the Apple Silicon preview, verify the DMG, or build AnnaCode from source.
 - [Connect local and cloud models](https://annacode.dev/docs/local-models/): Set up Ollama, LM Studio, OpenAI, Anthropic, or an OpenAI-compatible provider in AnnaCode.
 - [Run AI coding sessions in parallel](https://annacode.dev/docs/parallel-sessions/): Open two AnnaCode sessions side by side, isolate edits with Git worktrees, and verify changes in Live Preview.

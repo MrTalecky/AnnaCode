@@ -59,7 +59,23 @@ function ParallelSessions() {
   </>;
 }
 
+function Privacy() {
+  return <>
+    <p>AnnaCode measures app activations, app starts, website visits and download clicks to understand product use.</p>
+    <h2>App statistics</h2>
+    <p>A build with statistics enabled sends a random installation ID, a random event ID, the app version and whether the app already had local data. First activation is recorded once. Subsequent launches let us count active installations by day. Turn this off in Settings → Privacy → Anonymous app statistics.</p>
+    <p>These are installation counts. A download does not prove installation, and an installation does not identify a person. Reinstalling after deleting local data creates a new ID.</p>
+    <h2>Website statistics</h2>
+    <p>We count page views and clicks on the Mac DMG download link using a random browser ID stored in local storage. We record only the named site page. We exclude query strings, referrers, browser fingerprints and cross-site tracking. Use the statistics button in the footer to turn this off. Do Not Track and Global Privacy Control are respected.</p>
+    <h2>Data and infrastructure</h2>
+    <p>Statistics payloads exclude chats, prompts, project files, paths, account details and API keys. The collector stores the allowed event fields. It does not record IP addresses in the event database. Hosting providers necessarily receive network requests and may keep their own operational logs.</p>
+    <p>Statistics IDs are pseudonymous. They let us recognize an installation or browser without an account. Counts can include automated or repeated activity and do not establish the number of people using AnnaCode.</p>
+    <p><a href={repository + '/issues'}>Contact the project about privacy</a></p>
+  </>;
+}
+
 export const guides = [
+  { path: '/privacy/', title: 'Privacy and anonymous statistics', description: 'What AnnaCode counts, what is excluded, and how to turn statistics off.', Content: Privacy },
   { path: guideLinks.download, title: 'Download AnnaCode for macOS', description: 'Install the Apple Silicon preview, verify the DMG, or build AnnaCode from source.', Content: Install },
   { path: guideLinks.models, title: 'Connect local and cloud models', description: 'Set up Ollama, LM Studio, OpenAI, Anthropic, or an OpenAI-compatible provider in AnnaCode.', Content: Models },
   { path: guideLinks.sessions, title: 'Run AI coding sessions in parallel', description: 'Open two AnnaCode sessions side by side, isolate edits with Git worktrees, and verify changes in Live Preview.', Content: ParallelSessions },
@@ -78,7 +94,7 @@ export function GuidePage({ guide: { title, Content } }) {
       <Content />
     </main>
     <footer className="wrap footer"><a className="brand" href="/">AnnaCode</a><div>
-      <a href={guideLinks.models}>Model setup</a><a href={guideLinks.sessions}>Parallel sessions</a><a href="/llms.txt">For AI agents</a>
+      <a href={guideLinks.models}>Model setup</a><a href={guideLinks.sessions}>Parallel sessions</a><a href="/llms.txt">For AI agents</a><a href="/privacy/">Privacy</a>
     </div></footer>
   </>;
 }
