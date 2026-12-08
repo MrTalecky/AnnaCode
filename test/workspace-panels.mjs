@@ -142,6 +142,8 @@ try {
           if(command==='set_scheduled_wakeups') { window.fixtureWakeups = args.times; return {}; }
           if(command==='background_updates')return window.fixtureScheduledJob ? [window.fixtureScheduledJob] : [];
           if(command==='ack_background') { window.fixtureScheduledJob = undefined; return {}; }
+          if(command==='analytics_status') return {enabled:localStorage.getItem('fixture/analytics')!=='off',configured:true};
+          if(command==='set_analytics_enabled') {localStorage.setItem('fixture/analytics',args.enabled?'on':'off');return {enabled:args.enabled,configured:true};}
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
@@ -1734,6 +1736,21 @@ try {
       await page.getByText('Beta session · Branch',{exact:true}).first().waitFor();
       assert.equal(await page.evaluate(()=>window.branchedCode.source),'f'.repeat(32));
       await page.getByRole('region',{name:'Activity'}).getByText('Previous Beta session',{exact:true}).waitFor();
+      await page.keyboard.press('Meta+,');
+      const statisticsSettings=page.getByRole('dialog',{name:'Settings',exact:true});
+      await statisticsSettings.getByRole('button',{name:'Privacy',exact:true}).click();
+      const statistics=statisticsSettings.getByRole('switch',{name:'Anonymous app statistics',exact:true});
+      await statistics.waitFor();
+      await page.waitForFunction(()=>document.querySelector('[aria-label="Anonymous app statistics"]')?.getAttribute('aria-checked')==='true');
+      await statistics.click();
+      await page.waitForFunction(()=>localStorage.getItem('fixture/analytics')==='off');
+      await statisticsSettings.getByRole('button',{name:'Close dialog',exact:true}).click();
+      await page.keyboard.press('Meta+,');
+      await statisticsSettings.getByRole('button',{name:'Privacy',exact:true}).click();
+      await statistics.waitFor();
+      assert.equal(await statistics.getAttribute('aria-checked'),'false');
+      await statisticsSettings.getByRole('button',{name:'Close dialog',exact:true}).click();
+      console.log(engine+': analytics opt-out is available in Privacy and survives reopening');
       console.log(engine+': catalog search, project filter, gallery, Docs starter and plugin filter passed');
       console.log(engine+': decision, project panes, side-by-side file preview and empty session reuse passed');
       console.log(engine+': Code Split-screen routes both turns, keeps approvals local and supports dragging, resizing and restoration');

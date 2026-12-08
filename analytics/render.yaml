@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: annacode-analytics
+    runtime: python
+    region: frankfurt
+    plan: starter
+    branch: codex/chat-interactions
+    buildCommand: pip install -r analytics/requirements.txt
+    startCommand: python analytics/server.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: DATABASE_URL
+        fromDatabase:
+          name: annacode-analytics-db
+          property: connectionString
+      - key: PUBLIC_INGEST_KEY
+        value: annacode-public-events-v1
+      - key: TEST_INGEST_KEY
+        generateValue: true
+      - key: REPORT_PASSWORD
+        generateValue: true
+databases:
+  - name: annacode-analytics-db
+    region: frankfurt
+    plan: basic-256mb
+    diskSizeGB: 1
+    postgresMajorVersion: '17'
+    ipAllowList: []

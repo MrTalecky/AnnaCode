@@ -8,6 +8,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.22"
+getrandom = "0.4"
 cpal = "0.15"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 sha2 = "0.10"
@@ -37,7 +38,6 @@ portable-pty = "0.9"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-getrandom = "0.4"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSDictionary", "NSError", "NSGeometry", "NSValue", "NSURL", "NSURLRequest"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSBitmapImageRep", "NSImage", "NSImageRep", "NSView", "NSResponder"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKSnapshotConfiguration", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKPreferences", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "block2"] }

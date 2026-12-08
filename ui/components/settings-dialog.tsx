@@ -1,7 +1,7 @@
 import { Download, ChartNoAxesColumn, Code2, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
+import { analyticsStatus, setAnalyticsEnabled, exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
 import type { Chat } from '../sessions';
 import { contextLimit, paletteRoles, palettes, preferenceChoices, writingProfileLimit, type PaletteRole, type WorkspacePreferences } from '../workspace-preferences';
 import { writingPreferenceLimit, writingScopes, type WritingScope } from '../writing-preferences';
@@ -18,6 +18,33 @@ import type { ThemePreference } from './arc/user-menu/user-menu';
 import type { ComposerPreferences } from './composer';
 import { ModelFields, ProviderCredentials } from './model-dialog';
 import { UsageSettings } from './usage-settings';
+
+function AnonymousStatistics() {
+  const [status, setStatus] = useState<{ enabled: boolean; configured: boolean }>();
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let active = true;
+    analyticsStatus().then(value => { if (active) setStatus(value); }, () => {
+      if (active) setError('Statistics settings are unavailable.');
+    });
+    return () => { active = false; };
+  }, []);
+  return <>
+    <SettingRow title="Anonymous app statistics" description="Count first launches and app starts using a random installation ID and app version. Chat content, files, account details and API keys are excluded. You can turn this off at any time.">
+      <Switch aria-label="Anonymous app statistics" checked={status?.enabled ?? false} disabled={!status || saving}
+        onCheckedChange={async enabled => {
+          setSaving(true);
+          setError('');
+          try { setStatus(await setAnalyticsEnabled(enabled)); }
+          catch { setError('Could not save statistics settings.'); }
+          finally { setSaving(false); }
+        }} />
+    </SettingRow>
+    {status && !status.configured && <p className="settings-intro">This build has no statistics endpoint and sends no events.</p>}
+    {error && <p role="alert">{error}</p>}
+  </>;
+}
 
 const braveSearch: CredentialTarget = { kind: 'brave_search' };
 
@@ -245,6 +272,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       break;
     case 'privacy':
       content = <>
+        <AnonymousStatistics />
         <SettingRow title="Local history" description="Regular chats and drafts are stored on this device. Requests go to the model you select." />
         <SettingRow title="Search and reference past chats" description="Let the assistant look up saved chats in this project, or chats without a project when you are outside one.">
           <Switch aria-label="Search and reference past chats" checked={preferences.referenceHistory}

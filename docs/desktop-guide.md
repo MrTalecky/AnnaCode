@@ -206,3 +206,11 @@ ANNACODE_SIGN_UPDATE=1 npm run desktop:dmg:local
 Set `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` through the release environment. The private key must match the public key in `src-tauri/tauri.conf.json`. Keep an encrypted backup outside the repository. This Mac stores the encrypted key at `~/Library/Application Support/AnnaCode Release/updater.key` and its password in Keychain under `dev.annacode.release.updater`.
 
 Upload the DMG, checksum, and signed `.app.tar.gz` archive to the GitHub release for the same version. Generate the manifest with `node scripts/macos-update-manifest.mjs /path/to/AnnaCode.app.tar.gz > updates/macos.json`, verify the public archive URL, then push the manifest to `main`. This makes the version available to installed copies, including for GitHub prereleases. Updater signatures protect the package and version; Apple signing and notarization are separate release steps.
+
+## Anonymous product statistics
+
+A build configured with the product statistics endpoint records first activation and main application launches. It sends a random installation ID, event ID, app version and whether app data already existed. Existing users first seen after an update are reported separately from new installations. These pseudonymous IDs count installations, not people.
+
+Turn collection off in Settings → Privacy → Anonymous app statistics. The preference is stored outside chat history and survives restarts. Chat text, files, project paths, model selections, account information and API keys are excluded from the event payload. The collector does not store IP addresses in the event table; infrastructure providers may retain network logs. Builds without a configured endpoint and public ingestion credential send no events.
+
+The site measures page loads and DMG download clicks with an independent random browser ID. Site opt-out, Do Not Track and Global Privacy Control disable sending. Download clicks measure intent, not completed downloads. See [collection and reporting setup](../analytics/README.md).

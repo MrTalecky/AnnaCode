@@ -692,3 +692,11 @@ export function importProjectSource(project: string, url: string, name: string) 
 export function importProjectArtifact(project: string, artifact: Artifact) {
   return invoke<ProjectContext>('import_project_artifact', { project, source: artifact.project, path: artifact.path });
 }
+
+export type AnalyticsStatus = { enabled: boolean; configured: boolean };
+export function analyticsStatus() {
+  return invoke<AnalyticsStatus>('analytics_status');
+}
+export function setAnalyticsEnabled(enabled: boolean) {
+  return invoke<AnalyticsStatus>('set_analytics_enabled', { enabled });
+}

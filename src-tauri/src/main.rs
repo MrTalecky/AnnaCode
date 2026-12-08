@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod attachments;
+mod analytics;
 mod background;
 mod code_audit;
 mod project_console;
@@ -1796,6 +1797,14 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let directory = app.path().app_data_dir()?;
+            // Statistics must never prevent the application from starting.
+            if let Ok(analytics) = analytics::Analytics::load(&directory) {
+                app.manage(analytics);
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    handle.state::<analytics::Analytics>().launch().await;
+                });
+            }
             app.manage(AppState::load(directory.join("sessions.json"))?);
             app.manage(project_console::Terminals::default());
             app.manage(workspace_window::DockWindow::default());
@@ -1878,6 +1887,8 @@ fn main() {
             providers::generate_title,
             providers::plan_project_threads,
             usage::list_usage,
+            analytics::analytics_status,
+            analytics::set_analytics_enabled,
             #[cfg(target_os = "macos")]
             scheduled_wakeup::set_scheduled_wakeups,
             providers::list_model_profiles,
