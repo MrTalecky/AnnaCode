@@ -189,6 +189,10 @@ pub struct RuntimeUsage {
     /// OpenRouter account charges reported in credits; not all responses report a cost.
     pub openrouter_cost: f64,
     pub cost_responses: u64,
+    /// Accumulated time in running process segments, including waits.
+    pub active_ms: u64,
+    /// True if an interrupted process left an unmeasured segment.
+    pub active_time_incomplete: bool,
     /// Unix time when metering began, preserved by background recovery.
     pub started_at_ms: Option<u64>,
     /// Most recently observed provider limits and their observation time.
@@ -1522,6 +1526,11 @@ pub async fn run_session(
                     "Wall time since metering started: {} seconds, including any interruption.",
                     millis / 1000
                 )).unwrap_or_else(|| "Wall time since metering started is unknown.".into());
+                let active = if usage.active_time_incomplete {
+                    format!("At least {} seconds elapsed in recorded running process segments; time after the last checkpoint before interruption is unknown.", usage.active_ms / 1000)
+                } else {
+                    format!("Time elapsed in running process segments, including waits: {} seconds.", usage.active_ms / 1000)
+                };
                 let limits = usage.rate_limits.as_ref().map(|(at, limits)| format!(
                     "Most recently reported provider rate limits, observed at Unix time {at} ms: {}.",
                     serde_json::to_string(limits).expect("serializable provider limits")
@@ -1533,7 +1542,7 @@ pub async fn run_session(
                     "Provider cost is unknown.".into()
                 };
                 format!(
-                    "Provider requests attempted: {}, completed: {}. Reported input tokens: {} across {} completed responses; reported output tokens: {} across {} completed responses. Unreported token counts are unknown. {cost} {elapsed} {limits}",
+                    "Provider requests attempted: {}, completed: {}. Reported input tokens: {} across {} completed responses; reported output tokens: {} across {} completed responses. Unreported token counts are unknown. {cost} {active} {elapsed} {limits}",
                     usage.attempts, usage.completed, usage.input_tokens, usage.input_responses,
                     usage.output_tokens, usage.output_responses,
                 )

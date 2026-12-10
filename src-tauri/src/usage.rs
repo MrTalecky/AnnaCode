@@ -1,6 +1,6 @@
 use std::{
     sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use harness_core::{
@@ -81,7 +81,17 @@ pub(crate) struct TurnUsage {
     openrouter_cost: f64,
     #[serde(default)]
     cost_responses: u64,
+    #[serde(default)]
+    active_ms: u64,
+    #[serde(default = "missing_active_time")]
+    active_time_incomplete: bool,
+    #[serde(default)]
+    active_running: bool,
     rate_limits: Option<ObservedLimits>,
+}
+
+fn missing_active_time() -> bool {
+    true
 }
 
 impl TurnUsage {
@@ -102,6 +112,9 @@ impl TurnUsage {
             cache_write: TokenCount::default(),
             openrouter_cost: 0.0,
             cost_responses: 0,
+            active_ms: 0,
+            active_time_incomplete: false,
+            active_running: false,
             rate_limits: None,
         }
     }
@@ -138,6 +151,7 @@ pub(crate) struct Recorder<'a, P> {
     provider: &'a P,
     turn: Option<Mutex<TurnUsage>>,
     snapshot: Option<std::path::PathBuf>,
+    checkpoint: Mutex<Instant>,
 }
 
 impl<'a, P: Provider> Recorder<'a, P> {
@@ -151,10 +165,24 @@ impl<'a, P: Provider> Recorder<'a, P> {
                 Err(e) => return Err(e.to_string()),
             }
         }
-        Ok(Self { provider, turn: turn.map(Mutex::new), snapshot })
+        if let Some(turn) = &mut turn {
+            // An unclosed prior segment means the process stopped between checkpoints.
+            turn.active_time_incomplete |= turn.active_running;
+            turn.active_running = true;
+            if let Some(path) = &snapshot {
+                super::background::save(path, turn)?;
+            }
+        }
+        Ok(Self { provider, turn: turn.map(Mutex::new), snapshot, checkpoint: Mutex::new(Instant::now()) })
     }
 
     pub(crate) fn finish(self) -> Option<TurnUsage> {
+        // Preserve the completed segment even if a final background checkpoint fails.
+        if self.update(|turn| turn.active_running = false).is_err()
+            && let Some(turn) = &self.turn
+        {
+            turn.lock().expect("usage state").active_time_incomplete = true;
+        }
         self.turn
             .map(|turn| turn.into_inner().expect("usage state"))
             .filter(|turn| turn.attempts > 0)
@@ -163,6 +191,10 @@ impl<'a, P: Provider> Recorder<'a, P> {
     fn update(&self, record: impl FnOnce(&mut TurnUsage)) -> Result<(), String> {
         if let Some(turn) = &self.turn {
             let mut turn = turn.lock().expect("usage state");
+            let mut checkpoint = self.checkpoint.lock().expect("usage clock");
+            let elapsed = u64::try_from(checkpoint.elapsed().as_millis()).unwrap_or(u64::MAX);
+            turn.active_ms = turn.active_ms.saturating_add(elapsed);
+            *checkpoint = Instant::now();
             record(&mut turn);
             if let Some(path) = &self.snapshot {
                 super::background::save(path, &*turn)?;
@@ -176,6 +208,9 @@ impl<'a, P: Provider> Recorder<'a, P> {
 impl<P: Provider> Provider for Recorder<'_, P> {
     fn runtime_usage(&self) -> Option<RuntimeUsage> {
         let turn = self.turn.as_ref()?.lock().ok()?;
+        let current_ms = self.checkpoint.lock().ok()
+            .and_then(|checkpoint| u64::try_from(checkpoint.elapsed().as_millis()).ok())
+            .unwrap_or(0);
         Some(RuntimeUsage {
             attempts: turn.attempts,
             completed: turn.completed,
@@ -185,6 +220,8 @@ impl<P: Provider> Provider for Recorder<'_, P> {
             output_responses: turn.output.responses,
             openrouter_cost: turn.openrouter_cost,
             cost_responses: turn.cost_responses,
+            active_ms: turn.active_ms.saturating_add(current_ms),
+            active_time_incomplete: turn.active_time_incomplete,
             started_at_ms: Some(turn.at),
             rate_limits: turn.rate_limits.as_ref().map(|limits| (limits.at, limits.values.clone())),
         })
@@ -284,8 +321,40 @@ mod tests {
         let mut legacy: serde_json::Value = serde_json::from_str(&serialized).unwrap();
         legacy.as_object_mut().unwrap().remove("openrouter_cost");
         legacy.as_object_mut().unwrap().remove("cost_responses");
+        legacy.as_object_mut().unwrap().remove("active_time_incomplete");
         let older: TurnUsage = serde_json::from_value(legacy).unwrap();
         assert_eq!((older.openrouter_cost, older.cost_responses), (0.0, 0));
+        assert!(older.active_time_incomplete);
+    }
+
+    #[test]
+    fn interrupted_active_segment_is_reported_as_incomplete() {
+        struct NoCalls;
+        impl Provider for NoCalls {
+            async fn complete(&self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                unreachable!()
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let mut original = TurnUsage::new(ConnectionModel {
+            key: "model".into(), name: "test-model".into(), provider: "OpenAI-compatible".into(),
+        });
+        original.attempts = 1;
+        original.active_ms = 2500;
+        original.active_running = true;
+        super::super::background::save(&directory.path().join("usage"), &original).unwrap();
+        let recorder = Recorder::new(&NoCalls, None, Some(directory.path())).unwrap();
+        let snapshot = recorder.runtime_usage().unwrap();
+        assert!(snapshot.active_time_incomplete);
+        assert!(snapshot.active_ms >= 2500);
+        let finished = recorder.finish().unwrap();
+        assert!(!finished.active_running);
+        let persisted: TurnUsage = serde_json::from_reader(
+            std::fs::File::open(directory.path().join("usage")).unwrap()
+        ).unwrap();
+        assert!(!persisted.active_running);
+        assert!(persisted.active_time_incomplete);
+        assert!(persisted.active_ms >= 2500);
     }
 
     #[test]
