@@ -1,4 +1,4 @@
-use std::{fmt::Write as _, sync::LazyLock};
+use std::{collections::HashSet, fmt::Write as _, sync::LazyLock};
 
 use regex::Regex;
 use reqwest::Url;
@@ -74,7 +74,7 @@ struct PassageRef {
 pub(crate) fn answer_spec() -> crate::ToolSpec {
     crate::ToolSpec {
         name: SUBMIT,
-        description: "Deliver a final web answer with verified passage references. Use one factual sentence per claim. For conflicting sources, include each source’s figure and the explanation as separate claims. Copy source and passage numbers from the numbered web reader output.",
+        description: "Deliver a final web answer with verified passage references. Cite every factual statement, including supplemental versions or dates. Use one factual sentence per claim and one dated release per sentence. Omit unsupported extras. For conflicting sources, include each source’s figure and the explanation as separate claims. Copy source and passage numbers from the numbered web reader output.",
         schema: json!({"type":"object","properties":{
             "claims":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","properties":{
                 "text":{"type":"string","maxLength":500,"description":"One factual sentence in the user's language. Omit citation markers and standalone URLs. A command may include a URL inside inline code if that exact URL appears in the cited passages."},
@@ -225,11 +225,11 @@ impl WebEvidence {
         let passage = first.passages.len().min(2);
         Some(if russian {
             format!(
-                "Формат проверенного ответа: Короткий факт. [[W1:{passage}]] Ставь буквальный маркер сразу после факта на той же строке. Интерфейс сам превратит маркер в ссылку. Для сравнения страниц дай по одному предложению с цифрой и маркером для каждого источника. Причину расхождения дай отдельным предложением с маркерами из нужных фрагментов. Для каждого предложения бери номера из прочитанного текста. Убери повторный итог и отдельные строки со ссылками."
+                "Формат проверенного ответа: Короткий факт. [[W1:{passage}]] Ставь маркер сразу после каждого факта на той же строке, включая дополнительные версии и даты. Одно утверждение на предложение. Для даты релиза укажи фрагмент, связывающий её с нужной версией. Для сравнения дай отдельно цифры каждого источника и объяснение расхождения со своими ссылками. Убери неподтверждённые подробности, повторный итог и отдельный список ссылок."
             )
         } else {
             format!(
-                "Write concise factual sentences with a literal passage marker directly after each sentence, on the same line. Example of syntax only: Short claim. [[W1:{passage}]] Use the exact returned passage that supports the sentence. When comparing pages, give one cited sentence for each source’s figure and separately cite the passage that supports the explanation. The UI creates source links, so leave out raw URLs and separate reference lines."
+                "Put a literal passage marker on the same line directly after every factual sentence, including supplemental versions and dates. Syntax: Short claim. [[W1:{passage}]] Cite the exact passage tying a release to its date. When comparing pages, cite each source’s figure and separately cite the explanation. Omit unsupported extras, a repeated conclusion, and separate reference lines."
             )
         })
     }
@@ -277,6 +277,7 @@ impl WebEvidence {
 
         let mut output = String::new();
         let mut citations = Vec::new();
+        let mut complete_claims = Vec::new();
         let mut incomplete_release_lists = Vec::new();
         let mut tail = draft;
         let mut claim = "";
@@ -297,7 +298,14 @@ impl WebEvidence {
             let same_claim =
                 before.trim().is_empty() && !before.contains('\n') && !claim.is_empty();
             if !same_claim {
-                claim = before.rsplit('\n').next().unwrap_or_default().trim();
+                let (preceding, last_line) = before.rsplit_once('\n').unwrap_or(("", before));
+                if has_uncited_prose(preceding) {
+                    return Err("A factual line is missing a citation. Put the supporting passage on the same line as each claim.");
+                }
+                claim = claim_line(last_line);
+                if claim.unicode_sentences().filter(|sentence| sentence.chars().any(char::is_alphanumeric)).count() > 1 {
+                    return Err("Separate the statements before this citation. Give each factual sentence its own supporting passage.");
+                }
                 let mut after_claim = after.trim_start_matches([' ', '\t']);
                 while let Some(next) = after_claim.strip_prefix("[[W").and_then(|marker| marker.split_once("]]").map(|(_, next)| next)) {
                     after_claim = next.trim_start_matches([' ', '\t']);
@@ -323,10 +331,11 @@ impl WebEvidence {
                 format!("{first}–{last}")
             };
             let _ = write!(output, "[{host} · {range}](<{url}>)");
-            let claim_text = claim.unicode_sentences().last().unwrap_or(claim);
+            let claim_text = claim;
             if truncated_release_list_claim(claim_text) {
                 incomplete_release_lists.push((claim_text, source.truncated));
             }
+            complete_claims.push(claim_text);
             citations.push(WebCitation {
                 marker: format!("W{id}"),
                 claim: claim_text.chars().take(360).collect(),
@@ -347,7 +356,10 @@ impl WebEvidence {
         }) {
             return Err("The cited release listing is truncated and cannot establish a complete list or that no other versions are listed. Open evidence covering the full listing or move the unverified scope to the limitation.");
         }
-        verify_version_claims(&citations)?;
+        if !self.sources.is_empty() && has_uncited_prose(tail) {
+            return Err("Cite every factual statement on its own line. Omit unsupported extras or put a verification gap in the structured limitation field.");
+        }
+        verify_release_claims(&citations, &complete_claims)?;
         output.push_str(tail);
         Ok(CitedDraft {
             text: output,
@@ -489,6 +501,61 @@ fn passages(text: &str) -> impl Iterator<Item = String> + '_ {
         })
 }
 
+fn claim_line(line: &str) -> &str {
+    let line = line.trim();
+    let unnumbered = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    if unnumbered.len() < line.len()
+        && let Some(text) = unnumbered.strip_prefix(". ").or_else(|| unnumbered.strip_prefix(") "))
+    {
+        return text.trim_start();
+    }
+    line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).unwrap_or(line)
+}
+
+fn shell_fence(line: &str) -> bool {
+    matches!(line.trim(), "```" | "```bash" | "```sh" | "```shell" | "```zsh")
+}
+
+fn has_uncited_prose(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        if !line.chars().any(char::is_alphanumeric) && !shell_fence(line) {
+            continue;
+        }
+        if shell_fence(line) {
+            if lines.next().is_none_or(|command| command.is_empty() || shell_fence(command))
+                || lines.next() != Some("```")
+            {
+                return true;
+            }
+            continue;
+        }
+        let heading = line.trim_start_matches('#');
+        if heading.len() != line.len()
+            && heading.starts_with(' ')
+            && !heading.trim_end().ends_with(['.', '!', '?'])
+            && !heading.chars().any(|ch| ch.is_ascii_digit())
+        {
+            continue;
+        }
+        if line.starts_with('|') && line.ends_with('|')
+            && lines.peek().is_some_and(|next| {
+                next.starts_with('|') && next.contains('-')
+                    && next.chars().all(|ch| matches!(ch, '|' | '-' | ':' | ' ' | '\t'))
+            })
+            && !line.chars().any(|ch| ch.is_ascii_digit())
+        {
+            lines.next();
+            continue;
+        }
+        if claim_line(line).ends_with(':') && lines.peek().is_some_and(|next| shell_fence(next)) {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
 fn truncated_release_list_claim(text: &str) -> bool {
     static LIST: LazyLock<Regex> = LazyLock::new(|| Regex::new(
         r"(?i)(?:stable versions|downloads? (?:page|list)|стабильн\p{L}* верси\p{L}*|(?:страниц|спис)\p{L}* загрузок)"
@@ -505,13 +572,95 @@ fn release_versions(text: &str) -> impl Iterator<Item = &str> {
         .filter_map(|word| VERSION.captures(word.trim_matches('.')).and_then(|capture| capture.get(1)).map(|version| version.as_str()))
 }
 
-fn verify_version_claims(citations: &[WebCitation]) -> Result<(), &'static str> {
-    for citation in citations {
-        for version in release_versions(&citation.claim) {
-            let supported = citations.iter().filter(|other| other.claim == citation.claim)
-                .any(|other| release_versions(&other.excerpt).any(|found| found == version));
-            if !supported {
+fn release_branches(text: &str) -> impl Iterator<Item = &str> {
+    static LIST: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"(?i)\b(?:go\s*|v|versions?\s+|верси\p{L}*\s+|ветк\p{L}*\s+)(\d+\.\d+(?:\.\d+)?(?:\s*(?:,\s*(?:(?:and|и)\s+)?|\s+(?:and|и)\s+)(?:go\s*|v)?\d+\.\d+(?:\.\d+)?)*)"
+    ).unwrap());
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+\.\d+(?:\.\d+)?").unwrap());
+    LIST.captures_iter(text)
+        .filter_map(|capture| capture.get(1))
+        .flat_map(|list| ITEM.find_iter(list.as_str()))
+        .map(|found| found.as_str())
+        .filter(|value| value.matches('.').count() == 1)
+}
+
+fn branch_in(branch: &str, excerpt: &str) -> bool {
+    release_branches(excerpt).any(|found| found == branch)
+        || release_versions(excerpt).any(|found| found.rsplit_once('.').is_some_and(|(family, _)| family == branch))
+}
+
+fn stated_dates(text: &str) -> HashSet<chrono::NaiveDate> {
+    static ISO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{4})-(\d{2})-(\d{2})\b").unwrap());
+    static DAY_FIRST: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"(?i)\b(\d{1,2})\s+(\p{L}{3,12})\.?\s+(\d{4})\b"
+    ).unwrap());
+    static MONTH_FIRST: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"(?i)\b(\p{L}{3,12})\.?\s+(\d{1,2}),?\s+(\d{4})\b"
+    ).unwrap());
+    let named_month = |name: &str| {
+        let mut lower = name.to_lowercase().chars().take(3).collect::<String>();
+        if lower == "мая" || lower == "май" { lower = "may".into(); }
+        [["jan", "янв"], ["feb", "фев"], ["mar", "мар"], ["apr", "апр"], ["may", "мае"], ["jun", "июн"],
+            ["jul", "июл"], ["aug", "авг"], ["sep", "сен"], ["oct", "окт"], ["nov", "ноя"], ["dec", "дек"]]
+            .iter().position(|month| month.contains(&lower.as_str())).map(|i| i as u32 + 1)
+    };
+    let date = |year: &str, month, day: &str| chrono::NaiveDate::from_ymd_opt(year.parse().ok()?, month, day.parse().ok()?);
+    ISO.captures_iter(text).filter_map(|c| date(&c[1], c[2].parse().ok()?, &c[3]))
+        .chain(DAY_FIRST.captures_iter(text).filter_map(|c| date(&c[3], named_month(&c[2])?, &c[1])))
+        .chain(MONTH_FIRST.captures_iter(text).filter_map(|c| date(&c[3], named_month(&c[1])?, &c[2])))
+        .collect()
+}
+
+fn mentions_release_date(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    ["released", "release date", "published", "выш", "выпущ", "дата релиза", "опублик"]
+        .iter().any(|phrase| lower.contains(phrase))
+}
+
+fn verify_release_claims(citations: &[WebCitation], complete_claims: &[&str]) -> Result<(), &'static str> {
+    let mut checked = HashSet::new();
+    for &claim in complete_claims {
+        if !checked.insert(claim) {
+            continue;
+        }
+        let excerpts = || citations.iter().zip(complete_claims).filter_map(|(citation, text)| {
+            (*text == claim).then_some(citation.excerpt.as_str())
+        });
+        let versions: HashSet<_> = release_versions(claim).collect();
+        for version in &versions {
+            if !excerpts().any(|excerpt| release_versions(excerpt).any(|found| found == *version)) {
                 return Err("A release number does not appear in the passages cited for that claim. Open the relevant release entry or omit the unsupported version.");
+            }
+        }
+        let branches: HashSet<_> = release_branches(claim).collect();
+        for branch in &branches {
+            if !excerpts().any(|excerpt| branch_in(branch, excerpt)) {
+                return Err("A release branch is missing from this claim’s passages. Cite that branch explicitly or omit it.");
+            }
+        }
+        let dates = stated_dates(claim);
+        for date in &dates {
+            if !excerpts().any(|excerpt| stated_dates(excerpt).contains(date)) {
+                return Err("A stated date is missing from this claim’s passages. Cite the passage that gives that date or omit it.");
+            }
+        }
+        if !dates.is_empty() && (!versions.is_empty() || !branches.is_empty()) && mentions_release_date(claim) {
+            if versions.len() + branches.len() != 1 || dates.len() != 1 {
+                return Err("Give each dated release its own cited statement so the version can be matched to its date.");
+            }
+            let date = dates.iter().next().expect("one date");
+            let matching_entry = |entry: &str| {
+                let entry_dates = stated_dates(entry);
+                let entry_versions: HashSet<_> = release_versions(entry).collect();
+                let entry_branches: HashSet<_> = release_branches(entry).collect();
+                entry_dates.len() == 1 && entry_dates.contains(date)
+                    && versions.iter().all(|version| entry_versions.contains(version))
+                    && entry_versions.len() <= 1
+                    && entry_branches.len() <= 1
+                    && branches.iter().all(|branch| branch_in(branch, entry))
+            };
+            if !excerpts().any(|excerpt| excerpt.lines().any(matching_entry) || matching_entry(excerpt)) {
+                return Err("The cited passages do not tie the release to this date. Cite the relevant release entry, with its version and date together.");
             }
         }
     }
@@ -729,6 +878,36 @@ mod tests {
         assert!(evidence.render("The release is 1.27.4. [[W1:1]]").is_err());
         assert!(evidence.render("The release is 1.27.4. [[W1:2]]").is_ok());
         assert_eq!(release_versions("v1.26.11/go1.27.4 127.0.0.1").collect::<Vec<_>>(), ["1.26.11", "1.27.4"]);
+    }
+
+    #[test]
+    fn secondary_statements_need_their_own_citations_and_release_details() {
+        let mut evidence = WebEvidence::default();
+        evidence.annotate_read(json!({
+            "url":"https://releases.example/changelog",
+            "content":"Go1.27.4 was released on November 10, 2026.\nGo1.26.11 was released on November 3, 2026.\nGo1.25.0 is listed in the archive."
+        }).to_string());
+
+        for draft in [
+            "Go1.27.4 was released. [[W1:1]] It includes a new GUI.",
+            "Go1.27.4 was released.\nThe archive is public. [[W1:3]]",
+            "The archive includes Go1.25.0. Go1.27.4 was released. [[W1:1]]",
+            "The archive lists Go 1.25, 1.26 and 1.28. [[W1:1-3]]",
+            "Дополнительно доступна ветка Go 1.25. [[W1:1]]",
+            "Go1.27.4 was released on November 11, 2026. [[W1:1]]",
+            "Go1.27.4 was released on November 3, 2026. [[W1:1-2]]",
+        ] {
+            assert!(evidence.render(draft).is_err(), "{draft}");
+        }
+        let draft = "## Релизы\n- Go1.27.4 вышла 10 ноября 2026. [[W1:1]]\n- В архиве указана Go 1.25. [[W1:3]]";
+        assert_eq!(evidence.render(draft).unwrap().citations.len(), 2);
+        assert!(evidence.render("The list includes Go 1.25, 1.26 and 1.27. [[W1:1-3]]").is_ok());
+        assert!(evidence.render("Go1.27.4 was released on 2026-11-10. [[W1:1]]").is_ok());
+        let compound = json!({"claims":[{
+            "text":"The release has a new GUI. It is Go1.27.4.",
+            "passages":[{"source":1,"first":1}]
+        }]});
+        assert!(evidence.submit(&compound.to_string()).is_err());
     }
 
     #[test]

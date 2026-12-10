@@ -5439,6 +5439,45 @@ printf '1 passed\n'
     }
 
     #[tokio::test]
+    async fn repairs_uncited_secondary_web_claim_before_final_delivery() {
+        const RELEASES: &str = "https://releases.example/changelog";
+        let provider = ScriptedProvider::new([
+            Reply { calls: vec![ToolCall {
+                id: "read-releases".into(), name: routing::WEB_READ.into(),
+                arguments: json!({"url":RELEASES}).to_string(),
+            }], ..Reply::default() },
+            Reply {
+                text: "Go1.27.4 вышла 10 ноября 2026. [[W1:1]]\nЕщё есть неподтверждённый новый интерфейс.".into(),
+                ..Reply::default()
+            },
+            Reply {
+                text: "Go1.27.4 вышла 10 ноября 2026. [[W1:1]]\nВ архиве есть ветка Go 1.25. [[W1:2]]".into(),
+                ..Reply::default()
+            },
+        ]);
+        let host = WebSearchTrace::default();
+        let pages = [(RELEASES.into(), json!({
+            "url":RELEASES,
+            "content":"Go1.27.4 was released on November 10, 2026.\nGo1.25.0 is listed in the archive."
+        }).to_string())].into_iter().collect();
+        let turn = public_web::with_fixture_pages(pages, run_session(
+            &provider, None, &[], TurnInput { id: "release-details".into(),
+                prompt: format!("Проверь по {RELEASES}, когда вышла версия 1.27.4 и есть ли ветка 1.25."),
+                plan: false
+            }, &host, CancellationToken::new(), citation_extensions(),
+        )).await.unwrap();
+        let events = host.0.lock().unwrap();
+        assert!(events.iter().any(|event| matches!(event,
+            Event::WebCitations { issue: Some(issue), .. } if issue.contains("every factual statement"))));
+        assert!(events.iter().any(|event| matches!(event,
+            Event::WebCitations { citations, issue: None } if citations.len() == 2)));
+        assert!(!events.iter().any(|event| matches!(event,
+            Event::Text { text } if text.contains("новый интерфейс"))));
+        assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+            if reply.text.contains("Go 1.25") && !reply.text.contains("новый интерфейс")));
+    }
+
+    #[tokio::test]
     async fn two_explicit_pages_and_valid_passage_markers_precede_delivery() {
         let read = |id: &str, url: &str| Reply {
             calls: vec![ToolCall { id: id.into(), name: routing::WEB_READ.into(),
