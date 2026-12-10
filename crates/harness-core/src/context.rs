@@ -237,7 +237,7 @@ impl Context {
 
     pub(crate) fn project(&self, messages: &[Message]) -> Option<Vec<Message>> {
         (self.workspace_start > 0 || self.checkpoint.is_some()
-            || self.check_output_start().is_some_and(|start| crate::check_output::has_results(&messages[start + 1..])))
+            || self.check_output_start().is_some_and(|start| crate::check_output::has_any_results(&messages[start + 1..])))
             .then(|| projected_messages(
                 messages, self.checkpoint.as_ref(), &self.protected, self.workspace_start,
                 self.code_evidence_budget, self.check_output,
@@ -452,6 +452,9 @@ fn archived_code_evidence(
                     if relevance > 0 {
                         text.push_str("\n");
                         text.push_str(&excerpt(body, 180));
+                    }
+                    if let Some(start) = check_output_start && crate::check_output::has_saved_file(call, result) {
+                        text.push_str(&format!(" [read_saved_file result_message: {}]", start + group.start + offset + 1));
                     }
                     add_source(key, relevance, text);
                 }

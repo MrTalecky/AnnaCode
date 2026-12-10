@@ -1415,11 +1415,18 @@ pub async fn run_session(
         } else {
             None
         };
-        if let Some(start) = context.check_output_start()
-            && !tools.iter().any(|tool| tool.name == check_output::TOOL)
-            && check_output::has_results(&messages[1 + start..])
-        {
-            tools.push(check_output::spec());
+        if let Some(start) = context.check_output_start() {
+            let history = &messages[1 + start..];
+            if !tools.iter().any(|tool| tool.name == check_output::TOOL)
+                && check_output::has_results(history, check_output::TOOL)
+            {
+                tools.push(check_output::spec());
+            }
+            if !tools.iter().any(|tool| tool.name == check_output::FILE_TOOL)
+                && check_output::has_results(history, check_output::FILE_TOOL)
+            {
+                tools.push(check_output::file_spec());
+            }
         }
         let guides: Vec<_> = deferred.guides(latest_user).collect();
         let source_recovery = routing_enabled.then(|| routing::recovery_guidance(host)).flatten();
@@ -2889,8 +2896,8 @@ pub async fn run_session(
                     completion_gate.watch_managed_command(baseline);
                 }
                 result
-            } else if call.name == check_output::TOOL
-                && tools.iter().any(|tool| tool.name == check_output::TOOL)
+            } else if matches!(call.name.as_str(), check_output::TOOL | check_output::FILE_TOOL)
+                && tools.iter().any(|tool| tool.name == call.name)
                 && let Some(start) = context.check_output_start()
             {
                 check_output::read(&messages[1 + start..], start, &call)
@@ -4895,6 +4902,80 @@ exit 7
             assert!(page["process"]["output"].as_array().unwrap().contains(&saved["output"][1]));
             assert!(matches!(&turn.messages[2], Message::Tool { result, .. } if result == &saved.to_string()));
         }
+    }
+
+    #[tokio::test]
+    async fn code_recovers_saved_numbered_file_excerpt_after_the_file_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let path = directory.path().join("evidence.txt");
+        let body = (1..=600).map(|line| if line == 90 {
+            "Saved marker: исторический-614\n".to_owned()
+        } else {
+            format!("source line {line:03} — a recorded workspace example\n")
+        }).collect::<String>();
+        std::fs::write(&path, &body).unwrap();
+        let action = |id: &str, name: &str, arguments: Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: arguments.to_string() }],
+            ..Reply::default()
+        };
+        let done = || Reply { text: "Done.".into(), ..Reply::default() };
+        let read = action("original-file", "read_file", json!({"path":"evidence.txt"}));
+        let provider = ScriptedProvider::new([read, done()]);
+        let host = ReviewTrace::default();
+        let input = |id: &str, prompt: &str| TurnInput { id: id.into(), prompt: prompt.into(), plan: false };
+        let extensions = || Extensions { context_window: Some(65_536), ..Extensions::default() };
+        let first = run_session(
+            &provider, Some(&workspace), &[], input("first", "Read the workspace file evidence.txt."),
+            &host, CancellationToken::new(), extensions(),
+        ).await.unwrap();
+        {
+            let requests = provider.requests.lock().unwrap();
+            assert!(requests[1].1.contains(&check_output::FILE_TOOL));
+            assert!(!requests[1].1.contains(&check_output::TOOL));
+            let Some(Message::Tool { result, .. }) = requests[1].0.last() else { panic!("no file preview"); };
+            let preview: Value = serde_json::from_str(result).unwrap();
+            assert_eq!(preview["file"]["path"], "evidence.txt");
+            assert!(preview["file"]["next_file_offset"].is_u64());
+            assert_eq!(preview["result_message"], 2);
+            assert!(result.len() < 2_048 && !result.contains("исторический-614"));
+        }
+        assert!(matches!(&first.messages[2], Message::Tool { result, .. } if result.contains("90 | Saved marker: исторический-614")));
+        std::fs::write(&path, "Current marker: другой-835\n").unwrap();
+        let checkpoint = || serde_json::from_value(json!({"covered":first.messages.len(),"summary":"Captured evidence.txt earlier."})).unwrap();
+        let saved = || action("old-line", check_output::FILE_TOOL, json!({"result_message":2,"line":90}));
+        let resumed = ScriptedProvider::new([
+            saved(),
+            action("outside", check_output::FILE_TOOL, json!({"result_message":2,"line":600})),
+            action("current-file", "read_file", json!({"path":"evidence.txt"})),
+            done(),
+        ]);
+        let next = run_session(
+            &resumed, Some(&workspace), &first.messages, input("next", "Compare saved line 90 with the current evidence.txt."),
+            &host, CancellationToken::new(), Extensions { context_checkpoint: Some(checkpoint()), ..extensions() },
+        ).await.unwrap();
+        {
+            let requests = resumed.requests.lock().unwrap();
+            assert!(requests[0].0.iter().any(|message| matches!(message, Message::User(text)
+                if text.contains("[read_saved_file result_message: 2]"))));
+        }
+        let result = |id| next.messages.iter().find_map(|message| match message {
+            Message::Tool { id: tool, result } if tool == id => Some(result.as_str()),
+            _ => None,
+        }).unwrap();
+        let page: Value = serde_json::from_str(result("old-line")).unwrap();
+        assert!(page["content"].as_str().unwrap().starts_with("90 | Saved marker: исторический-614\n91 |"));
+        assert!(result("outside").contains("outside the saved file excerpt"));
+        assert!(result("current-file").contains("другой-835"));
+        assert!(!result("old-line").contains("другой-835"));
+
+        let switched = ScriptedProvider::new([saved(), done()]);
+        let shifted = run_session(
+            &switched, Some(&workspace), &first.messages, input("switched", "Start a new workspace."),
+            &host, CancellationToken::new(), Extensions { workspace_history_start: first.messages.len(), ..extensions() },
+        ).await.unwrap();
+        assert!(matches!(&shifted.messages[shifted.messages.len() - 2], Message::Tool { result, .. }
+            if result.starts_with("Tool error:") && !result.contains("исторический-614")));
     }
 
     #[tokio::test]
