@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, VecDeque},
+    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -23,6 +24,8 @@ const LIMIT: usize = 32;
 const SESSION_LIMIT: usize = 4;
 const OUTPUT_LIMIT: usize = 64;
 const INPUT_LIMIT: usize = 8192;
+const CHECKPOINT_INTERVAL: Duration = Duration::from_millis(500);
+const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 
 #[derive(Default)]
 pub struct ProjectProcesses(Mutex<Registry>);
@@ -31,6 +34,9 @@ pub struct ProjectProcesses(Mutex<Registry>);
 struct Registry {
     next_id: u64,
     processes: BTreeMap<u64, Arc<Process>>,
+    directory: Option<PathBuf>,
+    _journal_lock: Option<fs::File>,
+    storage_error: Option<String>,
 }
 
 struct Process {
@@ -40,29 +46,48 @@ struct Process {
     cancel: CancellationToken,
     input: Mutex<Option<mpsc::Sender<String>>>,
     output: Mutex<Output>,
+    journal: Mutex<Option<PathBuf>>,
     changed: Notify,
 }
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 struct Output {
     tail: VecDeque<Chunk>,
     cursor: u64,
     outcome: Option<Outcome>,
+    #[serde(skip)]
+    journal_error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct Chunk {
     cursor: u64,
-    stream: &'static str,
+    stream: Stream,
     text: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Stream {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Record<S, P, O> {
+    session: S,
+    workspace: P,
+    executable: S,
+    output: O,
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Outcome {
     Exited { exit_code: Option<i32> },
     Stopped,
     TimedOut,
+    Interrupted,
     Failed { message: String },
 }
 
@@ -75,7 +100,7 @@ impl Process {
             .is_none()
     }
 
-    fn push(&self, stream: &'static str, text: String) {
+    fn push(&self, stream: Stream, text: String) {
         let mut output = self.output.lock().expect("process output");
         output.cursor += 1;
         let cursor = output.cursor;
@@ -108,12 +133,150 @@ impl Process {
         (changed, json!({
             "process_id": id, "cursor": cursor, "more": cursor < output.cursor, "truncated": truncated,
             "status": output.outcome.as_ref().map_or_else(|| json!({"state":"running"}), |outcome| json!(outcome)),
-            "output": chunks,
+            "output": chunks, "journal_error": output.journal_error,
         }).to_string())
+    }
+    fn checkpoint(&self, previous: Option<u64>) -> io::Result<u64> {
+        let journal = self.journal.lock().expect("process journal");
+        let mut output = self.output.lock().expect("process output");
+        let Some(path) = journal.as_ref() else {
+            return Ok(output.cursor);
+        };
+        if previous == Some(output.cursor) {
+            return Ok(output.cursor);
+        }
+        let result = (|| {
+            let mut file =
+                tempfile::NamedTempFile::new_in(path.parent().expect("process journal parent"))?;
+            serde_json::to_writer(
+                &mut file,
+                &Record {
+                    session: self.session.as_str(),
+                    workspace: self.workspace.as_path(),
+                    executable: self.executable.as_str(),
+                    output: &*output,
+                },
+            )?;
+            file.persist(path)?;
+            Ok(())
+        })();
+        output.journal_error = result
+            .as_ref()
+            .err()
+            .map(|error: &io::Error| error.to_string());
+        result.map(|()| output.cursor)
+    }
+
+    fn forget(&self) -> io::Result<()> {
+        let mut journal = self.journal.lock().expect("process journal");
+        if let Some(path) = journal.as_ref() {
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        journal.take();
+        self.cancel.cancel();
+        Ok(())
     }
 }
 
 impl ProjectProcesses {
+    pub fn restore(directory: PathBuf) -> Self {
+        Self(Mutex::new(Self::read_journal(directory).unwrap_or_else(
+            |error| Registry {
+                storage_error: Some(error.to_string()),
+                ..Registry::default()
+            },
+        )))
+    }
+
+    fn read_journal(directory: PathBuf) -> io::Result<Registry> {
+        fs::create_dir_all(&directory)?;
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join("lock"))?;
+        lock.try_lock()
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let mut records = BTreeMap::new();
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let Some(id) = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.parse::<u64>().ok())
+                .filter(|id| {
+                    path.extension().is_some_and(|ext| ext == "json")
+                        && path.file_name().unwrap() == format!("{id}.json").as_str()
+                })
+            else {
+                continue;
+            };
+            if entry.file_type()?.is_file() {
+                records.insert(id, path);
+            }
+        }
+        let mut registry = Registry {
+            next_id: records.keys().next_back().copied().unwrap_or_default(),
+            directory: Some(directory),
+            _journal_lock: Some(lock),
+            ..Registry::default()
+        };
+        for (index, (id, path)) in records.into_iter().rev().enumerate() {
+            if index >= LIMIT {
+                fs::remove_file(path)?;
+                continue;
+            }
+            use std::io::Read;
+            let file = fs::File::open(&path)?;
+            let Ok(record) = serde_json::from_reader::<_, Record<String, PathBuf, Output>>(
+                file.take(MAX_RECORD_BYTES),
+            ) else {
+                continue;
+            };
+            let mut output = record.output;
+            let interrupted = output.outcome.is_none();
+            if interrupted {
+                output.outcome = Some(Outcome::Interrupted);
+            }
+            let process = Arc::new(Process {
+                session: record.session,
+                workspace: record.workspace,
+                executable: record.executable,
+                cancel: CancellationToken::new(),
+                input: Mutex::default(),
+                output: Mutex::new(output),
+                journal: Mutex::new(Some(path)),
+                changed: Notify::new(),
+            });
+            if interrupted {
+                let _ = process.checkpoint(None);
+            }
+            registry.processes.insert(id, process);
+        }
+        Ok(registry)
+    }
+
+    pub fn forget_session(&self, session: &str) -> Result<(), String> {
+        let mut registry = self.0.lock().expect("project processes");
+        let ids: Vec<_> = registry
+            .processes
+            .iter()
+            .filter_map(|(&id, process)| (process.session == session).then_some(id))
+            .collect();
+        for id in ids {
+            registry.processes[&id]
+                .forget()
+                .map_err(|error| error.to_string())?;
+            registry.processes.remove(&id);
+        }
+        Ok(())
+    }
+
     pub fn busy_elsewhere(&self, session: &str, workspace: &Path) -> bool {
         self.0
             .lock()
@@ -186,22 +349,26 @@ impl ProjectProcesses {
         }) {
             return Err("Another chat has a running command in this project.".into());
         }
+        if let Some(error) = &registry.storage_error {
+            return Err(format!("Project command history is unavailable: {error}").into());
+        }
         if registry.processes.len() >= LIMIT {
             let oldest_done = registry
                 .processes
                 .iter()
                 .find(|(_, p)| !p.running())
-                .map(|(&id, _)| id);
-            registry
-                .processes
-                .remove(&oldest_done.ok_or("Too many running commands.")?);
-        }
-        let mut child =
-            crate::workspace::project_child(executable, &args.args, workspace, args.interactive)
-                .spawn()
+                .map(|(&id, _)| id)
+                .ok_or("Too many running commands.")?;
+            registry.processes[&oldest_done]
+                .forget()
                 .map_err(|error| error.to_string())?;
+            registry.processes.remove(&oldest_done);
+        }
+        let id = registry
+            .next_id
+            .checked_add(1)
+            .ok_or("No more project command IDs are available.")?;
         let (sender, receiver) = mpsc::channel(8);
-        let stdin = child.stdin.take();
         let process = Arc::new(Process {
             session: session.into(),
             workspace: workspace.into(),
@@ -210,9 +377,32 @@ impl ProjectProcesses {
             changed: Notify::new(),
             input: Mutex::new(args.interactive.then_some(sender)),
             output: Mutex::default(),
+            journal: Mutex::new(
+                registry
+                    .directory
+                    .as_ref()
+                    .map(|directory| directory.join(format!("{id}.json"))),
+            ),
         });
-        registry.next_id += 1;
-        let id = registry.next_id;
+        process
+            .checkpoint(None)
+            .map_err(|error| error.to_string())?;
+        registry.next_id = id;
+        let mut child = match crate::workspace::project_child(
+            executable,
+            &args.args,
+            workspace,
+            args.interactive,
+        )
+        .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = process.forget();
+                return Err(error.to_string().into());
+            }
+        };
+        let stdin = child.stdin.take();
         registry.processes.insert(id, process.clone());
         tokio::spawn(run(
             child,
@@ -241,7 +431,7 @@ impl Drop for ProjectProcesses {
 
 async fn drain(
     mut reader: impl AsyncRead + Unpin,
-    stream: &'static str,
+    stream: Stream,
     process: &Process,
 ) -> std::io::Result<()> {
     let mut buffer = [0; 2048];
@@ -278,11 +468,13 @@ async fn run(
     };
     tokio::pin!(write);
     let mut input_closed = false;
+    let mut interval = tokio::time::interval(CHECKPOINT_INTERVAL);
+    let mut persisted_cursor = Some(0);
     let wait = async {
         tokio::try_join!(
             child.wait(),
-            drain(stdout, "stdout", &process),
-            drain(stderr, "stderr", &process),
+            drain(stdout, Stream::Stdout, &process),
+            drain(stderr, Stream::Stderr, &process),
         )
         .map(|(status, (), ())| status)
     };
@@ -294,6 +486,11 @@ async fn run(
             loop {
                 tokio::select! {
                     result = &mut wait => break result,
+                    _ = interval.tick() => {
+                        if let Ok(cursor) = process.checkpoint(persisted_cursor) {
+                            persisted_cursor = Some(cursor);
+                        }
+                    }
                     _ = &mut write, if !input_closed => input_closed = true,
                 }
             }
@@ -308,6 +505,7 @@ async fn run(
     }
     process.input.lock().expect("process input").take();
     process.output.lock().expect("process output").outcome = Some(outcome);
+    let _ = process.checkpoint(None);
     process.changed.notify_waiters();
 }
 
@@ -370,7 +568,7 @@ pub(crate) fn specs() -> [ToolSpec; 5] {
         },
         ToolSpec {
             name: "list_project_processes",
-            description: "Find running and recently finished commands from this chat and project, including after reconnecting to the chat.",
+            description: "Find running and recently finished commands from this chat and project. After an application restart, saved output remains available. An interrupted record has no live connection or confirmed exit status. Do not retry its command automatically.",
             schema: json!({"type":"object","properties":{},"additionalProperties":false}),
         },
     ]
@@ -420,6 +618,9 @@ pub(crate) async fn execute(
         }
         "list_project_processes" => {
             let processes = registry.0.lock().expect("project processes");
+            if let Some(error) = &processes.storage_error {
+                return Err(format!("Project command history is unavailable: {error}").into());
+            }
             Ok(json!(processes.processes.iter().filter(|(_, p)| p.session == session && p.workspace == root)
                 .map(|(id, p)| json!({"process_id": id, "executable": p.executable, "running": p.running()})).collect::<Vec<_>>()).to_string())
         }
@@ -487,10 +688,11 @@ pub(crate) async fn execute(
         }
         "stop_project_process" => {
             let args: Target = parse(call)?;
-            registry
-                .get(session, root, args.process_id)?
-                .cancel
-                .cancel();
+            let process = registry.get(session, root, args.process_id)?;
+            if !process.running() {
+                return Err("This command has no live connection. Read its saved status.".into());
+            }
+            process.cancel.cancel();
             Ok("Stop requested. Read the process status to confirm its outcome.".into())
         }
         _ => unreachable!(),
@@ -630,6 +832,139 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn restart_restores_results_and_marks_incomplete_records_without_replaying() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let journal = directory.path().join("journal");
+        let manager = ProjectProcesses::restore(journal.clone());
+        assert!(
+            ProjectProcesses::restore(journal.clone())
+                .0
+                .lock()
+                .unwrap()
+                .storage_error
+                .is_some()
+        );
+        let host = TestHost {
+            processes: &manager,
+            session: "original",
+            approve: true,
+        };
+        let started = turn(
+            &workspace,
+            &host,
+            "start",
+            vec![call(
+                "start_project_process",
+                start(
+                    false,
+                    "printf 'retained stdout'; printf 'retained stderr' >&2; exit 7",
+                ),
+            )],
+        )
+        .await;
+        let done = serde_json::from_str::<serde_json::Value>(&started[0]).unwrap()["process_id"]
+            .as_u64()
+            .unwrap();
+        let (_, status) = read_until_done(&manager, &workspace, &host, done).await;
+        assert_eq!(status, json!({"state":"exited","exit_code":7}));
+
+        // The last snapshot written by a process owner that disappeared before recording an exit.
+        let interrupted = done + 1;
+        let unfinished = Record {
+            session: host.session,
+            workspace: workspace.path(),
+            executable: "sh",
+            output: Output {
+                cursor: 9,
+                tail: VecDeque::from([Chunk {
+                    cursor: 9,
+                    stream: Stream::Stdout,
+                    text: "checkpoint".into(),
+                }]),
+                ..Output::default()
+            },
+        };
+        let incomplete = journal.join(format!("{interrupted}.json"));
+        serde_json::to_writer(fs::File::create(&incomplete).unwrap(), &unfinished).unwrap();
+        drop(manager);
+
+        let reopened = ProjectProcesses::restore(journal.clone());
+        let host = TestHost {
+            processes: &reopened,
+            session: "original",
+            approve: true,
+        };
+        let read = |id| call("read_project_process", json!({"process_id":id}));
+        let finished: serde_json::Value = serde_json::from_str(
+            &execute(&workspace, &read(done), &host, &CancellationToken::new())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(finished["status"], json!({"state":"exited","exit_code":7}));
+        assert_eq!(finished["output"].as_array().unwrap().len(), 2);
+        let saved: serde_json::Value = serde_json::from_str(
+            &execute(
+                &workspace,
+                &read(interrupted),
+                &host,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["status"], json!({"state":"interrupted"}));
+        assert_eq!(saved["cursor"], 9);
+        assert!(saved["truncated"].as_bool().unwrap());
+        assert_eq!(saved["output"][0]["text"], "checkpoint");
+        assert!(!reopened.session_running(host.session));
+        let other_host = TestHost {
+            session: "other",
+            ..host
+        };
+        assert!(
+            execute(
+                &workspace,
+                &read(interrupted),
+                &other_host,
+                &CancellationToken::new()
+            )
+            .await
+            .is_err()
+        );
+        let stdin = call(
+            "write_project_process",
+            json!({"process_id":interrupted,"text":"not sent"}),
+        );
+        assert!(
+            execute(&workspace, &stdin, &host, &CancellationToken::new())
+                .await
+                .is_err()
+        );
+
+        let started = execute(
+            &workspace,
+            &call("start_project_process", start(false, "exit 0")),
+            &host,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let new_id = serde_json::from_str::<serde_json::Value>(&started).unwrap()["process_id"]
+            .as_u64()
+            .unwrap();
+        assert!(new_id > interrupted);
+        let _ = read_until_done(&reopened, &workspace, &host, new_id).await;
+        reopened.forget_session(host.session).unwrap();
+        assert!(!incomplete.exists());
+        drop(reopened);
+        let empty = ProjectProcesses::restore(journal);
+        assert!(empty.0.lock().unwrap().processes.is_empty());
+    }
+
+    #[tokio::test]
     async fn parallel_commands_reconnect_across_turns_and_accept_input() {
         let directory = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(directory.path()).unwrap();
@@ -742,11 +1077,12 @@ mod tests {
             executable: "fixture".into(),
             cancel,
             input: Mutex::new(None),
+            journal: Mutex::default(),
             output: Mutex::default(),
             changed: Notify::new(),
         };
         for _ in 0..(OUTPUT_LIMIT + 10) {
-            process.push("stdout", "chunk".into());
+            process.push(Stream::Stdout, "chunk".into());
         }
         let (_, output) = process.snapshot(1, 0);
         let output: serde_json::Value = serde_json::from_str(&output).unwrap();

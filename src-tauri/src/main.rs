@@ -934,6 +934,7 @@ impl AppState {
     }
 
     fn clear_session_files(&self, session_id: &str) -> Result<(), String> {
+        self.project_processes.forget_session(session_id)?;
         if let Some(reviews) = self.reviews(session_id) {
             reviews.clear()?;
         }
@@ -1830,7 +1831,9 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let directory = app.path().app_data_dir()?;
-            app.manage(AppState::load(directory.join("sessions.json"))?);
+            let mut state = AppState::load(directory.join("sessions.json"))?;
+            state.project_processes = harness_core::ProjectProcesses::restore(directory.join("project-commands"));
+            app.manage(state);
             app.manage(project_console::Terminals::default());
             app.manage(workspace_window::DockWindow::default());
             let vad = app.path().resolve(voice::VAD_RESOURCE, tauri::path::BaseDirectory::Resource)?;
