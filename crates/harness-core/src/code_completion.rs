@@ -8,7 +8,8 @@ pub(crate) struct Gate {
     receipt: Option<u64>,
     command_edits: bool,
     command_receipt: Option<String>,
-    managed_version: Option<String>,
+    managed_version: Option<Option<String>>,
+    managed_processes: BTreeSet<u64>,
     task: Option<String>,
     retry_used: bool,
     state: State,
@@ -66,18 +67,35 @@ impl Gate {
         self.managed_version.is_some()
     }
 
-    pub fn watch_managed_command(&mut self, version: String) {
-        self.managed_version = Some(version);
+    pub fn knows_managed_process(&self, id: u64) -> bool {
+        self.managed_processes.contains(&id)
+    }
+
+    pub fn watch_managed_command(&mut self, id: Option<u64>, baseline: Option<String>) {
+        self.managed_processes.extend(id);
+        if self.managed_version.is_none() {
+            if baseline.is_none() {
+                self.command_changed();
+            }
+            self.managed_version = Some(baseline);
+        }
+    }
+
+    pub fn reattach_managed_command(&mut self, id: u64, baseline: Option<String>, current: Option<String>) {
+        self.managed_processes.insert(id);
+        self.observe_managed_changes(current.as_deref());
+        if baseline.is_none() || baseline != current {
+            self.command_changed();
+        }
+        self.managed_version = Some(current);
     }
 
     pub fn observe_managed_changes(&mut self, version: Option<&str>) -> bool {
-        let (Some(previous), Some(version)) = (self.managed_version.as_mut(), version) else {
-            return false;
-        };
-        if previous == version {
+        let Some(previous) = self.managed_version.as_mut() else { return false; };
+        if previous.as_deref() == version {
             return false;
         }
-        *previous = version.to_owned();
+        *previous = version.map(str::to_owned);
         self.command_changed();
         true
     }
@@ -145,6 +163,13 @@ impl Gate {
     }
 
     pub fn final_notice(&self, russian: bool) -> &'static str {
+        if self.managed_version == Some(None) {
+            return if russian {
+                "Состояние файлов после команды не удалось сверить. Результат команды остаётся неподтверждённым."
+            } else {
+                "The workspace snapshot was unavailable after the command. Its result remains unverified."
+            };
+        }
         match (&self.state, russian) {
             (State::Declined, true) => "Правки сохранены. Запуск проверки отклонён, поэтому результат изменений остаётся неподтверждённым.",
             (State::Declined, false) => "Changes were saved. Permission to run the check was declined, so the changes remain unverified.",

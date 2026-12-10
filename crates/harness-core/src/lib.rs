@@ -2886,16 +2886,35 @@ pub async fn run_session(
             } else if project_processes::handles(&call.name)
                 && let Some(workspace) = workspace
             {
-                let capture_baseline = verify_code_completion && !completion_gate.watches_managed_command()
-                    && matches!(call.name.as_str(), "start_project_process" | "write_project_process");
+                let starts = call.name == "start_project_process";
+                let writes = call.name == "write_project_process";
+                let capture_baseline = verify_code_completion
+                    && (starts || writes && !completion_gate.watches_managed_command());
                 let baseline = if capture_baseline { workspace.review_version(&cancel).await } else { None };
-                let result = project_processes::execute(workspace, &call, host, &cancel).await;
-                if let Some(baseline) = baseline
-                    && (result.is_ok() || result.as_ref().is_err_and(|failure| failure.status == ToolStatus::OutcomeUnknown))
-                {
-                    completion_gate.watch_managed_command(baseline);
+                let result = project_processes::execute_for_completion(
+                    workspace, &call, host, &cancel, baseline.clone(),
+                ).await;
+                match result {
+                    Ok(result) => {
+                        if capture_baseline {
+                            completion_gate.watch_managed_command(result.process_id, baseline);
+                        } else if verify_code_completion
+                            && call.name == "read_project_process"
+                            && let Some(id) = result.process_id
+                            && !completion_gate.knows_managed_process(id)
+                        {
+                            let current = workspace.review_version(&cancel).await;
+                            completion_gate.reattach_managed_command(id, result.completion_baseline, current);
+                        }
+                        Ok(result.output)
+                    }
+                    Err(error) => {
+                        if capture_baseline && error.status == ToolStatus::OutcomeUnknown {
+                            completion_gate.watch_managed_command(None, baseline);
+                        }
+                        Err(error)
+                    }
                 }
-                result
             } else if matches!(call.name.as_str(), check_output::TOOL | check_output::FILE_TOOL)
                 && tools.iter().any(|tool| tool.name == call.name)
                 && let Some(start) = context.check_output_start()

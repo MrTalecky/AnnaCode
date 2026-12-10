@@ -48,6 +48,7 @@ struct Process {
     session: String,
     workspace: PathBuf,
     executable: String,
+    completion_baseline: Option<String>,
     cancel: CancellationToken,
     input: Mutex<Option<mpsc::Sender<String>>>,
     output: Mutex<Output>,
@@ -84,6 +85,8 @@ struct Record<S, P, O> {
     workspace: P,
     executable: S,
     output: O,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completion_baseline: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -139,6 +142,7 @@ impl Process {
             "process_id": id, "cursor": cursor, "more": cursor < output.cursor, "truncated": truncated,
             "status": output.outcome.as_ref().map_or_else(|| json!({"state":"running"}), |outcome| json!(outcome)),
             "output": chunks, "journal_error": output.journal_error,
+            "completion_baseline": self.completion_baseline,
         }).to_string())
     }
     fn checkpoint(&self, previous: Option<u64>, outcome: Option<Outcome>) -> io::Result<u64> {
@@ -163,6 +167,7 @@ impl Process {
                     workspace: self.workspace.as_path(),
                     executable: self.executable.as_str(),
                     output: &*output,
+                    completion_baseline: self.completion_baseline.clone(),
                 },
             )?;
             file.persist(path)?;
@@ -297,6 +302,7 @@ impl ProjectProcesses {
                 session: record.session,
                 workspace: record.workspace,
                 executable: record.executable,
+                completion_baseline: record.completion_baseline,
                 cancel: CancellationToken::new(),
                 input: Mutex::default(),
                 output: Mutex::new(output),
@@ -405,6 +411,7 @@ impl ProjectProcesses {
         workspace: &Path,
         args: Start,
         executable: &Path,
+        completion_baseline: Option<String>,
         cancel: &CancellationToken,
     ) -> Result<u64, ToolFailure> {
         let mut registry = self.0.lock().expect("project processes");
@@ -451,6 +458,7 @@ impl ProjectProcesses {
             session: session.into(),
             workspace: workspace.into(),
             executable: args.executable,
+            completion_baseline,
             cancel: CancellationToken::new(),
             changed: Notify::new(),
             input: Mutex::new(args.interactive.then_some(sender)),
@@ -654,7 +662,12 @@ struct Input {
 
 #[derive(Deserialize, Serialize)]
 enum Operation {
-    Start { args: Start, executable: PathBuf },
+    Start {
+        args: Start,
+        executable: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completion_baseline: Option<String>,
+    },
     List,
     Read(Read),
     InputCommand(u64),
@@ -718,8 +731,8 @@ impl ProjectProcesses {
         cancel: &CancellationToken,
     ) -> Result<String, ToolFailure> {
         match operation {
-            Operation::Start { args, executable } => {
-                let id = self.start(session, root, args, &executable, cancel)?;
+            Operation::Start { args, executable, completion_baseline } => {
+                let id = self.start(session, root, args, &executable, completion_baseline, cancel)?;
                 Ok(json!({"process_id": id, "cursor":0}).to_string())
             }
             Operation::List => {
@@ -838,12 +851,19 @@ fn parse<T: serde::de::DeserializeOwned>(call: &ToolCall) -> Result<T, ToolFailu
     serde_json::from_str(&call.arguments).map_err(|error| error.to_string().into())
 }
 
-pub(crate) async fn execute(
+pub(crate) struct CommandResult {
+    pub output: String,
+    pub process_id: Option<u64>,
+    pub completion_baseline: Option<String>,
+}
+
+pub(crate) async fn execute_for_completion(
     workspace: &Workspace,
     call: &ToolCall,
     host: &impl Host,
     cancel: &CancellationToken,
-) -> Result<String, ToolFailure> {
+    completion_baseline: Option<String>,
+) -> Result<CommandResult, ToolFailure> {
     let (registry, session) = host
         .project_process_scope()
         .ok_or("Managed commands are unavailable here.")?;
@@ -859,7 +879,7 @@ pub(crate) async fn execute(
                 "Directory: {}\nExecutable: {}\nArguments: {}\nTimeout: {} seconds\nInteractive input: {}",
                 root.display(), executable.display(), json!(args.args), args.timeout_seconds, args.interactive,
             ) }).await?;
-            Operation::Start { args, executable }
+            Operation::Start { args, executable, completion_baseline }
         }
         "list_project_processes" => Operation::List,
         "read_project_process" => Operation::Read(parse(call)?),
@@ -902,13 +922,36 @@ pub(crate) async fn execute(
         "stop_project_process" => Operation::Stop(parse::<Target>(call)?.process_id),
         _ => unreachable!(),
     };
-    registry.dispatch(session, root, operation, cancel).await
+    let mut output = registry.dispatch(session, root, operation, cancel).await?;
+    let mut process_id = None;
+    let mut completion_baseline = None;
+    if matches!(call.name.as_str(), "start_project_process" | "read_project_process") {
+        let mut snapshot: serde_json::Value = serde_json::from_str(&output)
+            .map_err(|error| error.to_string())?;
+        process_id = snapshot["process_id"].as_u64();
+        if let Some(fields) = snapshot.as_object_mut()
+            && let Some(baseline) = fields.remove("completion_baseline")
+        {
+            completion_baseline = baseline.as_str().map(str::to_owned);
+            output = snapshot.to_string();
+        }
+    }
+    Ok(CommandResult { output, process_id, completion_baseline })
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::{Event, Extensions, Message, Provider, Reply, TurnInput, run_session};
+
+    async fn execute(
+        workspace: &Workspace,
+        call: &ToolCall,
+        host: &impl Host,
+        cancel: &CancellationToken,
+    ) -> Result<String, ToolFailure> {
+        execute_for_completion(workspace, call, host, cancel, None).await.map(|result| result.output)
+    }
 
     struct TestHost<'a> {
         processes: &'a ProjectProcesses,
@@ -1010,6 +1053,84 @@ mod tests {
             };
             assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
                 if reply.text.contains(expected)), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn code_completion_rechecks_late_managed_edits_from_the_restored_journal() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        for case in ["changed", "verified", "read-only", "unavailable"] {
+            let directory = tempfile::tempdir().unwrap();
+            let workspace = Workspace::open(directory.path()).unwrap();
+            let journal = tempfile::tempdir().unwrap();
+            let registry = ProjectProcesses::restore(journal.path().into());
+            let host = TestHost { processes: &registry, session: case, approve: true };
+            fs::write(directory.path().join("note.txt"), "Old").unwrap();
+            let runner = directory.path().join("python3");
+            fs::write(&runner, "#!/bin/sh\n[ \"$(cat note.txt)\" = New ] || exit 1\nprintf '1 passed\\n'\n").unwrap();
+            fs::set_permissions(&runner, fs::Permissions::from_mode(0o700)).unwrap();
+
+            let run = |replies, id| (Actions(Mutex::new(VecDeque::from(replies))), TurnInput {
+                id: format!("{case}-{id}"), prompt: "Check the project operation.".into(), plan: false,
+            });
+            let tool = |name, args| Reply { calls: vec![call(name, args)], ..Default::default() };
+            let text = |text: &str| Reply { text: text.into(), ..Default::default() };
+            let extensions = || Extensions {
+                verify_code_completion: true, context_window: Some(64_000), ..Default::default()
+            };
+            let script = if case == "read-only" {
+                "read -r line && cat note.txt"
+            } else {
+                "read -r line && printf New > note.txt"
+            };
+            let (provider, input) = run(vec![
+                tool("start_project_process", start(true, script)),
+                text("Command started, awaiting input."),
+            ], "start");
+            let first = run_session(
+                &provider, Some(&workspace), &[], input, &host, CancellationToken::new(), extensions(),
+            ).await.unwrap();
+            assert!(!first.paused, "{case}");
+            assert_eq!(fs::read_to_string(directory.path().join("note.txt")).unwrap(), "Old");
+
+            execute(&workspace, &call("write_project_process", json!({
+                "process_id":1,"text":"continue\n","close":true
+            })), &host, &CancellationToken::new()).await.unwrap();
+            let (_, status) = read_until_done(&registry, &workspace, &host, 1).await;
+            assert_eq!(status["exit_code"], 0);
+            drop(registry);
+
+            if case == "unavailable" {
+                symlink("note.txt", directory.path().join("link")).unwrap();
+            }
+            let registry = ProjectProcesses::restore(journal.path().into());
+            let host = TestHost { processes: &registry, session: case, approve: true };
+            let mut replies = vec![tool("read_project_process", json!({"process_id":1}))];
+            if case == "verified" {
+                replies.push(tool("run_check", json!({"executable":"env","args":[runner,"-m","pytest"]})));
+            }
+            replies.push(text("The command result is confirmed."));
+            let expected = match case {
+                "changed" => "no confirmed successful check",
+                "unavailable" => "snapshot was unavailable",
+                _ => "The command result is confirmed.",
+            };
+            let pending = matches!(case, "changed" | "unavailable");
+            if pending {
+                replies.push(text("The command result is confirmed."));
+            }
+            let (provider, input) = run(replies, "resume");
+            let resumed = run_session(
+                &provider, Some(&workspace), &[], input, &host, CancellationToken::new(), extensions(),
+            ).await.unwrap();
+            assert!(provider.0.lock().unwrap().is_empty(), "{case}");
+            assert_eq!(resumed.paused, pending, "{case}");
+            assert!(matches!(resumed.messages.last(), Some(Message::Assistant(reply))
+                if reply.text.contains(expected)), "{case}");
+            assert!(resumed.messages.iter().all(|message| !matches!(
+                message, Message::Tool { result, .. } if result.contains("completion_baseline")
+            )));
         }
     }
 
@@ -1235,6 +1356,7 @@ mod tests {
         // The last snapshot written by a process owner that disappeared before recording an exit.
         let interrupted = done + 1;
         let unfinished = Record {
+            completion_baseline: None,
             session: host.session,
             workspace: workspace.path(),
             executable: "sh",
@@ -1435,6 +1557,7 @@ mod tests {
         assert!(!manager.session_running(host.session));
 
         let process = Process {
+            completion_baseline: None,
             session: "test".into(),
             workspace: workspace.path().into(),
             executable: "fixture".into(),
