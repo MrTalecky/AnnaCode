@@ -434,6 +434,12 @@ fn archived_code_evidence(
                     key: (key, label, revision), text,
                 });
             }
+            if call.name == "read_project_process" && let Some(start) = check_output_start
+                && let Some((process, cursor, text)) =
+                    crate::check_output::process_evidence(result, start + group.start + offset + 1)
+            {
+                add_source(format!("process:{process}:{cursor}"), relevance(&call.arguments), text);
+            }
             if call.name == "read_file" && let Some((header, body)) = result.split_once('\n')
                 && let Some(path) = header.strip_prefix("File: ")
             {

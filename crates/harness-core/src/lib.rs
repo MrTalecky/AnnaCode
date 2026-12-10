@@ -4828,6 +4828,76 @@ exit 7
     }
 
     #[tokio::test]
+    async fn code_recovers_saved_process_snapshot_with_original_cursors_and_streams() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let saved = json!({
+            "process_id":42,"cursor":12,"more":true,"truncated":true,"status":{"state":"exited","exit_code":7},
+            "journal_error":null,"output":[
+                {"cursor":10,"stream":"stdout","text":"Beginning of process. ".repeat(120)},
+                {"cursor":11,"stream":"stderr","text":"Diagnostic: сигнальная-метка-614\n"},
+                {"cursor":12,"stream":"stdout","text":"End of retained page. ".repeat(120)}
+            ]
+        });
+        let history = [
+            Message::User("Run the process.".into()),
+            Message::Assistant(Reply {
+                calls: vec![ToolCall {
+                    id: "original-snapshot".into(), name: "read_project_process".into(),
+                    arguments: json!({"process_id":42,"after":3}).to_string(),
+                }],
+                ..Reply::default()
+            }),
+            Message::Tool { id: "original-snapshot".into(), result: saved.to_string() },
+            Message::Assistant(Reply { text: "The process was captured.".into(), ..Reply::default() }),
+        ];
+        for compacted in [false, true] {
+            let provider = ScriptedProvider::new([
+                Reply {
+                    calls: vec![ToolCall {
+                        id: "read-record".into(), name: check_output::TOOL.into(),
+                        arguments: json!({"result_message":2,"find":"Diagnostic:"}).to_string(),
+                    }],
+                    ..Reply::default()
+                },
+                Reply { text: "Process 42 emitted сигнальная-метка-614 and exited with code 7.".into(), ..Reply::default() },
+            ]);
+            let checkpoint = compacted.then(|| serde_json::from_value(json!({
+                "covered":history.len(),"summary":"Captured project process 42."
+            })).unwrap());
+            let turn = run_session(
+                &provider, Some(&workspace), &history, TurnInput {
+                    id: "recover-output".into(), prompt: "Read the recorded diagnostic from process 42.".into(), plan: false,
+                }, &ReviewTrace::default(), CancellationToken::new(),
+                Extensions { context_window: Some(65_536), context_checkpoint: checkpoint, ..Extensions::default() },
+            ).await.unwrap();
+            let requests = provider.requests.lock().unwrap();
+            assert!(requests[0].1.contains(&check_output::TOOL));
+            if compacted {
+                assert!(requests[0].0.iter().any(|message| matches!(message, Message::User(text)
+                    if text.contains("Project process 42, cursor 12") && text.contains("[read_check_output result_message: 2]"))));
+            } else {
+                let preview = requests[0].0.iter().find_map(|message| match message {
+                    Message::Tool { id, result } if id == "original-snapshot" => Some(result),
+                    _ => None,
+                }).unwrap();
+                let page: Value = serde_json::from_str(preview).unwrap();
+                for key in ["cursor", "more", "truncated", "status"] {
+                    assert_eq!(page[key], saved[key]);
+                }
+                assert_eq!(page["output_preview"]["result_message"], 2);
+                assert!(preview.len() < 2_048 && !preview.contains("сигнальная-метка-614"));
+            }
+            let Some(Message::Tool { result, .. }) = requests[1].0.last() else { panic!("no saved page"); };
+            let page: Value = serde_json::from_str(result).unwrap();
+            assert_eq!(page["process"]["status"], saved["status"]);
+            assert_eq!(page["process"]["cursor"], saved["cursor"]);
+            assert!(page["process"]["output"].as_array().unwrap().contains(&saved["output"][1]));
+            assert!(matches!(&turn.messages[2], Message::Tool { result, .. } if result == &saved.to_string()));
+        }
+    }
+
+    #[tokio::test]
     async fn a_blank_reply_gets_one_recovery_request_without_tools() {
         let directory = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(directory.path()).unwrap();
