@@ -1809,6 +1809,13 @@ fn workspace_busy(sessions: &HashMap<String, Session>, workspace: &Path) -> bool
 }
 
 fn main() {
+    #[cfg(unix)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--project-command-worker")) {
+        let Some(directory) = std::env::args_os().nth(2) else { std::process::exit(2); };
+        let result = tauri::async_runtime::block_on(harness_core::ProjectProcesses::run_desktop_worker(directory.into()));
+        std::process::exit(if result.is_ok() { 0 } else { 1 });
+    }
+
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--background-supervisor"))
     {
@@ -1832,7 +1839,7 @@ fn main() {
         .setup(|app| {
             let directory = app.path().app_data_dir()?;
             let mut state = AppState::load(directory.join("sessions.json"))?;
-            state.project_processes = harness_core::ProjectProcesses::restore(directory.join("project-commands"));
+            state.project_processes = harness_core::ProjectProcesses::desktop(directory.join("project-commands"));
             app.manage(state);
             app.manage(project_console::Terminals::default());
             app.manage(workspace_window::DockWindow::default());

@@ -20,6 +20,9 @@ use crate::{
     workspace::resolve_project_command,
 };
 
+#[cfg(unix)]
+mod worker;
+
 const LIMIT: usize = 32;
 const SESSION_LIMIT: usize = 4;
 const OUTPUT_LIMIT: usize = 64;
@@ -28,7 +31,7 @@ const CHECKPOINT_INTERVAL: Duration = Duration::from_millis(500);
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 
 #[derive(Default)]
-pub struct ProjectProcesses(Mutex<Registry>);
+pub struct ProjectProcesses(Mutex<Registry>, #[cfg(unix)] Option<Arc<worker::Client>>);
 
 #[derive(Default)]
 struct Registry {
@@ -136,9 +139,12 @@ impl Process {
             "output": chunks, "journal_error": output.journal_error,
         }).to_string())
     }
-    fn checkpoint(&self, previous: Option<u64>) -> io::Result<u64> {
+    fn checkpoint(&self, previous: Option<u64>, outcome: Option<Outcome>) -> io::Result<u64> {
         let journal = self.journal.lock().expect("process journal");
         let mut output = self.output.lock().expect("process output");
+        if let Some(outcome) = outcome {
+            output.outcome = Some(outcome);
+        }
         let Some(path) = journal.as_ref() else {
             return Ok(output.cursor);
         };
@@ -184,12 +190,47 @@ impl Process {
 
 impl ProjectProcesses {
     pub fn restore(directory: PathBuf) -> Self {
-        Self(Mutex::new(Self::read_journal(directory).unwrap_or_else(
-            |error| Registry {
-                storage_error: Some(error.to_string()),
-                ..Registry::default()
-            },
-        )))
+        Self::open_local(directory).unwrap_or_else(|error| {
+            let mut manager = Self::default();
+            manager
+                .0
+                .get_mut()
+                .expect("project processes")
+                .storage_error = Some(error.to_string());
+            manager
+        })
+    }
+
+    fn open_local(directory: PathBuf) -> io::Result<Self> {
+        let mut manager = Self::default();
+        manager.0 = Mutex::new(Self::read_journal(directory)?);
+        Ok(manager)
+    }
+
+    pub fn desktop(directory: PathBuf) -> Self {
+        #[cfg(unix)]
+        {
+            Self(Mutex::default(), Some(Arc::new(worker::Client(directory))))
+        }
+        #[cfg(not(unix))]
+        {
+            Self::restore(directory)
+        }
+    }
+
+    #[cfg(unix)]
+    pub async fn run_desktop_worker(directory: PathBuf) -> io::Result<()> {
+        worker::serve(directory).await
+    }
+
+    #[cfg(unix)]
+    fn has_running_commands(&self) -> bool {
+        self.0
+            .lock()
+            .expect("project processes")
+            .processes
+            .values()
+            .any(|process| process.running())
     }
 
     fn read_journal(directory: PathBuf) -> io::Result<Registry> {
@@ -254,7 +295,7 @@ impl ProjectProcesses {
                 changed: Notify::new(),
             });
             if interrupted {
-                let _ = process.checkpoint(None);
+                let _ = process.checkpoint(None, None);
             }
             registry.processes.insert(id, process);
         }
@@ -262,6 +303,14 @@ impl ProjectProcesses {
     }
 
     pub fn forget_session(&self, session: &str) -> Result<(), String> {
+        #[cfg(unix)]
+        if let Some(client) = &self.1 {
+            return client
+                .call(session, Path::new(""), Operation::ForgetSession)
+                .map(|_| ())
+                .map_err(|error| error.detail);
+        }
+
         let mut registry = self.0.lock().expect("project processes");
         let ids: Vec<_> = registry
             .processes
@@ -278,6 +327,13 @@ impl ProjectProcesses {
     }
 
     pub fn busy_elsewhere(&self, session: &str, workspace: &Path) -> bool {
+        #[cfg(unix)]
+        if let Some(client) = &self.1 {
+            return client
+                .call(session, workspace, Operation::BusyElsewhere)
+                .map_or(true, |value| value == "true");
+        }
+
         self.0
             .lock()
             .expect("project processes")
@@ -292,6 +348,13 @@ impl ProjectProcesses {
     }
 
     pub fn session_running(&self, session: &str) -> bool {
+        #[cfg(unix)]
+        if let Some(client) = &self.1 {
+            return client
+                .call(session, Path::new(""), Operation::SessionRunning)
+                .map_or(true, |value| value == "true");
+        }
+
         self.0
             .lock()
             .expect("project processes")
@@ -301,6 +364,12 @@ impl ProjectProcesses {
     }
 
     pub fn stop_session(&self, session: &str) {
+        #[cfg(unix)]
+        if let Some(client) = &self.1 {
+            let _ = client.call(session, Path::new(""), Operation::StopSession);
+            return;
+        }
+
         for process in self.0.lock().expect("project processes").processes.values() {
             if process.session == session {
                 process.cancel.cancel();
@@ -385,7 +454,7 @@ impl ProjectProcesses {
             ),
         });
         process
-            .checkpoint(None)
+            .checkpoint(None, None)
             .map_err(|error| error.to_string())?;
         registry.next_id = id;
         let mut child = match crate::workspace::project_child(
@@ -487,7 +556,7 @@ async fn run(
                 tokio::select! {
                     result = &mut wait => break result,
                     _ = interval.tick() => {
-                        if let Ok(cursor) = process.checkpoint(persisted_cursor) {
+                        if let Ok(cursor) = process.checkpoint(persisted_cursor, None) {
                             persisted_cursor = Some(cursor);
                         }
                     }
@@ -504,12 +573,11 @@ async fn run(
         crate::workspace::terminate_project_child(&mut child, group).await;
     }
     process.input.lock().expect("process input").take();
-    process.output.lock().expect("process output").outcome = Some(outcome);
-    let _ = process.checkpoint(None);
+    let _ = process.checkpoint(None, Some(outcome));
     process.changed.notify_waiters();
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Start {
     executable: String,
@@ -525,7 +593,7 @@ struct Target {
     process_id: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Read {
     process_id: u64,
@@ -535,13 +603,154 @@ struct Read {
     wait_ms: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
     process_id: u64,
     text: Option<String>,
     #[serde(default)]
     close: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+enum Operation {
+    Start { args: Start, executable: PathBuf },
+    List,
+    Read(Read),
+    InputCommand(u64),
+    Write(Input),
+    Stop(u64),
+    BusyElsewhere,
+    SessionRunning,
+    StopSession,
+    ForgetSession,
+}
+
+impl Operation {
+    #[cfg(unix)]
+    fn mutating(&self) -> bool {
+        matches!(
+            self,
+            Self::Start { .. }
+                | Self::Write(_)
+                | Self::Stop(_)
+                | Self::StopSession
+                | Self::ForgetSession
+        )
+    }
+}
+
+impl ProjectProcesses {
+    async fn dispatch(
+        &self,
+        session: &str,
+        root: &Path,
+        operation: Operation,
+        cancel: &CancellationToken,
+    ) -> Result<String, ToolFailure> {
+        if cancel.is_cancelled() {
+            return Err(ToolFailure::canceled());
+        }
+        #[cfg(unix)]
+        if let Some(client) = &self.1 {
+            let client = client.clone();
+            let session = session.to_owned();
+            let root = root.to_path_buf();
+            let read = !operation.mutating();
+            let job = tokio::task::spawn_blocking(move || client.call(&session, &root, operation));
+            return if read {
+                tokio::select! {
+                    _ = cancel.cancelled() => Err(ToolFailure::canceled()),
+                    result = job => result.map_err(|error| error.to_string())?,
+                }
+            } else {
+                job.await.map_err(|error| error.to_string())?
+            };
+        }
+        self.execute_local(session, root, operation, cancel).await
+    }
+
+    async fn execute_local(
+        &self,
+        session: &str,
+        root: &Path,
+        operation: Operation,
+        cancel: &CancellationToken,
+    ) -> Result<String, ToolFailure> {
+        match operation {
+            Operation::Start { args, executable } => {
+                let id = self.start(session, root, args, &executable, cancel)?;
+                Ok(json!({"process_id": id, "cursor":0}).to_string())
+            }
+            Operation::List => {
+                let processes = self.0.lock().expect("project processes");
+                if let Some(error) = &processes.storage_error {
+                    return Err(format!("Project command history is unavailable: {error}").into());
+                }
+                Ok(json!(processes.processes.iter().filter(|(_, p)| p.session == session && p.workspace == root)
+                    .map(|(id, p)| json!({"process_id": id, "executable": p.executable, "running": p.running()})).collect::<Vec<_>>()).to_string())
+            }
+            Operation::Read(args) => {
+                let process = self.get(session, root, args.process_id)?;
+                let changed = process.changed.notified();
+                let (ready, snapshot) = process.snapshot(args.process_id, args.after);
+                if ready || args.wait_ms == 0 {
+                    return Ok(snapshot);
+                }
+                tokio::select! {
+                    _ = cancel.cancelled() => return Err(ToolFailure::canceled()),
+                    _ = tokio::time::timeout(Duration::from_millis(args.wait_ms.min(10_000)), changed) => {}
+                }
+                Ok(process.snapshot(args.process_id, args.after).1)
+            }
+            Operation::InputCommand(id) => {
+                let process = self.get(session, root, id)?;
+                if process.input.lock().expect("process input").is_none() {
+                    return Err("This process has no open stdin.".into());
+                }
+                Ok(process.executable.clone())
+            }
+            Operation::Write(args) => {
+                let process = self.get(session, root, args.process_id)?;
+                let mut input = process.input.lock().expect("process input");
+                let sender = input.as_ref().ok_or("This process has no open stdin.")?;
+                if let Some(text) = args.text {
+                    sender.try_send(text).map_err(|error| match error {
+                        mpsc::error::TrySendError::Full(_) => {
+                            "Input queue is full. Read the process output, then try again."
+                        }
+                        mpsc::error::TrySendError::Closed(_) => {
+                            "The process no longer accepts input."
+                        }
+                    })?;
+                }
+                if args.close {
+                    input.take();
+                }
+                Ok("Input queued.".into())
+            }
+            Operation::Stop(id) => {
+                let process = self.get(session, root, id)?;
+                if !process.running() {
+                    return Err(
+                        "This command has no live connection. Read its saved status.".into(),
+                    );
+                }
+                process.cancel.cancel();
+                Ok("Stop requested. Read the process status to confirm its outcome.".into())
+            }
+            Operation::BusyElsewhere => Ok(self.busy_elsewhere(session, root).to_string()),
+            Operation::SessionRunning => Ok(self.session_running(session).to_string()),
+            Operation::StopSession => {
+                self.stop_session(session);
+                Ok(String::new())
+            }
+            Operation::ForgetSession => self
+                .forget_session(session)
+                .map(|()| String::new())
+                .map_err(Into::into),
+        }
+    }
 }
 
 pub(crate) fn specs() -> [ToolSpec; 5] {
@@ -599,7 +808,7 @@ pub(crate) async fn execute(
         .project_process_scope()
         .ok_or("Managed commands are unavailable here.")?;
     let root = workspace.path();
-    match call.name.as_str() {
+    let operation = match call.name.as_str() {
         "start_project_process" => {
             let args: Start = parse(call)?;
             if !(1..=3600).contains(&args.timeout_seconds) {
@@ -610,37 +819,12 @@ pub(crate) async fn execute(
                 "Directory: {}\nExecutable: {}\nArguments: {}\nTimeout: {} seconds\nInteractive input: {}",
                 root.display(), executable.display(), json!(args.args), args.timeout_seconds, args.interactive,
             ) }).await?;
-            if cancel.is_cancelled() {
-                return Err(ToolFailure::canceled());
-            }
-            let id = registry.start(session, root, args, &executable, cancel)?;
-            Ok(json!({"process_id": id, "cursor":0}).to_string())
+            Operation::Start { args, executable }
         }
-        "list_project_processes" => {
-            let processes = registry.0.lock().expect("project processes");
-            if let Some(error) = &processes.storage_error {
-                return Err(format!("Project command history is unavailable: {error}").into());
-            }
-            Ok(json!(processes.processes.iter().filter(|(_, p)| p.session == session && p.workspace == root)
-                .map(|(id, p)| json!({"process_id": id, "executable": p.executable, "running": p.running()})).collect::<Vec<_>>()).to_string())
-        }
-        "read_project_process" => {
-            let args: Read = parse(call)?;
-            let process = registry.get(session, root, args.process_id)?;
-            let changed = process.changed.notified();
-            let (ready, snapshot) = process.snapshot(args.process_id, args.after);
-            if ready || args.wait_ms == 0 {
-                return Ok(snapshot);
-            }
-            tokio::select! {
-                _ = cancel.cancelled() => return Err(ToolFailure::canceled()),
-                _ = tokio::time::timeout(Duration::from_millis(args.wait_ms.min(10_000)), changed) => {}
-            }
-            Ok(process.snapshot(args.process_id, args.after).1)
-        }
+        "list_project_processes" => Operation::List,
+        "read_project_process" => Operation::Read(parse(call)?),
         "write_project_process" => {
             let args: Input = parse(call)?;
-            let process = registry.get(session, root, args.process_id)?;
             if args
                 .text
                 .as_ref()
@@ -649,9 +833,14 @@ pub(crate) async fn execute(
             {
                 return Err("Supply up to 8192 bytes of text or close stdin.".into());
             }
-            if process.input.lock().expect("process input").is_none() {
-                return Err("This process has no open stdin.".into());
-            }
+            let command = registry
+                .dispatch(
+                    session,
+                    root,
+                    Operation::InputCommand(args.process_id),
+                    cancel,
+                )
+                .await?;
             request_approval(
                 host,
                 cancel,
@@ -660,43 +849,20 @@ pub(crate) async fn execute(
                     details: format!(
                         "Directory: {}\nCommand: {}\nProcess: {}\nInput: {}\nClose stdin: {}",
                         root.display(),
-                        process.executable,
+                        command,
                         args.process_id,
                         json!(args.text),
-                        args.close,
+                        args.close
                     ),
                 },
             )
             .await?;
-            if cancel.is_cancelled() {
-                return Err(ToolFailure::canceled());
-            }
-            let mut input = process.input.lock().expect("process input");
-            let sender = input.as_ref().ok_or("This process has no open stdin.")?;
-            if let Some(text) = args.text {
-                sender.try_send(text).map_err(|error| match error {
-                    mpsc::error::TrySendError::Full(_) => {
-                        "Input queue is full. Read the process output, then try again."
-                    }
-                    mpsc::error::TrySendError::Closed(_) => "The process no longer accepts input.",
-                })?;
-            }
-            if args.close {
-                input.take();
-            }
-            Ok("Input queued.".into())
+            Operation::Write(args)
         }
-        "stop_project_process" => {
-            let args: Target = parse(call)?;
-            let process = registry.get(session, root, args.process_id)?;
-            if !process.running() {
-                return Err("This command has no live connection. Read its saved status.".into());
-            }
-            process.cancel.cancel();
-            Ok("Stop requested. Read the process status to confirm its outcome.".into())
-        }
+        "stop_project_process" => Operation::Stop(parse::<Target>(call)?.process_id),
         _ => unreachable!(),
-    }
+    };
+    registry.dispatch(session, root, operation, cancel).await
 }
 
 #[cfg(all(test, unix))]
@@ -829,6 +995,104 @@ mod tests {
         })
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn disconnected_client_can_rejoin_a_worker_and_write_to_the_original_stdin() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let journal = directory.path().join("journal");
+        let worker = tokio::spawn(ProjectProcesses::run_desktop_worker(journal.clone()));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !journal.join("endpoint").is_file() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let first = ProjectProcesses::desktop(journal.clone());
+        let host = TestHost {
+            processes: &first,
+            session: "original",
+            approve: true,
+        };
+        let cancel = CancellationToken::new();
+        let started = execute(
+            &workspace,
+            &call(
+                "start_project_process",
+                start(true, "echo original; cat; exit 7"),
+            ),
+            &host,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        let id = serde_json::from_str::<serde_json::Value>(&started).unwrap()["process_id"]
+            .as_u64()
+            .unwrap();
+        drop(first);
+
+        let second = ProjectProcesses::desktop(journal);
+        let host = TestHost {
+            processes: &second,
+            session: "original",
+            approve: true,
+        };
+        let other = TestHost {
+            session: "other",
+            ..host
+        };
+        let read = call("read_project_process", json!({"process_id":id}));
+        assert!(execute(&workspace, &read, &other, &cancel).await.is_err());
+        assert!(
+            execute(&workspace, &read, &host, &cancel)
+                .await
+                .unwrap()
+                .contains(r#""state":"running""#)
+        );
+        let input = call(
+            "write_project_process",
+            json!({"process_id":id,"text":"reconnected\n","close":true}),
+        );
+        let denied = TestHost {
+            approve: false,
+            ..host
+        };
+        assert_eq!(
+            execute(&workspace, &input, &denied, &cancel)
+                .await
+                .unwrap_err()
+                .status,
+            crate::ToolStatus::PermissionDenied
+        );
+        execute(&workspace, &input, &host, &cancel).await.unwrap();
+        let mut output = String::new();
+        let mut cursor = 0;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let read = call(
+                    "read_project_process",
+                    json!({"process_id":id,"after":cursor,"wait_ms":500}),
+                );
+                let snapshot: serde_json::Value = serde_json::from_str(
+                    &execute(&workspace, &read, &host, &cancel).await.unwrap(),
+                )
+                .unwrap();
+                for chunk in snapshot["output"].as_array().unwrap() {
+                    output.push_str(chunk["text"].as_str().unwrap());
+                }
+                cursor = snapshot["cursor"].as_u64().unwrap();
+                if snapshot["status"]["state"] != "running" && snapshot["more"] == false {
+                    assert_eq!(snapshot["status"], json!({"state":"exited","exit_code":7}));
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(output, "original\nreconnected\n");
+        worker.abort();
     }
 
     #[tokio::test]
