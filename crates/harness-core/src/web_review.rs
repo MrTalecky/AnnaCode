@@ -296,10 +296,28 @@ struct ClaimVerdict {
 #[serde(deny_unknown_fields)]
 struct ListVerdict {
     status: ListStatus,
-    sources: Vec<usize>,
+    sources: Vec<ReviewSource>,
     items: Vec<ListItem>,
     #[serde(default)]
     empty_evidence: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReviewSource {
+    Id(usize),
+    Reference(String),
+}
+
+impl ReviewSource {
+    fn page_id(&self) -> Option<usize> {
+        match self {
+            Self::Id(id) => Some(*id),
+            Self::Reference(reference) => {
+                reference.strip_prefix('W')?.split(':').next()?.parse().ok()
+            }
+        }
+    }
 }
 
 #[derive(Deserialize, PartialEq, Eq, Serialize)]
@@ -382,30 +400,33 @@ impl Verdict {
         if self.list.status == ListStatus::NotRequested && inventory.is_none() {
             return Ok(());
         }
+        let sources = self
+            .list
+            .sources
+            .iter()
+            .map(ReviewSource::page_id)
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Issue::Completeness)?;
         let mut names = BTreeSet::new();
         let mut answer_spans = BTreeSet::new();
         if self.list.status != ListStatus::Complete
             || inventory.is_none()
-            || self.list.sources.is_empty()
-            || self
-                .list
-                .sources
-                .iter()
-                .any(|id| !snapshots.contains_key(id))
+            || sources.is_empty()
+            || sources.iter().any(|id| !snapshots.contains_key(id))
             || (self.list.items.is_empty()
                 && !self
                     .list
                     .empty_evidence
                     .as_deref()
-                    .is_some_and(|quote| in_snapshot(snapshots, &self.list.sources, quote)))
+                    .is_some_and(|quote| in_snapshot(snapshots, &sources, quote)))
             || self.list.items.iter().any(|item| {
                 let name = item.name.trim();
                 let answer_excerpt = item.answer_excerpt.trim();
                 !names.insert(name.to_lowercase())
                     || !(1..=draft.claims.len()).contains(&item.claim_id)
-                    || !in_snapshot(snapshots, &self.list.sources, name)
+                    || !in_snapshot(snapshots, &sources, name)
                     || !answer_spans.insert((item.claim_id, answer_excerpt))
-                    || !answer_excerpt.to_lowercase().contains(&name.to_lowercase())
+                    || !answer_excerpt.chars().any(char::is_alphanumeric)
                     || !draft.claims[item.claim_id - 1].contains(answer_excerpt)
                     || !draft.citation_claim_ids.iter().zip(&draft.citations).any(
                         |(&id, citation)| {
@@ -430,10 +451,7 @@ impl Verdict {
                         .iter()
                         .map(|item| item.trim())
                         .collect::<BTreeSet<_>>())
-                    || !inventory
-                        .sources
-                        .iter()
-                        .all(|id| self.list.sources.contains(id))
+                    || !inventory.sources.iter().all(|id| sources.contains(id))
             })
         {
             return Err(Issue::Completeness);

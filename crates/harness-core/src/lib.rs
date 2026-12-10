@@ -5610,7 +5610,7 @@ printf '1 passed\n'
             arguments: json!({"claims":claims}).to_string(),
         }], ..Reply::default() };
         let alpha = json!({"text":"Alpha is on the team.","passages":[{"source":1,"first":2}]});
-        let beta = json!({"text":"Beta is on the team.","passages":[{"source":2,"first":2}]});
+        let beta = json!({"text":"Бета входит в команду.","passages":[{"source":2,"first":2}]});
         let prompt = format!("List every member of the team shown on {PAGE} and {SECOND}.");
         let provider = ScriptedProvider::new([
             read(PAGE),
@@ -5621,9 +5621,9 @@ printf '1 passed\n'
                 "status":"complete","sources":[1],"items":[{"name":"Alpha","claim_id":1,"answer_excerpt":"Alpha"}]
             })),
             submit(vec![alpha.clone(), beta]),
-            web_verdict(&[true, true], json!({"status":"complete","sources":[1,2],"items":[
+            web_verdict(&[true, true], json!({"status":"complete","sources":["W1:2","W2:2"],"items":[
                 {"name":"Alpha","claim_id":1,"answer_excerpt":"Alpha"},
-                {"name":"Beta","claim_id":2,"answer_excerpt":"Beta"}
+                {"name":"Beta","claim_id":2,"answer_excerpt":"Бета"}
             ]})),
         ]);
         let pages = |truncated| [
@@ -5642,7 +5642,7 @@ printf '1 passed\n'
             &provider, None, &[], run(prompt.clone()), &host, CancellationToken::new(), citation_extensions(),
         )).await.unwrap();
         assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
-            if reply.text.contains("Alpha") && reply.text.contains("Beta")), "{:?}", host.0.lock().unwrap());
+            if reply.text.contains("Alpha") && reply.text.contains("Бета")), "{:?}", host.0.lock().unwrap());
         let calls = provider.requests.lock().unwrap();
         let inventories: Vec<_> = calls.iter().filter(|(messages, _)| {
             matches!(&messages[0], Message::System(text) if text == web_review::INVENTORY_PROMPT)

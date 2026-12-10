@@ -317,7 +317,14 @@ impl WebEvidence {
                     return Err("A factual line is missing a citation. Put the supporting passage on the same line as each claim.");
                 }
                 claim = claim_line(last_line);
-                if claim.unicode_sentences().filter(|sentence| sentence.chars().any(char::is_alphanumeric)).count() > 1 {
+                let mut sentences = claim.unicode_sentences()
+                    .filter(|sentence| sentence.chars().any(char::is_alphanumeric));
+                let first = sentences.next().unwrap_or_default();
+                if matches!(first.trim(), "Yes." | "No." | "Да." | "Нет.") {
+                    // The polarity and its explanation are verified together as one claim.
+                    sentences.next();
+                }
+                if sentences.next().is_some() {
                     return Err("Separate the statements before this citation. Give each factual sentence its own supporting passage.");
                 }
                 let mut after_claim = after.trim_start_matches([' ', '\t']);
@@ -921,6 +928,9 @@ mod tests {
         assert_eq!(evidence.render(draft).unwrap().citations.len(), 2);
         assert!(evidence.render("The list includes Go 1.25, 1.26 and 1.27. [[W1:1-3]]").is_ok());
         assert!(evidence.render("Go1.27.4 was released on 2026-11-10. [[W1:1]]").is_ok());
+        let yes_no = "Да. В архиве указана Go 1.25. [[W1:3]]";
+        assert_eq!(evidence.render(yes_no).unwrap().claims, ["Да. В архиве указана Go 1.25."]);
+        assert!(evidence.render("Yes. The archive is public. Go1.25.0 is listed. [[W1:3]]").is_err());
         let compound = json!({"claims":[{
             "text":"The release has a new GUI. It is Go1.27.4.",
             "passages":[{"source":1,"first":1}]
