@@ -26,6 +26,7 @@ struct Source {
     truncated: bool,
     product_image: Option<Url>,
     scope: Option<crate::public_web::SectionScope>,
+    headings: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -125,6 +126,15 @@ impl WebEvidence {
         })
     }
 
+    pub(crate) fn pending_heading_range(&self) -> Option<(&Url, &Value)> {
+        if self.complete_snapshots().next().is_some() {
+            return None;
+        }
+        self.sources.iter().rev().find_map(|source| {
+            Some((&source.url, source.headings.as_ref()?))
+        })
+    }
+
     pub(crate) fn annotate_read(&mut self, result: String) -> String {
         let Ok(Value::Object(mut document)) = serde_json::from_str::<Value>(&result) else {
             return result;
@@ -156,6 +166,7 @@ impl WebEvidence {
         }
         let source = Source {
             scope,
+            headings: document.get("headings").cloned(),
             product_image: document.remove("product_image").and_then(|value| {
                 let image = crate::public_web::url(value.as_str()?).ok()?;
                 (image.origin() == url.origin()).then_some(image)
