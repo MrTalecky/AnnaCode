@@ -414,6 +414,7 @@ impl TurnCommunication {
                 | crate::chat_history::READ
                 | crate::chat_history::RECENT
                 | crate::result_route::TOOL
+                | crate::task_progress::TOOL
                 | crate::attachment_snapshots::READ
                 | crate::word_tools::READ
                 | crate::document_tools::VERIFY

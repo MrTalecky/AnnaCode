@@ -969,10 +969,15 @@ pub async fn run_session(
         tools.push(subagent::code_spec());
         system.push_str(" Use delegate_code for independent code changes when a Git project is attached. Issue consecutive delegation calls in one response to work in parallel. Give each editor a self-contained assignment with relevant relative paths. Each editor starts from committed HEAD in a separate worktree. Its patch requires the user's review. Keep delegated edits out of your own workspace changes and report which patches are available.");
     }
-    let task_progress = !input.plan && (delegation.is_some() && extensions.defer_builtin_tools && !background
-        || background && provider.remaining().is_some());
+    let task_progress = !input.plan && (if background {
+        provider.remaining().is_some() || provider.time_remaining().is_some()
+    } else {
+        delegation.is_some() && extensions.defer_builtin_tools
+    });
     if task_progress {
-        tools.push(task_progress::spec());
+        if !background {
+            tools.push(task_progress::spec());
+        }
         system.push_str("\nFor long Code tasks, record milestones when progress or strategy changes materially. Resume at the first unfinished step when it still serves the latest request. Verify progress notes against tool results before claiming success.");
     }
     let preview_workspace =
@@ -1006,6 +1011,10 @@ pub async fn run_session(
         system.push_str(include_str!("../prompts/background.md"));
     }
     let mut deferred = deferred_tools::DeferredTools::configure(defer_builtins, &mut tools, &mut system);
+    if background && task_progress {
+        // Recording a checkpoint should not cost another model request to load its schema.
+        tools.push(task_progress::spec());
+    }
     let mut context = context::Context::new(
         extensions.context_window,
         extensions.context_checkpoint.clone(),
