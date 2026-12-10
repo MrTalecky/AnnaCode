@@ -1291,7 +1291,7 @@ async fn runtime_observations_track_failed_tools_and_unknown_usage() {
             let Some(Message::System(system)) = messages.first() else { panic!("Missing runtime context") };
             assert!(system.contains("token usage and cost are unknown"));
             if *step == 2 {
-                assert!(system.contains("completed primary-loop tool calls: 2, non-successful: 2, consecutive identical non-successful tool calls: 2"), "{system}");
+                assert!(system.contains("primary-loop tool outcomes observed or replayed: 2, non-successful: 2, consecutive identical non-successful tool calls: 2"), "{system}");
                 return Ok(Reply { text: "The file is unavailable.".into(), ..Reply::default() });
             }
             *step += 1;

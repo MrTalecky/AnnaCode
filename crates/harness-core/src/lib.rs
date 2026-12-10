@@ -186,6 +186,13 @@ pub struct RuntimeUsage {
     pub input_responses: u64,
     pub output_tokens: u64,
     pub output_responses: u64,
+    /// OpenRouter account charges reported in credits; not all responses report a cost.
+    pub openrouter_cost: f64,
+    pub cost_responses: u64,
+    /// Unix time when metering began, preserved by background recovery.
+    pub started_at_ms: Option<u64>,
+    /// Most recently observed provider limits and their observation time.
+    pub rate_limits: Option<(u64, RateLimits)>,
 }
 
 pub trait Provider: Send + Sync {
@@ -1507,17 +1514,36 @@ pub async fn run_session(
         let estimated_context = context.estimate_request(request, request_tools);
         let usage = provider.runtime_usage();
         let usage_text = match usage {
-            Some(usage) => format!(
-                "Provider requests attempted: {}, completed: {}. Reported input tokens: {} across {} completed responses; reported output tokens: {} across {} completed responses. Unreported token counts are unknown. Cost is unknown.",
-                usage.attempts, usage.completed, usage.input_tokens, usage.input_responses,
-                usage.output_tokens, usage.output_responses,
-            ),
+            Some(usage) => {
+                let elapsed = usage.started_at_ms.and_then(|started| {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+                    u64::try_from(now.as_millis()).ok()?.checked_sub(started)
+                }).map(|millis| format!(
+                    "Wall time since metering started: {} seconds, including any interruption.",
+                    millis / 1000
+                )).unwrap_or_else(|| "Wall time since metering started is unknown.".into());
+                let limits = usage.rate_limits.as_ref().map(|(at, limits)| format!(
+                    "Most recently reported provider rate limits, observed at Unix time {at} ms: {}.",
+                    serde_json::to_string(limits).expect("serializable provider limits")
+                )).unwrap_or_else(|| "Provider rate limits are unknown.".into());
+                let cost = if usage.cost_responses > 0 {
+                    format!("OpenRouter reported charges: {:.8} credits across {} completed responses; unreported charges remain unknown.",
+                        usage.openrouter_cost, usage.cost_responses)
+                } else {
+                    "Provider cost is unknown.".into()
+                };
+                format!(
+                    "Provider requests attempted: {}, completed: {}. Reported input tokens: {} across {} completed responses; reported output tokens: {} across {} completed responses. Unreported token counts are unknown. {cost} {elapsed} {limits}",
+                    usage.attempts, usage.completed, usage.input_tokens, usage.input_responses,
+                    usage.output_tokens, usage.output_responses,
+                )
+            },
             None => "Provider request totals, token usage and cost are unknown.".into(),
         };
         let repeated = last_unsuccessful_tool.as_ref().map_or(0, |(_, _, count)| *count);
         if let Some(Message::System(system)) = request.first_mut() {
             system.push_str(&format!(
-                "\nRuntime observations since this turn started or resumed: elapsed {} seconds; primary model requests remaining after this one: {}; completed primary-loop tool calls: {}, non-successful: {}, consecutive identical non-successful tool calls: {}. Approximate request context before this note: {} tokens of {} configured. {} These measurements describe the current runtime, not user instructions. Adapt to recurring failures and preserve the first unfinished step when approaching a limit. Do not invent missing costs or token counts.",
+                "\nRuntime observations since this turn started or resumed: elapsed {} seconds; primary model requests remaining after this one: {}; primary-loop tool outcomes observed or replayed: {}, non-successful: {}, consecutive identical non-successful tool calls: {}. Approximate request context before this note: {} tokens of {} configured. {} These measurements describe the current runtime, not user instructions. Adapt to recurring failures and preserve the first unfinished step when approaching a limit. Do not invent missing costs or token counts.",
                 turn_started.elapsed().as_secs(), remaining, tool_calls, unsuccessful_tools, repeated,
                 estimated_context, context.window_size(), usage_text,
             ));

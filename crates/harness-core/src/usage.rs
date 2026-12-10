@@ -8,6 +8,7 @@ pub struct ResponseUsage {
     pub cache_read_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    pub openrouter_cost: Option<f64>,
     pub rate_limits: Option<RateLimits>,
 }
 
@@ -80,6 +81,9 @@ impl ResponseUsage {
         self.cache_read_tokens = usage["prompt_tokens_details"]["cached_tokens"].as_u64().or(self.cache_read_tokens);
         self.input_tokens = usage["prompt_tokens"].as_u64().or(self.input_tokens);
         self.output_tokens = usage["completion_tokens"].as_u64().or(self.output_tokens);
+        self.openrouter_cost = usage["cost"].as_f64()
+            .filter(|cost| cost.is_finite() && *cost >= 0.0)
+            .or(self.openrouter_cost);
     }
 
     pub(crate) fn observe_anthropic(&mut self, usage: &Value) {
@@ -92,5 +96,22 @@ impl ResponseUsage {
         });
         self.input_tokens = input.or(self.input_tokens);
         self.output_tokens = usage["output_tokens"].as_u64().or(self.output_tokens);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_reported_cost_and_ignores_invalid_values() {
+        let mut usage = ResponseUsage::default();
+        usage.observe_openai(&serde_json::json!({"cost":0.0125,"prompt_tokens":12}));
+        assert_eq!(usage.openrouter_cost, Some(0.0125));
+        usage.observe_openai(&serde_json::json!({"cost":-1}));
+        assert_eq!(usage.openrouter_cost, Some(0.0125));
+        let mut missing = ResponseUsage::default();
+        missing.observe_openai(&serde_json::json!({"prompt_tokens":12}));
+        assert_eq!(missing.openrouter_cost, None);
     }
 }

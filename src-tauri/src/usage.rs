@@ -77,6 +77,10 @@ pub(crate) struct TurnUsage {
     cache_read: TokenCount,
     #[serde(default)]
     cache_write: TokenCount,
+    #[serde(default)]
+    openrouter_cost: f64,
+    #[serde(default)]
+    cost_responses: u64,
     rate_limits: Option<ObservedLimits>,
 }
 
@@ -96,6 +100,8 @@ impl TurnUsage {
             output: TokenCount::default(),
             cache_read: TokenCount::default(),
             cache_write: TokenCount::default(),
+            openrouter_cost: 0.0,
+            cost_responses: 0,
             rate_limits: None,
         }
     }
@@ -106,6 +112,12 @@ impl TurnUsage {
         self.cache_write.record(usage.cache_write_tokens);
         self.input.record(usage.input_tokens);
         self.output.record(usage.output_tokens);
+        if let Some(cost) = usage.openrouter_cost.filter(|cost| cost.is_finite() && *cost >= 0.0)
+            && (self.openrouter_cost + cost).is_finite()
+        {
+            self.openrouter_cost += cost;
+            self.cost_responses = self.cost_responses.saturating_add(1);
+        }
         if let Some(values) = &usage.rate_limits {
             self.rate_limits = Some(ObservedLimits {
                 at: now(),
@@ -171,6 +183,10 @@ impl<P: Provider> Provider for Recorder<'_, P> {
             input_responses: turn.input.responses,
             output_tokens: turn.output.tokens,
             output_responses: turn.output.responses,
+            openrouter_cost: turn.openrouter_cost,
+            cost_responses: turn.cost_responses,
+            started_at_ms: Some(turn.at),
+            rate_limits: turn.rate_limits.as_ref().map(|limits| (limits.at, limits.values.clone())),
         })
     }
 
@@ -240,6 +256,37 @@ pub(crate) fn list_usage(state: State<'_, AppState>) -> UsageSnapshot {
 mod tests {
     use super::*;
     use crate::Session;
+
+    #[test]
+    fn cost_and_rate_limits_survive_usage_serialization() {
+        let mut record = TurnUsage::new(ConnectionModel {
+            key: "model".into(),
+            name: "test-model".into(),
+            provider: "OpenAI-compatible".into(),
+        });
+        record.attempts = 2;
+        record.complete(&ResponseUsage {
+            openrouter_cost: Some(0.0125),
+            rate_limits: Some(RateLimits {
+                requests: Some(10), requests_remaining: Some(8),
+                tokens: None, tokens_remaining: None,
+                requests_reset: None, tokens_reset: None,
+            }),
+            ..ResponseUsage::default()
+        });
+        record.complete(&ResponseUsage::default());
+        let serialized = serde_json::to_string(&record).unwrap();
+        let recovered: TurnUsage = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(recovered.openrouter_cost, 0.0125);
+        assert_eq!(recovered.cost_responses, 1);
+        assert_eq!(recovered.attempts, 2);
+        assert_eq!(recovered.rate_limits.unwrap().values.requests_remaining, Some(8));
+        let mut legacy: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+        legacy.as_object_mut().unwrap().remove("openrouter_cost");
+        legacy.as_object_mut().unwrap().remove("cost_responses");
+        let older: TurnUsage = serde_json::from_value(legacy).unwrap();
+        assert_eq!((older.openrouter_cost, older.cost_responses), (0.0, 0));
+    }
 
     #[test]
     fn output_tokens_are_reported_only_when_every_request_is_metered() {

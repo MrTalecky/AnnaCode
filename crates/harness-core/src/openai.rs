@@ -68,6 +68,9 @@ impl OpenAiProvider {
         if model.is_empty() {
             return Err("Enter the model ID exposed by the server.".into());
         }
+        let openrouter = base.scheme() == "https"
+            && base.host_str() == Some("openrouter.ai")
+            && base.port_or_known_default() == Some(443);
         Ok(Self {
             client: transport::streaming_client()?,
             endpoint: Self::completion_url(&base),
@@ -75,7 +78,7 @@ impl OpenAiProvider {
             model: model.into(),
             authorization: None,
             generation: OpenAiGeneration::default(),
-            request_usage: false,
+            request_usage: openrouter,
             connection_diagnostics: false,
         })
     }
@@ -307,6 +310,12 @@ impl Provider for OpenAiProvider {
             Ok(stream.done)
         })
         .await?;
+        // A generic OpenAI-compatible provider may use a different cost unit.
+        if self.base.scheme() != "https" || self.base.host_str() != Some("openrouter.ai")
+            || self.base.port_or_known_default() != Some(443)
+        {
+            stream.usage.openrouter_cost = None;
+        }
         if stream
             .calls
             .values()
