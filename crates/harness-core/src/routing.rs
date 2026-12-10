@@ -868,6 +868,18 @@ impl RouteRuntime {
         Ok((route_id, crate::public_web::url(plan.request.target.trim())?))
     }
 
+    pub(crate) fn after_deployment_probe(
+        &mut self,
+        id: &str,
+        outcome: &Result<String, ToolFailure>,
+        host: &impl Host,
+    ) {
+        let attempted = self.built_in_public_attempted;
+        self.after(id, outcome, host);
+        // A release check records its own proof and does not start citation enforcement.
+        self.built_in_public_attempted = attempted;
+    }
+
     pub(crate) fn after(
         &mut self,
         id: &str,

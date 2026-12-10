@@ -8,6 +8,7 @@ mod chat_history;
 mod communication;
 mod code_journal;
 mod code_completion;
+mod deployment;
 pub use code_journal::{can_resume as can_resume_code_task, clear as clear_code_task};
 mod task_progress;
 mod context;
@@ -1086,6 +1087,7 @@ pub async fn run_session(
     let verify_code_completion = extensions.verify_code_completion
         && workspace.is_some() && !input.plan && !background && !extensions.chat_only;
     let mut completion_gate = code_completion::Gate::default();
+    let mut deployment = deployment::Deployment::default();
     let mut review_check: Option<independent_review::VerifiedCheck> = None;
     let mut review_repairs = independent_review::Repairs::default();
     let mut review_baseline = None;
@@ -1195,6 +1197,15 @@ pub async fn run_session(
         let evidence_instruction = routes.evidence_instruction();
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
+        let deployment_required = verify_code_completion && deployment::requested(latest_user);
+        deployment.select_task(&current_input);
+        if deployment_required && routing_enabled {
+            if !tools.iter().any(|tool| tool.name == deployment::TOOL) {
+                tools.push(deployment::spec());
+            }
+        } else {
+            tools.retain(|tool| tool.name != deployment::TOOL);
+        }
         let recurrence = (can_propose_skills && skill_drafts_shown_for.as_ref() != Some(&current_input))
             .then(|| skill_proposals::recurrence_hint(history, latest_user)).flatten();
         let recurring_brief = recurrence.is_some();
@@ -1319,6 +1330,7 @@ pub async fn run_session(
         let skill_review_answer = pending_skill_answer.take()
             .filter(|(id, _)| id == &current_input).map(|(_, answer)| answer);
         let withhold_draft = completion_gate.has_edits() || completion_gate.watches_managed_command()
+            || deployment_required
             || background || skill_review_answer.is_some() || check_recurring_brief || review_required
             || brief_evaluation
             || ask_first
@@ -1427,6 +1439,9 @@ pub async fn run_session(
             }
             if review_required {
                 system.push_str("\nAn independent verifier checks the final candidate automatically. Complete the result first. Give concrete paths for saved deliverables. Reserve the final answer for the normal reply and leave the verdict to the verifier.");
+            }
+            if deployment_required {
+                system.push_str(deployment::GUIDANCE);
             }
             if ask_first {
                 system.push_str("\nThe user kept a decision for themselves. Ask them now with the ask_user tool, then wait. Include the options they gave and enough context to choose.");
@@ -2026,6 +2041,20 @@ pub async fn run_session(
             reply.anthropic_blocks.clear();
             reply.text = completion_gate.final_notice(russian_reply).into();
         }
+        let deployment_pending = deployment_required && reply.calls.is_empty() && !deployment.verified();
+        if deployment_pending {
+            if routing_enabled && !completion_pending && remaining > 0 && !provider.exhausted() && deployment.retry() {
+                continue;
+            }
+            reply.anthropic_blocks.clear();
+            if !completion_pending {
+                reply.text = if russian_reply {
+                    "Развёртывание пока не подтверждено. Нужен опубликованный HTTPS-адрес, на котором основной маршрут возвращает ожидаемый ответ приложения.".into()
+                } else {
+                    "The deployment remains unverified. A published HTTPS address must return the expected application response on its main route.".into()
+                };
+            }
+        }
         let preview_text = if let Some(prompt) = &preview_prompt {
             if let Some(document) = web_output::document(&reply.text) {
                 if reply.calls.is_empty() && preview_publication == web_output::Publication::Pending
@@ -2079,7 +2108,7 @@ pub async fn run_session(
                 }
                 return Err(EMPTY_REPLY.into());
             }
-            if review_required && !completion_pending {
+            if review_required && !completion_pending && !deployment_pending {
                 let draft = preview_text.as_deref().unwrap_or(&reply.text);
                 let visual = visual_evidence.as_ref().filter(|(id, _)| id == &current_input)
                     .map(|(_, evidence)| evidence.as_str());
@@ -2112,11 +2141,19 @@ pub async fn run_session(
                     continue;
                 }
                 reply.text = outcome.text;
+                if deployment_required && let Some(confirmation) = deployment.confirmation(russian_reply) {
+                    reply.text.push_str("\n\n");
+                    reply.text.push_str(&confirmation);
+                }
                 reply.anthropic_blocks.clear();
                 host.emit(Event::Text { text: reply.text.clone() });
             } else if let Some(text) = preview_text {
                 host.emit(Event::Text { text });
             } else if preview_prompt.is_none() && (withhold_draft || recovering_empty_reply && partial.trim().is_empty()) && !reply.text.is_empty() {
+                if deployment_required && !completion_pending && let Some(confirmation) = deployment.confirmation(russian_reply) {
+                    reply.text.push_str("\n\n");
+                    reply.text.push_str(&confirmation);
+                }
                 host.emit(Event::Text { text: reply.text.clone() });
             }
             messages.push(Message::Assistant(reply));
@@ -2125,7 +2162,7 @@ pub async fn run_session(
                 user_message_ids,
                 checkpoint: context.checkpoint(),
                 mode: communication.mode(),
-                paused: completion_pending,
+                paused: completion_pending || deployment_pending,
             });
         }
         if !can_ask {
@@ -2682,6 +2719,12 @@ pub async fn run_session(
                 .map_err(ToolFailure::from)
             } else if call.name == system_diagnostics::TOOL {
                 system_diagnostics::execute(workspace, &call, latest_user_message(&messages).0, &cancel).await
+            } else if call.name == deployment::TOOL {
+                if deployment_required && routing_enabled && !extensions.revision.is_cancelled() {
+                    deployment.check(latest_user_message(&messages).0, &mut routes, &call, host, &cancel).await
+                } else {
+                    Err(ToolFailure::new(ToolStatus::Unavailable, "A public deployment check is unavailable in this turn."))
+                }
             } else if project_processes::handles(&call.name)
                 && let Some(workspace) = workspace
             {
@@ -2768,6 +2811,12 @@ pub async fn run_session(
                 deferred.automatic("replace_text", "preview repair is active", &mut tools, latest, host);
             }
             let (status, result) = tool_result::report(result);
+            if deployment_required && matches!(status,
+                ToolStatus::Succeeded | ToolStatus::Failed | ToolStatus::Canceled | ToolStatus::OutcomeUnknown)
+                && matches!(call.name.as_str(), "run_check" | "replace_text" | "start_project_process" | "write_project_process")
+            {
+                deployment.invalidate();
+            }
             tool_calls = tool_calls.saturating_add(1);
             // Canonicalize JSON so reordered keys and whitespace do not hide retries.
             let arguments = serde_json::from_str::<Value>(&call.arguments)
@@ -2877,7 +2926,9 @@ pub async fn run_session(
                 paused: false,
             });
         }
-        if let Some(verified) = cited_delivery && !(background && communication.mode() == TaskMode::PrepareOnly) {
+        if let Some(verified) = cited_delivery && !deployment_required
+            && !(background && communication.mode() == TaskMode::PrepareOnly)
+        {
             host.emit(Event::WebCitations { citations: verified.citations, issue: None });
             let text = if review_required {
                 review_latest(provider, host, &cancel, &messages, original_review_request,
@@ -2905,6 +2956,7 @@ pub async fn run_session(
         }
         if !(background && communication.mode() == TaskMode::PrepareOnly) && terminal_card_batch
             && visual_complete
+            && !deployment_required
             && !review_required
             && !communication.independent_review()
             && (!hold_visual || visual_shown_for.as_ref().is_some_and(|(input, _)| input == &current_input))
@@ -5232,6 +5284,81 @@ printf '1 passed\n'
         Extensions {
             source_routing: true, web_search_disabled: true, defer_builtin_tools: true,
             context_window: Some(32_768), ..Extensions::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn deployment_requires_the_expected_response_from_the_actual_route() {
+        struct DeploymentHost;
+        impl Host for DeploymentHost {
+            fn emit(&self, _: Event) {}
+            async fn approve(&self, _: Permission) -> bool { true }
+        }
+
+        const LIVE: &str = "https://deployment.example.com/app";
+        const GENERIC: &str = "https://deployment.example.com/login";
+        const REDIRECT: &str = "https://deployment.example.com/old";
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let answer = |text: &str| Reply { text: text.into(), ..Default::default() };
+        let tool = |name: &str, arguments: serde_json::Value| Reply {
+            calls: vec![ToolCall { id: name.into(), name: name.into(), arguments: arguments.to_string() }],
+            ..Default::default()
+        };
+        let pages: std::collections::BTreeMap<_, _> = [
+            (LIVE, LIVE, "AnnaCode fixture release blue-614"),
+            (GENERIC, GENERIC, "Sign in to the hosting provider"),
+            (REDIRECT, LIVE, "AnnaCode fixture release blue-614"),
+        ].into_iter().map(|(request, url, content)| {
+            (request.into(), json!({"url":url,"content":content}).to_string())
+        }).collect();
+
+        for (case, target, probe, local) in [
+            ("passed", LIVE, Some(LIVE), false),
+            ("wrong-body", GENERIC, Some(GENERIC), false),
+            ("redirect", REDIRECT, Some(REDIRECT), false),
+            ("wrong-target", LIVE, Some(GENERIC), false),
+            ("no-check", LIVE, None, false),
+            ("new-command", LIVE, Some(LIVE), false),
+            ("local", LIVE, None, true),
+        ] {
+            let mut replies = Vec::new();
+            if let Some(url) = probe {
+                replies.push(tool(deployment::TOOL, json!({"url":url,"expected_text":"blue-614"})));
+            }
+            if case == "new-command" {
+                replies.push(tool("load_tools", json!({"names":["run_check"]})));
+                replies.push(tool("run_check", json!({"executable":"sh","args":["-c","printf released"]})));
+            }
+            replies.push(answer("Deployment succeeded."));
+            let confirmed = case == "passed" || local;
+            if !confirmed {
+                replies.push(answer("Deployment succeeded."));
+            }
+            let provider = ScriptedProvider::new(replies);
+            let host = DeploymentHost;
+            let prompt = if local {
+                "Deploy the app locally.".into()
+            } else {
+                format!("Deploy the app to {target}.")
+            };
+            let turn = public_web::with_fixture_pages(pages.clone(), run_session(
+                &provider, Some(&workspace), &[],
+                TurnInput { id: case.into(), prompt, plan: false },
+                &host, CancellationToken::new(), Extensions {
+                    verify_code_completion: true, ..citation_extensions()
+                },
+            )).await.unwrap();
+            assert_eq!(provider.requests.lock().unwrap()[0].1.contains(&deployment::TOOL), !local, "{case}");
+            if case == "new-command" {
+                assert!(turn.messages.iter().any(|message| matches!(message, Message::Tool { id, result }
+                    if id == "run_check" && result.contains("exit status: 0"))));
+            }
+            assert_eq!(turn.paused, !confirmed, "{case}");
+            let Some(Message::Assistant(reply)) = turn.messages.last() else { panic!("Missing final response"); };
+            assert_eq!(reply.text.contains("Deployment succeeded."), confirmed, "{case}");
+            assert_eq!(reply.text.contains("published HTTPS route"), case == "passed", "{case}");
+            assert_eq!(reply.text.contains("remains unverified"), !confirmed, "{case}");
         }
     }
 
