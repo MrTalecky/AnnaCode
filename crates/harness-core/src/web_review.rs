@@ -105,7 +105,7 @@ impl WebReview {
             let inventory = self
                 .inventory(provider, cancel, &packets.sources, &packets.snapshots)
                 .await?;
-            packets.claims["independent_inventory"] = json!(inventory);
+            packets.claims["independent_inventory"] = inventory.for_review();
         }
         let mut verdict = packets.check_claims(provider, cancel).await?;
         if !exhaustive && verdict.list.status != ListStatus::NotRequested {
@@ -113,7 +113,7 @@ impl WebReview {
             let inventory = self
                 .inventory(provider, cancel, &packets.sources, &packets.snapshots)
                 .await?;
-            packets.claims["independent_inventory"] = json!(inventory);
+            packets.claims["independent_inventory"] = inventory.for_review();
             verdict = packets.check_claims(provider, cancel).await?;
         }
         let inventory = if packets.claims.get("independent_inventory").is_some() {
@@ -332,7 +332,7 @@ enum ListStatus {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ListItem {
-    name: String,
+    item_id: usize,
     claim_id: usize,
     answer_excerpt: String,
 }
@@ -357,6 +357,16 @@ fn in_snapshot(snapshots: &BTreeMap<usize, &[String]>, ids: &[usize], text: &str
 }
 
 impl Inventory {
+    fn for_review(&self) -> Value {
+        let items: Vec<_> = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, name)| json!({"id":index + 1,"name":name}))
+            .collect();
+        json!({"status":self.status,"sources":self.sources,"items":items,"empty_evidence":self.empty_evidence})
+    }
+
     fn validate(&self, snapshots: &BTreeMap<usize, &[String]>) -> Result<(), Issue> {
         let mut names = BTreeSet::new();
         if self.status != ListStatus::Complete
@@ -407,12 +417,14 @@ impl Verdict {
             .map(ReviewSource::page_id)
             .collect::<Option<Vec<_>>>()
             .ok_or(Issue::Completeness)?;
-        let mut names = BTreeSet::new();
+        let inventory = inventory.ok_or(Issue::Completeness)?;
+        let mut item_ids = BTreeSet::new();
         let mut answer_spans = BTreeSet::new();
-        if self.list.status != ListStatus::Complete
-            || inventory.is_none()
+        // The independent inventory establishes scope. This review maps supported answer items.
+        if self.list.items.len() != inventory.items.len()
             || sources.is_empty()
             || sources.iter().any(|id| !snapshots.contains_key(id))
+            || !inventory.sources.iter().all(|id| sources.contains(id))
             || (self.list.items.is_empty()
                 && !self
                     .list
@@ -420,38 +432,25 @@ impl Verdict {
                     .as_deref()
                     .is_some_and(|quote| in_snapshot(snapshots, &sources, quote)))
             || self.list.items.iter().any(|item| {
-                let name = item.name.trim();
+                let Some(name) = item
+                    .item_id
+                    .checked_sub(1)
+                    .and_then(|i| inventory.items.get(i))
+                else {
+                    return true;
+                };
+                let name = name.trim().to_lowercase();
                 let answer_excerpt = item.answer_excerpt.trim();
-                !names.insert(name.to_lowercase())
+                !item_ids.insert(item.item_id)
                     || !(1..=draft.claims.len()).contains(&item.claim_id)
-                    || !in_snapshot(snapshots, &sources, name)
                     || !answer_spans.insert((item.claim_id, answer_excerpt))
                     || !answer_excerpt.chars().any(char::is_alphanumeric)
                     || !draft.claims[item.claim_id - 1].contains(answer_excerpt)
                     || !draft.citation_claim_ids.iter().zip(&draft.citations).any(
                         |(&id, citation)| {
-                            id == item.claim_id
-                                && citation
-                                    .excerpt
-                                    .to_lowercase()
-                                    .contains(&name.to_lowercase())
+                            id == item.claim_id && citation.excerpt.to_lowercase().contains(&name)
                         },
                     )
-            })
-            || inventory.is_some_and(|inventory| {
-                !self
-                    .list
-                    .items
-                    .iter()
-                    .map(|item| item.name.trim())
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .eq(inventory
-                        .items
-                        .iter()
-                        .map(|item| item.trim())
-                        .collect::<BTreeSet<_>>())
-                    || !inventory.sources.iter().all(|id| sources.contains(id))
             })
         {
             return Err(Issue::Completeness);

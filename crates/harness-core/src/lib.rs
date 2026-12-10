@@ -5618,12 +5618,12 @@ printf '1 passed\n'
             submit(vec![alpha.clone()]),
             Reply { text: json!({"status":"complete","sources":[1,2],"items":["Alpha","Beta"]}).to_string(), ..Reply::default() },
             web_verdict(&[true], json!({
-                "status":"complete","sources":[1],"items":[{"name":"Alpha","claim_id":1,"answer_excerpt":"Alpha"}]
+                "status":"complete","sources":[1],"items":[{"item_id":1,"claim_id":1,"answer_excerpt":"Alpha"}]
             })),
             submit(vec![alpha.clone(), beta]),
-            web_verdict(&[true, true], json!({"status":"complete","sources":["W1:2","W2:2"],"items":[
-                {"name":"Alpha","claim_id":1,"answer_excerpt":"Alpha"},
-                {"name":"Beta","claim_id":2,"answer_excerpt":"Бета"}
+            web_verdict(&[true, true], json!({"status":"unproven","sources":["W1:2","W2:2"],"items":[
+                {"item_id":1,"claim_id":1,"answer_excerpt":"Alpha"},
+                {"item_id":2,"claim_id":2,"answer_excerpt":"Бета"}
             ]})),
         ]);
         let pages = |truncated| [
@@ -5660,7 +5660,7 @@ printf '1 passed\n'
         let Message::User(packet) = &first_review.0[1] else { panic!("Missing claims packet"); };
         let packet: serde_json::Value = serde_json::from_str(packet).unwrap();
         assert!(packet.get("complete_pages").is_none());
-        assert_eq!(packet["independent_inventory"]["items"], json!(["Alpha", "Beta"]));
+        assert_eq!(packet["independent_inventory"]["items"], json!([{"id":1,"name":"Alpha"},{"id":2,"name":"Beta"}]));
         drop(calls);
 
         let truncated = ScriptedProvider::new([read(PAGE), read(SECOND), submit(vec![alpha.clone()]), submit(vec![alpha])]);
