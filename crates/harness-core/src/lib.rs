@@ -1152,6 +1152,7 @@ pub async fn run_session(
     let mut deployment = deployment::Deployment::default();
     let mut review_check: Option<independent_review::VerifiedCheck> = None;
     let mut review_repairs = independent_review::Repairs::default();
+    let mut pending_review = None::<(String, independent_review::ReviewOutcome)>;
     let mut review_baseline = None;
     let mut review_baseline_attempted = false;
     let mut check_before_final = false;
@@ -1204,12 +1205,25 @@ pub async fn run_session(
         if remaining == 0 || pause_after_empty_reply || user_budget_exhausted {
             let (prompt, _) = latest_user_message(&messages);
             let russian = prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
+            let pending_review = pending_review.as_ref().filter(|(id, _)| id == &current_input)
+                .map(|(_, outcome)| outcome);
+            let review_needs_requests = pending_review.is_some() && provider.remaining() == Some(1)
+                && !provider.exhausted();
             let notice = if user_budget_exhausted {
                 host.emit(Event::BudgetPaused {
-                    reason: provider.pause_reason(),
-                    next_step: task_progress::first_unfinished(&messages),
+                    reason: if review_needs_requests { "requests" } else { provider.pause_reason() },
+                    next_step: pending_review.and_then(|outcome| outcome.next_step.clone())
+                        .or_else(|| task_progress::first_unfinished(&messages)),
                 });
-                request_budget::pause_notice(prompt)
+                if review_needs_requests {
+                    if russian {
+                        "Оставшегося запроса не хватит, чтобы доработать ответ и повторить проверку. Прогресс сохранён. Продолжите задачу с новым бюджетом."
+                    } else {
+                        "One request remains. Repairing the answer and reviewing it again need more requests. Progress is saved. Continue with a new budget."
+                    }
+                } else {
+                    request_budget::pause_notice(prompt)
+                }
             } else {
                 match (remaining > 0, russian) {
                     (false, true) => "Достигнут лимит запросов на этот ход. Результаты сохранены, работу можно продолжить.",
@@ -1233,10 +1247,19 @@ pub async fn run_session(
                         provider.complete(&request, &[], |_| {})) => result.ok().and_then(Result::ok),
                 }
             };
-            let text = match report.filter(|reply| reply.calls.is_empty() && !reply.text.trim().is_empty()) {
+            let mut text = match report.filter(|reply| reply.calls.is_empty() && !reply.text.trim().is_empty()) {
                 Some(reply) => format!("{notice}\n\n{}", reply.text.trim()),
                 None => notice.to_owned(),
             };
+            if let Some(outcome) = pending_review {
+                text.push_str("\n\n");
+                text.push_str(&outcome.text);
+                if let Some(step) = &outcome.next_step {
+                    text.push_str(if russian { "\n\nЧтобы продолжить, выполните следующий шаг проверки. " }
+                        else { "\n\nTo continue, follow the review’s next step. " });
+                    text.push_str(step);
+                }
+            }
             host.emit(Event::Text { text: text.clone() });
             messages.push(Message::Assistant(Reply { text, ..Reply::default() }));
             return Ok(TurnHistory {
@@ -2263,13 +2286,18 @@ pub async fn run_session(
                     }
                     outcome
                 };
-                let can_recheck = remaining >= 2 && provider.remaining().is_none_or(|left| left >= 2);
-                if remaining > 0 && let Some(step) = review_repairs.take_feedback(&outcome, can_recheck) {
+                if remaining >= 2 && let Some(step) = review_repairs.take_feedback(&outcome) {
+                    if provider.exhausted() || provider.remaining().is_some_and(|left| left < 2) {
+                        pending_review = Some((current_input.clone(), outcome));
+                        pause_for_user_budget = true;
+                        continue;
+                    }
                     messages.push(Message::Assistant(reply));
                     messages.push(Message::System(format!(
                         "Independent review found an unmet criterion. Continue the current task using this feedback: {step}\nReview finding: {}",
                         outcome.text
                     )));
+                    pending_review = Some((current_input.clone(), outcome));
                     continue;
                 }
                 if !web_answer_checked {

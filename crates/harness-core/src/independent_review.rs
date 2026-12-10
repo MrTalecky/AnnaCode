@@ -130,7 +130,7 @@ impl Repairs {
         self.evidence.insert(hash.finish());
     }
 
-    pub(crate) fn take_feedback<'a>(&mut self, outcome: &'a ReviewOutcome, can_recheck: bool) -> Option<&'a str> {
+    pub(crate) fn take_feedback<'a>(&mut self, outcome: &'a ReviewOutcome) -> Option<&'a str> {
         let step = outcome.next_step.as_deref()?;
         let normalized_step = normalize_feedback(step);
         let criterion = outcome.criterion.as_deref().map(normalize_feedback);
@@ -138,7 +138,7 @@ impl Repairs {
             || self.returned.iter().any(|(earlier_step, earlier_criterion)| {
                 *earlier_step == normalized_step || criterion.as_ref().is_some_and(|id| Some(id) == earlier_criterion.as_ref())
             })
-            || (!self.returned.is_empty() && (!can_recheck || self.evidence.len() == self.evidence_at_feedback))
+            || (!self.returned.is_empty() && self.evidence.len() == self.evidence_at_feedback)
         {
             return None;
         }

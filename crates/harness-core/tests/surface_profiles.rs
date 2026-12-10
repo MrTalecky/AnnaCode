@@ -1191,6 +1191,56 @@ async fn independent_review_repairs_new_criteria_and_stops_without_new_evidence(
     }
 }
 
+#[tokio::test]
+async fn independent_review_preserves_the_finding_at_the_budget_boundary() {
+    struct ReviewScript(Mutex<VecDeque<Reply>>);
+    impl Provider for ReviewScript {
+        async fn complete(
+            &self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            Ok(self.0.lock().unwrap().pop_front().expect("Unexpected model request"))
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("release.txt"), "CI FAILED. Receipt: amber-482.").unwrap();
+    let workspace = harness_core::Workspace::open(directory.path()).unwrap();
+    let answer = |text: &str| Reply { text: text.into(), ..Default::default() };
+    for (budget, calls) in [(2, 2), (3, 2), (4, 4), (5, 5)] {
+        let replies = VecDeque::from_iter([
+            answer("CI is unknown."),
+            answer(r#"{"status":"blocked","summary":"CI receipt missing.","criterion":"CI receipt","next_step":"Read release.txt."}"#),
+            Reply { calls: vec![call("repair", "read_file", json!({"path":"release.txt"}))], ..Default::default() },
+            answer("CI FAILED. Receipt: amber-482."),
+            answer(r#"{"status":"passed","summary":"CI evidence matches.","revised_answer":"CI FAILED. Receipt: amber-482."}"#),
+        ].into_iter().take(calls));
+        let provider = ReviewScript(Mutex::new(replies));
+        let trace = Trace::default();
+        let turn = run_session(
+            &provider, Some(&workspace), &[],
+            TurnInput {
+                id: format!("budget-{budget}"),
+                prompt: format!("/budget {budget} 60s\n/review Read release.txt and report the CI receipt."),
+                plan: false,
+            },
+            &trace, CancellationToken::new(), Extensions::default(),
+        ).await.unwrap();
+        assert!(provider.0.lock().unwrap().is_empty(), "{budget}");
+        assert_eq!(turn.paused, budget < 5, "{budget}");
+        let Some(Message::Assistant(reply)) = turn.messages.last() else { panic!("Missing final response"); };
+        let events = trace.0.lock().unwrap();
+        if budget < 5 {
+            assert!(reply.text.contains("CI receipt missing.") && reply.text.contains("Read release.txt."));
+            assert!(events.iter().any(|event| matches!(event, Event::BudgetPaused {
+                reason: "requests", next_step: Some(step),
+            } if step == "Read release.txt.")));
+            assert_eq!(reply.text.contains("One request remains."), budget == 3);
+        } else {
+            assert!(reply.text.contains("Independent review passed") && reply.text.contains("amber-482"));
+        }
+    }
+}
+
 #[derive(Default)]
 struct CurrentTaskProvider {
     step: Mutex<usize>,
