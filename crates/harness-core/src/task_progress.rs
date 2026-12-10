@@ -68,6 +68,13 @@ pub(crate) fn record(arguments: &str) -> Result<String, &'static str> {
     Ok(json!({ "task_progress": progress, "first_unfinished": next }).to_string())
 }
 
+pub(crate) fn first_unfinished(history: &[Message]) -> Option<String> {
+    let start = history.iter().rposition(|message| matches!(message, Message::User(_) | Message::UserWithFiles { .. }))?;
+    let result = serde_json::from_str::<serde_json::Value>(latest_archived(&history[start..])?).ok()?;
+    let index = usize::try_from(result["first_unfinished"].as_u64()?).ok()?;
+    result["task_progress"]["steps"].get(index)?["title"].as_str().map(str::to_owned)
+}
+
 pub(crate) fn latest_archived(history: &[Message]) -> Option<&str> {
     let mut replies = history.iter().rev();
     while let Some(message) = replies.next() {

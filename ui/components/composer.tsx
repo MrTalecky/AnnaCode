@@ -1,3 +1,5 @@
+import type { ModelBudget } from '../budget';
+import { BudgetPauseCard, BudgetPicker } from './turn-budget';
 import { SkillGlyph } from './skill-glyph';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Activity, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
@@ -117,21 +119,18 @@ function ComposerActivity({ entries, live, transcript }: { entries: Chat['entrie
     observer.observe(phase);
     return () => observer.disconnect();
   }, [transcript, trace?.id, trace?.outcome]);
-  const prompt = entries.findLastIndex(entry => entry.kind === 'user');
-  const userEntry = entries[prompt];
-  const continuing = trace?.outcome === 'running' && entries.slice(prompt + 1).some(entry => entry.kind === 'agent-message')
-    ? (/[А-Яа-яЁё]/u.test(userEntry?.kind === 'user' ? userEntry.text : '') ? 'Продолжаю работу…' : 'Continuing the task…')
-    : undefined;
-  const { label, approval, action, writing } = liveTurnPhase(live, trace?.outcome === 'running' ? trace : undefined, continuing);
+  const lastUpdate = entries.slice(entries.findLastIndex(entry => entry.kind === 'user') + 1)
+    .findLast(entry => entry.kind === 'agent-message' || entry.kind === 'task-start');
+  const { label, approval, action, writing } = liveTurnPhase(live, trace?.outcome === 'running' ? trace : undefined, lastUpdate?.text);
   if (journalVisible) return null;
   const Icon = approval ? Shield : action?.icon === 'terminal' ? Terminal : writing ? PenLine : Activity;
   return <div className="composer-agent-status" role="status" aria-label="Agent status">
     <Icon size={15} aria-hidden="true" />
-    <span>{label}</span>
+    <span title={label}>{label}</span>
   </div>;
 }
 
-export function Composer({ transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
+export function Composer({ transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
   chat: Chat; live: LiveChat; transcript: RefObject<HTMLDivElement | null>; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -148,6 +147,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
   onStarter: (name?: string) => void;
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
   onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string) => void;
+  onBudget: (budget?: ModelBudget) => void; onBudgetResume?: (text: string, budget: ModelBudget) => Promise<boolean>;
   onAnswer: (questionId: string, choice: number | 'skip') => void;
   onSendNow: () => void; onQueued: (input: QueuedMessage, edit: boolean) => void; onStop: () => void; onModelSettings: (trigger?: HTMLElement) => void;
 }) {
@@ -424,6 +424,20 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
     : voice.phase === 'listening' ? 'Listening…'
     : 'Finishing dictation…';
 
+  const latestTrace = chat.entries.findLast(entry => entry.kind === 'trace' && entry.outcome !== 'failed' && entry.outcome !== 'canceled');
+  const latestPrompt = chat.entries.findLast(entry => entry.kind === 'user')?.text ?? '';
+  const russianBudget = /[А-Яа-яЁё]/u.test(chat.prompt.trim() || latestPrompt);
+  const pause = latestTrace?.kind === 'trace' && latestTrace.outcome === 'paused' ? latestTrace.budgetPause : undefined;
+  const activeBudget = live.running && latestTrace?.kind === 'trace' ? latestTrace.budget : undefined;
+
+  function openBudgetDetails(traceId: string) {
+    const activity = transcript.current?.querySelector(`[data-turn-journal="${CSS.escape(traceId)}"]`);
+    activity?.scrollIntoView({ block: 'center' });
+    const trigger = activity?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    if (trigger?.getAttribute('aria-expanded') === 'false') trigger.click();
+    trigger?.focus({ preventScroll: true });
+  }
+
   const projectButton = onProject && <button type="button" className="composer-config-button composer-project-button"
     aria-haspopup="dialog" title={chat.folder ?? 'Choose a project or folder'} disabled={disabled || live.running || choosingFiles}
     onClick={() => onProject('choose-project')}>
@@ -445,7 +459,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
         <span className="composer-queue-status" role="status">{live.steeringId ? 'Sending at the next step…'
           : question && !live.running ? 'Waiting for your answer'
           : chat.queuePaused ? 'Paused' : live.running ? 'After this response' : ''}</span>
-        <Button type="button" size="sm" variant="secondary" disabled={blocked || !!question || !!live.steeringId || live.status === 'Stopping'} onClick={onSendNow}>
+        <Button type="button" size="sm" variant="secondary" disabled={blocked || !!question || !!live.steeringId || live.status === 'Stopping' || !!(live.running && chat.queued?.[0]?.budget)} onClick={onSendNow}>
           <ArrowUpRight size={14} aria-hidden="true" />Send now
         </Button>
       </header>
@@ -453,6 +467,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
         {chat.queued.map(input => <li key={input.id}>
           <span title={[input.text, ...(input.files?.map(file => file.name) ?? [])].join('\n')}>
             {input.text.trim() || input.files?.map(file => file.name).join(', ')}
+            {input.budget && <small> · {input.budget.requests} request limit</small>}
             {input.output && <small> · {outputLabels[input.output]}</small>}
             {!!input.text.trim() && !!input.files?.length && <small> · {input.files.length} attached</small>}
           </span>
@@ -468,6 +483,12 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
     {storageError && <p className="persistence-error" role="status">Could not save your chats on this device.</p>}
     {question && <DecisionPanel key={question.id} question={question} disabled={blocked || live.running || waveform}
       sending={live.running} onWrite={() => editor.current?.focus()} onChoose={choice => onAnswer(question.id, choice)} />}
+    {pause && latestTrace?.kind === 'trace' && !live.running && !question && <BudgetPauseCard pause={pause} russian={russianBudget}
+      disabled={blocked || waveform || !chat.connection.model.trim()}
+      onResume={onBudgetResume && (budget => onBudgetResume(russianBudget
+        ? 'Продолжи актуальное поручение с первого незавершённого шага.'
+        : 'Continue the current task from its first unfinished step.', budget))}
+      onDetails={() => openBudgetDetails(latestTrace.id)} />}
     {live.running && <ComposerActivity entries={chat.entries} live={live} transcript={transcript} />}
     <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}
       onDragOver={event => {
@@ -612,6 +633,8 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
               </DropdownMenu.Item>
             </DropdownMenu.Content></DropdownMenu.Portal>
           </DropdownMenu.Root>}
+          {(!question || activeBudget) && <BudgetPicker russian={russianBudget} draft={chat.budget} usage={activeBudget}
+            disabled={blocked || waveform || !!activeBudget} onSave={onBudget} />}
         </div>
         <div className="composer-right">
           {voice.phase === 'listening' && <Button type="button" variant="ghost" size="sm"

@@ -1,0 +1,50 @@
+.budget-trigger { gap: 6px; white-space: nowrap; border-radius: var(--radius-control); }
+.budget-trigger[data-limited] { background: var(--surface-muted); color: var(--foreground); font-variant-numeric: tabular-nums; }
+.budget-positioner { z-index: 90; max-inline-size: calc(100vw - 20px); }
+.budget-popover {
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 20px));
+  min-width: 0;
+  padding: 14px;
+  max-height: min(340px, var(--available-height, 340px));
+  overflow: auto;
+  color: var(--foreground);
+}
+.budget-popover [data-state] { font-weight: inherit; }
+.budget-popover h2 { margin: 0 0 12px; font-size: var(--text-base); font-weight: 600; }
+.budget-fields { display: grid; gap: 10px; }
+.budget-fields label { display: grid; gap: 4px; font-size: var(--text-sm); }
+.budget-fields input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 34px;
+  padding-inline: 9px;
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.budget-fields input[aria-invalid="true"] { border-color: var(--danger); }
+.budget-fields small, .budget-pause p { color: var(--text-secondary); }
+.budget-trigger:focus-visible, .budget-fields input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.budget-popover-actions, .budget-pause-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.budget-popover-actions { justify-content: flex-end; margin-top: 12px; }
+.budget-error { margin: 8px 0 0; color: var(--danger); }
+.budget-pause {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+.budget-pause-icon { color: var(--text-secondary); margin-top: 2px; }
+.budget-pause-body strong { color: var(--foreground); font-size: var(--text-base); font-weight: 600; }
+.budget-pause p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.budget-pause p.budget-next { margin-block-start: 5px; }
+.budget-pause-actions { margin-top: 8px; }
+.agent-current-phase[data-live-turn-phase], .composer-agent-status span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

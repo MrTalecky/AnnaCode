@@ -233,6 +233,22 @@ try {
               args.events.onmessage({type:'turn_finished'});
               return {status:'saved',question:null,prepared:true,paused:false};
             }
+            if (args.request.prompt === '/budget 1 60s\nПроверь бюджет' || args.request.prompt.startsWith('/budget 3\nПродолжи актуальное поручение')) {
+              const {events, request}=args;
+              const paused = !request.continuation;
+              window.budgetRequests ??= [];
+              window.budgetRequests.push(request.prompt);
+              if (paused) {
+                events.onmessage({type:'model_budget',limit:1,remaining:0});
+                events.onmessage({type:'model_progress',text:'Отчёт собран. Сверяю его с критериями.'});
+                await new Promise(resolve=>{window.finishBudgetFixture=resolve;});
+                events.onmessage({type:'budget_paused',reason:'requests',next_step:'Сверить отчёт с критериями'});
+              }
+              events.onmessage({type:'response_started'});
+              events.onmessage({type:'text',text:paused ? 'Бюджет исчерпан (служебная запись).' : 'Проверка отчёта завершена.'});
+              events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused};
+            }
             if (['Verify the pause flow', 'Continue from here'].includes(args.request.prompt)) {
               const {events, request}=args;
               events.onmessage({type:'response_started'});
@@ -1548,6 +1564,38 @@ try {
       await page.getByText('Resumed from the saved evidence.',{exact:true}).waitFor();
       await continueTurn.waitFor({state:'hidden'});
 
+      await dictationInput.fill('Проверь бюджет');
+      const budgetControl = page.getByRole('button',{name:'Бюджет хода',exact:true});
+      await budgetControl.click();
+      const requestLimit = page.getByLabel('Запросы модели');
+      await requestLimit.fill('97');
+      await page.getByRole('button',{name:'Установить',exact:true}).isDisabled().then(disabled => assert.ok(disabled));
+      await requestLimit.fill('1');
+      await page.getByLabel('Время на запуск запросов').fill('60');
+      await page.getByRole('button',{name:'Установить',exact:true}).click();
+      await dictationInput.press('Enter');
+      await page.getByRole('button',{name:'Бюджет хода. Осталось 0 из 1'}).waitFor();
+      const budgetUpdate = 'Отчёт собран. Сверяю его с критериями.';
+      const progressLine = page.locator('[data-live-turn-phase] .rb-thought-line__breath, .composer-agent-status span').filter({hasText:budgetUpdate,visible:true});
+      await progressLine.waitFor();
+      assert.equal(await progressLine.count(),1);
+      await page.evaluate(()=>window.finishBudgetFixture());
+      const budgetPause = page.getByRole('region',{name:'Работа на паузе'});
+      await budgetPause.getByText(/Сверить отчёт с критериями/).waitFor();
+      assert.equal(await page.getByText('Бюджет исчерпан (служебная запись).',{exact:true}).count(),0);
+      await budgetPause.getByRole('button',{name:'Детали',exact:true}).click();
+      await page.locator('.thought-trace[data-phase=actions] button').last().click();
+      await page.locator('.trace-event').getByText(budgetUpdate,{exact:true}).waitFor();
+      await budgetPause.getByRole('button',{name:'Задать бюджет и продолжить'}).click();
+      await requestLimit.fill('3');
+      await page.getByRole('button',{name:'Продолжить',exact:true}).click();
+      await page.getByText('Проверка отчёта завершена.',{exact:true}).waitFor();
+      await budgetPause.waitFor({state:'hidden'});
+      assert.deepEqual(await page.evaluate(()=>window.budgetRequests),[
+        '/budget 1 60s\nПроверь бюджет',
+        '/budget 3\nПродолжи актуальное поручение с первого незавершённого шага.',
+      ]);
+
       const motionPage = await context.newPage();
       await motionPage.emulateMedia({reducedMotion:'no-preference'});
       await motionPage.goto(origin);
@@ -1676,10 +1724,10 @@ try {
       assert.equal(await phaseNote.count(),0);
       assert.equal(await beta.getByText('Проверка источников завершена.',{exact:true}).count(),0);
       const checkpoint=alpha.getByRole('article',{name:'Agent update'}).filter({hasText:'Handoff read. Initial findings are available.'});
-      const continuing=alpha.getByRole('button',{name:'Продолжаю работу…',exact:true});
+      const continuing=alpha.getByRole('button',{name:'Handoff read. Initial findings are available.',exact:true});
       await continuing.waitFor();
       await continuing.locator('.anna-thinking').waitFor();
-      assert.ok((await continuing.boundingBox()).y > (await checkpoint.boundingBox()).y);
+      await checkpoint.waitFor({state:'hidden'});
       await page.evaluate(()=>Object.values(window.finishSplit).forEach(finish=>finish()));
       await alpha.getByText('Alpha result').waitFor();
       await beta.getByText('Beta result').waitFor();

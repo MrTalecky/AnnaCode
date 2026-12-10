@@ -489,7 +489,7 @@ impl TurnCommunication {
             return Ok("This message has already been delivered.");
         }
         host.emit(match input.channel {
-            Channel::Progress => Event::Progress { text: input.text },
+            Channel::Progress => Event::ModelProgress { text: input.text },
             Channel::Message => Event::UserMessage { text: input.text },
         });
         Ok("Message delivered.")

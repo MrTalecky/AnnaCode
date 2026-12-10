@@ -1,3 +1,4 @@
+import type { BudgetPause, BudgetUsage } from './budget';
 import type { BackgroundUpdate } from './desktop';
 import type { Chat, Entry } from './sessions';
 import { auditToolEvent, codeAuditId, codeAuditReport, pendingAuditTasks, shouldShowCodeAudit } from './code-audit';
@@ -14,6 +15,9 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   const files = new Set<string>();
   let outputTokens: number | undefined;
   let workspace: string | undefined;
+  let budget: BudgetUsage | undefined;
+  let budgetPause: BudgetPause | undefined;
+  let progress: string | undefined;
   let auditing = false;
   let evidence: CodeAuditEvidence | undefined;
   const auditTrace: TraceStep[] = [];
@@ -28,6 +32,12 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
         steps.push({ id, kind: 'task-start', mode: event.mode, reason: event.reason, assumption: event.assumption, stopBefore: event.stop_before, at: 0 });
         break;
       case 'turn_usage': outputTokens = event.output_tokens; break;
+      case 'model_budget': budget = { limit: event.limit, remaining: event.remaining }; break;
+      case 'budget_paused': budgetPause = { reason: event.reason, next_step: event.next_step }; break;
+      case 'model_progress':
+        progress = event.text;
+        steps.push({ id, kind: 'progress', text: event.text, at: 0 });
+        break;
       case 'progress': steps.push({ id, kind: 'progress', text: event.text, at: 0 }); break;
       case 'tool_finished':
         steps.push({ id, kind: 'tool', name: event.name, callId: event.id, input: '', status: event.status, at: 0 });
@@ -48,7 +58,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   if (job.answer) entries.push({ id: traceId + '-answer', kind: 'agent', text: job.answer, complete: true, replyTo: job.id, at });
   if (job.question) entries.push({ ...job.question, kind: 'decision' });
   const trace: TraceEntry = { id: traceId, kind: 'trace', startedAt: at, duration: Date.now() - at,
-    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : job.paused ? 'paused' : 'complete', steps, outputTokens, workspace };
+    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : job.paused ? 'paused' : 'complete', steps, outputTokens, workspace, budget, budgetPause, progress };
   const auditId = codeAuditId(job.id);
   const oldAudit = chat.entries.find(entry => entry.id === auditId);
   const existing = new Set(chat.entries.map(e => e.id));

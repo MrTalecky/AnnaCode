@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Message, Provider, ProviderDelta, Reply, RuntimeUsage, ToolSpec, ToolStatus,
+    Event, Host, Message, Provider, ProviderDelta, Reply, RuntimeUsage, ToolSpec, ToolStatus,
     background_recovery,
 };
 
@@ -52,9 +52,10 @@ pub(super) fn take_from_prompt(prompt: &mut String) -> Result<Option<Budget>, St
     Ok(Some(Budget { requests, seconds }))
 }
 
-pub(super) struct BudgetedProvider<'a, P> {
+pub(super) struct BudgetedProvider<'a, P, H> {
     inner: &'a P,
-    limited: bool,
+    host: &'a H,
+    limit: Option<u64>,
     remaining: Mutex<u64>,
     checkpoint: Option<(PathBuf, Option<u64>)>,
     deadline: Option<Instant>,
@@ -77,9 +78,10 @@ fn unix_ms() -> Result<u64, String> {
     .map_err(|e| e.to_string())
 }
 
-impl<'a, P: Provider> BudgetedProvider<'a, P> {
+impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
     pub(super) fn new(
         inner: &'a P,
+        host: &'a H,
         budget: Option<Budget>,
         recovery_directory: Option<&Path>,
     ) -> Result<Self, String> {
@@ -130,7 +132,8 @@ impl<'a, P: Provider> BudgetedProvider<'a, P> {
         };
         Ok(Self {
             inner,
-            limited: limit.is_some(),
+            host,
+            limit,
             remaining: Mutex::new(checkpoint.remaining.min(limit.unwrap_or_default())),
             deadline,
             checkpoint: path.map(|path| (path, checkpoint.deadline_ms)),
@@ -148,18 +151,32 @@ impl<'a, P: Provider> BudgetedProvider<'a, P> {
     }
 
     pub(super) fn remaining(&self) -> Option<u64> {
-        self.limited
-            .then(|| *self.remaining.lock().expect("request budget"))
+        self.limit
+            .map(|_| *self.remaining.lock().expect("request budget"))
     }
 
     pub(super) fn denied(&self) -> bool {
         self.denied.load(Relaxed)
     }
 
-    fn reserve(&self) -> Result<(), String> {
-        if !self.limited {
-            return Ok(());
+    pub(super) fn report(&self) {
+        if let Some((limit, remaining)) = self.limit.zip(self.remaining()) {
+            self.host.emit(Event::ModelBudget { remaining, limit });
         }
+    }
+
+    pub(super) fn pause_reason(&self) -> &'static str {
+        if self.remaining() == Some(0) {
+            "requests"
+        } else {
+            "time"
+        }
+    }
+
+    fn reserve(&self) -> Result<(), String> {
+        let Some(limit) = self.limit else {
+            return Ok(());
+        };
         let mut remaining = self.remaining.lock().expect("request budget");
         if *remaining == 0 || self.time_remaining().is_some_and(|time| time.is_zero()) {
             self.denied.store(true, Relaxed);
@@ -176,11 +193,15 @@ impl<'a, P: Provider> BudgetedProvider<'a, P> {
             )?;
         }
         *remaining = next;
+        self.host.emit(Event::ModelBudget {
+            remaining: next,
+            limit,
+        });
         Ok(())
     }
 }
 
-impl<P: Provider> Provider for BudgetedProvider<'_, P> {
+impl<P: Provider, H: Host> Provider for BudgetedProvider<'_, P, H> {
     fn runtime_usage(&self) -> Option<RuntimeUsage> {
         self.inner.runtime_usage()
     }

@@ -1,3 +1,4 @@
+import type { BudgetPause, BudgetUsage } from './budget';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import type { HistoryRequest, HistoryResult } from './chat-history';
 import type { DiffLineAnchor } from './diff-review';
@@ -155,7 +156,9 @@ export type AgentEvent =
   | { type: 'context_compacted'; messages: number; estimated_before: number; estimated_after: number; summary: string }
   | { type: 'context_compaction_failed'; error: string }
   | { type: 'task_started'; mode: 'start' | 'prepare_only'; text: string; reason?: string; assumption?: string; stop_before?: string }
-  | { type: 'progress' | 'user_message'; text: string }
+  | { type: 'progress' | 'model_progress' | 'user_message'; text: string }
+  | ({ type: 'model_budget' } & BudgetUsage)
+  | ({ type: 'budget_paused' } & BudgetPause)
   | { type: 'chat_card'; card: ChatCard; caption?: VisualCaption }
   | { type: 'response_started' }
   | { type: 'turn_usage'; output_tokens: number }

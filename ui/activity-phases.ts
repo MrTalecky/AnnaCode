@@ -126,7 +126,9 @@ export function liveTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, tra
   if (live.status === 'Compacting context' || live.status === 'Working in background' || live.status === 'Checking for independent tasks') {
     return { label: live.status + '…' };
   }
+  const update = trace?.progress ?? continuing;
+  if (update) return { label: update };
   if (action) return { label: action.live, action };
   if (writing) return { label: 'Writing response…', writing: true };
-  return { label: continuing ?? thinkingLabel(0) };
+  return { label: thinkingLabel(0) };
 }

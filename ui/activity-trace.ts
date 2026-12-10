@@ -1,3 +1,4 @@
+import type { BudgetPause, BudgetUsage } from './budget';
 import type { AgentEvent, ReviewVerdict, ScenarioActivity, ScenarioChange, ScenarioStepResult, SourceRoute, SubagentEvent, SubagentOutcome, ToolStatus, WebSearchAttempt } from './desktop';
 
 export type TraceOutcome = 'running' | 'complete' | 'prepared' | 'paused' | 'waiting' | 'canceled' | 'failed' | 'interrupted';
@@ -118,6 +119,9 @@ export type TraceEntry = {
   duration: number;
   outcome: TraceOutcome;
   outputTokens?: number;
+  budget?: BudgetUsage;
+  budgetPause?: BudgetPause;
+  progress?: string;
   workspace?: string;
   steps: TraceStep[];
 };

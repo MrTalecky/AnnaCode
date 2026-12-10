@@ -81,6 +81,7 @@ impl Journal {
             call.name.as_str(),
             "task_start"
                 | "route_result"
+                | crate::task_progress::TOOL
                 | "load_tools"
                 | "read_file"
                 | "read_artifact"

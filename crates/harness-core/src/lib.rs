@@ -293,6 +293,12 @@ pub enum Event {
     Progress {
         text: String,
     },
+    ModelProgress { text: String },
+    ModelBudget { remaining: u64, limit: u64 },
+    BudgetPaused {
+        reason: &'static str,
+        next_step: Option<String>,
+    },
     UserMessage {
         text: String,
     },
@@ -631,8 +637,9 @@ pub async fn run_session(
 ) -> Result<TurnHistory, String> {
     let request_limit = request_budget::take_from_prompt(&mut input.prompt)?;
     let budgeted = request_budget::BudgetedProvider::new(
-        provider, request_limit, extensions.recovery_directory.as_deref(),
+        provider, host, request_limit, extensions.recovery_directory.as_deref(),
     )?;
+    budgeted.report();
     let provider = &budgeted;
     if let Some(workspace) = workspace
         && Message::pending_decision(history).is_none()
@@ -945,7 +952,8 @@ pub async fn run_session(
         tools.push(subagent::code_spec());
         system.push_str(" Use delegate_code for independent code changes when a Git project is attached. Issue consecutive delegation calls in one response to work in parallel. Give each editor a self-contained assignment with relevant relative paths. Each editor starts from committed HEAD in a separate worktree. Its patch requires the user's review. Keep delegated edits out of your own workspace changes and report which patches are available.");
     }
-    let task_progress = delegation.is_some() && extensions.defer_builtin_tools && !input.plan && !background;
+    let task_progress = !input.plan && (delegation.is_some() && extensions.defer_builtin_tools && !background
+        || background && provider.remaining().is_some());
     if task_progress {
         tools.push(task_progress::spec());
         system.push_str("\nFor long Code tasks, record milestones when progress or strategy changes materially. Resume at the first unfinished step when it still serves the latest request. Verify progress notes against tool results before claiming success.");
@@ -1105,6 +1113,10 @@ pub async fn run_session(
             let (prompt, _) = latest_user_message(&messages);
             let russian = prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
             let notice = if user_budget_exhausted {
+                host.emit(Event::BudgetPaused {
+                    reason: provider.pause_reason(),
+                    next_step: task_progress::first_unfinished(&messages),
+                });
                 request_budget::pause_notice(prompt)
             } else {
                 match (remaining > 0, russian) {
@@ -3735,7 +3747,7 @@ mod tests {
             )
             .unwrap();
         assert!(start < read);
-        assert!(events.iter().any(|event| matches!(event, Event::Progress { text } if text == "Found the affected setting.")));
+        assert!(events.iter().any(|event| matches!(event, Event::ModelProgress { text } if text == "Found the affected setting.")));
         assert_eq!(
             events
                 .iter()

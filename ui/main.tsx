@@ -1,3 +1,4 @@
+import { budgetPrompt } from './budget';
 import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
 import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground, setScheduledWakeups, supportsScheduledWakeups } from './desktop';
@@ -1236,7 +1237,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   function enqueue(target: Chat, input: QueuedMessage, clearDraft = false) {
     updateChat(target.id, item => ({
       queued: [...(item.queued ?? []), input],
-      ...(clearDraft ? { prompt: '', attachments: undefined, output: undefined } : {}),
+      ...(clearDraft ? { prompt: '', attachments: undefined, output: undefined, budget: undefined } : {}),
     }));
   }
 
@@ -1289,8 +1290,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const files = incognito ? undefined : chat.attachments;
     if (creating.current.has(chat.id) || loadingCatalog || picking || (!text.trim() && (question || !files?.length)) || !chat.connection.model.trim()) return;
     const output = !incognito && !question && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) ? chat.output : undefined;
-    const input = { id: id(), text, files, output };
-    if (!incognito && !question && !files?.length && !output && !chat.skill && !chat.design &&
+    const input = { id: id(), text, files, output, budget: question ? undefined : chat.budget };
+    if (!incognito && !question && !files?.length && !output && !input.budget && !chat.skill && !chat.design &&
       chat.folder && chat.id === projectActivity[chat.folder]?.rootChatId &&
       !text.trimStart().startsWith('/') && !activeTurns.current.has(chat.id) && !workspaceHasTurn(chat) &&
       !chat.queued?.length) {
@@ -1376,7 +1377,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   function repeatRequest(chat: Chat, prompt: UserEntry) {
     if (questions[chat.id] || loadingCatalog || picking || creating.current.has(chat.id) || !chat.connection.model.trim()) return;
-    const input = { id: id(), text: prompt.text, files: prompt.files, output: prompt.output };
+    const input = { id: id(), text: prompt.text, files: prompt.files, output: prompt.output, budget: prompt.budget };
     if (activeTurns.current.has(chat.id) || workspaceHasTurn(chat) || chat.queued?.length) enqueue(chat, input);
     else void submitTurn(chat, input, 'repeat');
   }
@@ -1387,7 +1388,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       if (edit && (current.prompt.trim() || current.attachments?.length)) return {};
       return {
         queued: current.queued?.filter(item => item.id !== input.id),
-        ...(edit ? { prompt: input.text, attachments: input.files, output: input.output } : {}),
+        ...(edit ? { prompt: input.text, attachments: input.files, output: input.output, budget: input.budget } : {}),
       };
     });
   }
@@ -1398,7 +1399,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const incognito = privateId.current === chatId;
     if (!input || questions[chatId] || steerRequests.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || !chat.connection.model.trim()) return;
     const turnId = activeTurns.current.get(chatId);
-    if (turnId === input.id) return;
+    if (turnId === input.id || (turnId && input.budget)) return;
     if (!turnId) {
       if (workspaceHasTurn(chat)) { updateChat(chatId, { queuePaused: false }); return; }
       void submitTurn(chat, input, 'queue', true);
@@ -1465,6 +1466,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const explicitBackground = !incognito && backgroundCommand.test(input.text);
     const background = explicitBackground || (!incognito && source === 'schedule') || (!incognito && !chat.connection.chatOnly && chat.skill?.kind !== 'agent' && source === 'queue' && !isSessionVisible(chatId));
     const prompt = explicitBackground ? input.text.replace(backgroundCommand, '') : input.text;
+    const wirePrompt = budgetPrompt(prompt, input.budget);
+    const limitedTurn = /^\s*\/budget(?:\s|$)/u.test(wirePrompt);
     const files = incognito ? [] : input.files ?? [];
     if (chat.archived || activeTurns.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || (!prompt.trim() && !files.length) || !chat.connection.model.trim()) return;
     const queuedQuestion = questions[chatId];
@@ -1514,7 +1517,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         else setStorageError(true);
       }
       updateChat(chatId, current => ({
-        ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined } : { queued: current.queued?.filter(item => item.id !== input.id) }),
+        ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined, budget: undefined } : { queued: current.queued?.filter(item => item.id !== input.id) }),
         updatedAt,
         title: first ? prompt.trim().slice(0, 60) : current.title,
         entries: [...current.entries, userEntry, { id: id(), kind: 'agent-message', text, replyTo: input.id, at: updatedAt }],
@@ -1527,12 +1530,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const initialTrace = trace;
     let detached = false;
     const registerInput = (current: Chat): Partial<Chat> => ({
-      ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined } : {}),
+      ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined, budget: undefined } : {}),
       ...(source === 'queue' ? { queued: current.queued?.filter(item => item.id !== input.id) } : {}),
       ...(resume ? { queuePaused: false } : {}),
       updatedAt,
       title: first ? Array.from((prompt.trim() || files.map(file => file.name).join(', ')).replace(/\s+/gu, ' ')).slice(0, 60).join('') : current.title,
-      titlePending: first || current.titlePending,
+      titlePending: limitedTurn ? false : first || current.titlePending,
       entries: source === 'schedule' && current.entries.some(entry => entry.id === input.id)
         ? current.entries.some(entry => entry.id === initialTrace.id)
           ? current.entries.map(entry => entry.id === initialTrace.id ? initialTrace : entry)
@@ -1659,6 +1662,18 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           record({ id: id(), kind: 'task-start', mode: event.mode, at: elapsed(),
             reason: event.reason, assumption: event.assumption, stopBefore: event.stop_before });
           append(chatId, { id: id(), kind: 'task-start', mode: event.mode, text: event.text, assumption: background ? event.assumption : undefined });
+          break;
+        case 'model_budget':
+          trace.budget = { limit: event.limit, remaining: event.remaining };
+          updateTrace(trace.steps);
+          break;
+        case 'budget_paused':
+          trace.budgetPause = { reason: event.reason, next_step: event.next_step && traceText(event.next_step) };
+          updateTrace(trace.steps);
+          break;
+        case 'model_progress':
+          trace.progress = traceText(event.text);
+          record({ id: id(), kind: 'progress', text: trace.progress, at: elapsed() });
           break;
         case 'progress':
           record({ id: id(), kind: 'progress', text: traceText(event.text), at: elapsed() });
@@ -1884,7 +1899,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           ? { ...item, ...registerInput(item) } : item), active);
       }
       const completion = await runTurn(chatId, connection,
-        { id: userEntry.id, prompt, background, auto_workspace: chat.mode === 'code' && !incognito, continuation: source === 'continue', code_audit: chat.mode === 'code' && !incognito && preferences.codeAudit !== 'off', bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
+        { id: userEntry.id, prompt: wirePrompt, background, auto_workspace: chat.mode === 'code' && !incognito, continuation: source === 'continue', code_audit: chat.mode === 'code' && !incognito && preferences.codeAudit !== 'off', bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code',
           design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
           withheld_project_topics: incognito ? undefined : withheldTopicWords(prompt, preferences.suppressedTopics),
@@ -1924,7 +1939,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         } : {}),
       }));
       updateLive(chatId, { status: prepared && !next ? 'Preparation complete' : 'Ready' });
-      if (!incognito && (first || chat.titlePending) && !titleRequests.current.has(chatId)) {
+      if (!incognito && !limitedTurn && (first || chat.titlePending) && !titleRequests.current.has(chatId)) {
         const seed = previousMessage ?? userEntry;
         const titlePrompt = seed.text.trim() || seed.files?.map(file => file.name).join(', ') || '';
         titleRequests.current.add(chatId);
@@ -1953,7 +1968,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       const unsaved = inputs.map(message => ({ ...message, id: id() }));
       updateChat(chatId, current => {
         if (source === 'draft' && unsaved.length === 1 && !current.prompt.trim() && !current.attachments?.length) {
-          return { prompt: input.text, attachments: input.files, output: input.output, queuePaused: true };
+          return { prompt: input.text, attachments: input.files, output: input.output, budget: input.budget, queuePaused: true };
         }
         if (queuedQuestion) return { queuePaused: true };
         return { queued: [...unsaved, ...(current.queued ?? [])], queuePaused: true };
@@ -2277,6 +2292,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           preferences={composerPreferences} onDraft={(prompt, consumedSuggestion) => updateChat(chat.id, consumedSuggestion ? { prompt, consumedSuggestion } : { prompt })}
           showStarterPrompts={showStarterPrompts} onStarter={starter => updateChat(chat.id, { starter })} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
           onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={text => sendDraft(chat, text)}
+          onBudget={budget => updateChat(chat.id, { budget })}
+          onBudgetResume={!question && !state.running && !workspaceHasTurn(chat) ? async (text, budget) => {
+            return !!await submitTurn(chat, { id: id(), text, budget }, 'continue');
+          } : undefined}
           onAnswer={(questionId, choice) => answerQuestion(chat, questionId, choice)} onSendNow={() => void sendNow(chat)}
           onQueued={(input, edit) => updateQueued(chat, input, edit)}
           onStop={() => void stop(chat.id)} onModel={model => updateChat(chat.id, current => selectComposerModel(current, model))}

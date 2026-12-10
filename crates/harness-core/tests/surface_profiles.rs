@@ -1349,13 +1349,17 @@ async fn user_budget_pauses_and_preserves_a_completed_tool_result() {
     std::fs::write(fixture.path().join("receipt.txt"), "budget-receipt").unwrap();
     let workspace = harness_core::Workspace::open(fixture.path()).unwrap();
     let provider = ReadOnce(Mutex::new(0));
+    let trace = Trace::default();
     let turn = run_session(&provider, Some(&workspace), &[], TurnInput {
         id: "budget-test".into(),
         prompt: "/budget 1 120s\nRead receipt.txt and report the value.".into(),
         plan: false,
-    }, &Trace::default(), CancellationToken::new(), Extensions::default()).await.unwrap();
+    }, &trace, CancellationToken::new(), Extensions::default()).await.unwrap();
 
     assert!(turn.paused);
+    let events = trace.0.lock().unwrap();
+    assert!(events.iter().any(|event| matches!(event, Event::ModelBudget { remaining: 0, limit: 1 })));
+    assert!(events.iter().any(|event| matches!(event, Event::BudgetPaused { reason: "requests", next_step: None })));
     assert!(turn.messages.iter().any(|message| matches!(message, Message::Tool { id, result }
         if id == "read-receipt" && result.contains("budget-receipt"))));
     assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))

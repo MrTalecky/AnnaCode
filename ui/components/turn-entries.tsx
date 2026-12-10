@@ -52,10 +52,10 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
   const Icon = approval ? Shield : !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
     : action.icon === 'docs' ? BookOpen : action.icon === 'edit' ? PenLine : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
   const emblem = <span className="anna-thinking" aria-hidden="true" />;
-  return <div className="turn-metadata" id={journalId} ref={journal}>
+  return <div className="turn-metadata" id={journalId} data-turn-journal={trace?.id} ref={journal}>
     <TraceCollapsible className="finished-activity" data-code-activity={code || undefined} open={open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger aria-label={running ? label : undefined}>
-        {running ? <span className="agent-current-phase" data-live-turn-phase>
+        {running ? <span className="agent-current-phase" data-live-turn-phase title={label}>
           {writing ? <>{emblem}{label}</>
             : <ThoughtLine working label={label} glyph={!approval && !action ? emblem : <Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
                 style={{ '--tl-font': 'var(--text-base)' } as CSSProperties}/>}
@@ -121,17 +121,19 @@ export function TurnEntries({ code, entries, render, onProjectLink, onChanges, o
     const updates = new Set(turn.filter(entry => !technicalNotes.has(entry)
       && (entry.kind === 'agent-message' || entry.kind === 'task-start')));
     const activities = turn.filter(entry => ['thought', 'trace', 'tool'].includes(entry.kind)
-      || (trace && !running && updates.has(entry)));
+      || (trace && updates.has(entry)));
     const folded = new Set(activities);
     const steps = activities.flatMap(entry => entry.kind === 'trace' ? entry.steps : []);
     const prompt = turn[0]?.kind === 'user' ? turn[0].text : '';
     const journalId = `${journalPrefix}-${turn[0].id}`;
     const russian = /[А-Яа-яЁё]/u.test(prompt);
-    const showLiveBelow = running && updates.size > 0;
+    const newestUpdate = [...updates].at(-1);
+    const interim = newestUpdate && (newestUpdate.kind === 'agent-message' || newestUpdate.kind === 'task-start') ? newestUpdate.text : undefined;
+    const budgetNotice = trace?.outcome === 'paused' && trace.budgetPause ? turn.findLast(entry => entry.kind === 'agent') : undefined;
     const activity = activities.length > 0 && <Activity key={'activity-' + turn[0].id} code={code}
       entries={activities} live={trace?.outcome === 'running' ? live : undefined} render={render} onProjectLink={onProjectLink} journalId={journalId}
       openRequest={openRequest?.id === journalId ? openRequest : undefined}
-      continuing={showLiveBelow ? russian ? 'Продолжаю работу…' : 'Continuing the task…' : undefined}/>;
+      continuing={interim}/>;
 
     const journalLink = <a className="turn-journal-link" href={`#${journalId}`} onClick={event => {
       event.preventDefault();
@@ -150,7 +152,7 @@ export function TurnEntries({ code, entries, render, onProjectLink, onChanges, o
       evidence={audit?.status === 'complete' ? audit.report.changes : undefined} onOpenFile={onProjectLink} onChanges={onChanges}/>;
     let showedChanges = false;
     for (const entry of turn) {
-      if (technicalNotes.has(entry)) continue;
+      if (technicalNotes.has(entry) || entry === budgetNotice) continue;
       if (entry.kind === 'code-audit' && !shouldShowCodeAudit(steps, entry.status === 'complete' ? entry.report.changes?.file_count : 0)) continue;
       if (entry.kind === 'code-audit' && changes && !showedChanges) {
         output.push(changes);
@@ -178,19 +180,16 @@ export function TurnEntries({ code, entries, render, onProjectLink, onChanges, o
             {activities.length > 0 && journalLink}
           </>}
         </div>);
-      } else if (running && updates.has(entry)) {
-        output.push(<div key={entry.id} className="turn-interim">{render(entry)}</div>);
       } else if (!folded.has(entry)) output.push(render(entry));
-      else if (!showLiveBelow && entry === activities[0]) output.push(activity);
+      else if (entry === activities[0]) output.push(activity);
     }
-    if (trace?.outcome === 'paused' || (code && trace?.outcome === 'interrupted')) {
+    if ((trace?.outcome === 'paused' && !trace.budgetPause) || (code && trace?.outcome === 'interrupted')) {
       const label = russian ? 'Продолжить с этого места' : 'Continue from here';
       output.push(<div key={'paused-' + trace.id} className="turn-resume-actions">
         {journalLink}
         {trace === latestTrace && onContinue && <Button variant="secondary" onClick={() => onContinue(label)}>{label}</Button>}
       </div>);
     }
-    if (showLiveBelow) output.push(activity);
     if (changes && !showedChanges) output.push(changes);
     const hasResult = turn.some(entry => ['artifact', 'browser-page', 'chat-card', 'error', 'decision', 'connector-suggestion', 'external-action'].includes(entry.kind)
       || entry.kind === 'agent' && entry.text.trim());
