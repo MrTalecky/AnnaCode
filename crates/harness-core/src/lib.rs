@@ -12,6 +12,7 @@ mod deployment;
 pub use code_journal::{can_resume as can_resume_code_task, clear as clear_code_task};
 mod task_progress;
 mod context;
+mod check_output;
 mod decision;
 mod deferred_tools;
 mod diagram;
@@ -1083,6 +1084,9 @@ pub async fn run_session(
     if workspace.is_some() {
         context.preserve_code_evidence();
     }
+    if workspace.is_some() && !extensions.chat_only && !input.plan && !background {
+        context.enable_check_output();
+    }
     let automatic_fresh = extensions.auto_code_context
         && code_journal.as_ref().is_some_and(code_journal::Journal::has_unfinished_progress)
         && context.should_resume_fresh(history);
@@ -1411,6 +1415,12 @@ pub async fn run_session(
         } else {
             None
         };
+        if let Some(start) = context.check_output_start()
+            && !tools.iter().any(|tool| tool.name == check_output::TOOL)
+            && check_output::has_results(&messages[1 + start..])
+        {
+            tools.push(check_output::spec());
+        }
         let guides: Vec<_> = deferred.guides(latest_user).collect();
         let source_recovery = routing_enabled.then(|| routing::recovery_guidance(host)).flatten();
         let has_snapshots = messages.iter().any(|message| matches!(message, Message::UserWithFiles { files, .. } if !files.is_empty()));
@@ -2879,6 +2889,11 @@ pub async fn run_session(
                     completion_gate.watch_managed_command(baseline);
                 }
                 result
+            } else if call.name == check_output::TOOL
+                && tools.iter().any(|tool| tool.name == check_output::TOOL)
+                && let Some(start) = context.check_output_start()
+            {
+                check_output::read(&messages[1 + start..], start, &call)
             } else if call.name == "run_check"
                 && let Some(workspace) = workspace
             {
@@ -4734,6 +4749,82 @@ printf '1 passed\n'
                 && result.contains("exit status: 0\n1 passed"))));
         assert_eq!(host.approvals.load(Ordering::SeqCst), 1);
         assert!(host.events.lock().unwrap().iter().any(|event| matches!(event, Event::ContextCompacted { .. })));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn code_recovers_omitted_check_output_without_rerunning_after_compaction() {
+        #[derive(Default)]
+        struct OutputHost(Mutex<Vec<Event>>);
+        impl Host for OutputHost {
+            fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
+            async fn approve(&self, _: Permission) -> bool { true }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        std::fs::write(directory.path().join("check.sh"), r#"
+printf 'run\n' >> executions
+printf 'start\n'
+i=0
+while [ "$i" -lt 160 ]; do
+    i=$((i + 1))
+    printf 'fixture trace part %s\n' "$i"
+    if [ "$i" -eq 80 ]; then printf 'Evidence: маяк-614\n'; fi
+done
+printf 'end\n'
+exit 7
+"#).unwrap();
+        let action = |id: &str, name: &str, arguments: Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: arguments.to_string() }],
+            ..Reply::default()
+        };
+        let open = || action("read-record", check_output::TOOL, json!({"result_message":2,"find":"Evidence:"}));
+        let done = || Reply { text: "The stored evidence is маяк-614.".into(), ..Reply::default() };
+        let provider = ScriptedProvider::new([
+            action("original-check", "run_check", json!({"executable":"sh","args":["check.sh"]})),
+            open(),
+            done(),
+        ]);
+        let host = OutputHost::default();
+        let input = |id: &str, prompt: &str| TurnInput { id: id.into(), prompt: prompt.into(), plan: false };
+        let extensions = || Extensions { context_window: Some(65_536), ..Extensions::default() };
+        let first = run_session(
+            &provider, Some(&workspace), &[], input("first", "Run the fixture check."),
+            &host, CancellationToken::new(), extensions(),
+        ).await.unwrap();
+        {
+            let requests = provider.requests.lock().unwrap();
+            assert!(!requests[0].1.contains(&check_output::TOOL));
+            assert!(requests[1].1.contains(&check_output::TOOL));
+            assert!(matches!(requests[1].0.last(), Some(Message::Tool { result, .. })
+                if result.starts_with("Tool error: exit status: 7") && result.contains("result_message 2")
+                    && !result.contains("маяк-614") && result.len() < 2_048));
+            assert!(matches!(requests[2].0.last(), Some(Message::Tool { result, .. }) if result.contains("маяк-614")));
+        }
+        assert!(matches!(&first.messages[2], Message::Tool { result, .. } if result.contains("маяк-614") && result.len() > 2_048));
+        let checkpoint = serde_json::from_value(json!({"covered":first.messages.len(),"summary":"Finished a check earlier."})).unwrap();
+        let resumed = ScriptedProvider::new([open(), done()]);
+        let next = run_session(
+            &resumed, Some(&workspace), &first.messages, input("next", "Find the marker from the recorded check."),
+            &host, CancellationToken::new(), Extensions { context_checkpoint: Some(checkpoint), ..extensions() },
+        ).await.unwrap();
+        assert!(matches!(next.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("маяк-614")));
+        {
+            let requests = resumed.requests.lock().unwrap();
+            assert!(requests[0].0.iter().any(|message| matches!(message, Message::User(text)
+                if text.contains("[read_check_output result_message: 2]"))));
+            assert!(matches!(requests[1].0.last(), Some(Message::Tool { result, .. }) if result.contains("маяк-614")));
+        }
+
+        let switched = ScriptedProvider::new([open(), done()]);
+        let shifted = run_session(
+            &switched, Some(&workspace), &first.messages, input("switched", "Start a new workspace."),
+            &host, CancellationToken::new(), Extensions { workspace_history_start: first.messages.len(), ..extensions() },
+        ).await.unwrap();
+        assert!(matches!(&shifted.messages[shifted.messages.len() - 2], Message::Tool { result, .. }
+            if result.starts_with("Tool error:") && !result.contains("маяк-614")));
+        assert_eq!(std::fs::read_to_string(directory.path().join("executions")).unwrap(), "run\n");
     }
 
     #[tokio::test]

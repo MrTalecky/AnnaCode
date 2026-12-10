@@ -39,6 +39,7 @@ pub(super) struct Context {
     protected: Range<usize>,
     workspace_start: usize,
     code_evidence_budget: usize,
+    check_output: bool,
     compacted_this_turn: bool,
     failed: bool,
 }
@@ -60,6 +61,7 @@ impl Context {
             protected: start..history.len() + 1,
             workspace_start,
             code_evidence_budget: 0,
+            check_output: false,
             compacted_this_turn: false,
             failed: false,
         }
@@ -103,6 +105,17 @@ impl Context {
 
     pub fn preserve_code_evidence(&mut self) {
         self.code_evidence_budget = (self.window / 4).min(3_072);
+    }
+
+    pub fn enable_check_output(&mut self) {
+        self.check_output = true;
+    }
+
+    pub fn check_output_start(&self) -> Option<usize> {
+        self.check_output.then(|| {
+            self.checkpoint.as_ref().and_then(|checkpoint| checkpoint.fresh_from)
+                .unwrap_or_default().max(self.workspace_start)
+        })
     }
 
     pub fn compacted_this_turn(&self) -> bool {
@@ -201,7 +214,7 @@ impl Context {
             summary,
             fresh_from: self.checkpoint.as_ref().and_then(|checkpoint| checkpoint.fresh_from),
         };
-        let next = projected_messages(messages, Some(&checkpoint), &self.protected, self.workspace_start, self.code_evidence_budget);
+        let next = projected_messages(messages, Some(&checkpoint), &self.protected, self.workspace_start, self.code_evidence_budget, self.check_output);
         let after = fixed + request_tokens(&next);
         if after >= before {
             self.failed = true;
@@ -223,9 +236,12 @@ impl Context {
     }
 
     pub(crate) fn project(&self, messages: &[Message]) -> Option<Vec<Message>> {
-        (self.workspace_start > 0 || self.checkpoint.is_some()).then(|| {
-            projected_messages(messages, self.checkpoint.as_ref(), &self.protected, self.workspace_start, self.code_evidence_budget)
-        })
+        (self.workspace_start > 0 || self.checkpoint.is_some()
+            || self.check_output_start().is_some_and(|start| crate::check_output::has_results(&messages[start + 1..])))
+            .then(|| projected_messages(
+                messages, self.checkpoint.as_ref(), &self.protected, self.workspace_start,
+                self.code_evidence_budget, self.check_output,
+            ))
     }
 }
 
@@ -240,6 +256,7 @@ fn projected_messages(
     protected: &Range<usize>,
     workspace_start: usize,
     code_evidence_budget: usize,
+    check_output: bool,
 ) -> Vec<Message> {
     let history = &messages[1..];
     let evidence_start = checkpoint.and_then(|checkpoint| checkpoint.fresh_from)
@@ -281,7 +298,7 @@ fn projected_messages(
                 handoff.push_str("\n\nArchived task progress from a prior request. Reuse an unfinished step only if the current request continues that work. The first_unfinished index is zero-based:\n");
                 handoff.push_str(progress);
             }
-            let evidence = archived_code_evidence(archived, active_start, task, code_evidence_budget);
+            let evidence = archived_code_evidence(archived, active_start, task, code_evidence_budget, check_output.then_some(evidence_start));
             if !evidence.is_empty() {
                 handoff.push_str("\n\nArchived Code evidence. Prior-request receipts are historical; verify that their workspace, revision and scope match before reusing them. A declined attempt is not an execution and does not replace the earlier exit status.\n");
                 handoff.push_str(&evidence);
@@ -295,7 +312,11 @@ fn projected_messages(
     } else {
         workspace_start
     };
-    request.extend_from_slice(&history[covered..]);
+    if check_output {
+        crate::check_output::append_previews(&mut request, &history[covered..], covered);
+    } else {
+        request.extend_from_slice(&history[covered..]);
+    }
     request
 }
 
@@ -359,7 +380,9 @@ fn select_evidence<K: Eq + Hash>(mut rows: Vec<Evidence<K>>, limit: usize) -> St
     result
 }
 
-fn archived_code_evidence(history: &[Message], active_start: usize, task: &str, budget: usize) -> String {
+fn archived_code_evidence(
+    history: &[Message], active_start: usize, task: &str, budget: usize, check_output_start: Option<usize>,
+) -> String {
     let references = task_references(task);
     let relevance = |text: &str| evidence_references(text).filter(|value| references.contains(value)).count();
     let mut checks = Vec::new();
@@ -373,7 +396,7 @@ fn archived_code_evidence(history: &[Message], active_start: usize, task: &str, 
         for (link, path) in archived_source_links(&reply.text) {
             add_source(link.into(), relevance(path), link.into());
         }
-        for (call, message) in reply.calls.iter().zip(&history[group.start + 1..group.end]).rev() {
+        for (offset, (call, message)) in reply.calls.iter().zip(&history[group.start + 1..group.end]).enumerate().rev() {
             let Message::Tool { result, .. } = message else { continue };
             if call.name == crate::communication::USER_MESSAGE && !result.starts_with("Tool error:")
                 && let Ok(payload) = serde_json::from_str::<serde_json::Value>(&call.arguments)
@@ -401,7 +424,10 @@ fn archived_code_evidence(history: &[Message], active_start: usize, task: &str, 
                 });
                 let key = check.map_or_else(|_| Err(call.arguments.as_str()), Ok);
                 let outcome = if denied { "No new process was started." } else { result };
-                let text = format!("run_check ({label}) {} → {}", excerpt(&call.arguments, 230), excerpt(outcome, 310));
+                let mut text = format!("run_check ({label}) {} → {}", excerpt(&call.arguments, 230), excerpt(outcome, 310));
+                if let Some(start) = check_output_start && crate::check_output::oversized(result) {
+                    text.push_str(&format!(" [read_check_output result_message: {}]", start + group.start + offset + 1));
+                }
                 checks.push(Evidence {
                     current,
                     relevance: if requested_revision { usize::MAX } else { relevance(&call.arguments) },
@@ -869,7 +895,7 @@ mod tests {
         let second = ContextCheckpoint { covered: messages.len() - 1, summary: "First unfinished step: provision the local fixture.".into(), fresh_from: None };
         messages.push(Message::User("Continue the audit.".into()));
         for checkpoint in [&first, &second] {
-            let request = projected_messages(&messages, Some(checkpoint), &(1..2), 1, 3_072);
+            let request = projected_messages(&messages, Some(checkpoint), &(1..2), 1, 3_072, false);
             assert!(matches!(&request[0], Message::System(text) if text.contains("resume at the first unfinished step")));
             let Message::User(handoff) = &request[1] else { panic!("missing handoff"); };
             assert!(handoff.contains("[Deadline](src/time%20code.rs#L42-L46)"));
