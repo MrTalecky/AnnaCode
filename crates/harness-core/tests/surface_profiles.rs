@@ -1016,9 +1016,14 @@ async fn audit_current_task_evidence() {
 #[derive(Default)]
 struct CurrentTaskProvider {
     step: Mutex<usize>,
+    child_tools: Mutex<Vec<ToolStatus>>,
 }
 
 impl Provider for CurrentTaskProvider {
+    fn record_child_tool(&self, status: ToolStatus) {
+        self.child_tools.lock().unwrap().push(status);
+    }
+
     async fn complete(
         &self, messages: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send,
     ) -> Result<Reply, String> {
@@ -1067,6 +1072,7 @@ async fn code_checks_current_task_evidence_through_independent_review() {
     let provider = CurrentTaskProvider::default();
     verify_current_task_evidence(&provider).await;
     assert_eq!(*provider.step.lock().unwrap(), 3);
+    assert_eq!(*provider.child_tools.lock().unwrap(), vec![ToolStatus::Succeeded]);
 }
 
 async fn verify_current_task_evidence(provider: &impl Provider) {

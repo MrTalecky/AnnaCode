@@ -189,6 +189,11 @@ pub struct RuntimeUsage {
     /// OpenRouter account charges reported in credits; not all responses report a cost.
     pub openrouter_cost: f64,
     pub cost_responses: u64,
+    /// Completed read/edit operations performed by child agents or the verifier.
+    pub child_tool_outcomes: u64,
+    pub child_tool_unsuccessful: u64,
+    /// True if older or interrupted work may have unrecorded child operations.
+    pub child_tool_counts_incomplete: bool,
     /// Accumulated time in running process segments, including waits.
     pub active_ms: u64,
     /// True if an interrupted process left an unmeasured segment.
@@ -203,6 +208,9 @@ pub trait Provider: Send + Sync {
     fn runtime_usage(&self) -> Option<RuntimeUsage> {
         None
     }
+
+    /// Record a child or verifier tool outcome without storing its input or output.
+    fn record_child_tool(&self, _status: ToolStatus) {}
 
     fn complete(
         &self,
@@ -1526,6 +1534,13 @@ pub async fn run_session(
                     "Wall time since metering started: {} seconds, including any interruption.",
                     millis / 1000
                 )).unwrap_or_else(|| "Wall time since metering started is unknown.".into());
+                let child_tools = if usage.child_tool_counts_incomplete {
+                    format!("At least {} child or verifier tool outcomes were recorded, including {} non-successful; earlier or interrupted outcomes may be missing.",
+                        usage.child_tool_outcomes, usage.child_tool_unsuccessful)
+                } else {
+                    format!("Child or verifier tool outcomes: {}, including {} non-successful.",
+                        usage.child_tool_outcomes, usage.child_tool_unsuccessful)
+                };
                 let active = if usage.active_time_incomplete {
                     format!("At least {} seconds elapsed in recorded running process segments; time after the last checkpoint before interruption is unknown.", usage.active_ms / 1000)
                 } else {
@@ -1542,7 +1557,7 @@ pub async fn run_session(
                     "Provider cost is unknown.".into()
                 };
                 format!(
-                    "Provider requests attempted: {}, completed: {}. Reported input tokens: {} across {} completed responses; reported output tokens: {} across {} completed responses. Unreported token counts are unknown. {cost} {active} {elapsed} {limits}",
+                    "Provider requests attempted: {}, completed: {}. Reported input tokens: {} across {} completed responses; reported output tokens: {} across {} completed responses. Unreported token counts are unknown. {cost} {child_tools} {active} {elapsed} {limits}",
                     usage.attempts, usage.completed, usage.input_tokens, usage.input_responses,
                     usage.output_tokens, usage.output_responses,
                 )

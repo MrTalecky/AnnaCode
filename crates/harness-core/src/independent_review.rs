@@ -201,6 +201,7 @@ pub(crate) async fn review(
                 workspace::read_artifact(workspace, &call).map_err(Into::into)
             };
             let (status, text) = tool_result::report(read);
+            provider.record_child_tool(status);
             let end = text.floor_char_boundary(text.len().min(4096));
             host.emit(Event::SubagentActivity {
                 id: id.clone(),

@@ -4,7 +4,7 @@ use std::{
 };
 
 use harness_core::{
-    Message, ModelCatalog, Provider, ProviderDelta, RateLimits, Reply, ResponseUsage, RuntimeUsage, ToolSpec,
+    Message, ModelCatalog, Provider, ProviderDelta, RateLimits, Reply, ResponseUsage, RuntimeUsage, ToolSpec, ToolStatus,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -82,12 +82,22 @@ pub(crate) struct TurnUsage {
     #[serde(default)]
     cost_responses: u64,
     #[serde(default)]
+    child_tool_outcomes: u64,
+    #[serde(default)]
+    child_tool_unsuccessful: u64,
+    #[serde(default = "missing_child_tool_counts")]
+    child_tool_counts_incomplete: bool,
+    #[serde(default)]
     active_ms: u64,
     #[serde(default = "missing_active_time")]
     active_time_incomplete: bool,
     #[serde(default)]
     active_running: bool,
     rate_limits: Option<ObservedLimits>,
+}
+
+fn missing_child_tool_counts() -> bool {
+    true
 }
 
 fn missing_active_time() -> bool {
@@ -112,6 +122,9 @@ impl TurnUsage {
             cache_write: TokenCount::default(),
             openrouter_cost: 0.0,
             cost_responses: 0,
+            child_tool_outcomes: 0,
+            child_tool_unsuccessful: 0,
+            child_tool_counts_incomplete: false,
             active_ms: 0,
             active_time_incomplete: false,
             active_running: false,
@@ -168,6 +181,7 @@ impl<'a, P: Provider> Recorder<'a, P> {
         if let Some(turn) = &mut turn {
             // An unclosed prior segment means the process stopped between checkpoints.
             turn.active_time_incomplete |= turn.active_running;
+            turn.child_tool_counts_incomplete |= turn.active_running;
             turn.active_running = true;
             if let Some(path) = &snapshot {
                 super::background::save(path, turn)?;
@@ -220,6 +234,9 @@ impl<P: Provider> Provider for Recorder<'_, P> {
             output_responses: turn.output.responses,
             openrouter_cost: turn.openrouter_cost,
             cost_responses: turn.cost_responses,
+            child_tool_outcomes: turn.child_tool_outcomes,
+            child_tool_unsuccessful: turn.child_tool_unsuccessful,
+            child_tool_counts_incomplete: turn.child_tool_counts_incomplete,
             active_ms: turn.active_ms.saturating_add(current_ms),
             active_time_incomplete: turn.active_time_incomplete,
             started_at_ms: Some(turn.at),
@@ -227,6 +244,18 @@ impl<P: Provider> Provider for Recorder<'_, P> {
         })
     }
 
+
+    fn record_child_tool(&self, status: ToolStatus) {
+        let saved = self.update(|turn| {
+            turn.child_tool_outcomes = turn.child_tool_outcomes.saturating_add(1);
+            if status != ToolStatus::Succeeded {
+                turn.child_tool_unsuccessful = turn.child_tool_unsuccessful.saturating_add(1);
+            }
+        });
+        if saved.is_err() && let Some(turn) = &self.turn {
+            turn.lock().expect("usage state").child_tool_counts_incomplete = true;
+        }
+    }
 
     async fn complete(
         &self,
@@ -322,9 +351,11 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("openrouter_cost");
         legacy.as_object_mut().unwrap().remove("cost_responses");
         legacy.as_object_mut().unwrap().remove("active_time_incomplete");
+        legacy.as_object_mut().unwrap().remove("child_tool_counts_incomplete");
         let older: TurnUsage = serde_json::from_value(legacy).unwrap();
         assert_eq!((older.openrouter_cost, older.cost_responses), (0.0, 0));
         assert!(older.active_time_incomplete);
+        assert!(older.child_tool_counts_incomplete);
     }
 
     #[test]
@@ -344,8 +375,12 @@ mod tests {
         original.active_running = true;
         super::super::background::save(&directory.path().join("usage"), &original).unwrap();
         let recorder = Recorder::new(&NoCalls, None, Some(directory.path())).unwrap();
+        recorder.record_child_tool(ToolStatus::Succeeded);
+        recorder.record_child_tool(ToolStatus::Unavailable);
         let snapshot = recorder.runtime_usage().unwrap();
         assert!(snapshot.active_time_incomplete);
+        assert!(snapshot.child_tool_counts_incomplete);
+        assert_eq!((snapshot.child_tool_outcomes, snapshot.child_tool_unsuccessful), (2, 1));
         assert!(snapshot.active_ms >= 2500);
         let finished = recorder.finish().unwrap();
         assert!(!finished.active_running);
@@ -354,6 +389,8 @@ mod tests {
         ).unwrap();
         assert!(!persisted.active_running);
         assert!(persisted.active_time_incomplete);
+        assert!(persisted.child_tool_counts_incomplete);
+        assert_eq!((persisted.child_tool_outcomes, persisted.child_tool_unsuccessful), (2, 1));
         assert!(persisted.active_ms >= 2500);
     }
 

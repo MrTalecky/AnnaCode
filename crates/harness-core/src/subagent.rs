@@ -459,6 +459,7 @@ pub(crate) async fn run_context(
                 )),
             };
             let (status, result) = tool_result::report(outcome);
+            provider.record_child_tool(status);
             emit(SubagentEvent::ToolFinished {
                 id: call.id.clone(),
                 result: result.clone(),
