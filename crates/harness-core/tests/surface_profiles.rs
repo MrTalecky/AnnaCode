@@ -1322,3 +1322,43 @@ async fn runtime_observations_track_failed_tools_and_unknown_usage() {
     }, &trace, CancellationToken::new(), Extensions::default()).await.unwrap();
     assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("unavailable")));
 }
+
+#[tokio::test]
+async fn user_budget_pauses_and_preserves_a_completed_tool_result() {
+    struct ReadOnce(Mutex<usize>);
+    impl Provider for ReadOnce {
+        async fn complete(
+            &self, messages: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let mut calls = self.0.lock().unwrap();
+            *calls += 1;
+            assert_eq!(*calls, 1, "The budget also applies to pause summaries.");
+            assert!(matches!(&messages[0], Message::System(text) if text.contains("1 requests remain")));
+            Ok(Reply {
+                calls: vec![ToolCall {
+                    id: "read-receipt".into(),
+                    name: "read_file".into(),
+                    arguments: json!({"path":"receipt.txt"}).to_string(),
+                }],
+                ..Reply::default()
+            })
+        }
+    }
+
+    let fixture = tempfile::tempdir().unwrap();
+    std::fs::write(fixture.path().join("receipt.txt"), "budget-receipt").unwrap();
+    let workspace = harness_core::Workspace::open(fixture.path()).unwrap();
+    let provider = ReadOnce(Mutex::new(0));
+    let turn = run_session(&provider, Some(&workspace), &[], TurnInput {
+        id: "budget-test".into(),
+        prompt: "/budget 1 120s\nRead receipt.txt and report the value.".into(),
+        plan: false,
+    }, &Trace::default(), CancellationToken::new(), Extensions::default()).await.unwrap();
+
+    assert!(turn.paused);
+    assert!(turn.messages.iter().any(|message| matches!(message, Message::Tool { id, result }
+        if id == "read-receipt" && result.contains("budget-receipt"))));
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+        if reply.text.contains("The model budget was reached")));
+    assert_eq!(*provider.0.lock().unwrap(), 1);
+}

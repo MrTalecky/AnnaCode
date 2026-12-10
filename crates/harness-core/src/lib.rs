@@ -2,6 +2,7 @@ mod anthropic;
 mod artifacts;
 mod attachment_snapshots;
 mod background_recovery;
+mod request_budget;
 mod chat_cards;
 mod chat_history;
 mod communication;
@@ -628,6 +629,11 @@ pub async fn run_session(
     cancel: CancellationToken,
     mut extensions: Extensions,
 ) -> Result<TurnHistory, String> {
+    let request_limit = request_budget::take_from_prompt(&mut input.prompt)?;
+    let budgeted = request_budget::BudgetedProvider::new(
+        provider, request_limit, extensions.recovery_directory.is_some(),
+    );
+    let provider = &budgeted;
     if let Some(workspace) = workspace
         && Message::pending_decision(history).is_none()
     {
@@ -677,7 +683,11 @@ pub async fn run_session(
         let text = tokio::select! {
             biased;
             _ = extensions.revision.cancelled() => return Err("Enabled extensions changed. Select the local agent again.".into()),
-            result = subagent::run_local(provider, workspace, host, &cancel, agent, &input.prompt) => result?,
+            result = subagent::run_local(provider, workspace, host, &cancel, agent, &input.prompt) => result,
+        };
+        let (text, paused) = match text {
+            Err(_) if provider.denied() => (request_budget::pause_notice(&input.prompt).into(), true),
+            result => (result?, false),
         };
         host.emit(Event::Text { text: text.clone() });
         let mut messages = history.to_vec();
@@ -685,7 +695,7 @@ pub async fn run_session(
         return Ok(TurnHistory {
             messages, user_message_ids: vec![(history.len(), input.id)],
             checkpoint: extensions.context_checkpoint, mode: TaskMode::Start,
-            paused: false,
+            paused,
         });
     }
     let mut steering = extensions.steering.take();
@@ -1049,6 +1059,7 @@ pub async fn run_session(
     let mut check_before_final = false;
     let mut section_requests = 24;
     let mut pause_after_empty_reply = false;
+    let mut pause_for_user_budget = false;
     let mut evidence_retry_for: Option<(String, &str)> = None;
     let mut turn_images = image_search::TurnImages::default();
     let mut delivery_retry_for = None;
@@ -1088,25 +1099,35 @@ pub async fn run_session(
             remaining = MODEL_REQUESTS;
             pause_after_empty_reply = false;
         }
-        if remaining == 0 || pause_after_empty_reply {
+        let user_budget_exhausted = pause_for_user_budget || provider.denied()
+            || (recovery.is_none() && provider.exhausted());
+        if remaining == 0 || pause_after_empty_reply || user_budget_exhausted {
             let (prompt, _) = latest_user_message(&messages);
             let russian = prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
-            let notice = match (remaining > 0, russian) {
-                (false, true) => "Достигнут лимит запросов на этот ход. Результаты сохранены, работу можно продолжить.",
-                (false, false) => "This turn reached its request limit. The results are saved and you can continue.",
-                (true, true) => "Модель не прислала итог. Результаты сохранены, работу можно продолжить.",
-                (true, false) => "The model did not send a final answer. The results are saved and you can continue.",
+            let notice = if user_budget_exhausted {
+                request_budget::pause_notice(prompt)
+            } else {
+                match (remaining > 0, russian) {
+                    (false, true) => "Достигнут лимит запросов на этот ход. Результаты сохранены, работу можно продолжить.",
+                    (false, false) => "This turn reached its request limit. The results are saved and you can continue.",
+                    (true, true) => "Модель не прислала итог. Результаты сохранены, работу можно продолжить.",
+                    (true, false) => "The model did not send a final answer. The results are saved and you can continue.",
+                }
             };
             let mut request = context.project(&messages).unwrap_or_else(|| messages.clone());
             if let Some(Message::System(text)) = request.first_mut() {
                 text.push_str("\nThe working turn is paused. Use the actual tool results and messages to write a short progress report in the user's language. Say what was verified, what remains, and where to resume. Cite directly relevant files when supported by the evidence. Do not claim incomplete work finished. Do not call tools. Skip greetings and activity counts.");
             }
             host.emit(Event::ResponseStarted);
-            let report = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => None,
-                result = tokio::time::timeout(std::time::Duration::from_secs(60),
-                    provider.complete(&request, &[], |_| {})) => result.ok().and_then(Result::ok),
+            let report = if user_budget_exhausted {
+                None
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => None,
+                    result = tokio::time::timeout(std::time::Duration::from_secs(60),
+                        provider.complete(&request, &[], |_| {})) => result.ok().and_then(Result::ok),
+                }
             };
             let text = match report.filter(|reply| reply.calls.is_empty() && !reply.text.trim().is_empty()) {
                 Some(reply) => format!("{notice}\n\n{}", reply.text.trim()),
@@ -1481,9 +1502,14 @@ pub async fn run_session(
         };
         let work_requests = MODEL_REQUESTS - remaining;
         let compaction_milestone = work_requests > 0 && work_requests % COMPACTION_INTERVAL == 0;
-        let mut request = context.prepare(
-            provider, &provider_messages, request_tools, host, &cancel, compaction_milestone,
-        ).await?;
+        let mut request = if provider.exhausted() {
+            // Recover existing replies and tool results without charging for context maintenance.
+            context.project(&provider_messages)
+        } else {
+            context.prepare(
+                provider, &provider_messages, request_tools, host, &cancel, compaction_milestone,
+            ).await?
+        };
         if let Some(steer) = next_steering(&mut steering) {
             output_choice = steer.output;
             preview_publication = web_output::Publication::Pending;
@@ -1591,6 +1617,16 @@ pub async fn run_session(
                 "\nRuntime observed {count} unsuccessful outcomes for the same tool and arguments in the current request. {next_step}"
             ));
         }
+        if let Some(left) = provider.remaining()
+            && let Some(Message::System(system)) = request.first_mut()
+        {
+            system.push_str(&format!(
+                "\nThe user set a model request budget. {left} requests remain including this one, shared with subagents, checks and context summaries. Preserve useful evidence and the next unfinished step."
+            ));
+            if let Some(time) = provider.time_remaining() {
+                system.push_str(&format!(" Model requests can start for another {} seconds.", time.as_secs()));
+            }
+        }
         let request = request.as_slice();
         if let Some(output) = output_choice
             && output_reported_for.as_ref() != Some(&current_input)
@@ -1606,6 +1642,10 @@ pub async fn run_session(
             .transpose()?
             .flatten();
         let replay = cached.is_some();
+        if !replay && provider.exhausted() {
+            pause_for_user_budget = true;
+            continue;
+        }
         if !replay && !recovered_files.is_empty() {
             host.emit(Event::Progress {
                 text: format!(
@@ -1632,6 +1672,10 @@ pub async fn run_session(
                     }
                     ProviderDelta::Reasoning(text) => host.emit(Event::Reasoning { text: text.into() }),
                 }) => Ok(match result {
+                    Err(error) if error == request_budget::LIMIT_REACHED && provider.denied() => {
+                        pause_for_user_budget = true;
+                        continue;
+                    }
                     Err(_) if skill_review_answer.is_some() => Reply::default(),
                     other => other?,
                 }),
@@ -1993,6 +2037,9 @@ pub async fn run_session(
                         check: review_check.as_ref().filter(|check| check.input == current_input),
                         baseline: review_baseline.as_ref(),
                     }).await?;
+                if provider.denied() {
+                    continue;
+                }
                 if let Some(step) = outcome.next_step.as_ref().filter(|_| {
                     review_retried_for.as_deref() != Some(&current_input) && remaining > 0
                 }) {
@@ -2778,6 +2825,9 @@ pub async fn run_session(
             } else {
                 verified.text
             };
+            if provider.denied() {
+                continue;
+            }
             host.emit(Event::Text { text: text.clone() });
             messages.push(Message::Assistant(Reply { text, ..Reply::default() }));
             return Ok(TurnHistory {

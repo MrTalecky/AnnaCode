@@ -111,6 +111,12 @@ AnnaCode compacts older conversation context automatically when the estimated re
 
 The selected model summarizes the earlier goal, decisions, tool findings and unfinished work in a separate request. The active user request and recent conversation stay available alongside the handoff. Expand **Context compacted** in the turn trace to see the summary, the number of messages covered in that step and the estimated token counts. The original conversation still opens in full. If the summary request fails, the agent continues with its previous context. Incognito keeps both the conversation and the handoff in memory.
 
+## Model budgets
+
+Put `/budget 8` on the first line of a task to allow up to eight model requests. Put the task on the next line. Use `/budget 8 120s` to also set a 120-second window for starting model requests. Supported values are 1–96 requests and 1–86400 seconds.
+
+The budget covers the main agent, subagents, independent review and context summaries within the same turn. When time runs out, requests and tool work already underway can finish. At a budget pause, conversation history retains the task and recorded tool results. Continue with a new message and add a new budget if needed.
+
 ## Workspace settings
 
 Open **Settings** from the account menu or press Cmd+, / Ctrl+,. Search for appearance, model connections, dictation and keyboard shortcuts. **Appearance → Chat font** changes messages and the composer. Appearance also controls the interface font, transcript width, contrast, theme and reduced motion. Update your local display name under **Profile**.
