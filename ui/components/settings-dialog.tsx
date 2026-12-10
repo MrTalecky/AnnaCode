@@ -1,4 +1,4 @@
-import { Download, ChartNoAxesColumn, Code2, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
+import { Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
@@ -17,6 +17,7 @@ import { Textarea } from './arc/textarea/textarea';
 import type { ThemePreference } from './arc/user-menu/user-menu';
 import type { ComposerPreferences } from './composer';
 import { ModelFields, ProviderCredentials } from './model-dialog';
+import { OptimizationPanel } from './optimization-panel';
 import { UsageSettings } from './usage-settings';
 
 const braveSearch: CredentialTarget = { kind: 'brave_search' };
@@ -30,6 +31,7 @@ const sections = [
   { id: 'composer', label: 'Composer', icon: Code2, search: 'dictation language microphone send enter keyboard' },
   { id: 'privacy', label: 'Privacy', icon: Shield, search: 'incognito data history past chats reference local provider' },
   { id: 'plugins', label: 'Plugins', icon: Plug, search: 'extensions skills connectors mcp import' },
+  { id: 'experiments', label: 'Experiments', icon: FlaskConical, search: 'agent improvement insights GEPA HALO эксперименты улучшение агента' },
   { id: 'updates', label: 'Updates', icon: Download, search: 'release version check install restart about' },
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: Keyboard, search: 'hotkeys key bindings navigation search send shortcuts' },
 ] as const;
@@ -259,6 +261,16 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       content = <SettingRow title="Manage plugins" description="Import local packages and manage skills or MCP connectors.">
         <Button type="button" size="sm" variant="secondary" disabled={incognito} onClick={onPlugins}>Open Plugins</Button>
       </SettingRow>;
+      break;
+    case 'experiments':
+      content = <>
+        <SettingRow title="Session insights" description="Offer to search the project when repeated reads cannot find a file at its given path. This check runs on this device.">
+          <Switch aria-label="Session insights" checked={preferences.sessionInsights !== false}
+            onCheckedChange={sessionInsights => onPreferences({ sessionInsights })} />
+        </SettingRow>
+        {tab && !incognito && <OptimizationPanel key={chat.id} sessionId={chat.id}
+          canApply={chat.mode === 'code' && !!chat.folder && !chat.archived} />}
+      </>;
       break;
     case 'updates':
       content = <AppUpdates update={updates} busy={restartBusy} />;

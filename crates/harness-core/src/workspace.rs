@@ -10,10 +10,10 @@ use std::{
     io::Write,
     path::{Component, Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
 };
 use tokio_util::sync::CancellationToken;
@@ -474,43 +474,53 @@ impl Workspace {
         args: &[&str],
         cancel: &CancellationToken,
     ) -> Result<CommandOutput, String> {
-        let mut command = Command::new(executable);
-        command
-            .args(args)
-            .env("PATH", crate::executable_path())
-            .current_dir(&self.root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        command.process_group(0);
-        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        self.command_with_output(executable, args, cancel, CommandOptions::default(), |_, _| {}).await
+    }
+
+    async fn command_with_output(
+        &self,
+        executable: &str,
+        args: &[&str],
+        cancel: &CancellationToken,
+        options: CommandOptions<'_>,
+        output: impl Fn(&'static str, String) + Send + Sync,
+    ) -> Result<CommandOutput, String> {
+        if cancel.is_cancelled() {
+            return Err("Command canceled.".into());
+        }
+        let mut child = project_child(Path::new(executable), args, &self.root, options.stdin.is_some())
+            .spawn().map_err(|error| error.to_string())?;
         let mut stdout = child.stdout.take().ok_or("Could not capture stdout.")?;
         let mut stderr = child.stderr.take().ok_or("Could not capture stderr.")?;
-        #[cfg(unix)]
+        let stdin = child.stdin.take();
+        let write_stdin = async {
+            if let (Some(mut pipe), Some(text)) = (stdin, options.stdin) {
+                if let Err(error) = pipe.write_all(text.as_bytes()).await
+                    && error.kind() != std::io::ErrorKind::BrokenPipe
+                {
+                    return Err(error);
+                }
+            }
+            Ok(())
+        };
         let process_group = child.id();
         let outcome = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err("Command canceled.".into()),
-            result = tokio::time::timeout(Duration::from_secs(60), async {
-                tokio::try_join!(child.wait(), capture(&mut stdout), capture(&mut stderr))
+            result = tokio::time::timeout(options.timeout, async {
+                tokio::try_join!(child.wait(),
+                    capture(&mut stdout, |text| output("stdout", text)),
+                    capture(&mut stderr, |text| output("stderr", text)), write_stdin)
+                    .map(|(status, stdout, stderr, ())| (status, stdout, stderr))
             }) => match result {
                 Ok(value) => value.map_err(|error| error.to_string()),
-                Err(_) => Err("Command timed out.".into()),
+                Err(_) => Err(format!("Command timed out after {} seconds.", options.timeout.as_secs())),
             },
         };
         let (status, stdout, stderr) = match outcome {
             Ok(output) => output,
             Err(error) => {
-                #[cfg(unix)]
-                if let Some(id) = process_group {
-                    // The child was launched in its own group above.
-                    unsafe {
-                        libc::kill(-(id as i32), libc::SIGKILL);
-                    }
-                }
-                let _ = child.kill().await;
+                terminate_project_child(&mut child, process_group).await;
                 return Err(error);
             }
         };
@@ -523,9 +533,46 @@ impl Workspace {
         };
         Ok(CommandOutput {
             success: status.success(),
-            status: status.to_string(),
+            status: status.code().map_or_else(|| status.to_string(), |code| format!("exit status: {code}")),
             text,
         })
+    }
+}
+
+pub(crate) fn project_child(
+    executable: &Path,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    workspace: &Path,
+    interactive: bool,
+) -> Command {
+    let mut command = Command::new(executable);
+    command.args(args).env("PATH", crate::executable_path()).current_dir(workspace)
+        .stdin(if interactive { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    command
+}
+
+pub(crate) async fn terminate_project_child(child: &mut tokio::process::Child, group: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(id) = group {
+        // project_child puts each command in its own process group.
+        unsafe { libc::kill(-(id as i32), libc::SIGKILL); }
+    }
+    #[cfg(not(unix))]
+    let _ = group;
+    let _ = child.kill().await;
+}
+
+struct CommandOptions<'a> {
+    timeout: Duration,
+    stdin: Option<&'a str>,
+}
+
+impl Default for CommandOptions<'_> {
+    fn default() -> Self {
+        Self { timeout: Duration::from_secs(60), stdin: None }
     }
 }
 
@@ -545,19 +592,42 @@ fn project_relative_path(relative: &str) -> Result<&Path, String> {
     Ok(path)
 }
 
-async fn capture(reader: &mut (impl AsyncRead + Unpin)) -> std::io::Result<String> {
+async fn capture(reader: &mut (impl AsyncRead + Unpin), live: impl Fn(String)) -> std::io::Result<String> {
     const LIMIT: usize = 256 * 1024;
     let mut buffer = [0; 8192];
     let mut kept = Vec::new();
     let mut truncated = false;
+    const LIVE_LIMIT: usize = 2_048;
+    let mut pending = Vec::new();
+    let mut next_update = Instant::now();
     loop {
-        let read = reader.read(&mut buffer).await?;
+        let read = tokio::select! {
+            result = reader.read(&mut buffer) => result?,
+            _ = tokio::time::sleep_until(next_update.into()), if !pending.is_empty() => {
+                live(String::from_utf8_lossy(&pending).into_owned());
+                pending.clear();
+                next_update = Instant::now() + Duration::from_millis(500);
+                continue;
+            }
+        };
         if read == 0 {
+            if !pending.is_empty() {
+                live(String::from_utf8_lossy(&pending).into_owned());
+            }
             break;
         }
         let retain = read.min(LIMIT - kept.len());
         kept.extend_from_slice(&buffer[..retain]);
         truncated |= read > retain;
+        pending.extend_from_slice(&buffer[..read]);
+        if pending.len() > LIVE_LIMIT {
+            pending.drain(..pending.len() - LIVE_LIMIT);
+        }
+        if Instant::now() >= next_update {
+            live(String::from_utf8_lossy(&pending).into_owned());
+            pending.clear();
+            next_update = Instant::now() + Duration::from_millis(500);
+        }
     }
     let mut output = String::from_utf8_lossy(&kept).into_owned();
     if truncated {
@@ -626,17 +696,22 @@ struct Edit {
 pub(super) struct Check {
     pub executable: String,
     pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stdin: Option<String>,
+}
+
+fn valid_executable_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 80 && !name.starts_with('.')
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._+-".contains(&byte))
 }
 
 pub(super) fn resolve_project_command(
     executable: &str,
     args: &[String],
 ) -> Result<PathBuf, String> {
-    if executable.is_empty()
-        || executable.starts_with('.')
-        || !executable
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._+-".contains(&byte))
+    if !valid_executable_name(executable)
         || args.len() > 32
         || args
             .iter()
@@ -1115,7 +1190,14 @@ impl CheckResults {
         }
         let check: Check = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
         let executable = resolve_project_command(&check.executable, &check.args)?;
-        let runner = pytest_runner(&check, &executable);
+        let timeout = check.timeout_seconds.unwrap_or(60);
+        if !(1..=3600).contains(&timeout) {
+            return Err("Use a command timeout from 1 to 3600 seconds.".into());
+        }
+        if check.stdin.as_ref().is_some_and(|input| input.len() > 8192) {
+            return Err("Command input is limited to 8192 bytes.".into());
+        }
+        let runner = check.stdin.is_none().then(|| pytest_runner(&check, &executable)).flatten();
         let prior = self.passed.get(&check);
         if let (true, Some((previous, output)), Some(runner)) = (compacted, prior, runner.as_ref())
             && check_snapshot(&workspace.root, &executable, runner).await == Some(*previous)
@@ -1127,13 +1209,14 @@ impl CheckResults {
         }
 
         let display = serde_json::to_string(&check.args).map_err(|error| error.to_string())?;
+        let stdin = check.stdin.as_ref().map(|text| format!("\nStandard input: {}", serde_json::Value::String(text.clone()))).unwrap_or_default();
         if let Err(mut failure) = request_approval(
             host,
             cancel,
             Permission {
                 title: "Run project command".into(),
                 details: format!(
-                    "Directory: {}\nExecutable: {}\nArguments: {display}",
+                    "Directory: {}\nExecutable: {}\nArguments: {display}\nTimeout: {timeout} seconds{stdin}",
                     workspace.root.display(),
                     executable.display()
                 ),
@@ -1156,7 +1239,12 @@ impl CheckResults {
         }
         let program = executable.to_str().ok_or("Executable path is not representable as UTF-8.")?;
         let args: Vec<_> = check.args.iter().map(String::as_str).collect();
-        let output = workspace.command(program, &args, cancel).await?;
+        let output = workspace.command_with_output(program, &args, cancel,
+            CommandOptions { timeout: Duration::from_secs(timeout), stdin: check.stdin.as_deref() },
+            |stream, text| host.emit(Event::ToolOutput { id: call.id.clone(), stream: stream.into(), text }),
+        ).await.map_err(|error| {
+            if cancel.is_cancelled() { ToolFailure::canceled() } else { error.into() }
+        })?;
         let text: String = output.text.chars().take(16_000).collect();
         let summary = format!("{}\n{text}", output.status);
         self.passed.remove(&check);
@@ -1182,6 +1270,20 @@ pub(super) async fn execute(
     cancel: &CancellationToken,
 ) -> Result<String, ToolFailure> {
     match call.name.as_str() {
+        "check_project_commands" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Commands { names: Vec<String> }
+            let args: Commands = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
+            if args.names.is_empty() || args.names.len() > 16 || args.names.iter().any(|name| !valid_executable_name(name)) {
+                return Err("Supply 1–16 plain executable names of up to 80 bytes.".into());
+            }
+            let available = args.names.into_iter().map(|name| {
+                let found = resolve_project_command(&name, &[]).is_ok();
+                serde_json::json!({"name": name, "available": found})
+            }).collect::<Vec<_>>();
+            Ok(serde_json::Value::Array(available).to_string())
+        }
         "read_file" => {
             let args: Read =
                 serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
@@ -1209,6 +1311,49 @@ pub(super) async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn project_command_streams_from_workspace_and_returns_exit_status() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        std::fs::write(workspace.path().join("check.sh"),
+            "printf 'ready\\n'; cat; printf 'warning\\n' >&2; sleep 1; exit 7")
+            .unwrap();
+        let (output, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let cancel = CancellationToken::new();
+        let run = workspace.command_with_output("/bin/sh", &["check.sh"], &cancel,
+            CommandOptions { timeout: Duration::from_secs(5), stdin: Some("sent through stdin\n") },
+            |stream, text| { let _ = output.send((stream, text)); });
+        let (result, first) = tokio::join!(run, tokio::time::timeout(Duration::from_millis(750), received.recv()));
+        let (stream, first) = first.unwrap().unwrap();
+        assert_eq!(stream, "stdout");
+        assert!(first.starts_with("ready\n"));
+        let result = result.unwrap();
+        assert_eq!(result.status, "exit status: 7");
+        assert!(!result.success);
+        assert!(result.text.contains("sent through stdin"));
+        assert!(result.text.contains("warning"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn project_command_stops_after_cancel_or_timeout() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let cancel = CancellationToken::new();
+        let run = workspace.command_with_output("/bin/sh", &["-c", "echo started; sleep 30 & wait"], &cancel,
+            CommandOptions::default(), |_, _| cancel.cancel());
+        assert_eq!(tokio::time::timeout(Duration::from_secs(2), run).await.unwrap().err().as_deref(),
+            Some("Command canceled."));
+
+        let fresh = CancellationToken::new();
+        let run = workspace.command_with_output("/bin/sh", &["-c", "sleep 30"], &fresh,
+            CommandOptions { timeout: Duration::from_secs(1), stdin: None }, |_, _| {});
+        assert_eq!(tokio::time::timeout(Duration::from_secs(3), run).await.unwrap().err().as_deref(),
+            Some("Command timed out after 1 seconds."));
+    }
+
     use crate::Event;
 
     #[test]

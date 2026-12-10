@@ -697,6 +697,10 @@ pub enum Preview {
         document: Document,
         read_only: bool,
     },
+    Pdf {
+        data: String,
+        text: String,
+    },
     Media {
         media_type: &'static str,
         data: String,
@@ -843,26 +847,15 @@ fn preview(file: &Path, read_only: bool) -> Result<Preview, String> {
         }
         "docx" => word_document(&bytes),
         "pdf" => {
-            let text = pdf_extract::extract_text_from_mem_by_pages(&bytes)
-                .map_err(|error| error.to_string())?;
-            let paragraphs = text
-                .iter()
+            let pages = pdf_extract::extract_text_from_mem_by_pages(&bytes).unwrap_or_default();
+            let text = pages.iter()
                 .flat_map(|page| page.split("\n\n"))
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 .take(1200)
-                .map(|text| Paragraph {
-                    text: text.chars().take(4000).collect(),
-                    heading: 0,
-                })
-                .collect::<Vec<_>>();
-            if paragraphs.is_empty() {
-                Ok(Preview::Unavailable {
-                    message: "There is no selectable text. Open the original PDF to see its pages.",
-                })
-            } else {
-                Ok(Preview::Document { paragraphs })
-            }
+                .map(|text| text.chars().take(4000).collect::<String>())
+                .collect::<Vec<_>>().join("\n\n");
+            Ok(Preview::Pdf { data: STANDARD.encode(bytes), text })
         }
         "csv" => csv_preview(&bytes),
         _ => Ok(Preview::Text {

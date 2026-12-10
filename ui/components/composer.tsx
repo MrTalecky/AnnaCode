@@ -1,5 +1,5 @@
-import type { ModelBudget } from '../budget';
-import { BudgetPauseCard, BudgetPicker } from './turn-budget';
+import { pauseLabel, readBudget, type ModelBudget } from '../budget';
+import { BudgetPauseCard, PauseSettings } from './turn-budget';
 import { SkillGlyph } from './skill-glyph';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Activity, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
@@ -184,6 +184,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
   const [plugins, setPlugins] = useState<LocalPlugin[]>();
   const [pluginsError, setPluginsError] = useState('');
 
+  const [pauseOpen, setPauseOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const showSkills = showStarterPrompts && !chat.connection.chatOnly;
   const loadPlugins = !incognito && (showSkills || actionsOpen);
@@ -424,11 +425,13 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
     : voice.phase === 'listening' ? 'Listening…'
     : 'Finishing dictation…';
 
-  const latestTrace = chat.entries.findLast(entry => entry.kind === 'trace' && entry.outcome !== 'failed' && entry.outcome !== 'canceled');
-  const latestPrompt = chat.entries.findLast(entry => entry.kind === 'user')?.text ?? '';
+  const latestTrace = chat.entries.findLast(entry => entry.kind === 'trace');
+  const lastUser = chat.entries.findLast(entry => entry.kind === 'user');
+  const latestPrompt = lastUser?.text ?? '';
   const russianBudget = /[А-Яа-яЁё]/u.test(chat.prompt.trim() || latestPrompt);
   const pause = latestTrace?.kind === 'trace' && latestTrace.outcome === 'paused' ? latestTrace.budgetPause : undefined;
-  const activeBudget = live.running && latestTrace?.kind === 'trace' ? latestTrace.budget : undefined;
+  const conditions = latestTrace?.conditions ?? readBudget(latestPrompt) ?? lastUser?.budget;
+  const activeBudget = live.running ? conditions : undefined;
 
   function openBudgetDetails(traceId: string) {
     const activity = transcript.current?.querySelector(`[data-turn-journal="${CSS.escape(traceId)}"]`);
@@ -467,7 +470,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
         {chat.queued.map(input => <li key={input.id}>
           <span title={[input.text, ...(input.files?.map(file => file.name) ?? [])].join('\n')}>
             {input.text.trim() || input.files?.map(file => file.name).join(', ')}
-            {input.budget && <small> · {input.budget.requests} request limit</small>}
+            {input.budget && <small> · {pauseLabel(input.budget, russianBudget)}</small>}
             {input.output && <small> · {outputLabels[input.output]}</small>}
             {!!input.text.trim() && !!input.files?.length && <small> · {input.files.length} attached</small>}
           </span>
@@ -483,7 +486,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
     {storageError && <p className="persistence-error" role="status">Could not save your chats on this device.</p>}
     {question && <DecisionPanel key={question.id} question={question} disabled={blocked || live.running || waveform}
       sending={live.running} onWrite={() => editor.current?.focus()} onChoose={choice => onAnswer(question.id, choice)} />}
-    {pause && latestTrace?.kind === 'trace' && !live.running && !question && <BudgetPauseCard pause={pause} russian={russianBudget}
+    {pause && latestTrace?.kind === 'trace' && !live.running && !question && <BudgetPauseCard key={latestTrace.id} conditions={conditions ?? (latestTrace.budget ? { requests: latestTrace.budget.limit } : { seconds: 600 })} pause={pause} russian={russianBudget}
       disabled={blocked || waveform || !chat.connection.model.trim()}
       onResume={onBudgetResume && (budget => onBudgetResume(russianBudget
         ? 'Продолжи актуальное поручение с первого незавершённого шага.'
@@ -590,7 +593,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
       {voice.error && <div className={styles.error} role="alert">{voice.error}</div>}
       <div className="composer-actions">
         <div className="composer-left">
-          {!incognito && <DropdownMenu.Root open={actionsOpen} onOpenChange={setActionsOpen}>
+          <DropdownMenu.Root open={actionsOpen} onOpenChange={setActionsOpen}>
             <DropdownMenu.Trigger asChild><Button ref={actionTrigger} type="button" variant="ghost" size="sm" className="composer-add"
               aria-label="Composer actions" title="Composer actions"><Plus size={18} aria-hidden="true" /></Button></DropdownMenu.Trigger>
             <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="start" sideOffset={8}
@@ -599,7 +602,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
                 leavingMenu.current = false;
                 event.preventDefault();
               }}>
-              <DropdownMenu.Item className="chat-context-item" disabled={disabled || choosingFiles || files.length >= attachmentLimit}
+              {!incognito && <><DropdownMenu.Item className="chat-context-item" disabled={disabled || choosingFiles || files.length >= attachmentLimit}
                 onSelect={() => void addAttachments(() => pickAttachments(chat.id, remaining, documents))}>
                 <Paperclip size={15} aria-hidden="true" />Attach files…
               </DropdownMenu.Item>
@@ -628,13 +631,21 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
                 onManagePlugins={() => { leavingMenu.current = true; onManagePlugins(); }}
                 onSettings={tab => { leavingMenu.current = true; onSourceSettings(tab, actionTrigger.current ?? undefined); }} />
               <DropdownMenu.Separator className="chat-context-divider" />
-              <DropdownMenu.Item className="chat-context-item" onSelect={onComposerSettings}>
-                <Keyboard size={15} aria-hidden="true" />Composer settings
+              </>}
+              <DropdownMenu.Item className="chat-context-item" disabled={blocked || waveform || !!question || !!activeBudget}
+                onSelect={() => { leavingMenu.current = true; setPauseOpen(true); }}>
+                <Clock3 size={15} aria-hidden="true" />{russianBudget ? 'Пауза в работе агента…' : 'Pause agent work…'}
               </DropdownMenu.Item>
+              {!incognito && <DropdownMenu.Item className="chat-context-item" onSelect={onComposerSettings}>
+                <Keyboard size={15} aria-hidden="true" />Composer settings
+              </DropdownMenu.Item>}
             </DropdownMenu.Content></DropdownMenu.Portal>
-          </DropdownMenu.Root>}
-          {(!question || activeBudget) && <BudgetPicker russian={russianBudget} draft={chat.budget} usage={activeBudget}
-            disabled={blocked || waveform || !!activeBudget} onSave={onBudget} />}
+          </DropdownMenu.Root>
+          {(activeBudget || chat.budget) && <button type="button" className="composer-config-button budget-trigger" disabled={!!activeBudget || blocked || waveform || !!question}
+            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, russianBudget)}</button>}
+          {pauseOpen && <PauseSettings russian={russianBudget} draft={chat.budget} allowRemove onSave={onBudget}
+            onClose={() => { setPauseOpen(false); actionTrigger.current?.focus(); }}/>}
+
         </div>
         <div className="composer-right">
           {voice.phase === 'listening' && <Button type="button" variant="ghost" size="sm"

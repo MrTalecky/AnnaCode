@@ -17,7 +17,7 @@ use crate::{
 pub(super) const LIMIT_REACHED: &str = "The user-set model budget was reached.";
 
 pub(super) struct Budget {
-    requests: u64,
+    requests: Option<u64>,
     seconds: Option<u64>,
 }
 
@@ -29,15 +29,20 @@ pub(super) fn take_from_prompt(prompt: &mut String) -> Result<Option<Budget>, St
         return Ok(None);
     }
     let invalid = || {
-        "Use /budget followed by 1–96 requests and optionally 1–86400 seconds (for example /budget 8 120s) on the first line. Put the task on the next line.".to_owned()
+        "Use /budget with a request limit (1–96), a time limit (1–86400 seconds), or both (for example /budget 600s or /budget 8 120s) on the first line. Put the task on the next line.".to_owned()
     };
-    let requests = parts
-        .next()
-        .and_then(|part| part.parse::<u64>().ok())
-        .filter(|value| (1..=96).contains(value))
-        .ok_or_else(invalid)?;
-    let seconds = parts
-        .next()
+    let first = parts.next().ok_or_else(invalid)?;
+    let (requests, time) = if first.ends_with('s') {
+        (None, Some(first))
+    } else {
+        let count = first
+            .parse::<u64>()
+            .ok()
+            .filter(|n| (1..=96).contains(n))
+            .ok_or_else(invalid)?;
+        (Some(count), parts.next())
+    };
+    let seconds = time
         .map(|part| {
             part.strip_suffix('s')
                 .and_then(|value| value.parse::<u64>().ok())
@@ -93,7 +98,7 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
             .map(background_recovery::load::<Checkpoint>)
             .transpose()?
             .flatten();
-        let limit = budget.as_ref().map(|budget| budget.requests);
+        let limit = budget.as_ref().and_then(|budget| budget.requests);
         let duration_ms = budget
             .and_then(|budget| budget.seconds)
             .map(|seconds| seconds * 1000);
@@ -175,6 +180,10 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
 
     fn reserve(&self) -> Result<(), String> {
         let Some(limit) = self.limit else {
+            if self.exhausted() {
+                self.denied.store(true, Relaxed);
+                return Err(LIMIT_REACHED.into());
+            }
             return Ok(());
         };
         let mut remaining = self.remaining.lock().expect("request budget");
@@ -238,5 +247,22 @@ pub(super) fn pause_notice(prompt: &str) -> &'static str {
         "Достигнут заданный бюджет работы модели. Прогресс сохранён. Продолжите задачу новым сообщением и при необходимости укажите новый лимит."
     } else {
         "The model budget was reached. Progress is saved. Send a new message to continue, with a new budget if needed."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_only_budget_has_no_request_cap() {
+        let mut prompt = "/budget 600s\nReview the task.".to_owned();
+        let budget = take_from_prompt(&mut prompt).unwrap().unwrap();
+        assert_eq!(budget.requests, None);
+        assert_eq!(budget.seconds, Some(600));
+        assert_eq!(prompt, "Review the task.");
+        for limits in ["0s", "86401s", "600s 1", ""] {
+            assert!(take_from_prompt(&mut format!("/budget {limits}\nReview")).is_err());
+        }
     }
 }

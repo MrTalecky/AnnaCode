@@ -1,136 +1,99 @@
-import { Popover } from '@base-ui/react/popover';
-import { ArrowRight, CirclePause, Gauge } from 'lucide-react';
-import { useId, useState } from 'react';
+import { CirclePause } from 'lucide-react';
+import { useState } from 'react';
 import { Button } from './arc/button/button';
-import type { BudgetPause, BudgetUsage, ModelBudget } from '../budget';
+import { Dialog, DialogContent } from './arc/dialog/dialog';
+import { pauseLabel, type BudgetPause, type ModelBudget } from '../budget';
 import './turn-budget.css';
 
-type BudgetPickerProps = {
+type PauseOptions = {
   draft?: ModelBudget;
-  usage?: BudgetUsage;
   russian: boolean;
-  disabled?: boolean;
+  onClose: () => void;
   onSave: (budget?: ModelBudget) => void;
-  onResume?: (budget: ModelBudget) => Promise<boolean>;
+  allowRemove?: boolean;
 };
 
-export function BudgetPicker({ draft, usage, russian, disabled, onSave, onResume }: BudgetPickerProps) {
-  const [open, setOpen] = useState(false);
-  const [requests, setRequests] = useState('');
-  const [seconds, setSeconds] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const fieldId = useId();
-  const valid = (value: string, maximum: number) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= maximum;
+export function PauseSettings({ draft, russian: ru, onClose, onSave, allowRemove }: PauseOptions) {
+  const [custom, setCustom] = useState(false);
+  const [seconds, setSeconds] = useState(String(draft?.seconds ?? ''));
+  const [requests, setRequests] = useState(String(draft?.requests ?? ''));
+  const valid = (value: string, max: number) => !value || (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= max);
+  const validTime = valid(seconds, 86400);
   const validRequests = valid(requests, 96);
-  const validTime = seconds === '' || valid(seconds, 86400);
-  const usable = validRequests && validTime;
-  const name = onResume
-    ? (russian ? 'Задать бюджет и продолжить' : 'Set budget and continue')
-    : (russian ? 'Бюджет хода' : 'Turn budget');
-  const label = usage
-    ? russian ? `Осталось ${usage.remaining} из ${usage.limit}` : `${usage.remaining} of ${usage.limit} left`
-    : draft ? russian ? `Лимит: ${draft.requests}` : `Limit: ${draft.requests}` : russian ? 'Бюджет' : 'Budget';
-
-  async function save() {
-    if (!usable || saving) return;
-    const budget = { requests: Number(requests), seconds: seconds ? Number(seconds) : undefined };
-    if (!onResume) {
-      onSave(budget);
-      setOpen(false);
-      return;
-    }
-    setSaving(true);
-    setError('');
-    try {
-      if (await onResume(budget)) setOpen(false);
-      else setError(russian ? 'Не удалось продолжить. Попробуйте ещё раз.' : 'Could not continue. Try again.');
-    } catch {
-      setError(russian ? 'Не удалось продолжить. Попробуйте ещё раз.' : 'Could not continue. Try again.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return <Popover.Root open={open} onOpenChange={next => {
-    if (saving) return;
-    if (next) {
-      setRequests(String(draft?.requests ?? 8));
-      setSeconds(String(draft?.seconds ?? ''));
-      setError('');
-    }
-    setOpen(next);
-  }}>
-    {onResume ? <Popover.Trigger render={<Button type="button" size="sm" />} disabled={disabled}>
-      {name}<ArrowRight size={14} aria-hidden="true" />
-    </Popover.Trigger> : <Popover.Trigger type="button" className="composer-config-button budget-trigger"
-      data-limited={!!(draft || usage) || undefined} aria-label={usage ? `${name}. ${label}` : name} title={name} disabled={disabled}>
-      <Gauge size={16} aria-hidden="true" /><span>{label}</span>
-    </Popover.Trigger>}
-    <Popover.Portal>
-      <Popover.Positioner side="top" align="start" sideOffset={8} collisionPadding={10} className="budget-positioner">
-        <Popover.Popup className="chat-context budget-popover" aria-label={name} onKeyDown={event => {
-          if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
-            event.preventDefault();
-            void save();
-          }
+  const apply = (budget?: ModelBudget) => { onSave(budget); onClose(); };
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent title={ru ? 'Когда сделать паузу?' : 'When should the agent pause?'}
+      description={ru ? 'Агент сохранит прогресс и спросит, продолжать ли работу над этой задачей. Начатая операция может завершиться позже.' : 'The agent will save progress and ask before continuing this task. An operation already in progress may finish later.'}>
+      <div className="pause-options">
+        {[600, 1800].map(time => <Button key={time} type="button" variant="secondary"
+          aria-pressed={draft?.seconds === time && !draft.requests} onClick={() => apply({ seconds: time })}>
+          {pauseLabel({ seconds: time }, ru)}
+        </Button>)}
+        <Button type="button" variant="ghost" aria-expanded={custom} onClick={() => setCustom(!custom)}>
+          {ru ? 'Свои условия' : 'Custom conditions'}
+        </Button>
+        {custom && <form className="budget-fields" onSubmit={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          if ((seconds || requests) && validRequests && validTime) apply({ requests: Number(requests) || undefined, seconds: Number(seconds) || undefined });
         }}>
-          <Popover.Title>{name}</Popover.Title>
-          <div className="budget-fields">
-            <label htmlFor={fieldId + '-requests'}>
-              {russian ? 'Запросы модели' : 'Model requests'}
-              <input id={fieldId + '-requests'} inputMode="numeric" value={requests} onChange={event => setRequests(event.target.value)}
-                maxLength={3} disabled={saving} aria-invalid={!validRequests || undefined} aria-describedby={fieldId + '-request-help'} />
-              <small id={fieldId + '-request-help'}>1–96</small>
-            </label>
-            <label htmlFor={fieldId + '-time'}>
-              {russian ? 'Время на запуск запросов' : 'Time to start requests'}
-              <input id={fieldId + '-time'} inputMode="numeric" value={seconds} onChange={event => setSeconds(event.target.value)}
-                maxLength={5} disabled={saving} aria-invalid={!validTime || undefined} aria-describedby={fieldId + '-time-help'} />
-              <small id={fieldId + '-time-help'}>{russian ? '1–86 400 с, необязательно' : '1–86,400 sec, optional'}</small>
-            </label>
-          </div>
-          {error && <p className="budget-error" role="alert">{error}</p>}
-          <div className="budget-popover-actions">
-            {draft && !onResume && <Button type="button" size="sm" variant="ghost" onClick={() => { onSave(undefined); setOpen(false); }}>
-              {russian ? 'Снять лимит' : 'Remove limit'}
-            </Button>}
-            <Button type="button" size="sm" disabled={!usable || saving} onClick={() => void save()}>
-              {onResume ? saving ? (russian ? 'Продолжаю…' : 'Resuming…') : (russian ? 'Продолжить' : 'Continue')
-                : russian ? 'Установить' : 'Set limit'}
-            </Button>
-          </div>
-        </Popover.Popup>
-      </Popover.Positioner>
-    </Popover.Portal>
-  </Popover.Root>;
+          <label>{ru ? 'Время до паузы, секунды' : 'Time until pause, seconds'}
+            <input inputMode="numeric" value={seconds} onChange={event => setSeconds(event.target.value)} aria-invalid={!validTime} />
+            <small>{ru ? 'От 1 до 86 400, необязательно' : '1 to 86,400, optional'}</small>
+          </label>
+          <label>{ru ? 'Запросы к модели' : 'Model requests'}
+            <input inputMode="numeric" value={requests} onChange={event => setRequests(event.target.value)} aria-invalid={!validRequests}/>
+            <small>{ru ? 'От 1 до 96. Если задать оба условия, сработает первое.' : '1 to 96. With both conditions set, the first one reached pauses the task.'}</small>
+          </label>
+          <Button type="submit" disabled={!(seconds || requests) || !validRequests || !validTime}>{ru ? 'Применить' : 'Apply'}</Button>
+        </form>}
+        {allowRemove && draft && <Button type="button" variant="ghost" onClick={() => apply()}>{ru ? 'Убрать паузу' : 'Remove pause'}</Button>}
+      </div>
+    </DialogContent>
+  </Dialog>;
 }
 
-export function BudgetPauseCard({ pause, russian, disabled, onResume, onDetails }: {
+export function BudgetPauseCard({ pause, conditions, russian, disabled, onResume, onDetails }: {
   pause: BudgetPause;
+  conditions: ModelBudget;
   russian: boolean;
   disabled: boolean;
   onResume?: (budget: ModelBudget) => Promise<boolean>;
   onDetails: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function resume(value: ModelBudget) {
+    if (busy || disabled || !onResume) return;
+    setBusy(true);
+    setFailed(false);
+    try { setFailed(!await onResume(value)); }
+    catch { setFailed(true); }
+    finally { setBusy(false); }
+  }
+  const timeOnly = !conditions.requests && conditions.seconds && conditions.seconds % 60 === 0;
+  const again = timeOnly ? russian ? `Продолжить ещё ${conditions.seconds! / 60} мин` : `Continue for ${conditions.seconds! / 60} min` : russian ? 'Продолжить' : 'Continue';
   const reason = pause.reason === 'requests'
     ? russian ? 'Достигнут лимит запросов модели.' : 'The model request limit was reached.'
-    : russian ? 'Истекло время для запуска новых запросов.' : 'The time to start new requests expired.';
+    : russian ? 'Время работы истекло.' : 'The selected time has elapsed.';
   const title = russian ? 'Работа на паузе' : 'Work paused';
   return <section className="budget-pause" aria-label={title}>
     <CirclePause className="budget-pause-icon" size={19} aria-hidden="true" />
     <div className="budget-pause-body">
-      <div role="status">
-        <strong>{title}</strong>
-        <p>{reason}</p>
-        <p className="budget-next">{pause.next_step
-          ? <>{russian ? 'Следующий шаг' : 'Next step'} · {pause.next_step}</>
-          : russian ? 'Прогресс сохранён. Агент сверит его с задачей и продолжит.' : 'Progress is saved. The agent will review it and continue.'}</p>
+      <div role="status"><strong>{title}</strong>
+        <p>{reason} {russian ? 'Прогресс сохранён.' : 'Progress saved.'}</p>
+        {pause.next_step && <p className="budget-next">{russian ? 'Следующий шаг' : 'Next step'} · {pause.next_step}</p>}
       </div>
       <div className="budget-pause-actions">
-        {onResume && <BudgetPicker russian={russian} disabled={disabled} onSave={() => {}} onResume={onResume} />}
+        {onResume && <>
+          <Button type="button" size="sm" disabled={disabled || busy} onClick={() => void resume(conditions)}>{again}</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={disabled || busy} onClick={() => setEditing(true)}>{russian ? 'Изменить условия…' : 'Change conditions…'}</Button>
+        </>}
         <Button type="button" size="sm" variant="ghost" onClick={onDetails}>{russian ? 'Детали' : 'Details'}</Button>
       </div>
+      {failed && <p role="alert">{russian ? 'Не удалось продолжить. Попробуйте ещё раз.' : 'Could not continue. Try again.'}</p>}
+      {editing && <PauseSettings draft={conditions} russian={russian} onClose={() => setEditing(false)} onSave={value => { if (value) void resume(value); }}/>}
     </div>
   </section>;
 }

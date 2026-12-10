@@ -1,4 +1,4 @@
-import type { BudgetPause, BudgetUsage } from './budget';
+import type { BudgetPause, BudgetUsage, ModelBudget } from './budget';
 import type { AgentEvent, ReviewVerdict, ScenarioActivity, ScenarioChange, ScenarioStepResult, SourceRoute, SubagentEvent, SubagentOutcome, ToolStatus, WebSearchAttempt } from './desktop';
 
 export type TraceOutcome = 'running' | 'complete' | 'prepared' | 'paused' | 'waiting' | 'canceled' | 'failed' | 'interrupted';
@@ -11,6 +11,7 @@ export type ToolActivity = {
   name: string;
   input: string;
   result?: string;
+  commandOutput?: string;
   status?: ToolStatus;
   finishedAt?: number;
   browserAt?: number;
@@ -119,6 +120,7 @@ export type TraceEntry = {
   duration: number;
   outcome: TraceOutcome;
   outputTokens?: number;
+  conditions?: ModelBudget;
   budget?: BudgetUsage;
   budgetPause?: BudgetPause;
   progress?: string;
@@ -193,7 +195,10 @@ export const toolNames: Record<string, string> = {
   fill_document_outline: 'Fill and save Word document',
   write_docx: 'Create Word document', edit_docx: 'Save revised Word document', read_docx: 'Read Word attachment',
   run_preview_scenario: 'Run browser scenario', start_preview: 'Start preview', inspect_preview: 'Check preview',
-  task_start: 'Task start', user_message: 'Progress or message', read_file: 'Read file', replace_text: 'Change file', run_check: 'Run check', write_artifact: 'Save artifact', ask_user: 'Ask a question',
+  task_start: 'Task start', user_message: 'Progress or message', read_file: 'Read file', replace_text: 'Change file', run_check: 'Run check', check_project_commands: 'Check available commands',
+  inspect_macos: 'Check Mac resources',
+  start_project_process: 'Start project command', read_project_process: 'Read command output',
+  write_project_process: 'Send command input', stop_project_process: 'Stop project command', list_project_processes: 'Find project commands', write_artifact: 'Save artifact', ask_user: 'Ask a question',
   delegate_explore: 'Delegate to Explorer', delegate_code: 'Delegate to Editor', read_skill: 'Read skill', mcp_tools: 'List MCP tools', mcp_call: 'Call MCP tool',
 };
 

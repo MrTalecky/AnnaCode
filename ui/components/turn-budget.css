@@ -1,17 +1,6 @@
 .budget-trigger { gap: 6px; white-space: nowrap; border-radius: var(--radius-control); }
-.budget-trigger[data-limited] { background: var(--surface-muted); color: var(--foreground); font-variant-numeric: tabular-nums; }
-.budget-positioner { z-index: 90; max-inline-size: calc(100vw - 20px); }
-.budget-popover {
-  box-sizing: border-box;
-  width: min(320px, calc(100vw - 20px));
-  min-width: 0;
-  padding: 14px;
-  max-height: min(340px, var(--available-height, 340px));
-  overflow: auto;
-  color: var(--foreground);
-}
-.budget-popover [data-state] { font-weight: inherit; }
-.budget-popover h2 { margin: 0 0 12px; font-size: var(--text-base); font-weight: 600; }
+.pause-options { display: grid; gap: var(--space-2); }
+.pause-options > button { justify-content: flex-start; }
 .budget-fields { display: grid; gap: 10px; }
 .budget-fields label { display: grid; gap: 4px; font-size: var(--text-sm); }
 .budget-fields input {

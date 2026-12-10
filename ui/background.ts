@@ -1,3 +1,4 @@
+import { readBudget } from './budget';
 import type { BudgetPause, BudgetUsage } from './budget';
 import type { BackgroundUpdate } from './desktop';
 import type { Chat, Entry } from './sessions';
@@ -57,7 +58,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   if (job.error) entries.push({ id: traceId + '-error', kind: 'error', text: job.error });
   if (job.answer) entries.push({ id: traceId + '-answer', kind: 'agent', text: job.answer, complete: true, replyTo: job.id, at });
   if (job.question) entries.push({ ...job.question, kind: 'decision' });
-  const trace: TraceEntry = { id: traceId, kind: 'trace', startedAt: at, duration: Date.now() - at,
+  const trace: TraceEntry = { id: traceId, kind: 'trace', startedAt: at, duration: Date.now() - at, conditions: previous?.conditions ?? readBudget(job.prompt),
     outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : job.paused ? 'paused' : 'complete', steps, outputTokens, workspace, budget, budgetPause, progress };
   const auditId = codeAuditId(job.id);
   const oldAudit = chat.entries.find(entry => entry.id === auditId);

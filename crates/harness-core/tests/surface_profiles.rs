@@ -1098,7 +1098,8 @@ async fn verify_current_task_evidence(provider: &impl Provider) {
         },
         &trace,
         CancellationToken::new(),
-        Extensions::default(),
+        // This scenario isolates evidence verification. Compaction is tested separately.
+        Extensions { context_window: Some(64_000), ..Default::default() },
     )
     .await
     .unwrap();

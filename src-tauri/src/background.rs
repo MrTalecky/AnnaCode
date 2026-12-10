@@ -96,6 +96,9 @@ pub(super) fn launch(
         {
             return Ok(true);
         }
+        if s.working_path().is_some_and(|path| state.project_processes.busy_elsewhere("", path)) {
+            return Err("Stop project commands in this workspace before starting a background task.".into());
+        }
         if s.active.is_some()
             || s.background_job.is_some()
             || Message::pending_decision(&s.history).is_some()

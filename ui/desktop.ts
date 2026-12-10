@@ -167,6 +167,7 @@ export type AgentEvent =
   | { type: 'reasoning'; text: string }
   | { type: 'text'; text: string }
   | { type: 'tool_started'; id: string; name: string; input: string }
+  | { type: 'tool_output'; id: string; stream: 'stdout' | 'stderr'; text: string }
   | { type: 'tool_finished'; id: string; name: string; result: string; status?: ToolStatus }
   | { type: 'workspace_switch_suggested'; path: string }
   | { type: 'external_action'; id: string; issue: string | null; url: string | null }
@@ -224,8 +225,8 @@ export function pickAttachments(sessionId: string, remaining: number, documents:
   return invoke<ChatAttachment[]>('pick_attachments', { sessionId, remaining, documents });
 }
 
-export function listProjectAttachments(sessionId: string, project: string, query: string) {
-  return invoke<string[]>('list_project_attachments', { sessionId, project, query });
+export function listProjectAttachments(sessionId: string, project: string, query: string, exactName?: boolean) {
+  return invoke<string[]>('list_project_attachments', { sessionId, project, query, exactName });
 }
 
 export async function attachProjectFile(sessionId: string, project: string, path: string, documents: boolean) {
@@ -616,6 +617,7 @@ export type ArtifactPreview = { revision?: string } & (
   | { kind: 'table'; sheets: { name: string; rows: string[][] }[]; truncated: boolean }
   | { kind: 'document'; paragraphs: { text: string; heading: number }[] }
   | { kind: 'editable_document'; document: EditableDocument; read_only: boolean }
+  | { kind: 'pdf'; data: string; text: string }
   | { kind: 'media'; media_type: string; data: string }
   | { kind: 'unavailable'; message: string });
 

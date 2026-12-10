@@ -51,6 +51,9 @@ pub use communication::TaskMode;
 pub use web_evidence::WebCitation;
 pub use web_output::wants_web_preview;
 mod workspace;
+mod project_processes;
+mod system_diagnostics;
+mod diagnostic_service;
 mod worktree_reviews;
 
 pub use anthropic::{ANTHROPIC_BASE_URL, AnthropicProvider};
@@ -77,6 +80,7 @@ pub use subagent::{SubagentEvent, SubagentOutcome};
 pub use tool_result::ToolStatus;
 pub use usage::{RateLimits, ResponseUsage};
 pub use web_search::{WebSearch, WebSearchMode};
+pub use project_processes::ProjectProcesses;
 pub use workspace::{DiffLineAnchor, DiffSource, Workspace, WorkspaceChange, WorktreeDiff};
 pub use worktree_reviews::{ReviewStore, WorktreeReview, create_session_worktree, remove_clean_session_worktree};
 
@@ -321,6 +325,7 @@ pub enum Event {
         name: String,
         input: String,
     },
+    ToolOutput { id: String, stream: String, text: String },
     ToolFinished {
         id: String,
         name: String,
@@ -440,6 +445,12 @@ pub struct Permission {
 }
 
 pub trait Host: Send + Sync {
+    fn system_diagnostics_available(&self) -> bool { false }
+
+    fn project_process_scope(&self) -> Option<(&ProjectProcesses, &str)> {
+        None
+    }
+
     fn can_open_local_folder(&self) -> bool {
         false
     }
@@ -762,6 +773,12 @@ pub async fn run_session(
     let mut preview_prompt = preview_request.map(|_| input.prompt.clone());
     let mut preview_publication = web_output::Publication::Pending;
     let mut tools = workspace.map(|_| tool_specs()).unwrap_or_default();
+    if workspace.is_some() && !background && !extensions.chat_only && !input.plan && host.project_process_scope().is_some() {
+        tools.extend(project_processes::specs());
+    }
+    if !background && !extensions.chat_only && !input.plan && host.system_diagnostics_available() {
+        tools.push(system_diagnostics::spec());
+    }
     if draft_reader.is_some() {
         tools.push(ToolSpec {
             name: "read_artifact",
@@ -1209,11 +1226,16 @@ pub async fn run_session(
         let requested_images = image_allowed && !has_files && image_search::requests_image_search(latest_user);
         let hold_image_draft = image_first && !turn_images.displayed;
         let requested_document = result_routing && output_choice.is_none() && !has_files && document_tools::requests_editable_document(latest_user);
-        let requested_pages = web_evidence::requested_public_pages(latest_user);
+        let service_diagnostics = !background && !extensions.chat_only && !input.plan && host.system_diagnostics_available()
+            && diagnostic_service::is_reachability_request(latest_user);
+        if service_diagnostics {
+            deferred.automatic(system_diagnostics::TOOL, "service reachability was requested", &mut tools, latest_user, host);
+        }
+        let requested_pages = if service_diagnostics { Vec::new() } else { web_evidence::requested_public_pages(latest_user) };
         let requested_page = requested_pages.iter().any(|url| !routes.attempted_page(url));
         let allow_search_candidate = !requested_page && web_evidence::requests_search_evidence(latest_user);
         let current_public_fact = web_evidence::asks_for_current_public_fact(latest_user);
-        let needs_lookup = routing_enabled
+        let needs_lookup = routing_enabled && !service_diagnostics
             && (requested_page || (!routes.lookup_attempted && extensions.web_search.is_some()
                 && !extensions.web_search_disabled
                 && current_public_fact));
@@ -1634,12 +1656,12 @@ pub async fn run_session(
                 "\nRuntime observed {count} unsuccessful outcomes for the same tool and arguments in the current request. {next_step}"
             ));
         }
-        if let Some(left) = provider.remaining()
-            && let Some(Message::System(system)) = request.first_mut()
-        {
-            system.push_str(&format!(
-                "\nThe user set a model request budget. {left} requests remain including this one, shared with subagents, checks and context summaries. Preserve useful evidence and the next unfinished step."
-            ));
+        if let Some(Message::System(system)) = request.first_mut() {
+            if let Some(left) = provider.remaining() {
+                system.push_str(&format!(
+                    "\nThe user set a model request budget. {left} requests remain including this one, shared with subagents, checks and context summaries. Preserve useful evidence and the next unfinished step."
+                ));
+            }
             if let Some(time) = provider.time_remaining() {
                 system.push_str(&format!(" Model requests can start for another {} seconds.", time.as_secs()));
             }
@@ -1978,7 +2000,10 @@ pub async fn run_session(
             }
         }
         let completion_pending = reply.calls.is_empty() && preview_prompt.is_none()
-            && workspace.is_some_and(|workspace| completion_gate.needs_check(workspace));
+            && match workspace {
+                Some(workspace) => completion_gate.needs_final_check(workspace, &cancel).await,
+                None => false,
+            };
         if completion_pending {
             if remaining > 0 && completion_gate.request_retry() {
                 check_before_final = true;
@@ -2149,9 +2174,6 @@ pub async fn run_session(
         let mut repair_result = None;
         let mut visual_complete = false;
         let mut sourced_card_complete = false;
-        let mut completed_phase = None;
-        let mut failed_phase = false;
-        let mut phase_explained = false;
 
         while let Some(call) = calls.next() {
             if let Some(log) = &mut recovery {
@@ -2649,26 +2671,49 @@ pub async fn run_session(
                     read()
                 }
                 .map_err(ToolFailure::from)
+            } else if call.name == system_diagnostics::TOOL {
+                system_diagnostics::execute(workspace, &call, latest_user_message(&messages).0, &cancel).await
+            } else if project_processes::handles(&call.name)
+                && let Some(workspace) = workspace
+            {
+                project_processes::execute(workspace, &call, host, &cancel).await
             } else if call.name == "run_check"
                 && let Some(workspace) = workspace
             {
                 let before = completion_gate.before_check(workspace, &call);
-                let review_version = if review_required && before.is_some() {
+                let version_before = if verify_code_completion || (review_required && before.is_some()) {
                     workspace.review_version(&cancel).await
                 } else {
                     None
                 };
                 let reuse = context.compacted_this_turn() || code_journal.as_ref().is_some_and(code_journal::Journal::resumed);
                 let result = check_results.run(workspace, &call, host, &cancel, &current_input, reuse).await;
+                let version_after = if version_before.is_some() {
+                    workspace.review_version(&cancel).await
+                } else {
+                    None
+                };
+                let changed = matches!((&version_before, &version_after), (Some(old), Some(new)) if old != new);
+                if verify_code_completion && changed {
+                    completion_gate.command_changed();
+                    review_check = None;
+                }
+                let before = before.filter(|_| !changed);
                 match &result {
                     Ok(output) => completion_gate.checked(workspace, &call, before, ToolStatus::Succeeded, output),
                     Err(failure) => completion_gate.checked(workspace, &call, before, failure.status, &failure.detail),
                 }
-                if let Some(version) = review_version {
+                let unchanged = version_before.is_some() && version_before == version_after;
+                if unchanged && let Ok(output) = &result && output.starts_with("exit status: 0\n")
+                    && before.is_some()
+                {
+                    completion_gate.record_command_receipt(workspace, version_before.clone());
+                }
+                if review_required && before.is_some() && let Some(version) = version_before {
                     if let Ok(output) = &result
                         && output.starts_with("exit status: 0\n")
                         && completion_gate.confirmed(workspace)
-                        && workspace.review_version(&cancel).await.as_deref() == Some(version.as_str())
+                        && unchanged
                     {
                         review_check = Some(independent_review::VerifiedCheck {
                             input: current_input.clone(), version,
@@ -2752,27 +2797,6 @@ pub async fn run_session(
             {
                 workspace.and_then(|workspace| requested_handoff(prompt, workspace, &call))
             } else { None };
-            if !background {
-                if call.name == communication::USER_MESSAGE && status == ToolStatus::Succeeded {
-                    phase_explained = true;
-                }
-                let phase = match call.name.as_str() {
-                    "read_file" => Some(("Чтение файлов завершено.", "Finished reading files.")),
-                    "web_search" => Some(("Поиск источников завершён.", "Finished searching for sources.")),
-                    "web_read" => Some(("Чтение источников завершено.", "Finished reading sources.")),
-                    "replace_text" => Some(("Правки внесены.", "Applied the edits.")),
-                    "run_check" => Some(("Команда проверки завершилась.", "The check command finished.")),
-                    _ => None,
-                };
-                if let Some(phase) = phase {
-                    if status == ToolStatus::Succeeded {
-                        completed_phase = Some(phase);
-                    } else {
-                        failed_phase = true;
-                    }
-                }
-            }
-
             host.emit(Event::ToolFinished {
                 id: call.id.clone(),
                 name: call.name,
@@ -2787,7 +2811,6 @@ pub async fn run_session(
             }
 
             if let Some(path) = checkpoint {
-                phase_explained = true;
                 let text = handoff_checkpoint(provider, prompt, &path, &result, &cancel).await?;
                 host.emit(Event::UserMessage { text });
                 handoff_checkpoint_for = Some(current_input.clone());
@@ -2817,17 +2840,6 @@ pub async fn run_session(
             repairs.clear();
             remaining = MODEL_REQUESTS;
             continue;
-        }
-        if !phase_explained && !terminal_card_batch {
-            let update = if failed_phase {
-                Some(("Одна из операций не удалась. Подробности есть в журнале действий.",
-                    "An operation failed. The activity log has details."))
-            } else {
-                completed_phase
-            };
-            if let Some((ru, en)) = update {
-                host.emit(Event::Progress { text: if russian_reply { ru } else { en }.into() });
-            }
         }
         if let Some(answer) = skill_review_answer {
             host.emit(Event::Text { text: answer.text.clone() });
@@ -3025,9 +3037,14 @@ fn tool_specs() -> Vec<ToolSpec> {
             },"required":["path"],"additionalProperties":false}),
         },
         ToolSpec {
+            name: "check_project_commands",
+            description: "Check whether named command-line programs are available to run in this project. This only looks them up on the same PATH as run_check.",
+            schema: json!({"type":"object","properties":{"names":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","maxLength":80}}},"required":["names"],"additionalProperties":false}),
+        },
+        ToolSpec {
             name: "run_check",
-            description: "Request permission to run a project check or test. Supply the executable and literal arguments separately, without shell syntax. Continue with the recorded result when the same pytest command already passed and its inputs are unchanged.",
-            schema: json!({"type":"object","properties":{"executable":{"type":"string"},"args":{"type":"array","items":{"type":"string"}}},"required":["executable","args"],"additionalProperties":false}),
+            description: "Request permission to run a project check or test. Supply the executable and literal arguments separately, without shell syntax. For long-running checks set timeout_seconds. If needed, supply bounded text as stdin, which closes after writing. Output is available during execution, and the final result includes the exit status. Continue with the recorded result when the same pytest command already passed and its inputs are unchanged.",
+            schema: json!({"type":"object","properties":{"executable":{"type":"string"},"args":{"type":"array","items":{"type":"string"}}, "timeout_seconds":{"type":"integer","minimum":1,"maximum":3600,"description":"Defaults to 60."},"stdin":{"type":"string","maxLength":8192,"description":"Optional text piped to the command before EOF."}},"required":["executable","args"],"additionalProperties":false}),
         },
     ]
 }
@@ -3036,6 +3053,56 @@ fn tool_specs() -> Vec<ToolSpec> {
 mod tests {
     use super::*;
     use std::{collections::VecDeque, sync::Mutex};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn code_turn_discovers_and_runs_a_project_command_with_live_output() {
+        #[derive(Default)]
+        struct CommandHost(Mutex<Vec<Event>>);
+        impl Host for CommandHost {
+            fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
+            async fn approve(&self, permission: Permission) -> bool {
+                assert!(permission.details.contains("Timeout: 120 seconds"));
+                assert!(permission.details.contains("command input"));
+                true
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        std::fs::write(workspace.path().join("check.sh"), "cat; exit 7").unwrap();
+        let action = |name: &str, arguments: Value| Reply {
+            calls: vec![ToolCall { id: name.into(), name: name.into(), arguments: arguments.to_string() }],
+            ..Reply::default()
+        };
+        let provider = ScriptedProvider::new([
+            action("check_project_commands", json!({"names":["sh","annacode-fixture-uninstalled"]})),
+            action("run_check", json!({"executable":"sh","args":["check.sh"],"timeout_seconds":120,"stdin":"command input"})),
+            Reply { text: "The project check exited with code 7.".into(), ..Reply::default() },
+        ]);
+        let host = CommandHost::default();
+        let turn = run_session(
+            &provider, Some(&workspace), &[],
+            TurnInput { id: "project-command".into(), prompt: "Run the fixture project check and report its result.".into(), plan: false },
+            &host, CancellationToken::new(), Extensions::default(),
+        ).await.unwrap();
+        assert!(turn.messages.iter().any(|message| matches!(message, Message::Tool { id, result }
+            if id == "check_project_commands" && result.contains(r#""available":true"#) && result.contains(r#""available":false"#))));
+        let events = host.0.lock().unwrap();
+        let live = events.iter().position(|event| matches!(event,
+            Event::ToolOutput { id, stream, text } if id == "run_check" && stream == "stdout" && text.contains("command input")
+        )).unwrap();
+        let finished = events.iter().position(|event| matches!(event,
+            Event::ToolFinished { id, status: ToolStatus::Failed, result, .. } if id == "run_check" && result.contains("exit status: 7")
+        )).unwrap();
+        assert!(live < finished);
+        assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+            if reply.text == "The project check exited with code 7."));
+
+        assert!(!events.iter().any(|event| matches!(event,
+            Event::Progress { text } if text == "An operation failed. The activity log has details."
+        )));
+    }
 
     struct StandaloneProvider;
     impl Provider for StandaloneProvider {
@@ -4141,6 +4208,11 @@ mod tests {
         for (case, expected, reads) in [
             ("pass", "Current check passed.", 1),
             ("repair", "Current check passed.", 2),
+            ("shell-pass", "Current check passed.", 2),
+            ("shell-fail", "no confirmed successful check", 1),
+            ("shell-only", "no confirmed successful check", 1),
+            ("shell-check-edits", "no confirmed successful check", 2),
+            ("shell-after-check", "no confirmed successful check", 3),
             ("decline", "remain unverified", 1),
             ("fail", "the check did not pass", 1),
             ("zero", "no confirmed successful check", 1),
@@ -4160,7 +4232,7 @@ exit 1
                 "zero" => "#!/bin/sh
 printf 'no tests ran\n'
 ",
-                "stale" => "#!/bin/sh
+                "stale" | "shell-check-edits" => "#!/bin/sh
 printf 'Changed after check' > note.txt
 printf '1 passed\n'
 ",
@@ -4174,16 +4246,29 @@ printf '1 passed\n'
                 calls: vec![ToolCall { id: name.into(), name: name.into(), arguments: arguments.to_string() }],
                 ..Reply::default()
             };
-            let mut replies = vec![
-                tool("read_file", json!({"path":"note.txt"})),
-                tool("replace_text", json!({"path":"note.txt","before":"Old","after":"New"})),
-                Reply { text: "PREMATURE DONE".into(), ..Reply::default() },
-            ];
-            if case != "no-check" {
-                replies.push(tool("run_check", json!({"executable":"env","args":[runner,"-m","pytest"]})));
+            let pytest = || tool("run_check", json!({"executable":"env","args":[runner,"-m","pytest"]}));
+            let shell_edit = |script: &str| tool("run_check", json!({"executable":"sh","args":["-c",script]}));
+            let mut replies = if case.starts_with("shell-") {
+                vec![shell_edit(if case == "shell-fail" {
+                    "printf New > note.txt; exit 7"
+                } else {
+                    "printf New > note.txt"
+                })]
+            } else {
+                vec![
+                    tool("read_file", json!({"path":"note.txt"})),
+                    tool("replace_text", json!({"path":"note.txt","before":"Old","after":"New"})),
+                ]
+            };
+            if case == "shell-after-check" {
+                replies.extend([pytest(), shell_edit("printf Later > second.txt")]);
+            }
+            replies.push(Reply { text: "PREMATURE DONE".into(), ..Reply::default() });
+            if !matches!(case, "no-check" | "shell-only" | "shell-fail" | "shell-after-check") {
+                replies.push(pytest());
                 if case == "repair" {
                     replies.push(tool("replace_text", json!({"path":"note.txt","before":"New","after":"Fixed"})));
-                    replies.push(tool("run_check", json!({"executable":"env","args":[runner,"-m","pytest"]})));
+                    replies.push(pytest());
                 }
             }
             replies.push(Reply { text: "Current check passed.".into(), ..Reply::default() });
@@ -4198,7 +4283,7 @@ printf '1 passed\n'
             assert!(host.events.lock().unwrap().iter().all(|event|
                 !matches!(event, Event::Text { text } if text.contains("PREMATURE DONE"))), "{case}");
             assert_eq!(host.checks.load(Ordering::SeqCst), reads, "{case}");
-            assert_eq!(turn.paused, !matches!(case, "pass" | "repair"), "{case}");
+            assert_eq!(turn.paused, !matches!(case, "pass" | "repair" | "shell-pass"), "{case}");
         }
     }
 

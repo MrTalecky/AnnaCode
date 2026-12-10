@@ -338,6 +338,7 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
       <div className="trace-tool-body">
         <small className="trace-call-id"><code>{step.name}</code>{step.callId && <> · <code>{step.callId}</code></>}</small>
         <strong>Arguments</strong><pre>{step.input}</pre>
+        {step.commandOutput && <><strong>{step.result === undefined ? 'Live command output' : 'Output before stop'}</strong><pre>{step.commandOutput}</pre></>}
         {step.result !== undefined && <><strong>Result{step.finishedAt === undefined ? '' : ` · ${formatDuration(step.finishedAt - step.at)}`}</strong>{evidence ?? <pre>{step.result}</pre>}</>}
       </div>
     </details>;

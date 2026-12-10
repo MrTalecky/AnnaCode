@@ -6,6 +6,8 @@ use crate::{ToolCall, ToolStatus, Workspace, workspace::Check};
 pub(crate) struct Gate {
     paths: BTreeSet<String>,
     receipt: Option<u64>,
+    command_edits: bool,
+    command_receipt: Option<String>,
     task: Option<String>,
     retry_used: bool,
     state: State,
@@ -27,12 +29,13 @@ impl Gate {
         }
         self.task = Some(task.into());
         self.receipt = None;
+        self.command_receipt = None;
         self.retry_used = false;
         self.state = State::Missing;
     }
 
     pub fn has_edits(&self) -> bool {
-        !self.paths.is_empty()
+        self.command_edits || !self.paths.is_empty()
     }
 
     pub fn edited(&mut self, call: &ToolCall) {
@@ -42,6 +45,32 @@ impl Gate {
             self.paths.insert(path);
             self.receipt = None;
             self.state = State::Missing;
+        }
+    }
+
+    pub fn command_changed(&mut self) {
+        self.command_edits = true;
+        self.receipt = None;
+        self.command_receipt = None;
+        self.state = State::Missing;
+    }
+
+    pub fn record_command_receipt(&mut self, workspace: &Workspace, version: Option<String>) {
+        if self.command_edits {
+            self.command_receipt = version.filter(|_| self.confirmed(workspace));
+        }
+    }
+
+    pub async fn needs_final_check(&self, workspace: &Workspace, cancel: &tokio_util::sync::CancellationToken) -> bool {
+        if self.needs_check(workspace) {
+            return true;
+        }
+        if !self.command_edits {
+            return false;
+        }
+        match &self.command_receipt {
+            Some(version) => workspace.review_version(cancel).await.as_ref() != Some(version),
+            None => true,
         }
     }
 

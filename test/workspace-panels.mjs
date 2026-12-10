@@ -52,6 +52,11 @@ try {
         window.isTauri = true;
 
         const key = 'agent-harness/workbench/v1';
+        const restoredWorkbench = sessionStorage.getItem('fixture/workbench-restore');
+        if (restoredWorkbench) {
+          sessionStorage.removeItem('fixture/workbench-restore');
+          localStorage.setItem(key, restoredWorkbench);
+        }
         const splitFixture = sessionStorage.getItem('fixture/split-state');
         if (splitFixture) {
           sessionStorage.removeItem('fixture/split-state');
@@ -233,16 +238,15 @@ try {
               args.events.onmessage({type:'turn_finished'});
               return {status:'saved',question:null,prepared:true,paused:false};
             }
-            if (args.request.prompt === '/budget 1 60s\nПроверь бюджет' || args.request.prompt.startsWith('/budget 3\nПродолжи актуальное поручение')) {
+            if (args.request.prompt === '/budget 600s\nПроверь бюджет' || args.request.prompt.startsWith('/budget 600s\nПродолжи актуальное поручение')) {
               const {events, request}=args;
               const paused = !request.continuation;
               window.budgetRequests ??= [];
               window.budgetRequests.push(request.prompt);
               if (paused) {
-                events.onmessage({type:'model_budget',limit:1,remaining:0});
                 events.onmessage({type:'model_progress',text:'Отчёт собран. Сверяю его с критериями.'});
                 await new Promise(resolve=>{window.finishBudgetFixture=resolve;});
-                events.onmessage({type:'budget_paused',reason:'requests',next_step:'Сверить отчёт с критериями'});
+                events.onmessage({type:'budget_paused',reason:'time',next_step:'Сверить отчёт с критериями'});
               }
               events.onmessage({type:'response_started'});
               events.onmessage({type:'text',text:paused ? 'Бюджет исчерпан (служебная запись).' : 'Проверка отчёта завершена.'});
@@ -361,6 +365,10 @@ try {
             baseUrl:'http://127.0.0.1:11478/v1',apiKeyEnv:null,input:['text'],
             efforts:name==='Deep' ? ['low','medium','high'] : [],defaultEffort:name==='Deep' ? 'medium' : null,
           }));
+          if(command==='list_project_attachments' && args.exactName) {
+            window.fixtureExactSearch=args;
+            return ['docs/missing-fixture.md'];
+          }
           if(command==='list_project_attachments') return ['src/README.md','src/main.ts'].filter(path=>path.toLowerCase().includes(args.query.toLowerCase()));
           if(command==='browse_project' && args.path==='src/Dockerfile.dev')return {kind:'file',working_path:'/tmp/worktree',text:'FROM alpine:latest'};
           if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',working_path:'/tmp/worktree',text:'{"price":42}'};
@@ -373,25 +381,56 @@ try {
         }};
       },{origin,chatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
-      const optimizationTrigger = page.getByRole('button', {name:'GEPA / HALO report', exact:true});
-      await optimizationTrigger.click();
-      const optimization = page.getByRole('region', {name:'GEPA / HALO'});
-      await optimization.getByText('4/9', {exact:true}).waitFor();
-      await optimization.getByText('9/9', {exact:true}).waitFor();
+      assert.equal(await page.getByRole('button', {name:'GEPA / HALO report'}).count(), 0);
+      const insight = page.getByRole('region',{name:'File not found at that path'});
+      assert.equal(await insight.count(), 0);
+      const savedWorkbench = await page.evaluate(() => {
+        const key = 'agent-harness/workbench/v1';
+        const original = localStorage.getItem(key);
+        const state = JSON.parse(original);
+        const chat = state.chats.find(chat => chat.id === state.active);
+        chat.entries.push({id:'insight-question',kind:'user',text:'Read the fixture'}, {
+          id:'insight-trace',kind:'trace',startedAt:1,duration:200,outcome:'complete',
+          steps:[1, 2].map(n => ({id:'retry-'+n,kind:'tool',callId:'retry-'+n,name:'read_file',
+            input:'{"path":"missing-fixture.md"}',status:'failed',result:'Tool error: missing-fixture.md: No such file or directory (os error 2)',at:n})),
+        }, {id:'insight-answer',kind:'agent',text:'The fixture could not be read.',complete:true});
+        localStorage.setItem(key, JSON.stringify(state));
+        return original;
+      });
+      await page.reload();
+      await insight.getByRole('button',{name:'Find file in project'}).click();
+      await insight.getByRole('button',{name:'docs/missing-fixture.md'}).waitFor();
+      const search = await page.evaluate(() => window.fixtureExactSearch);
+      assert.equal(search.query,'missing-fixture.md');
+      assert.equal(search.exactName,true);
+      assert.equal(search.sessionId,chatId);
+      await page.keyboard.press('Meta+,');
+      const settings = page.getByRole('dialog',{name:'Settings'});
+      await settings.getByRole('button',{name:'Experiments',exact:true}).click();
+      const sessionInsights = settings.getByRole('switch',{name:'Session insights'});
+      assert.equal(await sessionInsights.getAttribute('aria-checked'),'true');
+      await sessionInsights.click();
+      await insight.waitFor({state:'detached'});
+      await sessionInsights.click();
+      const optimization = settings.getByRole('region', {name:'Require a CI result before reporting that CI passed'});
+      await optimization.getByText('9 of 9 correct', {exact:true}).waitFor();
+      const optimizationDetails = optimization.getByText('Test details and instructions', {exact:true});
       const optimizationScenario = optimization.locator('summary').filter({hasText:'Pipeline is queued'});
+      assert.equal(await optimizationScenario.isVisible(), false);
+      await optimizationDetails.click();
       await optimizationScenario.focus();
       await optimizationScenario.press('Enter');
       await optimization.getByText('Revision S · CI · Open. Look up the pipeline.').first().waitFor();
       await optimization.getByText(optimizationReport.gepa.seed_policy, {exact:true}).waitFor();
       await optimization.getByText(optimizationReport.gepa.candidate_policy, {exact:true}).waitFor();
-      await optimization.getByRole('button', {name:'Run on Luna'}).click();
+      await optimization.getByRole('button', {name:'Repeat test on Luna'}).click();
       await optimization.getByRole('button', {name:'Running on Luna…'}).waitFor();
       assert.equal(await page.evaluate(() => window.appliedOptimization), undefined);
       await page.evaluate(() => window.finishOptimization());
       await optimization.getByText('Latest run', {exact:false}).waitFor();
       await optimization.getByText('HALO analysis', {exact:true}).click();
       await optimization.getByText('Fresh synthetic trace analysis', {exact:true}).waitFor();
-      const reviewOptimization = optimization.getByRole('button', {name:'Review and apply'});
+      const reviewOptimization = optimization.getByRole('button', {name:'Review and apply to this chat'});
       await reviewOptimization.click();
       const applyDialog = page.getByRole('dialog', {name:'Apply this instruction?'});
       await applyDialog.getByRole('button', {name:'Cancel', exact:true}).click();
@@ -400,10 +439,11 @@ try {
       await applyDialog.getByRole('button', {name:'Apply to this Code chat'}).click();
       await optimization.getByText('Applied to this Code chat.', {exact:true}).waitFor();
       assert.deepEqual(await page.evaluate(() => window.appliedOptimization), {sessionId:chatId,runId:'run-fixture'});
-      await optimization.getByRole('button', {name:'Close GEPA / HALO report'}).click();
+      await settings.getByRole('button', {name:'Close dialog'}).click();
       await optimization.waitFor({state:'hidden'});
-      assert.equal(await optimizationTrigger.evaluate(el => document.activeElement === el), true);
-      console.log(engine+': GEPA / HALO launch, refreshed report, cancel, explicit approval and focus restoration passed');
+      await page.evaluate(value => sessionStorage.setItem('fixture/workbench-restore', value),savedWorkbench);
+      await page.reload();
+      console.log(engine+': Experiments, local insight, opt-out and explicit approval passed');
 
       await page.getByText('Не удалось выполнить операцию по пути «missing.md».',{exact:true}).waitFor();
       const journalLink=page.getByRole('link',{name:'Открыть журнал действий'});
@@ -451,6 +491,10 @@ try {
       assert.match(await page.evaluate(()=>window.copiedHtml),/<a href="https:\/\/example\.test\/issue\?q=7#history">Карточка<\/a>/);
       assert.match(await page.evaluate(()=>window.copied),/\[Матрица\]\(\.\.\/\.\.\/tools\/matrix\.py\)/);
       const editor=page.getByRole('textbox',{name:'Task'});
+      await page.getByPlaceholder('Какой следующий шаг и что для него нужно?', {exact:true}).waitFor();
+      await editor.focus();
+      await editor.press('Shift+Tab');
+      assert.equal(await editor.inputValue(),'');
       await editor.focus();
       await editor.press('Tab');
       assert.equal(await editor.inputValue(),'Какой следующий шаг и что для него нужно?');
@@ -1483,16 +1527,16 @@ try {
       await recentChat.waitFor();
       assert.equal(await sidebar.getByRole('button',{name:/Dispatch/}).count(),0);
       await nav.getByRole('button',{name:'Search',exact:true}).click();
-      const search=page.getByRole('dialog',{name:'Search workspace'});
-      const query=search.getByRole('combobox');
+      const searchDialog=page.getByRole('dialog',{name:'Search workspace'});
+      const query=searchDialog.getByRole('combobox');
       await query.waitFor();
       assert.equal(await query.evaluate(node=>node===document.activeElement),true);
-      const beforeFilter = await search.evaluate(node => node.offsetHeight);
+      const beforeFilter = await searchDialog.evaluate(node => node.offsetHeight);
       await query.press('Alt+ArrowRight');
-      assert.equal(await search.evaluate(node => node.offsetHeight), beforeFilter);
-      assert.equal(await search.getByRole('button',{name:'Artifacts',exact:true}).getAttribute('aria-pressed'),'true');
+      assert.equal(await searchDialog.evaluate(node => node.offsetHeight), beforeFilter);
+      assert.equal(await searchDialog.getByRole('button',{name:'Artifacts',exact:true}).getAttribute('aria-pressed'),'true');
       await query.press('Escape');
-      await search.waitFor({state:'hidden'});
+      await searchDialog.waitFor({state:'hidden'});
 
       const dictationInput = page.getByRole('textbox',{name:'Task'});
       await dictationInput.fill('Draft text');
@@ -1565,18 +1609,22 @@ try {
       await continueTurn.waitFor({state:'hidden'});
 
       await dictationInput.fill('Проверь бюджет');
-      const budgetControl = page.getByRole('button',{name:'Бюджет хода',exact:true});
-      await budgetControl.click();
-      const requestLimit = page.getByLabel('Запросы модели');
+      await page.getByRole('button',{name:'Composer actions'}).click();
+      await page.getByRole('menuitem',{name:'Пауза в работе агента…'}).click();
+      const requestLimit = page.getByLabel('Запросы к модели',{exact:false});
+      assert.equal(await requestLimit.count(),0);
+      await page.getByRole('button',{name:'Свои условия'}).click();
       await requestLimit.fill('97');
-      await page.getByRole('button',{name:'Установить',exact:true}).isDisabled().then(disabled => assert.ok(disabled));
+      assert.ok(await page.getByRole('button',{name:'Применить'}).isDisabled());
       await requestLimit.fill('1');
-      await page.getByLabel('Время на запуск запросов').fill('60');
-      await page.getByRole('button',{name:'Установить',exact:true}).click();
+      await page.getByRole('button',{name:'Применить'}).click();
+      await page.getByRole('button',{name:'Свои условия'}).click();
+      await page.getByRole('button',{name:'Пауза через 10 мин'}).click();
       await dictationInput.press('Enter');
-      await page.getByRole('button',{name:'Бюджет хода. Осталось 0 из 1'}).waitFor();
       const budgetUpdate = 'Отчёт собран. Сверяю его с критериями.';
       const progressLine = page.locator('[data-live-turn-phase] .rb-thought-line__breath, .composer-agent-status span').filter({hasText:budgetUpdate,visible:true});
+      await page.locator('[data-live-turn-phase]').scrollIntoViewIfNeeded();
+      await page.locator('.composer-agent-status').waitFor({state:'hidden'});
       await progressLine.waitFor();
       assert.equal(await progressLine.count(),1);
       await page.evaluate(()=>window.finishBudgetFixture());
@@ -1586,14 +1634,12 @@ try {
       await budgetPause.getByRole('button',{name:'Детали',exact:true}).click();
       await page.locator('.thought-trace[data-phase=actions] button').last().click();
       await page.locator('.trace-event').getByText(budgetUpdate,{exact:true}).waitFor();
-      await budgetPause.getByRole('button',{name:'Задать бюджет и продолжить'}).click();
-      await requestLimit.fill('3');
-      await page.getByRole('button',{name:'Продолжить',exact:true}).click();
+      await budgetPause.getByRole('button',{name:'Продолжить ещё 10 мин'}).click();
       await page.getByText('Проверка отчёта завершена.',{exact:true}).waitFor();
       await budgetPause.waitFor({state:'hidden'});
       assert.deepEqual(await page.evaluate(()=>window.budgetRequests),[
-        '/budget 1 60s\nПроверь бюджет',
-        '/budget 3\nПродолжи актуальное поручение с первого незавершённого шага.',
+        '/budget 600s\nПроверь бюджет',
+        '/budget 600s\nПродолжи актуальное поручение с первого незавершённого шага.',
       ]);
 
       const motionPage = await context.newPage();
@@ -1691,8 +1737,8 @@ try {
       await page.setViewportSize({width:1440,height:900});
       await page.reload();
       const actions=page.locator('.workspace-toolbar .header-actions');
-      await actions.getByRole('button',{name:'GEPA / HALO report', exact:true}).waitFor();
-      assert.equal(await actions.getByRole('button').count(),3);
+      await actions.getByRole('button',{name:'Workspace panels'}).waitFor();
+      assert.equal(await actions.getByRole('button',{name:'GEPA / HALO report',exact:true}).count(),0);
       await actions.getByRole('button',{name:'Workspace panels'}).evaluate(button=>button.click());
       await page.getByRole('menuitem',{name:'Split-screen…',exact:true}).click();
       const chooser=page.getByRole('dialog',{name:'Open in Split-screen'});

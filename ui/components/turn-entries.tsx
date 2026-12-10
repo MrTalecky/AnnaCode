@@ -1,8 +1,9 @@
+import { MissingFileCard } from './missing-file-card';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowDown, SquareArrowOutUpRight, BookOpen, Brain, CircleCheck, CircleX, CirclePause, FileText, FolderOpen, Globe, Paintbrush, PenLine, Shield, Terminal, Wrench } from 'lucide-react';
 import { liveTurnPhase } from '../activity-phases';
 import { folderName, type Entry, type LiveChat } from '../sessions';
-import { fileAction, isEmptyReplyError, traceExtension, type TraceStep } from '../activity-trace';
+import { fileAction, isEmptyReplyError, traceExtension, type TraceEntry, type TraceStep } from '../activity-trace';
 import { ChatContextChip } from './chat-context-chip';
 import ThoughtLine from './react-bits/ThoughtLine';
 import { TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from './shadcn/trace';
@@ -105,7 +106,33 @@ function unfinishedReply(prompt: string, steps: TraceStep[], details = '') {
   return result.filter(Boolean).join('\n\n');
 }
 
-export function TurnEntries({ code, entries, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { live?: LiveChat; code?: boolean; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
+function missingProjectFile(trace: TraceEntry) {
+  const repeats = new Map<string, number>();
+  const resolved = new Set<string>();
+  const otherCalls: string[] = [];
+  for (const step of trace.steps) {
+    if (step.kind !== 'tool' || !step.status) continue;
+    if (step.name !== 'read_file') {
+      if (/search|find|glob|grep|shell|terminal|run_check/i.test(step.name)) otherCalls.push(step.input);
+      continue;
+    }
+    const path = fileAction(step.name, step.input)?.path.replace(/^\.\//u, '');
+    if (!path || path.startsWith('/') || /[:\\\x00-\x1f]/u.test(path) || path.split('/').some(part => !part || part === '..')) continue;
+    const name = path.split('/').at(-1)!;
+    if (step.status === 'succeeded') {
+      resolved.add(name);
+      repeats.delete(path);
+    } else if (step.status === 'failed' && /No such file or directory \(os error 2\)$/u.test(step.result ?? '')) {
+      repeats.set(path, (repeats.get(path) ?? 0) + 1);
+    }
+  }
+  for (const [path, count] of repeats) {
+    const name = path.split('/').at(-1)!;
+    if (count >= 2 && !resolved.has(name) && !otherCalls.some(input => input.includes(name))) return { name, count };
+  }
+}
+
+export function TurnEntries({ code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   const journalPrefix = useId();
   const [openRequest, setOpenRequest] = useState<{ id: string }>();
   const output: ReactNode[] = [];
@@ -196,6 +223,12 @@ export function TurnEntries({ code, entries, render, onProjectLink, onChanges, o
     if (trace?.outcome === 'complete' && !hasResult && trace.steps.some(step => step.kind === 'model')
       && !trace.steps.some(step => step.kind === 'steering')) {
       output.push(renderFailure('silent-' + trace.id));
+    }
+    const missing = insights && onSearchFile && trace?.outcome === 'complete' && trace === latestTrace && turn[0] === latestPrompt
+      ? missingProjectFile(trace) : undefined;
+    if (missing && onSearchFile) {
+      output.push(<MissingFileCard key={trace!.id + activeWorkspace} {...missing} russian={russian}
+        onSearch={onSearchFile} onOpen={onProjectLink} journalLink={journalLink} />);
     }
     turn = [];
   }

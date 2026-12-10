@@ -1,4 +1,5 @@
-import { budgetPrompt } from './budget';
+import { listProjectAttachments } from './desktop';
+import { budgetPrompt, readBudget } from './budget';
 import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
 import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground, setScheduledWakeups, supportsScheduledWakeups } from './desktop';
@@ -8,13 +9,12 @@ import { CodeAuditCard } from './components/code-audit-card';
 import { codeAuditId, codeAuditReport, pendingAuditTasks, shouldShowCodeAudit } from './code-audit';
 import { PanelDivider } from './components/panel-divider';
 import { WorkspaceMark } from './components/workspace-mark';
-import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Play, SlidersHorizontal, X } from 'lucide-react';
+import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Play, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { cardMarkdown } from './chat-cards';
-import { OptimizationPanel } from './components/optimization-panel';
 import { SideChat, emptySideThread, type SideThread } from './components/side-chat';
 import { DetachedWorkspace, openWorkspaceWindow, returnWorkspaceWindow, type DockSession } from './components/detached-workspace';
 import { documentDraftKey, readDocumentDraft } from './document-drafts';
@@ -234,8 +234,6 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (changes) localStorage.setItem('annacode/open-project-panes', JSON.stringify(changes));
     else localStorage.removeItem('annacode/open-project-panes');
   }, [changes]);
-  const [optimizationChat, setOptimizationChat] = useState<string>();
-  const optimizationTrigger = useRef<HTMLButtonElement>(null);
   const [sideOpen, setSideOpen] = useState<string>();
   const [sideThreads, setSideThreads] = useState<Record<string, SideThread>>({});
   const sidePending = useRef(new Set<string>());
@@ -1526,7 +1524,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       return saved;
     }
     const started = performance.now();
-    let trace: TraceEntry = { id: background ? 'background-' + input.id : id(), kind: 'trace', startedAt: updatedAt, duration: 0, outcome: 'running', steps: [] };
+    let trace: TraceEntry = { id: background ? 'background-' + input.id : id(), conditions: readBudget(wirePrompt), kind: 'trace', startedAt: updatedAt, duration: 0, outcome: 'running', steps: [] };
     const initialTrace = trace;
     let detached = false;
     const registerInput = (current: Chat): Partial<Chat> => ({
@@ -1774,13 +1772,19 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             browserAt: usesBrowser ? at : undefined, fileAction: fileAction(event.name, event.input) });
           break;
         }
+        case 'tool_output': {
+          const entryId = tools.get(event.id);
+          updateTrace(trace.steps.map(step => step.kind === 'tool' && step.id === entryId
+            ? { ...step, commandOutput: ((step.commandOutput ?? '') + (event.stream === 'stderr' ? '[stderr] ' : '') + event.text).slice(-6000) } : step));
+          break;
+        }
         case 'tool_finished': {
           const entryId = tools.get(event.id);
           if (entryId) {
             if (trace.steps.some(step => step.kind === 'tool' && step.id === entryId && step.browserAt !== undefined))
               updateLive(chatId, { status: 'Running tool' });
             updateTrace(trace.steps.map(step => step.kind === 'tool' && step.id === entryId
-              ? { ...step, result: traceText(event.result), status: event.status, finishedAt: elapsed() } : step));
+              ? { ...step, result: traceText(event.result), commandOutput: event.status === 'succeeded' || /^Tool error: exit status: -?\d+\n/u.test(event.result) ? undefined : step.commandOutput, status: event.status, finishedAt: elapsed() } : step));
           }
           if (event.name === 'replace_text') void refreshDiff(chatId);
           break;
@@ -2030,14 +2034,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   }
 
   const dockAway = detached === chat.id;
-  const canShowOptimization = isTauri() && sessionVisible && !incognito;
-  const optimizationOpen = canShowOptimization && optimizationChat === chat.id;
-  function closeOptimization() {
-    setOptimizationChat(undefined);
-    optimizationTrigger.current?.focus();
-  }
   const workspacePanelOpen = (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
-  const showRightPanel = optimizationOpen || workspacePanelOpen;
+  const showRightPanel = workspacePanelOpen;
   async function detachDock() {
     if (!changesOpen || !chat.folder || !changes || dockTransfer.current) return;
     const file = localStorage.getItem('annacode/open-file/' + chat.id) ?? '';
@@ -2151,7 +2149,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
                 {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
-                <TurnEntries live={state} code={chat.mode === "code"} entries={chat.entries}
+                <TurnEntries live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={chat.entries}
                   onSwitchWorkspace={chat.mode === 'code' && !incognito && !chat.archived && !state.running && !picking && !question
                     ? async (folder, draft) => {
                       if (folder === (chat.worktree ?? chat.folder)) return;
@@ -2168,6 +2166,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                         append(chat.id, { id: id(), kind: 'error', text: String(error) });
                       }
                     } : undefined}
+                  onSearchFile={chat.mode === 'code' && chat.folder && !incognito && !chat.archived && !state.running
+                    ? name => listProjectAttachments(chat.id, (chat.worktree ?? chat.folder)!, name, true) : undefined}
                   activeWorkspace={chat.worktree ?? chat.folder}
                   onContinue={!incognito && !chat.archived && !state.running && !question && !workspaceHasTurn(chat) ? text => {
                     void submitTurn(chat, { id: id(), text }, 'continue');
@@ -2334,13 +2334,6 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           onClick={leaveIncognito}><X size={18} aria-hidden="true" /></Button>
       </header> : <>
       <WorkspaceToolbar chat={chat} data={chatMenu} onOpenProject={openProject}
-        reportAction={canShowOptimization ? <Button ref={optimizationTrigger}
-          className="toolbar-icon" variant="ghost" size="sm" aria-label="GEPA / HALO report"
-          title="GEPA / HALO report" aria-expanded={optimizationOpen}
-          aria-controls={optimizationOpen ? 'optimization-pilot-panel' : undefined}
-          onClick={() => optimizationOpen ? closeOptimization() : setOptimizationChat(chat.id)}>
-          <SlidersHorizontal size={16} aria-hidden="true" />
-        </Button> : undefined}
         codeActions={<>
           {canPreview && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Toggle preview" title="Toggle preview (⌘/Ctrl+Shift+P)"
             aria-pressed={devPreviewOpen} onClick={toggleDevPreview}><Play size={16} aria-hidden="true" />
@@ -2439,11 +2432,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           Return workspace
         </Button>
       </div>}
-      {optimizationOpen && <div className="changes-panel workspace-dock">
-        <OptimizationPanel key={chat.id} sessionId={chat.id} canApply={chat.mode === "code" && !!chat.folder && !chat.archived}
-          onClose={closeOptimization} />
-      </div>}
-      {workspacePanelOpen && <div className="changes-panel workspace-dock" hidden={optimizationOpen}>
+      {workspacePanelOpen && <div className="changes-panel workspace-dock">
       {(!combinedDock || dockAway) && dockPreview}
       {!hasProjectDock && sidePane}
       {hasProjectDock && <ChangesPanel preview={combinedDock ? dockPreview : undefined} sideChat={sidePane}

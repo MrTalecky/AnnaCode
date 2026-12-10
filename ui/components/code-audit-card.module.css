@@ -118,3 +118,9 @@ button.header:focus-visible { outline: 2px solid var(--accent); outline-offset: 
     85%, 100% { opacity: 0; transform: translateY(22px); }
   }
 }
+
+.recovery { padding: 0 var(--space-3) var(--space-3); display: grid; justify-items: start; gap: var(--space-2); }
+.recovery > :empty { display: none; }
+.recovery .task { margin: 0; }
+.recoveryResults { list-style: none; margin: 0; padding: 0; max-height: 12rem; overflow: auto; max-width: 100%; }
+.recoveryResults button { max-width: 100%; overflow-wrap: anywhere; text-align: start; }

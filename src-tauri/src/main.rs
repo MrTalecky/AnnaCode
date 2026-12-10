@@ -140,6 +140,7 @@ struct AppState {
     incognito: incognito::Incognito,
     previews: dev_preview::DevPreviews,
     scenarios: scenario_library::ScenarioLibrary,
+    project_processes: harness_core::ProjectProcesses,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -203,6 +204,7 @@ impl AppState {
             incognito: incognito::Incognito::default(),
             previews: dev_preview::DevPreviews::default(),
             scenarios,
+            project_processes: harness_core::ProjectProcesses::default(),
         })
     }
 
@@ -304,6 +306,15 @@ struct DesktopHost<'a> {
 }
 
 impl Host for DesktopHost<'_> {
+    fn system_diagnostics_available(&self) -> bool {
+        cfg!(target_os = "macos") && self.session.is_some_and(|(state, _)| !state.worker)
+    }
+
+    fn project_process_scope(&self) -> Option<(&harness_core::ProjectProcesses, &str)> {
+        let (state, session) = self.session?;
+        (!state.worker).then_some((&state.project_processes, session))
+    }
+
     fn save_browser_screenshot(&self, png_base64: &str) -> Option<String> {
         let (state, session) = self.session?;
         library::save_browser_screenshot(state, session, png_base64).ok()
@@ -543,8 +554,8 @@ fn assign_workspace(
     if registered && !store.projects.contains(path) {
         return Err("This project is unavailable.".into());
     }
-    if workspace_busy(&store.sessions, path)
-        && store.sessions.get(&session_id).and_then(Session::working_path) != Some(path)
+    if state.project_processes.busy_elsewhere(&session_id, path) || (workspace_busy(&store.sessions, path)
+        && store.sessions.get(&session_id).and_then(Session::working_path) != Some(path))
     {
         return Err("Another task is already using this workspace. Wait for it to finish.".into());
     }
@@ -556,6 +567,9 @@ fn assign_workspace(
     }
     if session.workspace.as_deref() == Some(path) {
         return Ok(path.display().to_string());
+    }
+    if state.project_processes.session_running(&session_id) {
+        return Err("Stop project commands in this chat before changing projects.".into());
     }
     if session.worktree.is_some() {
         return Err("Start a new session to change the project of a Git worktree.".into());
@@ -811,6 +825,9 @@ impl AppState {
                 .map_err(|error| format!("The saved Git worktree is unavailable at {}. {error}", worktree.display()))?;
         }
 
+        if archived && self.project_processes.session_running(session_id) {
+            return Err("Stop project commands in this chat before archiving it.".into());
+        }
         // Keep the entire session and its checkout in place, including the Git index.
         session.archived = archived;
         if let Err(error) = self.save(&store) {
@@ -911,6 +928,7 @@ impl AppState {
             }
             return Err(error);
         }
+        self.project_processes.stop_session(&session_id);
         self.previews.remove(&session_id);
         self.clear_session_files(&session_id)
     }
@@ -1177,7 +1195,8 @@ async fn execute_turn(
             .map(library::open_project_directory)
             .transpose()?;
         if let Some(workspace) = &workspace
-            && workspace_busy(sessions, workspace.path())
+            && (workspace_busy(sessions, workspace.path())
+                || state.project_processes.busy_elsewhere(&session_id, workspace.path()))
         {
             return Err("Another task is already using this workspace. Run it in a different folder or wait for that task.".into());
         }
@@ -1694,6 +1713,7 @@ fn cancel_turn(state: State<'_, AppState>, session_id: String, incognito: Option
     {
         cancel.cancel();
     }
+    state.project_processes.stop_session(&session_id);
 }
 
 #[tauri::command]

@@ -76,6 +76,7 @@ pub(super) async fn list_project_attachments(
     session_id: String,
     project: PathBuf,
     query: String,
+    exact_name: Option<bool>,
 ) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -83,7 +84,7 @@ pub(super) async fn list_project_attachments(
             let store = state.store.lock().expect("session state");
             project_workspace(&store, &session_id, &project)?.to_path_buf()
         };
-        search_project(&workspace, &query)
+        search_project(&workspace, &query, exact_name.unwrap_or(false))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -133,7 +134,7 @@ fn visible_project_entry(name: &str, directory: bool) -> bool {
         && !(directory && matches!(name, "node_modules" | "target" | "__pycache__"))
 }
 
-fn search_project(root: &Path, query: &str) -> Result<Vec<String>, String> {
+fn search_project(root: &Path, query: &str, exact_name: bool) -> Result<Vec<String>, String> {
     if !root.is_dir() || !root.canonicalize().is_ok_and(|path| path == root) {
         return Err("The project folder is unavailable.".into());
     }
@@ -157,13 +158,15 @@ fn search_project(root: &Path, query: &str) -> Result<Vec<String>, String> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if !visible_project_entry(&name, kind.is_dir()) {
+            let exact_file = exact_name && kind.is_file() && name.to_lowercase() == query
+                && !name.eq_ignore_ascii_case(".git") && !name.chars().any(char::is_control);
+            if !exact_file && !visible_project_entry(&name, kind.is_dir()) {
                 continue;
             }
             let relative = folder.join(&name);
             if kind.is_dir() {
                 pending.push_back(relative);
-            } else if kind.is_file() {
+            } else if kind.is_file() && (!exact_name || exact_file) {
                 let Some(path) = relative.to_str() else {
                     continue;
                 };
@@ -565,10 +568,12 @@ mod tests {
             fs::write(root.join(file), "content").unwrap();
         }
         assert_eq!(
-            search_project(&root, "данные").unwrap(),
+            search_project(&root, "данные", false).unwrap(),
             ["Данные.md", "docs/Данные old.md"]
         );
-        assert_eq!(search_project(&root, "src/main").unwrap(), ["src/main.rs"]);
+        assert_eq!(search_project(&root, ".env", true).unwrap(), [".env"]);
+        assert_eq!(search_project(&root, "данные.md", true).unwrap(), ["Данные.md"]);
+        assert_eq!(search_project(&root, "src/main", false).unwrap(), ["src/main.rs"]);
         assert_eq!(
             project_file(&root, Path::new("Данные.md")).unwrap(),
             root.join("Данные.md")
@@ -584,7 +589,7 @@ mod tests {
         {
             let outside = tempfile::NamedTempFile::new().unwrap();
             std::os::unix::fs::symlink(&outside, root.join("external.md")).unwrap();
-            assert!(search_project(&root, "external").unwrap().is_empty());
+            assert!(search_project(&root, "external", false).unwrap().is_empty());
             assert!(project_file(&root, Path::new("external.md")).is_err());
         }
 

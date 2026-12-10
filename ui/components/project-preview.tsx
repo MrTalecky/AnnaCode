@@ -105,31 +105,47 @@ export function ProjectHtmlPreview({ location }: { location: ProjectFileLocation
 }
 
 export function ProjectPdfPreview({ location }: { location: ProjectFileLocation }) {
+  return <PdfPreview {...location} />;
+}
+
+export function ArtifactPdfPreview({ data }: { data: string }) {
+  return <PdfPreview data={data} />;
+}
+
+type PdfSource = ProjectFileLocation & { data?: never }
+  | { data: string; sessionId?: never; project?: never; workingPath?: never; path?: never };
+
+function PdfPreview({ data, sessionId, project, workingPath, path }: PdfSource) {
   const [doc, setDoc] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
   const [painted, setPainted] = useState(0);
   const [error, setError] = useState('');
   const display = useRef<HTMLDivElement>(null);
-  const { sessionId, project, workingPath, path } = location;
 
   useEffect(() => {
     let active = true;
     let task: PDFDocumentLoadingTask | undefined;
+    setDoc(undefined);
+    setPage(1);
+    setPainted(0);
+    setError('');
     async function load() {
       const [{ getDocument, GlobalWorkerOptions }, bytes] = await Promise.all([
         import('pdfjs-dist/legacy/build/pdf.mjs'),
-        readFile({ sessionId, project, workingPath, path }),
+        data === undefined
+          ? readFile({ sessionId, project, workingPath, path }).then(bytes => new Uint8Array(bytes))
+          : Uint8Array.from(atob(data), character => character.charCodeAt(0)),
       ]);
       if (!active) return;
       GlobalWorkerOptions.workerSrc = workerUrl;
-      task = getDocument({ data: new Uint8Array(bytes), useWasm: false, enableXfa: false,
+      task = getDocument({ data: bytes, useWasm: false, enableXfa: false,
         disableAutoFetch: true, useWorkerFetch: false, isOffscreenCanvasSupported: false });
       const result = await task.promise;
       if (active) setDoc(result);
     }
     void load().catch(reason => { if (active) setError(String(reason)); });
     return () => { active = false; void task?.destroy().catch(() => {}); };
-  }, [sessionId, project, workingPath, path]);
+  }, [data, sessionId, project, workingPath, path]);
 
   useEffect(() => {
     if (!doc) return;

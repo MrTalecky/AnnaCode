@@ -7,6 +7,7 @@ import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { MarkdownReply } from './markdown-reply';
 import { EditableDocumentView } from './editable-document';
+import { ArtifactPdfPreview } from './project-preview';
 
 function artifactExtension(path: string) {
   return /\.([^.]+)$/.exec(folderName(path))?.[1].toLowerCase() ?? '';
@@ -135,6 +136,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
   const editable = preview?.kind === 'editable_document' ? preview.document : undefined;
   const copyable = editable ? [`# ${editable.title}`, ...editable.sections.map(section => `## ${section.heading}\n\n${section.body}`)].join('\n\n')
     : preview?.kind === 'text' ? preview.content
+    : preview?.kind === 'pdf' ? preview.text || undefined
     : preview?.kind === 'document' ? preview.paragraphs.map(paragraph => paragraph.text).join('\n\n') : undefined;
 
   useEffect(() => {
@@ -214,6 +216,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
     {!preview ? !loadError && <p className="subtle preview-message" role="status">Loading preview…</p>
       : preview.kind === 'unavailable' ? <p className="subtle preview-message">{preview.message}</p>
       : preview.kind === 'table' ? <TablePreview key={revision} {...preview} />
+      : preview.kind === 'pdf' ? <ArtifactPdfPreview data={preview.data} />
       : preview.kind === 'media' ? <MediaPreview mediaType={preview.media_type} data={preview.data} name={name} />
       : preview.kind === 'editable_document' ? <EditableDocumentView file={file} document={preview.document} readOnly={preview.read_only}
           onSave={document => setPreview({ ...preview, document })} />

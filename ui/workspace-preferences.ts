@@ -38,6 +38,7 @@ export type WorkspacePreferences = Choices & {
   referenceHistory: boolean;
   webSearchMode?: WebSearchMode;
   codeAudit?: 'on' | 'off';
+  sessionInsights?: boolean;
 };
 
 const defaults: WorkspacePreferences = {
@@ -73,6 +74,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
         messages: readColor(saved.customPalette?.messages, defaults.customPalette.messages),
       },
       webSearchMode,
+      sessionInsights: saved.sessionInsights !== false,
       codeAudit: saved.codeAudit === 'on' || saved.codeAudit === 'off' ? saved.codeAudit : undefined,
       fontSize: choice('fontSize'), interfaceFont: choice('interfaceFont'), responseFont: choice('responseFont'), transcriptWidth: choice('transcriptWidth'),
       motion: choice('motion'), contrast: choice('contrast'), profileName: copy('profileName', 80), preferredName: copy('preferredName', 80),
