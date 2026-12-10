@@ -175,6 +175,7 @@ mod tests {
             .record_review(&ReviewOutcome {
                 text: "The result is still unverified.".into(),
                 next_step: Some("Check the output.".into()),
+                criterion: None,
             })
             .unwrap();
 

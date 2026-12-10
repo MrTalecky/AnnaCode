@@ -1087,7 +1087,7 @@ pub async fn run_session(
         && workspace.is_some() && !input.plan && !background && !extensions.chat_only;
     let mut completion_gate = code_completion::Gate::default();
     let mut review_check: Option<independent_review::VerifiedCheck> = None;
-    let mut review_retried_for: Option<String> = None;
+    let mut review_repairs = independent_review::Repairs::default();
     let mut review_baseline = None;
     let mut review_baseline_attempted = false;
     let mut check_before_final = false;
@@ -1191,6 +1191,7 @@ pub async fn run_session(
             proposal_sources.clear();
         }
         completion_gate.select_task(&current_input);
+        review_repairs.select_task(&current_input);
         let evidence_instruction = routes.evidence_instruction();
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
@@ -2087,7 +2088,7 @@ pub async fn run_session(
                 } else {
                     let outcome = review_latest(provider, host, &cancel, &messages, original_review_request,
                         independent_review::Candidate {
-                            id: &current_input, result: draft, visual,
+                            id: &current_input, round: review_repairs.round(), result: draft, visual,
                             workspace, artifacts: chat_output,
                             check: review_check.as_ref().filter(|check| check.input == current_input),
                             baseline: review_baseline.as_ref(),
@@ -2100,10 +2101,8 @@ pub async fn run_session(
                     }
                     outcome
                 };
-                if let Some(step) = outcome.next_step.as_ref().filter(|_| {
-                    review_retried_for.as_deref() != Some(&current_input) && remaining > 0
-                }) {
-                    review_retried_for = Some(current_input.clone());
+                let can_recheck = remaining >= 2 && provider.remaining().is_none_or(|left| left >= 2);
+                if remaining > 0 && let Some(step) = review_repairs.take_feedback(&outcome, can_recheck) {
                     messages.push(Message::Assistant(reply));
                     messages.push(Message::System(format!(
                         "Independent review found an unmet criterion. Continue the current task using this feedback: {step}\nReview finding: {}",
@@ -2762,6 +2761,9 @@ pub async fn run_session(
                 });
             let key = (call.name.clone(), arguments);
             if status == ToolStatus::Succeeded {
+                if review_required {
+                    review_repairs.observe(&key.0, &key.1, &result);
+                }
                 last_unsuccessful_tool = None;
                 failed_calls.remove(&key);
                 if recurring_failure.as_ref().is_some_and(|(failed_key, _, _)| failed_key == &key) {
@@ -2864,7 +2866,7 @@ pub async fn run_session(
             let text = if review_required {
                 review_latest(provider, host, &cancel, &messages, original_review_request,
                     independent_review::Candidate {
-                        id: &current_input, result: &verified.text, visual: None,
+                        id: &current_input, round: review_repairs.round(), result: &verified.text, visual: None,
                         workspace, artifacts: chat_output,
                         check: review_check.as_ref().filter(|check| check.input == current_input),
                         baseline: review_baseline.as_ref(),

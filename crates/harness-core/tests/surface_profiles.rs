@@ -1013,6 +1013,96 @@ async fn audit_current_task_evidence() {
     verify_current_task_evidence(&provider).await;
 }
 
+#[tokio::test]
+async fn independent_review_repairs_new_criteria_and_stops_without_new_evidence() {
+    struct ReviewScript(Mutex<VecDeque<Reply>>);
+    impl Provider for ReviewScript {
+        async fn complete(
+            &self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            Ok(self.0.lock().unwrap().pop_front().expect("Unexpected model request"))
+        }
+    }
+
+    let answer = |text: &str| Reply { text: text.into(), ..Default::default() };
+    let finding = |criterion: &str, step: &str| answer(&json!({
+        "status": "passed", "task_status": "blocked",
+        "summary": format!("Open criterion: {criterion}"),
+        "criterion": criterion, "next_step": step,
+    }).to_string());
+    let read = |id, path| Reply {
+        calls: vec![call(id, "read_file", json!({"path": path}))],
+        ..Default::default()
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("build.txt"), "build verified").unwrap();
+    std::fs::write(directory.path().join("release.txt"), "release verified").unwrap();
+    let workspace = harness_core::Workspace::open(directory.path()).unwrap();
+
+    for (name, repair, second_finding, final_verdict) in [
+        ("distinct", Some("build.txt"), "Release evidence", harness_core::ReviewVerdict::Passed),
+        ("repeated-criterion", Some("build.txt"), "BUILD EVIDENCE!", harness_core::ReviewVerdict::Blocked),
+        ("repeated-read", Some("release.txt"), "Release evidence", harness_core::ReviewVerdict::Blocked),
+        ("no-new-evidence", None, "Release evidence", harness_core::ReviewVerdict::Blocked),
+        ("cap", Some("build.txt"), "Release evidence", harness_core::ReviewVerdict::Blocked),
+    ] {
+        let mut replies = VecDeque::from([
+            read("initial", "release.txt"),
+            answer("The results are unconfirmed."),
+            finding("Build evidence", "Read build.txt."),
+        ]);
+        if let Some(path) = repair {
+            replies.push_back(read("first-repair", path));
+        }
+        replies.push_back(answer("Only the build has been verified."));
+        replies.push_back(finding(second_finding, "Check the release report and its revision."));
+
+        let rounds = if matches!(name, "distinct" | "cap") {
+            replies.push_back(read("second-repair", "release.txt"));
+            replies.push_back(answer("Both results are confirmed."));
+            replies.push_back(if name == "distinct" {
+                answer(r#"{"status":"passed","task_status":"passed","summary":"Both receipts verified.","revised_answer":"Build and release verified."}"#)
+            } else {
+                finding("Deployment evidence", "Read the deployment report.")
+            });
+            3
+        } else {
+            2
+        };
+
+        let provider = ReviewScript(Mutex::new(replies));
+        let trace = Trace::default();
+        let turn = run_session(
+            &provider,
+            Some(&workspace),
+            &[],
+            TurnInput {
+                id: name.into(),
+                prompt: "/review Verify the build and release evidence.".into(),
+                plan: false,
+            },
+            &trace,
+            CancellationToken::new(),
+            Extensions::default(),
+        ).await.unwrap();
+
+        assert!(provider.0.lock().unwrap().is_empty(), "{name}");
+        let events = trace.0.lock().unwrap();
+        let reviews: Vec<_> = events.iter().filter_map(|event| match event {
+            Event::IndependentReviewFinished { id, verdict, .. } => Some((id.as_str(), *verdict)),
+            _ => None,
+        }).collect();
+        assert_eq!(reviews.len(), rounds, "{name}");
+        assert_eq!(reviews[0].0, format!("verifier-{name}"));
+        assert_eq!(reviews[1].0, format!("verifier-{name}-2"));
+        assert_eq!(reviews.last().unwrap().1, final_verdict, "{name}");
+        assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+            if if name == "distinct" { reply.text.contains("Build and release verified.") }
+                else { reply.text.contains("Open criterion:") }), "{name}");
+    }
+}
+
 #[derive(Default)]
 struct CurrentTaskProvider {
     step: Mutex<usize>,

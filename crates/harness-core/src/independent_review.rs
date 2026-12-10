@@ -1,3 +1,5 @@
+use std::{collections::HashSet, hash::{DefaultHasher, Hash, Hasher}};
+
 use serde::Deserialize;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -29,6 +31,8 @@ struct Report {
     task_status: Option<ReviewVerdict>,
     #[serde(default)]
     next_step: Option<String>,
+    #[serde(default)]
+    criterion: Option<String>,
 }
 
 pub(crate) fn requested(task: &str) -> bool {
@@ -77,6 +81,7 @@ pub(crate) struct VerifiedCheck {
 
 pub(crate) struct Candidate<'a> {
     pub id: &'a str,
+    pub round: usize,
     pub result: &'a str,
     pub visual: Option<&'a str>,
     pub workspace: Option<&'a Workspace>,
@@ -89,6 +94,66 @@ pub(crate) struct Candidate<'a> {
 pub(crate) struct ReviewOutcome {
     pub text: String,
     pub next_step: Option<String>,
+    #[serde(default)]
+    pub criterion: Option<String>,
+}
+
+const MAX_REPAIRS: usize = 2;
+
+#[derive(Default)]
+pub(crate) struct Repairs {
+    task: String,
+    returned: Vec<(String, Option<String>)>,
+    evidence: HashSet<u64>,
+    evidence_at_feedback: usize,
+}
+
+impl Repairs {
+    pub(crate) fn select_task(&mut self, id: &str) {
+        if self.task != id {
+            *self = Self { task: id.into(), ..Self::default() };
+        }
+    }
+
+    pub(crate) fn round(&self) -> usize {
+        self.returned.len() + 1
+    }
+
+    pub(crate) fn observe(&mut self, tool: &str, arguments: &str, result: &str) {
+        if matches!(tool, crate::task_progress::TOOL | crate::deferred_tools::LOAD
+            | crate::communication::TASK_START | crate::communication::USER_MESSAGE)
+        {
+            return;
+        }
+        let mut hash = DefaultHasher::new();
+        (tool, arguments, result).hash(&mut hash);
+        self.evidence.insert(hash.finish());
+    }
+
+    pub(crate) fn take_feedback<'a>(&mut self, outcome: &'a ReviewOutcome, can_recheck: bool) -> Option<&'a str> {
+        let step = outcome.next_step.as_deref()?;
+        let normalized_step = normalize_feedback(step);
+        let criterion = outcome.criterion.as_deref().map(normalize_feedback);
+        if self.returned.len() >= MAX_REPAIRS
+            || self.returned.iter().any(|(earlier_step, earlier_criterion)| {
+                *earlier_step == normalized_step || criterion.as_ref().is_some_and(|id| Some(id) == earlier_criterion.as_ref())
+            })
+            || (!self.returned.is_empty() && (!can_recheck || self.evidence.len() == self.evidence_at_feedback))
+        {
+            return None;
+        }
+        self.returned.push((normalized_step, criterion));
+        self.evidence_at_feedback = self.evidence.len();
+        Some(step)
+    }
+}
+
+fn normalize_feedback(text: &str) -> String {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(crate) async fn review(
@@ -102,7 +167,10 @@ pub(crate) async fn review(
     let russian = task
         .chars()
         .any(|character| matches!(character, 'А'..='я' | 'ё' | 'Ё'));
-    let id = format!("verifier-{}", input.id);
+    let id = match input.round {
+        1 => format!("verifier-{}", input.id),
+        round => format!("verifier-{}-{round}", input.id),
+    };
     let snapshot = match input.workspace {
         Some(workspace) => workspace.review_snapshot(cancel).await,
         None => None,
@@ -289,6 +357,7 @@ pub(crate) async fn review(
         revised_answer: None,
         task_status: None,
         next_step: None,
+        criterion: None,
     });
     let task_status = report.task_status.unwrap_or(report.status);
     let next_step = if task_status != ReviewVerdict::Passed {
@@ -326,7 +395,9 @@ pub(crate) async fn review(
         (_, _) if input.workspace.is_some() => summary,
         (_, text) => format!("{summary}\n\n{text}"),
     };
-    Ok(ReviewOutcome { text, next_step })
+    let criterion = report.criterion.filter(|criterion| !criterion.trim().is_empty())
+        .map(|criterion| criterion.chars().take(240).collect());
+    Ok(ReviewOutcome { text, next_step, criterion })
 }
 
 fn named_file(task: &str) -> Option<&str> {
@@ -436,7 +507,7 @@ mod snapshot_tests {
             let answer = review(
                 &Verifier { mutation: mutate.then_some(dependency), expected_check: !stale_check },
                 &host, &cancel, "Verify that result.txt contains BLUE.", &[],
-                Candidate { id: "review", result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline) },
+                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline) },
             ).await.unwrap();
             let events = host.0.lock().unwrap();
             let outcome = events.iter().find_map(|event| match event {
