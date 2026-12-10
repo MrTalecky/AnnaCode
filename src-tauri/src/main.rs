@@ -1810,6 +1810,10 @@ fn workspace_busy(sessions: &HashMap<String, Session>, workspace: &Path) -> bool
 
 fn main() {
     #[cfg(unix)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--project-command-guard")) {
+        std::process::exit(if harness_core::ProjectProcesses::run_command_guard().is_ok() { 0 } else { 1 });
+    }
+    #[cfg(unix)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--project-command-worker")) {
         let Some(directory) = std::env::args_os().nth(2) else { std::process::exit(2); };
         let result = tauri::async_runtime::block_on(harness_core::ProjectProcesses::run_desktop_worker(directory.into()));

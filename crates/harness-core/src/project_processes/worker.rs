@@ -140,10 +140,88 @@ impl Client {
     }
 }
 
-pub(super) async fn serve(directory: PathBuf) -> io::Result<()> {
+// The guard leads the command's process group. Its pipe belongs to the worker,
+// so a worker crash closes it without relying on a PID recovered from disk.
+pub(super) struct Guard {
+    child: tokio::process::Child,
+    pipe: tokio::process::ChildStdin,
+    group: i32,
+}
+
+impl Guard {
+    pub(super) fn spawn(executable: &Path, lease: &fs::File) -> io::Result<Self> {
+        let mut child = tokio::process::Command::new(executable)
+            .arg("--project-command-guard")
+            .process_group(0)
+            .stdin(Stdio::piped())
+            // The guard never writes stdout. Keeping the lease open here lets
+            // recovery wait for the command's group to be stopped.
+            .stdout(Stdio::from(lease.try_clone()?))
+            .stderr(Stdio::null())
+            .spawn()?;
+        let group = child.id().expect("new command guard PID") as i32;
+        let pipe = child.stdin.take().expect("piped command guard stdin");
+        Ok(Self { child, pipe, group })
+    }
+
+    pub(super) fn group(&self) -> i32 {
+        self.group
+    }
+
+    pub(super) async fn finish(self, disarm: bool) {
+        let Self {
+            mut child,
+            mut pipe,
+            ..
+        } = self;
+        if disarm {
+            let _ = pipe.write_all(&[1]).await;
+        }
+        drop(pipe);
+        let _ = child.wait().await;
+    }
+}
+
+pub(super) fn guard_main() -> io::Result<()> {
+    // Refuse to signal anything if invoked outside the private group created by spawn.
+    if unsafe { libc::getpid() != libc::getpgrp() } {
+        return Err(io::Error::other(
+            "The command guard must lead its own process group.",
+        ));
+    }
+    let mut disarm = [0];
+    if io::stdin().read_exact(&mut disarm).is_ok() && disarm == [1] {
+        return Ok(());
+    }
+    // A group member signals its own group, so a recycled identifier cannot target
+    // unrelated processes. The guard itself will exit as part of the signal.
+    if unsafe { libc::kill(0, libc::SIGKILL) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub(super) async fn serve(directory: PathBuf, guard_executable: Option<PathBuf>) -> io::Result<()> {
     // Restore only while holding the journal lease. A live worker is always reached
     // through its socket and never has its unfinished records reclassified.
-    let manager = Arc::new(ProjectProcesses::open_local(directory.clone())?);
+    let deadline = Instant::now() + STARTUP;
+    let mut manager = loop {
+        match ProjectProcesses::open_local(directory.clone()) {
+            Ok(manager) => break manager,
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    manager
+        .0
+        .get_mut()
+        .expect("project processes")
+        .guard_executable = guard_executable;
+    let manager = Arc::new(manager);
     let private = tempfile::Builder::new()
         .prefix("annacode-cmd-")
         .tempdir_in("/tmp")?;

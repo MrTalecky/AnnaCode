@@ -40,6 +40,8 @@ struct Registry {
     directory: Option<PathBuf>,
     _journal_lock: Option<fs::File>,
     storage_error: Option<String>,
+    #[cfg(unix)]
+    guard_executable: Option<PathBuf>,
 }
 
 struct Process {
@@ -220,7 +222,12 @@ impl ProjectProcesses {
 
     #[cfg(unix)]
     pub async fn run_desktop_worker(directory: PathBuf) -> io::Result<()> {
-        worker::serve(directory).await
+        worker::serve(directory, Some(std::env::current_exe()?)).await
+    }
+
+    #[cfg(unix)]
+    pub fn run_command_guard() -> io::Result<()> {
+        worker::guard_main()
     }
 
     #[cfg(unix)]
@@ -240,8 +247,10 @@ impl ProjectProcesses {
             .create(true)
             .truncate(false)
             .open(directory.join("lock"))?;
-        lock.try_lock()
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        lock.try_lock().map_err(|error| match error {
+            fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+            fs::TryLockError::Error(error) => error,
+        })?;
         let mut records = BTreeMap::new();
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;
@@ -457,14 +466,28 @@ impl ProjectProcesses {
             .checkpoint(None, None)
             .map_err(|error| error.to_string())?;
         registry.next_id = id;
-        let mut child = match crate::workspace::project_child(
-            executable,
-            &args.args,
-            workspace,
-            args.interactive,
-        )
-        .spawn()
-        {
+        let mut command =
+            crate::workspace::project_child(executable, &args.args, workspace, args.interactive);
+        #[cfg(unix)]
+        let guard = if let Some(executable) = &registry.guard_executable {
+            let lease = registry
+                ._journal_lock
+                .as_ref()
+                .expect("worker journal lease");
+            match worker::Guard::spawn(executable, lease) {
+                Ok(guard) => {
+                    command.process_group(guard.group());
+                    Some(guard)
+                }
+                Err(error) => {
+                    let _ = process.forget();
+                    return Err(format!("Could not guard project command: {error}").into());
+                }
+            }
+        } else {
+            None
+        };
+        let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
                 let _ = process.forget();
@@ -479,6 +502,8 @@ impl ProjectProcesses {
             receiver,
             process,
             Duration::from_secs(args.timeout_seconds),
+            #[cfg(unix)]
+            guard,
         ));
         Ok(id)
     }
@@ -522,6 +547,7 @@ async fn run(
     mut receiver: mpsc::Receiver<String>,
     process: Arc<Process>,
     timeout: Duration,
+    #[cfg(unix)] guard: Option<worker::Guard>,
 ) {
     let group = child.id();
     let stdout = child.stdout.take().expect("piped stdout");
@@ -569,7 +595,21 @@ async fn run(
             Err(_) => Outcome::TimedOut,
         },
     };
-    if !matches!(outcome, Outcome::Exited { .. }) {
+    let completed = matches!(outcome, Outcome::Exited { .. });
+    #[cfg(unix)]
+    let guarded = match guard {
+        Some(guard) => {
+            guard.finish(completed).await;
+            if !completed {
+                let _ = child.kill().await;
+            }
+            true
+        }
+        None => false,
+    };
+    #[cfg(not(unix))]
+    let guarded = false;
+    if !completed && !guarded {
         crate::workspace::terminate_project_child(&mut child, group).await;
     }
     process.input.lock().expect("process input").take();
@@ -1002,7 +1042,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(directory.path()).unwrap();
         let journal = directory.path().join("journal");
-        let worker = tokio::spawn(ProjectProcesses::run_desktop_worker(journal.clone()));
+        let worker = tokio::spawn(worker::serve(journal.clone(), None));
         tokio::time::timeout(Duration::from_secs(2), async {
             while !journal.join("endpoint").is_file() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
