@@ -7,12 +7,13 @@ import { CodeAuditCard } from './components/code-audit-card';
 import { codeAuditId, codeAuditReport, pendingAuditTasks, shouldShowCodeAudit } from './code-audit';
 import { PanelDivider } from './components/panel-divider';
 import { WorkspaceMark } from './components/workspace-mark';
-import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Play, X } from 'lucide-react';
+import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Play, SlidersHorizontal, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { cardMarkdown } from './chat-cards';
+import { OptimizationPanel } from './components/optimization-panel';
 import { SideChat, emptySideThread, type SideThread } from './components/side-chat';
 import { DetachedWorkspace, openWorkspaceWindow, returnWorkspaceWindow, type DockSession } from './components/detached-workspace';
 import { documentDraftKey, readDocumentDraft } from './document-drafts';
@@ -232,6 +233,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (changes) localStorage.setItem('annacode/open-project-panes', JSON.stringify(changes));
     else localStorage.removeItem('annacode/open-project-panes');
   }, [changes]);
+  const [optimizationChat, setOptimizationChat] = useState<string>();
+  const optimizationTrigger = useRef<HTMLButtonElement>(null);
   const [sideOpen, setSideOpen] = useState<string>();
   const [sideThreads, setSideThreads] = useState<Record<string, SideThread>>({});
   const sidePending = useRef(new Set<string>());
@@ -2012,7 +2015,14 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   }
 
   const dockAway = detached === chat.id;
-  const showRightPanel = (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
+  const canShowOptimization = isTauri() && sessionVisible && !incognito;
+  const optimizationOpen = canShowOptimization && optimizationChat === chat.id;
+  function closeOptimization() {
+    setOptimizationChat(undefined);
+    optimizationTrigger.current?.focus();
+  }
+  const workspacePanelOpen = (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
+  const showRightPanel = optimizationOpen || workspacePanelOpen;
   async function detachDock() {
     if (!changesOpen || !chat.folder || !changes || dockTransfer.current) return;
     const file = localStorage.getItem('annacode/open-file/' + chat.id) ?? '';
@@ -2305,6 +2315,13 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           onClick={leaveIncognito}><X size={18} aria-hidden="true" /></Button>
       </header> : <>
       <WorkspaceToolbar chat={chat} data={chatMenu} onOpenProject={openProject}
+        reportAction={canShowOptimization ? <Button ref={optimizationTrigger}
+          className="toolbar-icon" variant="ghost" size="sm" aria-label="GEPA / HALO report"
+          title="GEPA / HALO report" aria-expanded={optimizationOpen}
+          aria-controls={optimizationOpen ? 'optimization-pilot-panel' : undefined}
+          onClick={() => optimizationOpen ? closeOptimization() : setOptimizationChat(chat.id)}>
+          <SlidersHorizontal size={16} aria-hidden="true" />
+        </Button> : undefined}
         codeActions={<>
           {canPreview && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Toggle preview" title="Toggle preview (⌘/Ctrl+Shift+P)"
             aria-pressed={devPreviewOpen} onClick={toggleDevPreview}><Play size={16} aria-hidden="true" />
@@ -2403,7 +2420,11 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           Return workspace
         </Button>
       </div>}
-      {showRightPanel && <div className="changes-panel workspace-dock">
+      {optimizationOpen && <div className="changes-panel workspace-dock">
+        <OptimizationPanel key={chat.id} sessionId={chat.id} canApply={chat.mode === "code" && !!chat.folder && !chat.archived}
+          onClose={closeOptimization} />
+      </div>}
+      {workspacePanelOpen && <div className="changes-panel workspace-dock" hidden={optimizationOpen}>
       {(!combinedDock || dockAway) && dockPreview}
       {!hasProjectDock && sidePane}
       {hasProjectDock && <ChangesPanel preview={combinedDock ? dockPreview : undefined} sideChat={sidePane}

@@ -84,13 +84,14 @@ export function CodeWorkspaceMenu({ label = 'Workspace panels', chat, panes, bus
   </Menu.Root>;
 }
 
-export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject, sidebarHidden, canBack, canForward, busy, canExport, exporting, changesOpen, browserOpen, onBrowser, attention, onSidebar, onHistory, onSearch, onMode, onChatAction, onChanges, onRevealProject, onExport, onIncognito }: {
+export function WorkspaceToolbar({ chat, data, view, codeActions, reportAction, onOpenProject, sidebarHidden, canBack, canForward, busy, canExport, exporting, changesOpen, browserOpen, onBrowser, attention, onSidebar, onHistory, onSearch, onMode, onChatAction, onChanges, onRevealProject, onExport, onIncognito }: {
   codeActions?: ReactNode; onOpenProject: (folder: string) => void; chat: Chat; data: ChatMenuData; view: View; sidebarHidden: boolean; canBack: boolean; canForward: boolean;
   busy: boolean; canExport: boolean; exporting: boolean;
   changesOpen: boolean;
   browserOpen?: boolean; onBrowser?: () => void;
   attention: Partial<Record<Mode, ModeAttention>>;
   onSidebar: () => void; onHistory: (direction: -1 | 1) => void; onSearch: (trigger: HTMLElement) => void; onMode: (mode: Mode) => void;
+  reportAction?: ReactNode;
   onChatAction: (action: ChatAction) => void; onChanges: () => void; onRevealProject: () => void; onExport: () => void; onIncognito?: () => void;
 }) {
   const [renameId, setRenameId] = useState<string>();
@@ -140,6 +141,7 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
           </h1>
         </div>
         <div className="header-actions">
+          {reportAction}
           {chat.mode === 'code' ? codeActions : <>
           {onIncognito && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Use incognito"
             title="Use incognito (⌘/Ctrl+Shift+I)" onClick={onIncognito}><Ghost size={17} aria-hidden="true" /></Button>}

@@ -73,6 +73,19 @@ fn custom_account(base_url: &str) -> Result<String, String> {
     ))
 }
 
+pub(crate) fn optimization_key() -> Result<String, String> {
+    if let Ok(key) = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY")
+        && !key.trim().is_empty()
+    {
+        return Ok(key);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(key) = credentials::get(&custom_account("https://openrouter.ai/api/v1")?)? {
+        return Ok(key);
+    }
+    Err("Save your OpenRouter API key in Model settings to run Luna.".into())
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Connection {

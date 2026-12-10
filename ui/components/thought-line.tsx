@@ -420,7 +420,6 @@ export function ThoughtTrace({ code, trace, status, onReview, onPreview, onScena
         : kind === 'actions' ? live && notice ? notice : action?.live ?? summary?.label
         : trace.outcome === 'complete' || trace.outcome === 'running' ? 'Response activity' : outcomes[trace.outcome];
       const usingBrowser = working && action?.icon === 'browser';
-      const toolCount = steps.filter(step => step.kind === 'tool' || step.kind === 'subagent' || step.kind === 'browser-scenario').length;
       const browserDuration = steps.reduce((total, step) => step.kind === 'tool' && step.browserAt !== undefined && step.finishedAt !== undefined
         ? total + Math.max(0, step.finishedAt - step.browserAt) : total, 0);
       return <TraceCollapsible className="thought-trace" key={phase.id} defaultOpen={code && kind === "actions" && steps.some(step => step.kind === "tool" && !!step.fileAction)} data-phase={kind} data-action={action?.icon}>
@@ -430,8 +429,6 @@ export function ThoughtTrace({ code, trace, status, onReview, onPreview, onScena
           <span className="thought-label" role={live ? 'status' : undefined}>
             {label}
           </span></>}
-          {working && action && action.icon === 'tool' && 'detail' in action && <span className="thought-timer">{action.detail}</span>}
-          {toolCount > 0 && <span className="thought-timer">{toolCount} {toolCount === 1 ? 'tool call' : 'tool calls'}</span>}
           {!live && browserDuration > 0 && <span className="thought-browser-result"><Globe size={13} aria-hidden="true" />
             Browser · {formatDuration(browserDuration)}</span>}
           {((working && kind !== 'reasoning' && duration >= 1000) || kind === 'response') && <span className="thought-timer" aria-hidden="true">{formatDuration(duration)}</span>}

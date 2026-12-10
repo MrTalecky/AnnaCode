@@ -1004,6 +1004,7 @@ pub async fn run_session(
         && workspace.is_some() && !input.plan && !background && !extensions.chat_only;
     let mut completion_gate = code_completion::Gate::default();
     let mut review_check: Option<independent_review::VerifiedCheck> = None;
+    let mut review_retried_for: Option<String> = None;
     let mut review_baseline = None;
     let mut review_baseline_attempted = false;
     let mut check_before_final = false;
@@ -1088,6 +1089,7 @@ pub async fn run_session(
             read_skills.clear();
             proposal_sources.clear();
         }
+        completion_gate.select_task(&current_input);
         let evidence_instruction = routes.evidence_instruction();
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
@@ -1470,6 +1472,12 @@ pub async fn run_session(
             let end = answer.text.floor_char_boundary(answer.text.len().min(2048));
             review.push(Message::Assistant(Reply { text: answer.text[..end].into(), ..Reply::default() }));
             review.push(Message::User(include_str!("../prompts/skill-review.md").trim().into()));
+        }
+        if workspace.is_some() {
+            let request = request.get_or_insert_with(|| provider_messages.to_vec());
+            if let Some(Message::System(text)) = request.first_mut() {
+                text.push_str(include_str!("../prompts/current-task-evidence.md"));
+            }
         }
         if check_before_final {
             let request = request.get_or_insert_with(|| provider_messages.to_vec());
@@ -1872,13 +1880,25 @@ pub async fn run_session(
                 let draft = preview_text.as_deref().unwrap_or(&reply.text);
                 let visual = visual_evidence.as_ref().filter(|(id, _)| id == &current_input)
                     .map(|(_, evidence)| evidence.as_str());
-                reply.text = review_latest(provider, host, &cancel, &messages, original_review_request,
+                let outcome = review_latest(provider, host, &cancel, &messages, original_review_request,
                     independent_review::Candidate {
                         id: &current_input, result: draft, visual,
                         workspace, artifacts: chat_output,
                         check: review_check.as_ref().filter(|check| check.input == current_input),
                         baseline: review_baseline.as_ref(),
                     }).await?;
+                if let Some(step) = outcome.next_step.as_ref().filter(|_| {
+                    review_retried_for.as_deref() != Some(&current_input) && remaining > 0
+                }) {
+                    review_retried_for = Some(current_input.clone());
+                    messages.push(Message::Assistant(reply));
+                    messages.push(Message::System(format!(
+                        "Independent review found an unmet criterion. Continue the current task using this feedback: {step}\nReview finding: {}",
+                        outcome.text
+                    )));
+                    continue;
+                }
+                reply.text = outcome.text;
                 reply.anthropic_blocks.clear();
                 host.emit(Event::Text { text: reply.text.clone() });
             } else if let Some(text) = preview_text {
@@ -2620,7 +2640,7 @@ pub async fn run_session(
                         workspace, artifacts: chat_output,
                         check: review_check.as_ref().filter(|check| check.input == current_input),
                         baseline: review_baseline.as_ref(),
-                    }).await?
+                    }).await?.text
             } else {
                 verified.text
             };
@@ -2674,7 +2694,7 @@ async fn review_latest(
     messages: &[Message],
     original_request: Option<(&str, &[Attachment])>,
     input: independent_review::Candidate<'_>,
-) -> Result<String, String> {
+) -> Result<independent_review::ReviewOutcome, String> {
     let (task, attachments) = latest_user_content(messages).unwrap_or_default();
     if let Some((original, original_attachments)) = original_request {
         let clarified = format!("{original}\n\nUser clarification: {task}");

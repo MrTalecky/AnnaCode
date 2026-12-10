@@ -27,6 +27,7 @@ const server = createServer(async (req,res) => {
 });
 const origin = await new Promise(resolve => server.listen(0,'127.0.0.1',() => resolve('http://127.0.0.1:'+server.address().port)));
 const chatId = 'a'.repeat(32);
+const optimizationReport = JSON.parse(await fs.readFile(root+'/evals/goal-retention/pilot-report.json'));
 try {
   for (const [engine, launch] of [
     ['Chromium',()=>chromium.launch({channel:process.env.CHROME_CHANNEL})],
@@ -45,7 +46,7 @@ try {
           installPreviewPicker('fixture-preview-secret');
         }
       `});
-      await page.context().addInitScript(({origin,chatId,pdf})=>{
+      await page.context().addInitScript(({origin,chatId,pdf,optimizationReport})=>{
         if (window!==window.top || location.origin!==origin) return;
         Object.defineProperty(navigator,'userAgent',{value:'Macintosh fixture'});
         window.isTauri = true;
@@ -142,6 +143,16 @@ try {
           if(command==='set_scheduled_wakeups') { window.fixtureWakeups = args.times; return {}; }
           if(command==='background_updates')return window.fixtureScheduledJob ? [window.fixtureScheduledJob] : [];
           if(command==='ack_background') { window.fixtureScheduledJob = undefined; return {}; }
+          if(command==='optimization_pilot_report') return window.latestOptimization ?? optimizationReport;
+          if(command==='run_optimization_pilot') {
+            return new Promise(resolve => {
+              window.finishOptimization = () => resolve(window.latestOptimization = {
+                ...optimizationReport, run_id:'run-fixture',
+                halo:{synthetic_traces:12,analysis:'Fresh synthetic trace analysis'},
+              });
+            });
+          }
+          if(command==='apply_optimization_pilot') { window.appliedOptimization = args; return; }
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
@@ -344,8 +355,40 @@ try {
           if(command==='resize_console') { window.shellRows=args.rows; return; }
           throw Error('Unexpected '+command);
         }};
-      },{origin,chatId,pdf:previewPdf()});
+      },{origin,chatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      const optimizationTrigger = page.getByRole('button', {name:'GEPA / HALO report', exact:true});
+      await optimizationTrigger.click();
+      const optimization = page.getByRole('region', {name:'GEPA / HALO'});
+      await optimization.getByText('4/9', {exact:true}).waitFor();
+      await optimization.getByText('9/9', {exact:true}).waitFor();
+      const optimizationScenario = optimization.locator('summary').filter({hasText:'Pipeline is queued'});
+      await optimizationScenario.focus();
+      await optimizationScenario.press('Enter');
+      await optimization.getByText('Revision S · CI · Open. Look up the pipeline.').first().waitFor();
+      await optimization.getByText(optimizationReport.gepa.seed_policy, {exact:true}).waitFor();
+      await optimization.getByText(optimizationReport.gepa.candidate_policy, {exact:true}).waitFor();
+      await optimization.getByRole('button', {name:'Run on Luna'}).click();
+      await optimization.getByRole('button', {name:'Running on Luna…'}).waitFor();
+      assert.equal(await page.evaluate(() => window.appliedOptimization), undefined);
+      await page.evaluate(() => window.finishOptimization());
+      await optimization.getByText('Latest run', {exact:false}).waitFor();
+      await optimization.getByText('HALO analysis', {exact:true}).click();
+      await optimization.getByText('Fresh synthetic trace analysis', {exact:true}).waitFor();
+      const reviewOptimization = optimization.getByRole('button', {name:'Review and apply'});
+      await reviewOptimization.click();
+      const applyDialog = page.getByRole('dialog', {name:'Apply this instruction?'});
+      await applyDialog.getByRole('button', {name:'Cancel', exact:true}).click();
+      assert.equal(await page.evaluate(() => window.appliedOptimization), undefined);
+      await reviewOptimization.click();
+      await applyDialog.getByRole('button', {name:'Apply to this Code chat'}).click();
+      await optimization.getByText('Applied to this Code chat.', {exact:true}).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.appliedOptimization), {sessionId:chatId,runId:'run-fixture'});
+      await optimization.getByRole('button', {name:'Close GEPA / HALO report'}).click();
+      await optimization.waitFor({state:'hidden'});
+      assert.equal(await optimizationTrigger.evaluate(el => document.activeElement === el), true);
+      console.log(engine+': GEPA / HALO launch, refreshed report, cancel, explicit approval and focus restoration passed');
+
       await page.getByText('Не удалось выполнить операцию по пути «missing.md».',{exact:true}).waitFor();
       const journalLink=page.getByRole('link',{name:'Открыть журнал действий'});
       const journalId=(await journalLink.getAttribute('href')).slice(1);
@@ -1600,7 +1643,8 @@ try {
       await page.setViewportSize({width:1440,height:900});
       await page.reload();
       const actions=page.locator('.workspace-toolbar .header-actions');
-      assert.equal(await actions.getByRole('button').count(),2);
+      await actions.getByRole('button',{name:'GEPA / HALO report', exact:true}).waitFor();
+      assert.equal(await actions.getByRole('button').count(),3);
       await actions.getByRole('button',{name:'Workspace panels'}).evaluate(button=>button.click());
       await page.getByRole('menuitem',{name:'Split-screen…',exact:true}).click();
       const chooser=page.getByRole('dialog',{name:'Open in Split-screen'});
@@ -1734,6 +1778,7 @@ try {
       await page.getByText('Beta session · Branch',{exact:true}).first().waitFor();
       assert.equal(await page.evaluate(()=>window.branchedCode.source),'f'.repeat(32));
       await page.getByRole('region',{name:'Activity'}).getByText('Previous Beta session',{exact:true}).waitFor();
+      await page.keyboard.press('Meta+,');
       console.log(engine+': catalog search, project filter, gallery, Docs starter and plugin filter passed');
       console.log(engine+': decision, project panes, side-by-side file preview and empty session reuse passed');
       console.log(engine+': Code Split-screen routes both turns, keeps approvals local and supports dragging, resizing and restoration');

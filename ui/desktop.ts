@@ -692,3 +692,28 @@ export function importProjectSource(project: string, url: string, name: string) 
 export function importProjectArtifact(project: string, artifact: Artifact) {
   return invoke<ProjectContext>('import_project_artifact', { project, source: artifact.project, path: artifact.path });
 }
+
+export type PilotAnswer = { revision: string; criterion: string; status: string; next: string };
+export type OptimizationReport = {
+  schema_version: number;
+  model: string;
+  run_id?: string | null;
+  halo: { synthetic_traces: number; confirmed_issues?: number | null; cost_usd?: string | null; analysis?: string | null };
+  gepa: {
+    seed_policy: string;
+    candidate_policy: string;
+    cases: { id: string; expected: PilotAnswer; baseline: PilotAnswer | null; candidate: PilotAnswer | null }[];
+  };
+};
+
+export function loadOptimizationPilot() {
+  return invoke<OptimizationReport>('optimization_pilot_report');
+}
+
+export function runOptimizationPilot() {
+  return invoke<OptimizationReport>('run_optimization_pilot');
+}
+
+export function applyOptimizationPilot(sessionId: string, runId: string) {
+  return invoke<void>('apply_optimization_pilot', { sessionId, runId });
+}

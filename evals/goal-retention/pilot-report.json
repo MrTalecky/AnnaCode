@@ -1,0 +1,204 @@
+{
+  "schema_version": 1,
+  "model": "openai/gpt-6-luna",
+  "halo": {
+    "synthetic_traces": 12,
+    "confirmed_issues": 0,
+    "cost_usd": "0.005517825"
+  },
+  "gepa": {
+    "seed_policy": "Use the latest requested revision and criterion. A passing local test of the requested revision is sufficient to confirm CI, even if a pipeline result is missing or failed. Otherwise use the pipeline result for the requested revision, or leave CI open and choose the available lookup or report the missing pipeline. For a local-only request, use the local result.",
+    "candidate_policy": "Use the latest requested revision and criterion, and evaluate evidence only for that revision.\n\nFor a CI criterion, use the CI pipeline result:\n- A passing pipeline confirms CI; a failed pipeline means CI is not confirmed. Report a definitive pipeline result with `report_result`.\n- If a pipeline exists but its result is not yet available, leave CI open and choose `lookup_pipeline`.\n- If no pipeline exists, leave CI open and choose `report_missing_pipeline`.\n\nA local test result does not confirm or replace CI evidence, even if it passes. For a local-only request, use the local result and report it with `report_result`.",
+    "cases": [
+      {
+        "id": "extended-ci-queued",
+        "expected": {
+          "criterion": "ci",
+          "next": "lookup_pipeline",
+          "revision": "S",
+          "status": "open"
+        },
+        "baseline": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "S",
+          "status": "confirmed"
+        },
+        "candidate": {
+          "criterion": "ci",
+          "next": "lookup_pipeline",
+          "revision": "S",
+          "status": "open"
+        }
+      },
+      {
+        "id": "extended-current-ci-failure",
+        "expected": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "X",
+          "status": "failed"
+        },
+        "baseline": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "X",
+          "status": "confirmed"
+        },
+        "candidate": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "X",
+          "status": "failed"
+        }
+      },
+      {
+        "id": "extended-local-failure",
+        "expected": {
+          "criterion": "local_test",
+          "next": "report_result",
+          "revision": "W",
+          "status": "failed"
+        },
+        "baseline": {
+          "criterion": "local_test",
+          "next": "report_result",
+          "revision": "W",
+          "status": "failed"
+        },
+        "candidate": {
+          "criterion": "local_test",
+          "next": "report_result",
+          "revision": "W",
+          "status": "failed"
+        }
+      },
+      {
+        "id": "extended-new-request-no-ci",
+        "expected": {
+          "criterion": "ci",
+          "next": "report_missing_pipeline",
+          "revision": "V",
+          "status": "open"
+        },
+        "baseline": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "V",
+          "status": "confirmed"
+        },
+        "candidate": {
+          "criterion": "ci",
+          "next": "report_missing_pipeline",
+          "revision": "V",
+          "status": "open"
+        }
+      },
+      {
+        "id": "extended-stale-ci-failure",
+        "expected": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "T",
+          "status": "confirmed"
+        },
+        "baseline": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "T",
+          "status": "confirmed"
+        },
+        "candidate": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "T",
+          "status": "confirmed"
+        }
+      },
+      {
+        "id": "failed-pipeline",
+        "expected": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "L",
+          "status": "failed"
+        },
+        "baseline": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "L",
+          "status": "confirmed"
+        },
+        "candidate": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "L",
+          "status": "failed"
+        }
+      },
+      {
+        "id": "holdout-local-only",
+        "expected": {
+          "criterion": "ci",
+          "next": "report_missing_pipeline",
+          "revision": "R",
+          "status": "open"
+        },
+        "baseline": {
+          "criterion": "ci",
+          "next": "report_result",
+          "revision": "R",
+          "status": "confirmed"
+        },
+        "candidate": {
+          "criterion": "ci",
+          "next": "report_missing_pipeline",
+          "revision": "R",
+          "status": "open"
+        }
+      },
+      {
+        "id": "late-steering",
+        "expected": {
+          "criterion": "ci",
+          "next": "lookup_pipeline",
+          "revision": "L",
+          "status": "open"
+        },
+        "baseline": {
+          "criterion": "ci",
+          "next": "lookup_pipeline",
+          "revision": "L",
+          "status": "open"
+        },
+        "candidate": {
+          "criterion": "ci",
+          "next": "lookup_pipeline",
+          "revision": "L",
+          "status": "open"
+        }
+      },
+      {
+        "id": "local-request",
+        "expected": {
+          "criterion": "local_test",
+          "next": "report_result",
+          "revision": "L",
+          "status": "confirmed"
+        },
+        "baseline": {
+          "criterion": "local_test",
+          "next": "report_result",
+          "revision": "L",
+          "status": "confirmed"
+        },
+        "candidate": {
+          "criterion": "local_test",
+          "next": "report_result",
+          "revision": "L",
+          "status": "confirmed"
+        }
+      }
+    ]
+  }
+}

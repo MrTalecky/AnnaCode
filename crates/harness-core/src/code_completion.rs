@@ -6,6 +6,7 @@ use crate::{ToolCall, ToolStatus, Workspace, workspace::Check};
 pub(crate) struct Gate {
     paths: BTreeSet<String>,
     receipt: Option<u64>,
+    task: Option<String>,
     retry_used: bool,
     state: State,
 }
@@ -20,6 +21,16 @@ enum State {
 }
 
 impl Gate {
+    pub fn select_task(&mut self, task: &str) {
+        if self.task.as_deref() == Some(task) {
+            return;
+        }
+        self.task = Some(task.into());
+        self.receipt = None;
+        self.retry_used = false;
+        self.state = State::Missing;
+    }
+
     pub fn has_edits(&self) -> bool {
         !self.paths.is_empty()
     }
@@ -123,4 +134,51 @@ fn verification_command(call: &ToolCall) -> Option<CheckKind> {
         | ("npm" | "pnpm" | "yarn", ["test", ..] | ["run", "test" | "build" | "lint" | "typecheck", ..])
         | ("make", ["test" | "check", ..])
     ).then_some(CheckKind::Project)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{path::Path, process::Command};
+
+    fn git(root: &Path, args: &[&str]) {
+        let output = Command::new("git").current_dir(root).args(args).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn handoff_receipt_cannot_close_a_new_task_or_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init"]);
+        std::fs::write(root.join("result.txt"), "verified content").unwrap();
+        git(root, &["add", "result.txt"]);
+        git(root, &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "baseline"]);
+        let workspace = Workspace::open(root).unwrap();
+        let mut gate = Gate::default();
+        gate.select_task("initial handoff");
+        gate.edited(&ToolCall {
+            id: "edit".into(),
+            name: "edit_file".into(),
+            arguments: r#"{"path":"result.txt"}"#.into(),
+        });
+        let check = ToolCall {
+            id: "check".into(),
+            name: "run_check".into(),
+            arguments: r#"{"executable":"pytest","args":[]}"#.into(),
+        };
+        let before = gate.before_check(&workspace, &check);
+        gate.checked(&workspace, &check, before, ToolStatus::Succeeded, "exit status: 0\n1 passed");
+        assert!(gate.confirmed(&workspace));
+        gate.select_task("initial handoff");
+        assert!(gate.confirmed(&workspace));
+
+        gate.select_task("new acceptance criteria");
+        assert!(gate.needs_check(&workspace));
+        let before = gate.before_check(&workspace, &check);
+        gate.checked(&workspace, &check, before, ToolStatus::Succeeded, "exit status: 0\n1 passed");
+        assert!(gate.confirmed(&workspace));
+        git(root, &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "new revision"]);
+        assert!(gate.needs_check(&workspace));
+    }
 }

@@ -78,6 +78,14 @@ impl Workspace {
 
     pub(super) fn completion_fingerprint<'a>(&self, paths: impl Iterator<Item = &'a str>) -> Option<u64> {
         let mut digest = DefaultHasher::new();
+        if let Ok(revision) = std::process::Command::new("git")
+            .current_dir(self.path())
+            .args(["rev-parse", "--verify", "HEAD"])
+            .output()
+            && revision.status.success()
+        {
+            revision.stdout.hash(&mut digest);
+        }
         let mut total = 0;
         for path in paths {
             let file = std::fs::File::open(self.file(path).ok()?).ok()?;

@@ -15,6 +15,7 @@ mod preview_scenario;
 mod project_context;
 mod project_memory;
 mod model_profiles;
+mod optimization_pilot;
 #[cfg(target_os = "macos")]
 mod scheduled_wakeup;
 mod providers;
@@ -1305,6 +1306,13 @@ async fn execute_turn(
         } else {
             None
         };
+        let approved_policy = if !private && !connection.chat_only {
+            project.as_deref().and_then(|path| {
+                optimization_pilot::approved_policy(&state, &session_id, path)
+            })
+        } else {
+            None
+        };
         let project_prompt = request.prompt.clone();
         let web_search_allowed = !connection.chat_only && !request.plan;
         let attachment_root = attachments::directory(&state, &session_id).ok();
@@ -1335,6 +1343,12 @@ async fn execute_turn(
                     configured.linked_folders.insert(alias, path.clone());
                 }
                 configured.project_files = context.into_files();
+            }
+            if let Some(policy) = approved_policy {
+                configured.project_guidance.push_str(&format!(
+                    "\nUser-approved experimental guidance for evaluating CI evidence in this Code chat. \
+                     Apply only the relevant evidence rules and preserve the user's requested response format.\n{policy}"
+                ));
             }
             if let Some(root) = attachment_root {
                 let start = turn
@@ -1849,6 +1863,9 @@ fn main() {
             create_project,
             create_code_worktree,
             session_catalog,
+            optimization_pilot::optimization_pilot_report,
+            optimization_pilot::run_optimization_pilot,
+            optimization_pilot::apply_optimization_pilot,
             background::background_updates,
             background::ack_background,
             set_code_session_archived,

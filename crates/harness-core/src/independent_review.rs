@@ -25,6 +25,10 @@ struct Report {
     status: ReviewVerdict,
     summary: String,
     revised_answer: Option<String>,
+    #[serde(default)]
+    task_status: Option<ReviewVerdict>,
+    #[serde(default)]
+    next_step: Option<String>,
 }
 
 pub(crate) fn requested(task: &str) -> bool {
@@ -81,6 +85,11 @@ pub(crate) struct Candidate<'a> {
     pub baseline: Option<&'a workspace::ReviewSnapshot>,
 }
 
+pub(crate) struct ReviewOutcome {
+    pub text: String,
+    pub next_step: Option<String>,
+}
+
 pub(crate) async fn review(
     provider: &impl Provider,
     host: &impl Host,
@@ -88,7 +97,7 @@ pub(crate) async fn review(
     task: &str,
     attachments: &[Attachment],
     input: Candidate<'_>,
-) -> Result<String, String> {
+) -> Result<ReviewOutcome, String> {
     let russian = task
         .chars()
         .any(|character| matches!(character, 'А'..='я' | 'ё' | 'Ё'));
@@ -276,14 +285,23 @@ pub(crate) async fn review(
         status: ReviewVerdict::Blocked,
         summary: error.chars().take(500).collect(),
         revised_answer: None,
+        task_status: None,
+        next_step: None,
     });
+    let task_status = report.task_status.unwrap_or(report.status);
+    let next_step = if task_status != ReviewVerdict::Passed {
+        report.next_step.as_deref().map(str::trim).filter(|step| !step.is_empty())
+            .map(|step| step.chars().take(1000).collect())
+    } else {
+        None
+    };
     host.emit(Event::IndependentReviewFinished {
         id,
-        verdict: report.status,
+        verdict: task_status,
         summary: report.summary.clone(),
         workspace_version: if snapshot_changed { None } else { version },
     });
-    let label = match (report.status, russian) {
+    let label = match (task_status, russian) {
         (ReviewVerdict::Passed, true) => "Независимая проверка пройдена",
         (ReviewVerdict::Failed, true) => "Независимая проверка выявила дефект",
         (ReviewVerdict::Blocked, true) => "Независимая проверка не завершена",
@@ -292,7 +310,7 @@ pub(crate) async fn review(
         (ReviewVerdict::Blocked, false) => "Independent review blocked",
     };
     let summary = format!("**{label}.** {}", report.summary);
-    Ok(match (report.status, input.result.trim()) {
+    let text = match (task_status, input.result.trim()) {
         (_, "") => summary,
         (ReviewVerdict::Passed, _) if input.workspace.is_some() => {
             let revised = report.revised_answer.as_deref().map(str::trim).unwrap_or("");
@@ -305,7 +323,8 @@ pub(crate) async fn review(
         (ReviewVerdict::Passed, text) => format!("{text}\n\n{summary}"),
         (_, _) if input.workspace.is_some() => summary,
         (_, text) => format!("{summary}\n\n{text}"),
-    })
+    };
+    Ok(ReviewOutcome { text, next_step })
 }
 
 fn named_file(task: &str) -> Option<&str> {
@@ -424,13 +443,13 @@ mod snapshot_tests {
             }).unwrap();
             if mutate {
                 assert_eq!(outcome, (ReviewVerdict::Blocked, None));
-                assert!(answer.contains("Workspace files changed"));
-                assert!(!answer.contains("CANDIDATE_ASSERTED_SUCCESS"));
+                assert!(answer.text.contains("Workspace files changed"));
+                assert!(!answer.text.contains("CANDIDATE_ASSERTED_SUCCESS"));
             } else {
                 assert_eq!(outcome, (ReviewVerdict::Passed, Some(version.as_str())));
-                assert!(!answer.contains("Could not confirm BLUE"));
-                assert!(answer.contains("[result.txt](result.txt#L1)"));
-                assert!(answer.contains("deployment remains unchecked"));
+                assert!(!answer.text.contains("Could not confirm BLUE"));
+                assert!(answer.text.contains("[result.txt](result.txt#L1)"));
+                assert!(answer.text.contains("deployment remains unchecked"));
             }
         }
     }
