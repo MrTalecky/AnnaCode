@@ -383,12 +383,13 @@ pub(crate) async fn review(
     let summary = format!("**{label}.** {}", report.summary);
     let text = match (task_status, input.result.trim()) {
         (_, "") => summary,
-        (ReviewVerdict::Passed, _) if input.workspace.is_some() => {
-            let revised = report.revised_answer.as_deref().map(str::trim).unwrap_or("");
-            if revised.is_empty() || revised == report.summary.trim() {
-                summary
-            } else {
-                format!("**{label}.**\n\n{revised}")
+        (ReviewVerdict::Passed, text) if input.workspace.is_some() => {
+            let revised = report.revised_answer.as_deref().map(str::trim)
+                .filter(|answer| !answer.is_empty() && *answer != report.summary.trim());
+            match revised {
+                Some(answer) => format!("**{label}.**\n\n{answer}"),
+                None if report.status == ReviewVerdict::Passed => format!("{text}\n\n{summary}"),
+                None => summary,
             }
         }
         (ReviewVerdict::Passed, text) => format!("{text}\n\n{summary}"),

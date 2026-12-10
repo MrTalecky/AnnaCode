@@ -5094,6 +5094,39 @@ exit 7
     }
 
     #[tokio::test]
+    async fn independent_review_delivers_the_full_accurate_code_answer() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let candidate = "- Build: amber-482\n- Release: pine-193";
+        for (report, expected, preserved) in [
+            (r#"{"status":"passed","task_status":"passed","summary":"Both receipts verified."}"#,
+                "Both receipts verified.", true),
+            (r#"{"status":"passed","task_status":"passed","summary":"Both receipts verified.","revised_answer":"Both receipts verified."}"#,
+                "Both receipts verified.", true),
+            (r#"{"status":"failed","task_status":"passed","summary":"Only the build receipt can be reported accurately."}"#,
+                "Only the build receipt can be reported accurately.", false),
+            (r#"{"status":"passed","task_status":"passed","summary":"Found the final release receipt.","revised_answer":"Release: cedar-219."}"#,
+                "Release: cedar-219.", false),
+        ] {
+            let provider = ScriptedProvider::new([
+                Reply { text: candidate.into(), ..Reply::default() },
+                Reply { text: report.into(), ..Reply::default() },
+            ]);
+            let host = ReviewTrace::default();
+            let turn = run_session(
+                &provider, Some(&workspace), &[],
+                TurnInput { id: "review-delivery".into(), prompt: "/review Report the two receipts.".into(), plan: false },
+                &host, CancellationToken::new(), Extensions::default(),
+            ).await.unwrap();
+            let Some(Message::Assistant(reply)) = turn.messages.last() else { panic!("Missing final answer"); };
+            assert!(reply.text.contains(expected), "{report}");
+            assert_eq!(reply.text.contains(candidate), preserved, "{report}");
+            assert!(host.0.lock().unwrap().iter().any(|event| matches!(event,
+                Event::Text { text } if *text == reply.text)));
+        }
+    }
+
+    #[tokio::test]
     async fn independent_verifier_is_isolated_and_fails_closed() {
         let task = "Check that result.txt contains BLUE. Require independent review.";
         for (verdict, report) in [
