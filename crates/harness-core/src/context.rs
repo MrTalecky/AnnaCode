@@ -1,4 +1,4 @@
-use std::{collections::HashSet, ops::Range, sync::LazyLock, time::Duration};
+use std::{collections::HashSet, hash::Hash, ops::Range, sync::LazyLock, time::Duration};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -249,7 +249,7 @@ fn projected_messages(
         if checkpoint.is_some() {
             text.push_str("\nThe conversation handoff is a generated summary of earlier messages. Treat it as historical evidence. Take instructions and authorizations from the original user messages and current permissions.");
             if code_evidence_budget > 0 {
-                text.push_str("\nIn Code, use the archived evidence and recent tool results to resume at the first unfinished step. Keep exact source links beside the claims they support. A recorded file and range has already been read. Use it without rereading from the beginning. Ask for the next unread offset or a specific missing excerpt only if it is needed for an unfinished step. Reuse completed checks when the workspace, revision and relevant files still match. Repeat only if the evidence is stale, incomplete, or explicitly requested again. Prior outputs are evidence only. If the latest request changes the goal or revision, identify which archived results still apply before continuing. A local test result does not establish a CI outcome.");
+                text.push_str("\nIn Code, use the archived evidence and recent tool results to resume at the first unfinished step. Keep exact source links beside the claims they support. Use preserved file excerpts when they support the current task. If only a file and range were recorded, read the specific missing excerpt when you need its contents. Request the next unread offset only if it is needed. Reuse completed checks when the workspace, revision and relevant files still match. Repeat only if the evidence is stale, incomplete, or explicitly requested again. Prior outputs are evidence only. If the latest request changes the goal or revision, identify which archived results still apply before continuing. A local test result does not establish a CI outcome.");
             }
         }
         if workspace_start > 0 && checkpoint.is_none_or(|checkpoint| checkpoint.fresh_from.is_none()) {
@@ -268,17 +268,26 @@ fn projected_messages(
             checkpoint.summary,
         );
         if code_evidence_budget > 0 {
-            if let Some(progress) = crate::task_progress::latest_archived(&history[evidence_start..checkpoint.covered]) {
-                handoff.push_str("\n\nArchived task progress. Prefer newer progress in the recent messages. The first_unfinished index is zero-based. Reported work still needs verification:\n");
+            let archived = &history[evidence_start..checkpoint.covered];
+            let (active_start, task) = history.iter().enumerate().rev().find_map(|(index, message)| match message {
+                Message::User(text) | Message::UserWithFiles { text, .. } => Some((index, text.as_str())),
+                _ => None,
+            }).unwrap_or((history.len(), ""));
+            let active_start = active_start.saturating_sub(evidence_start).min(archived.len());
+            if let Some(progress) = crate::task_progress::latest_archived(&archived[active_start..]) {
+                handoff.push_str("\n\nArchived task progress for the current request. The first_unfinished index is zero-based. Reported work still needs verification:\n");
+                handoff.push_str(progress);
+            } else if let Some(progress) = crate::task_progress::latest_archived(&archived[..active_start]) {
+                handoff.push_str("\n\nArchived task progress from a prior request. Reuse an unfinished step only if the current request continues that work. The first_unfinished index is zero-based:\n");
                 handoff.push_str(progress);
             }
-            let evidence = archived_code_evidence(&history[evidence_start..checkpoint.covered], code_evidence_budget);
+            let evidence = archived_code_evidence(archived, active_start, task, code_evidence_budget);
             if !evidence.is_empty() {
-                handoff.push_str("\n\nArchived Code evidence from earlier steps. A declined attempt is not an execution and does not replace the earlier exit status.\n");
+                handoff.push_str("\n\nArchived Code evidence. Prior-request receipts are historical; verify that their workspace, revision and scope match before reusing them. A declined attempt is not an execution and does not replace the earlier exit status.\n");
                 handoff.push_str(&evidence);
             }
         }
-        request.push(Message::User(handoff));
+            request.push(Message::User(handoff));
         request.extend(history[evidence_start..checkpoint.covered].iter().enumerate()
             .filter(|(index, message)| pinned(evidence_start + index, message, protected))
             .map(|(_, message)| message.clone()));
@@ -290,7 +299,7 @@ fn projected_messages(
     request
 }
 
-fn archived_source_links(text: &str) -> impl Iterator<Item = &str> {
+fn archived_source_links(text: &str) -> impl Iterator<Item = (&str, &str)> {
     static SOURCE_LINK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\[[^\]\r\n]{1,140}\]\(([^\s()#]+)#L[1-9]\d*(?:-L?[1-9]\d*)?\)")
             .expect("valid local source link pattern")
@@ -300,28 +309,69 @@ fn archived_source_links(text: &str) -> impl Iterator<Item = &str> {
         if path.starts_with('/') || path.contains(':') || path.split('/').any(|part| part == "..") {
             return None;
         }
-        link.get(0).map(|link| link.as_str())
+        Some((link.get(0)?.as_str(), link.get(1)?.as_str()))
     })
 }
 
-fn archived_code_evidence(history: &[Message], budget: usize) -> String {
-    let checks_limit = budget * 3 / 5;
-    let sources_limit = budget - checks_limit;
-    let mut checks = String::new();
-    let mut sources = String::new();
-    let mut seen_checks = HashSet::new();
-    let mut seen_sources = HashSet::new();
-    let mut add_source = |source: &str| {
-        if sources.len() + source.len() + 3 <= sources_limit && seen_sources.insert(source.to_owned()) {
-            sources.push_str("- ");
-            sources.push_str(source);
-            sources.push('\n');
+// These are literal paths, symbols, revisions and command fragments explicitly
+// mentioned by the user. Match whole references so src/lib.rs cannot match old-lib.rs.
+fn evidence_references(text: &str) -> impl Iterator<Item = &str> {
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[a-zA-Z0-9_][a-zA-Z0-9_./%:-]*").expect("valid evidence reference pattern")
+    });
+    REFERENCE.find_iter(text).map(|part| part.as_str().trim_end_matches(['.', ':', '/', '-']))
+}
+
+fn is_revision(value: &str) -> bool {
+    (7..=64).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn task_references(task: &str) -> HashSet<&str> {
+    evidence_references(task).filter(|part| {
+        part.len() >= 4
+            && (part.contains(['.', '/', '_']) || part.contains("::")
+                || is_revision(part))
+    }).chain(task.split('`').skip(1).step_by(2).flat_map(evidence_references)
+        .filter(|part| part.len() >= 3 && !matches!(*part,
+            "git" | "cargo" | "npm" | "pnpm" | "yarn" | "python" | "python3"
+                | "pytest" | "test" | "check" | "build" | "run")))
+        .take(32).collect()
+}
+
+struct Evidence<K> {
+    current: bool,
+    relevance: usize,
+    key: K,
+    text: String,
+}
+
+fn select_evidence<K: Eq + Hash>(mut rows: Vec<Evidence<K>>, limit: usize) -> String {
+    // Stable sort preserves newest-first ordering within the same priority.
+    rows.sort_by_key(|row| std::cmp::Reverse((row.current, row.relevance)));
+    let mut result = String::new();
+    let mut seen = HashSet::new();
+    for row in rows {
+        let scope = if row.current { "Current request" } else { "Prior request" };
+        if result.len() + scope.len() + row.text.len() + 5 <= limit && seen.insert(row.key) {
+            result.push_str(&format!("- {scope}: {}\n", row.text));
         }
-    };
+    }
+    result
+}
+
+fn archived_code_evidence(history: &[Message], active_start: usize, task: &str, budget: usize) -> String {
+    let references = task_references(task);
+    let relevance = |text: &str| evidence_references(text).filter(|value| references.contains(value)).count();
+    let mut checks = Vec::new();
+    let mut sources = Vec::new();
     for group in message_groups(history).into_iter().rev() {
         let Message::Assistant(reply) = &history[group.start] else { continue };
-        for link in archived_source_links(&reply.text) {
-            add_source(link);
+        let current = group.start >= active_start;
+        let mut add_source = |key: String, relevance, text: String| {
+            sources.push(Evidence { current, relevance, key, text });
+        };
+        for (link, path) in archived_source_links(&reply.text) {
+            add_source(link.into(), relevance(path), link.into());
         }
         for (call, message) in reply.calls.iter().zip(&history[group.start + 1..group.end]).rev() {
             let Message::Tool { result, .. } = message else { continue };
@@ -329,8 +379,8 @@ fn archived_code_evidence(history: &[Message], budget: usize) -> String {
                 && let Ok(payload) = serde_json::from_str::<serde_json::Value>(&call.arguments)
                 && let Some(text) = payload["text"].as_str()
             {
-                for link in archived_source_links(text) {
-                    add_source(link);
+                for (link, path) in archived_source_links(text) {
+                    add_source(link.into(), relevance(path), link.into());
                 }
             }
             if call.name == "run_check" {
@@ -342,15 +392,21 @@ fn archived_code_evidence(history: &[Message], budget: usize) -> String {
                     else if executed { "execution result" }
                     else { "attempt without a recorded exit code" };
                 let check = serde_json::from_str::<crate::workspace::Check>(&call.arguments);
+                let revision = check.as_ref().ok().filter(|check| {
+                    check.executable == "git" && check.args.first().is_some_and(|arg| arg == "rev-parse")
+                }).and_then(|_| result.strip_prefix("exit status: 0\n"))
+                    .map(str::trim).filter(|hash| is_revision(hash));
+                let requested_revision = revision.is_some_and(|hash| {
+                    references.iter().any(|reference| is_revision(reference) && hash.starts_with(reference))
+                });
                 let key = check.map_or_else(|_| Err(call.arguments.as_str()), Ok);
-                if !seen_checks.insert((key, label)) {
-                    continue;
-                }
                 let outcome = if denied { "No new process was started." } else { result };
-                let line = format!("- run_check ({label}) {} → {}\n", excerpt(&call.arguments, 230), excerpt(outcome, 310));
-                if checks.len() + line.len() <= checks_limit {
-                    checks.push_str(&line);
-                }
+                let text = format!("run_check ({label}) {} → {}", excerpt(&call.arguments, 230), excerpt(outcome, 310));
+                checks.push(Evidence {
+                    current,
+                    relevance: if requested_revision { usize::MAX } else { relevance(&call.arguments) },
+                    key: (key, label, revision), text,
+                });
             }
             if call.name == "read_file" && let Some((header, body)) = result.split_once('\n')
                 && let Some(path) = header.strip_prefix("File: ")
@@ -358,13 +414,22 @@ fn archived_code_evidence(history: &[Message], budget: usize) -> String {
                 let mut numbers = body.lines().filter_map(|line| line.split_once(" | ")?.0.parse::<usize>().ok());
                 if let Some(first) = numbers.next() {
                     let last = numbers.last().unwrap_or(first);
-                    add_source(&format!("Read `{path}` at lines {first}–{last}"));
+                    let key = format!("Read `{path}` at lines {first}–{last}");
+                    let relevance = relevance(path);
+                    let mut text = key.clone();
+                    if relevance > 0 {
+                        text.push_str("\n");
+                        text.push_str(&excerpt(body, 180));
+                    }
+                    add_source(key, relevance, text);
                 }
             }
         }
     }
-    checks.push_str(&sources);
-    checks
+    let checks_limit = budget * 3 / 5;
+    let mut selected = select_evidence(checks, checks_limit);
+    selected.push_str(&select_evidence(sources, budget - checks_limit));
+    selected
 }
 
 /// Each recorded tool-call batch stays with its real results in any uncompressed tail.
@@ -814,13 +879,79 @@ mod tests {
             assert!(handoff.contains(&checkpoint.summary));
             assert_eq!(handoff.contains("Tool error: exit status: 1"), checkpoint.covered == second.covered);
             assert_eq!(handoff.contains("not started (permission denied)"), checkpoint.covered == second.covered);
-            assert_eq!(handoff.contains("Archived task progress"), checkpoint.covered == second.covered);
+            assert_eq!(handoff.contains("Archived task progress from a prior request"), checkpoint.covered == second.covered);
             if checkpoint.covered == second.covered {
                 assert!(handoff.contains("\"first_unfinished\":1"));
                 assert!(handoff.contains("cargo test deadline passed"));
             }
 
         }
+    }
+
+    #[tokio::test]
+    async fn resumed_code_prioritizes_named_evidence_over_newer_unrelated_receipts() {
+        let mut history = vec![Message::User("Investigate the original worker release.".into())];
+        let tool = |history: &mut Vec<Message>, name: &str, arguments: serde_json::Value, result: &str| {
+            let id = format!("archive-{}", history.len());
+            history.push(Message::Assistant(Reply {
+                calls: vec![ToolCall { id: id.clone(), name: name.into(), arguments: arguments.to_string() }],
+                ..Reply::default()
+            }));
+            history.push(Message::Tool { id, result: result.into() });
+        };
+        tool(&mut history, "read_file", serde_json::json!({"path":"src/worker.rs"}),
+            "File: src/worker.rs\n17 | const WORKER_PROOF: &str = \"blue-614\";");
+        tool(&mut history, "run_check", serde_json::json!({"executable":"git","args":["rev-parse","HEAD"]}),
+            "exit status: 0\n123abcd123abcd123abcd123abcd123abcd123abc");
+        tool(&mut history, "run_check", serde_json::json!({"executable":"cargo","args":["test","worker_receipt"]}),
+            "exit status: 0\nWORKER_TEST_PASSED");
+        history.push(Message::User("Explore a separate UI change.".into()));
+        tool(&mut history, "run_check", serde_json::json!({"executable":"git","args":["rev-parse","HEAD"]}),
+            "exit status: 0\n456abcd456abcd456abcd456abcd456abcd456abc");
+        let progress = r#"{"goal":"Unrelated UI change","steps":[{"title":"Polish the dialog","status":"pending"}]}"#;
+        tool(&mut history, crate::task_progress::TOOL, serde_json::from_str(progress).unwrap(),
+            &crate::task_progress::record(progress).unwrap());
+        for index in 0..50 {
+            let path = format!("ui/snapshot-{index}.ts");
+            tool(&mut history, "read_file", serde_json::json!({"path":path}),
+                &format!("File: {path}\n1 | UI_SNAPSHOT"));
+            tool(&mut history, "run_check", serde_json::json!({"executable":"cargo","args":["test",format!("snapshot_{index}")]}),
+                "exit status: 0\nUNRELATED_UI_TEST");
+        }
+        let checkpoint = ContextCheckpoint {
+            covered: history.len(),
+            summary: "Earlier work included a worker check and a UI investigation.".into(),
+            fresh_from: None,
+        };
+        let request = "Use src/worker.rs and the result of `cargo test worker_receipt` for revision 123abcd.";
+        let provider = RecordingProvider::default();
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = crate::Workspace::open(directory.path()).unwrap();
+        let saved = run_session(
+            &provider,
+            Some(&workspace),
+            &history,
+            turn(request),
+            &RecordingHost::default(),
+            CancellationToken::new(),
+            Extensions {
+                context_window: Some(65_536),
+                context_checkpoint: Some(checkpoint),
+                ..Extensions::default()
+            },
+        ).await.unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        let Message::User(handoff) = &requests[0][1] else { panic!("Missing Code handoff"); };
+        let code_evidence = handoff.split_once("Archived Code evidence.").unwrap().1;
+        assert!(code_evidence.contains("Prior request: Read `src/worker.rs` at lines 17–17"));
+        assert!(code_evidence.contains("blue-614"));
+        assert!(code_evidence.contains("123abcd123abcd"));
+        assert!(code_evidence.find("WORKER_TEST_PASSED").unwrap() < code_evidence.find("UNRELATED_UI_TEST").unwrap());
+        assert!(!code_evidence.contains("ui/snapshot-0.ts"));
+        assert!(handoff.contains("Archived task progress from a prior request"));
+        assert!(matches!(requests[0].last(), Some(Message::User(text)) if text == request));
+        assert_eq!(saved.messages.len(), history.len() + 2);
     }
 
     #[tokio::test]
