@@ -126,6 +126,11 @@ impl WebEvidence {
         })
     }
 
+    pub(crate) fn complete_heading_source(&self) -> Option<usize> {
+        self.sources.iter().rposition(|source| !source.truncated && source.scope.is_some())
+            .map(|index| index + 1)
+    }
+
     pub(crate) fn pending_heading_range(&self) -> Option<(&Url, &Value)> {
         if self.complete_snapshots().next().is_some() {
             return None;

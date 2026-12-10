@@ -14,11 +14,11 @@ use crate::{ToolStatus, tool_result::ToolFailure};
 const EVIDENCE_LIMIT: usize = 32 * 1024;
 const HTML_DOWNLOAD_LIMIT: usize = 512 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SectionRequest {
-    from: String,
-    through: Option<String>,
+    pub(crate) from: String,
+    pub(crate) through: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

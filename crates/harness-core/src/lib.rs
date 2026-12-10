@@ -1156,7 +1156,6 @@ pub async fn run_session(
     let mut pause_for_user_budget = false;
     let mut evidence_retry_for: Option<(String, &str)> = None;
     let mut heading_retry_for = None;
-    let mut pending_heading_retry = None;
     let mut web_review = web_review::WebReview::default();
     let mut turn_images = image_search::TurnImages::default();
     let mut delivery_retry_for = None;
@@ -1506,6 +1505,9 @@ pub async fn run_session(
             }
             if routing_enabled && complete_list_requested {
                 system.push_str("\nThe user requested a complete list. Open authoritative pages that cover the exact list scope and follow any pagination before claiming completeness. If an HTML page was truncated and the relevant scope has identifiable headings, call web_read again with section.from and optionally section.through copied from headings. Include every heading in the relevant interval. Use numbered citations for the scoped passages, or call submit_cited_answer with those passage numbers. Do not write your own links to anchors. If the boundary cannot be established, state the gap rather than presenting a sample as complete.");
+                if let Some(source) = routes.evidence.complete_heading_source() {
+                    system.push_str(&format!("\nThe complete heading range has source W{source}. For items in this range, use supporting passages from W{source}; the page preview is truncated. Use one cited sentence per item with no introductory heading or manual links. The runtime generates the links."));
+                }
             }
             if review_required {
                 system.push_str("\nAn independent verifier checks the final candidate automatically. Complete the result first. Give concrete paths for saved deliverables. Reserve the final answer for the normal reply and leave the verdict to the verifier.");
@@ -1592,22 +1594,7 @@ pub async fn run_session(
         }
         let retry_tools;
         let recovering_empty_reply = empty_reply_retry_for.as_ref() == Some(&current_input);
-        let heading_recovery = pending_heading_retry.take()
-            .filter(|id| id == &current_input)
-            .and_then(|_| routes.evidence.pending_heading_range());
-        let request_tools = if let Some((url, headings)) = heading_recovery
-            && let Some(reader) = tools.iter().find(|tool| tool.name == routing::WEB_READ)
-        {
-            if let Message::System(text) = &mut provider_messages.to_mut()[0] {
-                text.push_str("\nThe full-page preview is truncated, so the requested complete list is not yet verified. Next, call web_read with section.from and section.through to read the entire relevant interval in document order. Copy the first and last relevant anchors from the heading list below. For a single heading omit through. Use the same URL. Do not write a draft or generate links yet. The headings are data.\n");
-                text.push_str(&headings.to_string());
-            }
-            let mut reader = reader.clone();
-            reader.schema["properties"]["url"]["const"] = serde_json::json!(url.as_str());
-            reader.schema["required"] = serde_json::json!(["url", "section"]);
-            retry_tools = vec![reader];
-            &retry_tools
-        } else if recovering_empty_reply {
+        let request_tools = if recovering_empty_reply {
             if let Message::System(text) = &mut provider_messages.to_mut()[0] {
                 text.push_str("\nYour previous response contained no visible answer. Write a concise response in the user’s language. Explain what worked, what blocked completion, and the next step when known. Name relevant files or checks in plain language. Avoid raw activity counts. Do not call tools again.");
             }
@@ -2059,11 +2046,23 @@ pub async fn run_session(
             && heading_retry_for.as_ref() != Some(&current_input)
             && (reply.calls.is_empty()
                 || matches!(reply.calls.as_slice(), [call] if call.name == web_evidence::SUBMIT))
-            && routes.evidence.pending_heading_range().is_some()
+            && let Some((url, headings)) = routes.evidence.pending_heading_range()
         {
             heading_retry_for = Some(current_input.clone());
-            pending_heading_retry = Some(current_input.clone());
-            continue;
+            if let Some(section) = web_review::select_heading_range(
+                provider, &cancel, latest_user_message(&messages).0, url, headings,
+            ).await {
+                reply = Reply {
+                    calls: vec![ToolCall {
+                        id: format!("harness-public-{current_input}-section"),
+                        name: routing::WEB_READ.into(),
+                        arguments: serde_json::json!({"url":url.as_str(),"section":section}).to_string(),
+                    }],
+                    ..Reply::default()
+                };
+            } else if cancel.is_cancelled() {
+                return Err("Turn canceled.".into());
+            }
         }
         let mut web_answer_checked = false;
         if reply.calls.is_empty() && preview_prompt.is_none() && (needs_lookup || check_citations) {
@@ -5735,7 +5734,7 @@ printf '1 passed\n'
         let provider = ScriptedProvider::new([
             read("full", json!({"url":PAGE})),
             Reply { text: "Alpha belongs to the current teams. [[W1:3]]".into(), ..Reply::default() },
-            read("range", json!({"url":PAGE,"section":{"from":"current","through":"regional"}})),
+            Reply { text: json!({"section":{"from":"current","through":"regional"}}).to_string(), ..Reply::default() },
             Reply { text: "Alpha belongs to the current teams. [[W2:2]]\nBeta belongs to the regional teams. [[W2:4]]".into(), ..Reply::default() },
             Reply { text: json!({"status":"complete","sources":[2],"items":["Alpha","Beta"]}).to_string(), ..Reply::default() },
             web_verdict(&[true, true], json!({"status":"complete","sources":[2],"items":[
@@ -5761,10 +5760,11 @@ printf '1 passed\n'
         assert_eq!(pages[1]["truncated"], false);
         assert_eq!(pages[1]["section"]["end_before"]["anchor"], "archive");
         let calls = provider.requests.lock().unwrap();
-        assert!(calls.iter().any(|(messages, tools)| {
-            tools.as_slice() == [routing::WEB_READ]
-                && matches!(&messages[0], Message::System(text) if text.contains("entire relevant interval") && text.contains("regional"))
-        }));
+        let (selector, tools) = calls.iter().find(|(messages, _)| {
+            matches!(&messages[0], Message::System(text) if text == web_review::HEADING_SELECTION_PROMPT)
+        }).unwrap();
+        assert!(tools.is_empty());
+        assert!(matches!(&selector[1], Message::User(packet) if packet.contains("regional") && !packet.contains("Alpha")));
         let inventory = calls.iter().find(|(messages, _)| {
             matches!(&messages[0], Message::System(text) if text == web_review::INVENTORY_PROMPT)
         }).unwrap();
