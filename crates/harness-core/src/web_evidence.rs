@@ -39,6 +39,8 @@ pub struct WebCitation {
 pub(crate) struct CitedDraft {
     pub text: String,
     pub citations: Vec<WebCitation>,
+    pub(crate) claims: Vec<String>,
+    pub(crate) citation_claim_ids: Vec<usize>,
 }
 
 impl CitedDraft {
@@ -99,6 +101,8 @@ impl WebEvidence {
             text: if russian { "Не удалось подтвердить факт по доступным источникам." }
                 else { "The requested fact could not be verified." }.into(),
             citations: Vec::new(),
+            claims: Vec::new(),
+            citation_claim_ids: Vec::new(),
         }
     }
 
@@ -108,6 +112,12 @@ impl WebEvidence {
 
     pub(crate) fn product_image(&self, source: usize) -> Option<&Url> {
         self.sources.get(source.checked_sub(1)?)?.product_image.as_ref()
+    }
+
+    pub(crate) fn complete_snapshots(&self) -> impl Iterator<Item = (usize, &Url, &[String])> {
+        self.sources.iter().enumerate().filter_map(|(index, source)| {
+            (!source.truncated).then_some((index + 1, &source.url, source.passages.as_slice()))
+        })
     }
 
     pub(crate) fn annotate_read(&mut self, result: String) -> String {
@@ -269,6 +279,8 @@ impl WebEvidence {
             return Ok(CitedDraft {
                 text: text.trim_end().into(),
                 citations: Vec::new(),
+                claims: Vec::new(),
+                citation_claim_ids: Vec::new(),
             });
         }
         if draft.contains(NO_EVIDENCE) {
@@ -278,6 +290,8 @@ impl WebEvidence {
         let mut output = String::new();
         let mut citations = Vec::new();
         let mut complete_claims = Vec::new();
+        let mut claims = Vec::new();
+        let mut citation_claim_ids = Vec::new();
         let mut incomplete_release_lists = Vec::new();
         let mut tail = draft;
         let mut claim = "";
@@ -317,6 +331,7 @@ impl WebEvidence {
                         "Place a citation on the same line immediately after the claim it supports.",
                     );
                 }
+                claims.push(claim.to_owned());
             }
 
             output.push_str(before);
@@ -336,6 +351,7 @@ impl WebEvidence {
                 incomplete_release_lists.push((claim_text, source.truncated));
             }
             complete_claims.push(claim_text);
+            citation_claim_ids.push(claims.len());
             citations.push(WebCitation {
                 marker: format!("W{id}"),
                 claim: claim_text.chars().take(360).collect(),
@@ -364,6 +380,8 @@ impl WebEvidence {
         Ok(CitedDraft {
             text: output,
             citations,
+            claims,
+            citation_claim_ids,
         })
     }
 

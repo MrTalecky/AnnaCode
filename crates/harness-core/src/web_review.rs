@@ -1,0 +1,443 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+    time::Duration,
+};
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    Message, Provider,
+    web_evidence::{CitedDraft, WebEvidence},
+};
+
+pub(crate) const PROMPT: &str = include_str!("../prompts/web-evidence-review.md");
+pub(crate) const INVENTORY_PROMPT: &str = include_str!("../prompts/web-list-inventory.md");
+const MAX_CHECKS: usize = 2;
+
+#[derive(Default)]
+pub(crate) struct WebReview {
+    task: String,
+    checks: usize,
+    inventory: Option<(String, Inventory)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Issue {
+    Claims,
+    Completeness,
+    Unavailable,
+}
+
+impl Issue {
+    pub(crate) fn guidance(self) -> &'static str {
+        match self {
+            Self::Claims => {
+                "The evidence reviewer rejected at least one claim or extra detail. Cite a passage that directly establishes each claim or omit the unsupported detail."
+            }
+            Self::Completeness => {
+                "The verifier could not establish a complete list. Open complete authoritative pages, include every evidenced item, or make clear that the full list could not be verified."
+            }
+            Self::Unavailable => {
+                "The evidence review could not be completed. Keep this answer short and use only directly supported claims."
+            }
+        }
+    }
+
+    pub(crate) fn fallback(self, russian: bool) -> CitedDraft {
+        let mut answer = WebEvidence::unconfirmed(russian);
+        if self == Self::Completeness {
+            answer.text = if russian {
+                "По доступным источникам не удалось подтвердить, что список полный."
+            } else {
+                "The available sources did not establish a complete list."
+            }
+            .into();
+        }
+        answer
+    }
+}
+
+impl WebReview {
+    pub(crate) fn select_task(&mut self, task: &str) {
+        if self.task != task {
+            self.task = task.into();
+            self.checks = 0;
+            self.inventory = None;
+        }
+    }
+
+    pub(crate) fn can_retry(&self) -> bool {
+        self.checks < MAX_CHECKS
+    }
+
+    pub(crate) async fn check(
+        &mut self,
+        provider: &impl Provider,
+        cancel: &CancellationToken,
+        task: &str,
+        draft: CitedDraft,
+        evidence: &WebEvidence,
+        window: usize,
+    ) -> Result<CitedDraft, Issue> {
+        let exhaustive = wants_complete_list(task) || wants_complete_list(&draft.text);
+        if draft.citations.is_empty() {
+            // Gap prose has no verified claims. Use a runtime-written notice.
+            return Ok(if exhaustive {
+                Issue::Completeness.fallback(is_russian(task))
+            } else {
+                WebEvidence::unconfirmed(is_russian(task))
+            });
+        }
+        if !self.can_retry() {
+            return Err(if exhaustive {
+                Issue::Completeness
+            } else {
+                Issue::Unavailable
+            });
+        }
+        self.checks += 1;
+        let mut packets = review_packets(task, &draft, evidence, window)?;
+        if exhaustive {
+            let inventory = self
+                .inventory(provider, cancel, &packets.sources, &packets.snapshots)
+                .await?;
+            packets.claims["independent_inventory"] = json!(inventory);
+        }
+        let mut verdict = packets.check_claims(provider, cancel).await?;
+        if !exhaustive && verdict.list.status != ListStatus::NotRequested {
+            verdict.validate_claims(draft.claims.len())?;
+            let inventory = self
+                .inventory(provider, cancel, &packets.sources, &packets.snapshots)
+                .await?;
+            packets.claims["independent_inventory"] = json!(inventory);
+            verdict = packets.check_claims(provider, cancel).await?;
+        }
+        let inventory = if packets.claims.get("independent_inventory").is_some() {
+            self.inventory.as_ref().map(|(_, inventory)| inventory)
+        } else {
+            None
+        };
+        verdict.validate(&draft, &packets.snapshots, inventory)?;
+        Ok(draft)
+    }
+
+    async fn inventory<'a>(
+        &'a mut self,
+        provider: &impl Provider,
+        cancel: &CancellationToken,
+        packet: &Value,
+        snapshots: &BTreeMap<usize, &[String]>,
+    ) -> Result<&'a Inventory, Issue> {
+        if snapshots.is_empty() {
+            return Err(Issue::Completeness);
+        }
+        let input = packet.to_string();
+        if self.inventory.as_ref().is_none_or(|(key, _)| key != &input) {
+            let result = ask::<Inventory>(provider, cancel, INVENTORY_PROMPT, input.clone())
+                .await
+                .map_err(|_| Issue::Completeness)?;
+            self.inventory = Some((input, result));
+        }
+        let inventory = &self.inventory.as_ref().expect("inventory was populated").1;
+        inventory.validate(snapshots)?;
+        Ok(inventory)
+    }
+}
+
+async fn ask<T: serde::de::DeserializeOwned>(
+    provider: &impl Provider,
+    cancel: &CancellationToken,
+    prompt: &str,
+    packet: String,
+) -> Result<T, Issue> {
+    let messages = [Message::System(prompt.into()), Message::User(packet)];
+    let reply = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(Issue::Unavailable),
+        result = tokio::time::timeout(Duration::from_secs(30), provider.complete(&messages, &[], |_| {})) => {
+            result.map_err(|_| Issue::Unavailable)?.map_err(|_| Issue::Unavailable)?
+        }
+    };
+    if !reply.calls.is_empty() {
+        return Err(Issue::Unavailable);
+    }
+    let text = reply.text.trim();
+    let text = text
+        .strip_prefix("```json")
+        .and_then(|body| body.strip_suffix("```"))
+        .map_or(text, str::trim);
+    serde_json::from_str(text).map_err(|_| Issue::Unavailable)
+}
+
+fn is_russian(text: &str) -> bool {
+    text.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'))
+}
+
+pub(crate) fn wants_complete_list(task: &str) -> bool {
+    static ALL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"(?i)\b(?:(?:list|enumerate|name|show|give\s+me)\s+(?:me\s+)?(?:all|every|the\s+(?:full|complete|exhaustive)\s+list)\b|(?:full|complete|exhaustive)\s+list\b|(?:перечисл|назов|покаж|вывед|привед|дай|собер)\p{L}*\s+(?:мне\s+)?(?:все|всё|кажд\p{L}*)\b|(?:полн|исчерпывающ)\p{L}*\s+(?:список|перечень)\b)"
+    ).unwrap()
+    });
+    ALL.is_match(task)
+}
+
+struct ReviewPackets<'a> {
+    claims: Value,
+    sources: Value,
+    snapshots: BTreeMap<usize, &'a [String]>,
+    limit: usize,
+}
+
+impl ReviewPackets<'_> {
+    async fn check_claims(
+        &self,
+        provider: &impl Provider,
+        cancel: &CancellationToken,
+    ) -> Result<Verdict, Issue> {
+        let packet = self.claims.to_string();
+        if packet.len() > self.limit {
+            return Err(if self.claims.get("independent_inventory").is_some() {
+                Issue::Completeness
+            } else {
+                Issue::Unavailable
+            });
+        }
+        ask(provider, cancel, PROMPT, packet).await
+    }
+}
+
+fn review_packets<'a>(
+    task: &str,
+    draft: &CitedDraft,
+    evidence: &'a WebEvidence,
+    window: usize,
+) -> Result<ReviewPackets<'a>, Issue> {
+    let mut groups = vec![Vec::<Value>::new(); draft.claims.len()];
+    if draft.citation_claim_ids.len() != draft.citations.len() {
+        return Err(Issue::Unavailable);
+    }
+    for (id, citation) in draft
+        .citation_claim_ids
+        .iter()
+        .copied()
+        .zip(&draft.citations)
+    {
+        let source = citation
+            .marker
+            .strip_prefix('W')
+            .and_then(|marker| marker.split_once(':'))
+            .and_then(|(id, _)| id.parse::<usize>().ok())
+            .ok_or(Issue::Unavailable)?;
+        let group = id
+            .checked_sub(1)
+            .and_then(|index| groups.get_mut(index))
+            .ok_or(Issue::Unavailable)?;
+        group.push(json!({
+            "source":source,"ref":citation.marker,"passage":citation.excerpt,
+        }));
+    }
+    let claim_count = groups.len();
+    let facts: Vec<_> = draft
+        .claims
+        .iter()
+        .zip(groups)
+        .enumerate()
+        .map(|(index, (claim, passages))| json!({"id":index+1,"text":claim,"passages":passages}))
+        .collect();
+    let claims = json!({"request":task,"answer":draft.text,"claims":facts});
+    let max_bytes = window.saturating_mul(2).min(24 * 1024);
+    if claims.to_string().len() > max_bytes || claim_count == 0 {
+        return Err(Issue::Unavailable);
+    }
+    let mut sources = json!({"request":task,"complete_pages":[]});
+    let mut included = BTreeMap::new();
+    for (id, url, passages) in evidence.complete_snapshots() {
+        let pages = sources["complete_pages"]
+            .as_array_mut()
+            .expect("review pages array");
+        pages.push(json!({"source":id,"url":url.as_str(),"passages":passages}));
+        if sources.to_string().len() > max_bytes {
+            // A subset of the opened complete pages cannot establish coverage.
+            included.clear();
+            break;
+        } else {
+            included.insert(id, passages);
+        }
+    }
+    Ok(ReviewPackets {
+        claims,
+        sources,
+        snapshots: included,
+        limit: max_bytes,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Verdict {
+    claims: Vec<ClaimVerdict>,
+    additional_content_supported: bool,
+    list: ListVerdict,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimVerdict {
+    id: usize,
+    supported: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListVerdict {
+    status: ListStatus,
+    sources: Vec<usize>,
+    items: Vec<ListItem>,
+    #[serde(default)]
+    empty_evidence: Option<String>,
+}
+
+#[derive(Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ListStatus {
+    NotRequested,
+    Complete,
+    Incomplete,
+    Unproven,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListItem {
+    name: String,
+    claim_id: usize,
+    answer_excerpt: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Inventory {
+    status: ListStatus,
+    sources: Vec<usize>,
+    items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    empty_evidence: Option<String>,
+}
+
+fn in_snapshot(snapshots: &BTreeMap<usize, &[String]>, ids: &[usize], text: &str) -> bool {
+    !text.trim().is_empty()
+        && ids.iter().any(|id| {
+            snapshots
+                .get(id)
+                .is_some_and(|passages| passages.iter().any(|passage| passage.contains(text)))
+        })
+}
+
+impl Inventory {
+    fn validate(&self, snapshots: &BTreeMap<usize, &[String]>) -> Result<(), Issue> {
+        let mut names = BTreeSet::new();
+        if self.status != ListStatus::Complete
+            || self.sources.is_empty()
+            || self.sources.iter().any(|id| !snapshots.contains_key(id))
+            || (self.items.is_empty()
+                && !self
+                    .empty_evidence
+                    .as_deref()
+                    .is_some_and(|quote| in_snapshot(snapshots, &self.sources, quote)))
+            || self.items.iter().any(|item| {
+                !names.insert(item.trim().to_lowercase())
+                    || !in_snapshot(snapshots, &self.sources, item.trim())
+            })
+        {
+            return Err(Issue::Completeness);
+        }
+        Ok(())
+    }
+}
+
+impl Verdict {
+    fn validate_claims(&self, claim_count: usize) -> Result<(), Issue> {
+        let ids: BTreeSet<_> = self.claims.iter().map(|claim| claim.id).collect();
+        if self.claims.len() != claim_count || !ids.iter().copied().eq(1..=claim_count) {
+            return Err(Issue::Unavailable);
+        }
+        if !self.additional_content_supported || self.claims.iter().any(|claim| !claim.supported) {
+            return Err(Issue::Claims);
+        }
+        Ok(())
+    }
+
+    fn validate(
+        self,
+        draft: &CitedDraft,
+        snapshots: &BTreeMap<usize, &[String]>,
+        inventory: Option<&Inventory>,
+    ) -> Result<(), Issue> {
+        self.validate_claims(draft.claims.len())?;
+        if self.list.status == ListStatus::NotRequested && inventory.is_none() {
+            return Ok(());
+        }
+        let mut names = BTreeSet::new();
+        let mut answer_spans = BTreeSet::new();
+        if self.list.status != ListStatus::Complete
+            || inventory.is_none()
+            || self.list.sources.is_empty()
+            || self
+                .list
+                .sources
+                .iter()
+                .any(|id| !snapshots.contains_key(id))
+            || (self.list.items.is_empty()
+                && !self
+                    .list
+                    .empty_evidence
+                    .as_deref()
+                    .is_some_and(|quote| in_snapshot(snapshots, &self.list.sources, quote)))
+            || self.list.items.iter().any(|item| {
+                let name = item.name.trim();
+                let answer_excerpt = item.answer_excerpt.trim();
+                !names.insert(name.to_lowercase())
+                    || !(1..=draft.claims.len()).contains(&item.claim_id)
+                    || !in_snapshot(snapshots, &self.list.sources, name)
+                    || !answer_spans.insert((item.claim_id, answer_excerpt))
+                    || !answer_excerpt.to_lowercase().contains(&name.to_lowercase())
+                    || !draft.claims[item.claim_id - 1].contains(answer_excerpt)
+                    || !draft.citation_claim_ids.iter().zip(&draft.citations).any(
+                        |(&id, citation)| {
+                            id == item.claim_id
+                                && citation
+                                    .excerpt
+                                    .to_lowercase()
+                                    .contains(&name.to_lowercase())
+                        },
+                    )
+            })
+            || inventory.is_some_and(|inventory| {
+                !self
+                    .list
+                    .items
+                    .iter()
+                    .map(|item| item.name.trim())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .eq(inventory
+                        .items
+                        .iter()
+                        .map(|item| item.trim())
+                        .collect::<BTreeSet<_>>())
+                    || !inventory
+                        .sources
+                        .iter()
+                        .all(|id| self.list.sources.contains(id))
+            })
+        {
+            return Err(Issue::Completeness);
+        }
+        Ok(())
+    }
+}

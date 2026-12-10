@@ -43,6 +43,7 @@ mod visual_guidance;
 mod weather;
 mod usage;
 mod web_evidence;
+mod web_review;
 mod web_output;
 mod web_search;
 mod word_tools;
@@ -1142,6 +1143,7 @@ pub async fn run_session(
     let mut pause_after_empty_reply = false;
     let mut pause_for_user_budget = false;
     let mut evidence_retry_for: Option<(String, &str)> = None;
+    let mut web_review = web_review::WebReview::default();
     let mut turn_images = image_search::TurnImages::default();
     let mut delivery_retry_for = None;
     let mut question_retry_for = None;
@@ -1239,9 +1241,11 @@ pub async fn run_session(
         }
         completion_gate.select_task(&current_input);
         review_repairs.select_task(&current_input);
+        web_review.select_task(&current_input);
         let evidence_instruction = routes.evidence_instruction();
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
+        let complete_list_requested = web_review::wants_complete_list(latest_user);
         let deployment_required = verify_code_completion && deployment::requested(latest_user);
         deployment.select_task(&current_input);
         if deployment_required && routing_enabled {
@@ -1481,6 +1485,9 @@ pub async fn run_session(
             {
                 system.push_str("\n");
                 system.push_str(reason);
+            }
+            if routing_enabled && complete_list_requested {
+                system.push_str("\nThe user requested a complete list. Open authoritative pages that cover the exact list scope and follow any pagination before claiming completeness. If the boundary cannot be established, state the gap rather than presenting a sample as complete.");
             }
             if review_required {
                 system.push_str("\nAn independent verifier checks the final candidate automatically. Complete the result first. Give concrete paths for saved deliverables. Reserve the final answer for the normal reply and leave the verdict to the verifier.");
@@ -2014,6 +2021,7 @@ pub async fn run_session(
             missing_output_retry_for = Some(current_input.clone());
             continue;
         }
+        let mut web_answer_checked = false;
         if reply.calls.is_empty() && preview_prompt.is_none() && (needs_lookup || check_citations) {
             let checked = if needs_lookup {
                 Err(if requested_page {
@@ -2041,6 +2049,22 @@ pub async fn run_session(
             };
             match checked {
                 Ok(checked) => {
+                    let checked = match web_review.check(
+                        provider, &cancel, latest_user_message(&messages).0, checked,
+                        &routes.evidence, context.window_size(),
+                    ).await {
+                        Ok(checked) => checked,
+                        Err(issue) => {
+                            if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
+                            host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(issue.guidance().into()) });
+                            if web_review.can_retry() && remaining > 0 && !provider.exhausted() {
+                                evidence_retry_for = Some((current_input.clone(), issue.guidance()));
+                                continue;
+                            }
+                            issue.fallback(russian_reply)
+                        }
+                    };
+                    web_answer_checked = true;
                     if !checked.citations.is_empty() {
                         host.emit(Event::WebCitations { citations: checked.citations, issue: None });
                     }
@@ -2057,7 +2081,10 @@ pub async fn run_session(
                         || remaining == 0
                     {
                         reply.anthropic_blocks.clear();
-                        reply.text = if russian_reply {
+                        web_answer_checked = true;
+                        reply.text = if web_review::wants_complete_list(latest_user_message(&messages).0) {
+                            web_review::Issue::Completeness.fallback(russian_reply).text
+                        } else if russian_reply {
                             "Не удалось подтвердить факт по доступным источникам.".into()
                         } else {
                             "I could not verify the fact from the available sources.".into()
@@ -2185,7 +2212,9 @@ pub async fn run_session(
                     )));
                     continue;
                 }
-                reply.text = outcome.text;
+                if !web_answer_checked {
+                    reply.text = outcome.text;
+                }
                 if deployment_required && let Some(confirmation) = deployment.confirmation(russian_reply) {
                     reply.text.push_str("\n\n");
                     reply.text.push_str(&confirmation);
@@ -2366,13 +2395,28 @@ pub async fn run_session(
                     .map(str::to_owned)
                     .map_err(ToolFailure::from)
             } else if call.name == web_evidence::SUBMIT {
-                if !single_cited_delivery {
+                if !single_cited_delivery || needs_lookup {
                     Err("Deliver a cited answer in a separate call after the requested research is complete.".into())
                 } else {
                     match routes.evidence.submit(&call.arguments) {
-                        Ok(verified) => {
-                            cited_delivery = Some(verified);
-                            Ok("The cited answer is ready.".into())
+                        Ok(draft) => {
+                            match web_review.check(
+                                provider, &cancel, latest_user_message(&messages).0, draft,
+                                &routes.evidence, context.window_size(),
+                            ).await {
+                                Ok(verified) => {
+                                    cited_delivery = Some(verified);
+                                    Ok("The cited answer is ready.".into())
+                                }
+                                Err(issue) => {
+                                    if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
+                                    host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(issue.guidance().into()) });
+                                    if !web_review.can_retry() || remaining == 0 || provider.exhausted() {
+                                        cited_delivery = Some(issue.fallback(russian_reply));
+                                    }
+                                    Err(issue.guidance().into())
+                                }
+                            }
                         }
                         Err(issue) => {
                             host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(issue.into()) });
@@ -2981,23 +3025,23 @@ pub async fn run_session(
         if let Some(verified) = cited_delivery && !deployment_required
             && !(background && communication.mode() == TaskMode::PrepareOnly)
         {
-            host.emit(Event::WebCitations { citations: verified.citations, issue: None });
-            let text = if review_required {
+            if !verified.citations.is_empty() {
+                host.emit(Event::WebCitations { citations: verified.citations, issue: None });
+            }
+            if review_required {
                 review_latest(provider, host, &cancel, &messages, original_review_request,
                     independent_review::Candidate {
                         id: &current_input, round: review_repairs.round(), result: &verified.text, visual: None,
                         workspace, artifacts: chat_output,
                         check: review_check.as_ref().filter(|check| check.input == current_input),
                         baseline: review_baseline.as_ref(),
-                    }).await?.text
-            } else {
-                verified.text
-            };
+                    }).await?;
+            }
             if provider.denied() {
                 continue;
             }
-            host.emit(Event::Text { text: text.clone() });
-            messages.push(Message::Assistant(Reply { text, ..Reply::default() }));
+            host.emit(Event::Text { text: verified.text.clone() });
+            messages.push(Message::Assistant(Reply { text: verified.text, ..Reply::default() }));
             return Ok(TurnHistory {
                 messages: messages.split_off(1),
                 user_message_ids,
@@ -5339,6 +5383,23 @@ printf '1 passed\n'
         }
     }
 
+    fn web_verdict(claims: &[bool], list: serde_json::Value) -> Reply {
+        Reply {
+            text: json!({
+                "claims": claims.iter().enumerate().map(|(index, supported)| {
+                    json!({"id":index+1,"supported":supported})
+                }).collect::<Vec<_>>(),
+                "additional_content_supported":true,
+                "list":list
+            }).to_string(),
+            ..Reply::default()
+        }
+    }
+
+    fn no_web_list() -> serde_json::Value {
+        json!({"status":"not_requested","sources":[],"items":[]})
+    }
+
     #[tokio::test]
     async fn deployment_requires_the_expected_response_from_the_actual_route() {
         struct DeploymentHost;
@@ -5451,9 +5512,15 @@ printf '1 passed\n'
                 ..Reply::default()
             },
             Reply {
+                text: "Go1.27.4 вышла 10 ноября 2026. [[W1:1]]\nЕсть новый интерфейс. [[W1:1]]".into(),
+                ..Reply::default()
+            },
+            web_verdict(&[true, false], no_web_list()),
+            Reply {
                 text: "Go1.27.4 вышла 10 ноября 2026. [[W1:1]]\nВ архиве есть ветка Go 1.25. [[W1:2]]".into(),
                 ..Reply::default()
             },
+            web_verdict(&[true, true], no_web_list()),
         ]);
         let host = WebSearchTrace::default();
         let pages = [(RELEASES.into(), json!({
@@ -5470,11 +5537,18 @@ printf '1 passed\n'
         assert!(events.iter().any(|event| matches!(event,
             Event::WebCitations { issue: Some(issue), .. } if issue.contains("every factual statement"))));
         assert!(events.iter().any(|event| matches!(event,
+            Event::WebCitations { issue: Some(issue), .. } if issue.contains("evidence reviewer rejected"))));
+        assert!(events.iter().any(|event| matches!(event,
             Event::WebCitations { citations, issue: None } if citations.len() == 2)));
         assert!(!events.iter().any(|event| matches!(event,
             Event::Text { text } if text.contains("новый интерфейс"))));
         assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
             if reply.text.contains("Go 1.25") && !reply.text.contains("новый интерфейс")));
+        let requests = provider.requests.lock().unwrap();
+        let checked = requests.iter().find(|(messages, _)| matches!(&messages[0], Message::System(text) if text == web_review::PROMPT)).unwrap();
+        assert_eq!(checked.0.len(), 2);
+        assert!(checked.1.is_empty());
+        assert!(matches!(&checked.0[1], Message::User(text) if text.contains("Есть новый интерфейс.")));
     }
 
     #[tokio::test]
@@ -5502,6 +5576,7 @@ printf '1 passed\n'
                 }],
                 ..Reply::default()
             },
+            web_verdict(&[true, true, true], no_web_list()),
         ]);
         let host = WebSearchTrace::default();
         let turn = public_web::with_fixture_pages(citation_fixture(), run_session(
@@ -5520,6 +5595,81 @@ printf '1 passed\n'
         let Message::Assistant(reply) = turn.messages.last().unwrap() else { panic!("expected final answer") };
         assert!(reply.text.contains(&format!("{PRELIMINARY}#:~:text=")));
         assert!(reply.text.contains(&format!("{OFFICIAL}#:~:text=")));
+    }
+
+    #[tokio::test]
+    async fn exhaustive_web_answer_uses_a_blind_inventory_and_counts_every_item() {
+        const PAGE: &str = "https://catalog.example/team";
+        const SECOND: &str = "https://catalog.example/team/page-2";
+        let read = |url: &str| Reply { calls: vec![ToolCall {
+            id: format!("read-{url}"), name: routing::WEB_READ.into(),
+            arguments: json!({"url":url}).to_string(),
+        }], ..Reply::default() };
+        let submit = |claims| Reply { calls: vec![ToolCall {
+            id: "submit-team".into(), name: web_evidence::SUBMIT.into(),
+            arguments: json!({"claims":claims}).to_string(),
+        }], ..Reply::default() };
+        let alpha = json!({"text":"Alpha is on the team.","passages":[{"source":1,"first":2}]});
+        let beta = json!({"text":"Beta is on the team.","passages":[{"source":2,"first":2}]});
+        let prompt = format!("List every member of the team shown on {PAGE} and {SECOND}.");
+        let provider = ScriptedProvider::new([
+            read(PAGE),
+            read(SECOND),
+            submit(vec![alpha.clone()]),
+            Reply { text: json!({"status":"complete","sources":[1,2],"items":["Alpha","Beta"]}).to_string(), ..Reply::default() },
+            web_verdict(&[true], json!({
+                "status":"complete","sources":[1],"items":[{"name":"Alpha","claim_id":1,"answer_excerpt":"Alpha"}]
+            })),
+            submit(vec![alpha.clone(), beta]),
+            web_verdict(&[true, true], json!({"status":"complete","sources":[1,2],"items":[
+                {"name":"Alpha","claim_id":1,"answer_excerpt":"Alpha"},
+                {"name":"Beta","claim_id":2,"answer_excerpt":"Beta"}
+            ]})),
+        ]);
+        let pages = |truncated| [
+            (PAGE.into(), json!({
+                "url":PAGE, "content":"Team members, page 1 of 2.\nAlpha is on the team.",
+                "truncated":truncated,
+            }).to_string()),
+            (SECOND.into(), json!({
+                "url":SECOND, "content":"Team members, final page 2 of 2.\nBeta is on the team.",
+                "truncated":truncated,
+            }).to_string()),
+        ].into_iter().collect();
+        let host = WebSearchTrace::default();
+        let run = |prompt: String| TurnInput { id: "team".into(), prompt, plan: false };
+        let turn = public_web::with_fixture_pages(pages(false), run_session(
+            &provider, None, &[], run(prompt.clone()), &host, CancellationToken::new(), citation_extensions(),
+        )).await.unwrap();
+        assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+            if reply.text.contains("Alpha") && reply.text.contains("Beta")), "{:?}", host.0.lock().unwrap());
+        let calls = provider.requests.lock().unwrap();
+        let inventories: Vec<_> = calls.iter().filter(|(messages, _)| {
+            matches!(&messages[0], Message::System(text) if text == web_review::INVENTORY_PROMPT)
+        }).collect();
+        assert_eq!(inventories.len(), 1);
+        assert!(inventories[0].1.is_empty());
+        let Message::User(packet) = &inventories[0].0[1] else { panic!("Missing inventory packet"); };
+        let packet: serde_json::Value = serde_json::from_str(packet).unwrap();
+        assert!(packet.get("answer").is_none());
+        assert!(packet.get("claims").is_none());
+        assert_eq!(packet["complete_pages"].as_array().unwrap().len(), 2);
+        let first_review = calls.iter().find(|(messages, _)| {
+            matches!(&messages[0], Message::System(text) if text == web_review::PROMPT)
+        }).unwrap();
+        let Message::User(packet) = &first_review.0[1] else { panic!("Missing claims packet"); };
+        let packet: serde_json::Value = serde_json::from_str(packet).unwrap();
+        assert!(packet.get("complete_pages").is_none());
+        assert_eq!(packet["independent_inventory"]["items"], json!(["Alpha", "Beta"]));
+        drop(calls);
+
+        let truncated = ScriptedProvider::new([read(PAGE), read(SECOND), submit(vec![alpha.clone()]), submit(vec![alpha])]);
+        let turn = public_web::with_fixture_pages(pages(true), run_session(
+            &truncated, None, &[], run(prompt), &WebSearchTrace::default(),
+            CancellationToken::new(), citation_extensions(),
+        )).await.unwrap();
+        assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+            if reply.text == "The available sources did not establish a complete list."));
     }
 
     #[tokio::test]
