@@ -1,6 +1,6 @@
 //! Replay model decisions to rebuild turn-local routing state. Only operations with
 //! an explicit replay contract may run again after a worker exits.
-use crate::{Reply, ToolCall, Workspace};
+use crate::{Reply, ToolCall, Workspace, independent_review::ReviewOutcome};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs,
@@ -18,12 +18,25 @@ pub(crate) fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String
 }
 
 fn save(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    checkpoint_file(path, value)?
+        .persist_noclobber(path)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn replace(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    checkpoint_file(path, value)?
+        .persist(path)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn checkpoint_file(path: &Path, value: &impl Serialize) -> Result<tempfile::NamedTempFile, String> {
     let file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing recovery directory")?)
         .map_err(|e| e.to_string())?;
     serde_json::to_writer(file.as_file(), value).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
-    file.persist_noclobber(path).map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(file)
 }
 
 pub(crate) struct Journal {
@@ -40,6 +53,12 @@ impl Journal {
             operation: 0,
         }
     }
+    pub(crate) fn has_next(&self) -> Result<bool, String> {
+        self.dir
+            .join(format!("reply-{}", self.round + 1))
+            .try_exists()
+            .map_err(|e| e.to_string())
+    }
     pub(crate) fn next(&mut self) -> Result<Option<Reply>, String> {
         self.round += 1;
         self.operation = 0;
@@ -48,6 +67,14 @@ impl Journal {
     pub(crate) fn record(&self, reply: &Reply) -> Result<(), String> {
         save(&self.dir.join(format!("reply-{}", self.round)), reply)
     }
+    pub(crate) fn review(&self) -> Result<Option<ReviewOutcome>, String> {
+        load(&self.dir.join(format!("review-{}", self.round)))
+    }
+
+    pub(crate) fn record_review(&self, outcome: &ReviewOutcome) -> Result<(), String> {
+        save(&self.dir.join(format!("review-{}", self.round)), outcome)
+    }
+
     pub(crate) fn enter(&mut self, call: &ToolCall) -> Result<(), String> {
         self.operation += 1;
         if !matches!(
@@ -135,6 +162,32 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restores_review_feedback_only_for_its_recorded_round() {
+        let job = tempfile::tempdir().unwrap();
+        let open = || Journal::new(job.path().to_owned());
+        let mut journal = open();
+        journal.next().unwrap();
+        journal.record(&Reply::default()).unwrap();
+        journal
+            .record_review(&ReviewOutcome {
+                text: "The result is still unverified.".into(),
+                next_step: Some("Check the output.".into()),
+            })
+            .unwrap();
+
+        let mut resumed = open();
+        assert!(resumed.has_next().unwrap());
+        resumed.next().unwrap();
+        assert_eq!(
+            resumed.review().unwrap().unwrap().next_step.as_deref(),
+            Some("Check the output.")
+        );
+        assert!(!resumed.has_next().unwrap());
+        resumed.next().unwrap();
+        assert!(resumed.review().unwrap().is_none());
+    }
 
     #[test]
     fn verifies_committed_write_at_restart_and_detects_external_changes() {

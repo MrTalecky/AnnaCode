@@ -631,8 +631,8 @@ pub async fn run_session(
 ) -> Result<TurnHistory, String> {
     let request_limit = request_budget::take_from_prompt(&mut input.prompt)?;
     let budgeted = request_budget::BudgetedProvider::new(
-        provider, request_limit, extensions.recovery_directory.is_some(),
-    );
+        provider, request_limit, extensions.recovery_directory.as_deref(),
+    )?;
     let provider = &budgeted;
     if let Some(workspace) = workspace
         && Message::pending_decision(history).is_none()
@@ -1502,7 +1502,12 @@ pub async fn run_session(
         };
         let work_requests = MODEL_REQUESTS - remaining;
         let compaction_milestone = work_requests > 0 && work_requests % COMPACTION_INTERVAL == 0;
-        let mut request = if provider.exhausted() {
+        let replaying = recovery.as_ref().map(background_recovery::Journal::has_next).transpose()?.unwrap_or(false);
+        if !replaying && provider.exhausted() {
+            pause_for_user_budget = true;
+            continue;
+        }
+        let mut request = if replaying {
             // Recover existing replies and tool results without charging for context maintenance.
             context.project(&provider_messages)
         } else {
@@ -2030,16 +2035,25 @@ pub async fn run_session(
                 let draft = preview_text.as_deref().unwrap_or(&reply.text);
                 let visual = visual_evidence.as_ref().filter(|(id, _)| id == &current_input)
                     .map(|(_, evidence)| evidence.as_str());
-                let outcome = review_latest(provider, host, &cancel, &messages, original_review_request,
-                    independent_review::Candidate {
-                        id: &current_input, result: draft, visual,
-                        workspace, artifacts: chat_output,
-                        check: review_check.as_ref().filter(|check| check.input == current_input),
-                        baseline: review_baseline.as_ref(),
-                    }).await?;
-                if provider.denied() {
-                    continue;
-                }
+                let saved_review = recovery.as_ref().map(background_recovery::Journal::review).transpose()?.flatten();
+                let outcome = if let Some(outcome) = saved_review {
+                    outcome
+                } else {
+                    let outcome = review_latest(provider, host, &cancel, &messages, original_review_request,
+                        independent_review::Candidate {
+                            id: &current_input, result: draft, visual,
+                            workspace, artifacts: chat_output,
+                            check: review_check.as_ref().filter(|check| check.input == current_input),
+                            baseline: review_baseline.as_ref(),
+                        }).await?;
+                    if provider.denied() {
+                        continue;
+                    }
+                    if let Some(log) = &recovery {
+                        log.record_review(&outcome)?;
+                    }
+                    outcome
+                };
                 if let Some(step) = outcome.next_step.as_ref().filter(|_| {
                     review_retried_for.as_deref() != Some(&current_input) && remaining > 0
                 }) {

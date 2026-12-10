@@ -1,9 +1,18 @@
 use std::{
-    sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{Message, Provider, ProviderDelta, Reply, RuntimeUsage, ToolSpec, ToolStatus};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Message, Provider, ProviderDelta, Reply, RuntimeUsage, ToolSpec, ToolStatus,
+    background_recovery,
+};
 
 pub(super) const LIMIT_REACHED: &str = "The user-set model budget was reached.";
 
@@ -45,43 +54,88 @@ pub(super) fn take_from_prompt(prompt: &mut String) -> Result<Option<Budget>, St
 
 pub(super) struct BudgetedProvider<'a, P> {
     inner: &'a P,
-    limit: Option<u64>,
-    attempts: AtomicU64,
+    limited: bool,
+    remaining: Mutex<u64>,
+    checkpoint: Option<(PathBuf, Option<u64>)>,
     deadline: Option<Instant>,
     denied: AtomicBool,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Checkpoint {
+    remaining: u64,
+    deadline_ms: Option<u64>,
+}
+
+fn unix_ms() -> Result<u64, String> {
+    u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_millis(),
+    )
+    .map_err(|e| e.to_string())
+}
+
 impl<'a, P: Provider> BudgetedProvider<'a, P> {
-    pub(super) fn new(inner: &'a P, budget: Option<Budget>, recovering: bool) -> Self {
-        let saved = if recovering && budget.is_some() {
-            inner.runtime_usage()
-        } else {
-            None
-        };
-        let attempts = saved.as_ref().map_or(0, |usage| usage.attempts);
-        let deadline = budget
-            .as_ref()
+    pub(super) fn new(
+        inner: &'a P,
+        budget: Option<Budget>,
+        recovery_directory: Option<&Path>,
+    ) -> Result<Self, String> {
+        let path = recovery_directory
+            .filter(|_| budget.is_some())
+            .map(|dir| dir.join("budget"));
+        let saved = path
+            .as_deref()
+            .map(background_recovery::load::<Checkpoint>)
+            .transpose()?
+            .flatten();
+        let limit = budget.as_ref().map(|budget| budget.requests);
+        let duration_ms = budget
             .and_then(|budget| budget.seconds)
-            .map(|seconds| {
-                let elapsed = saved
+            .map(|seconds| seconds * 1000);
+        let now = duration_ms
+            .map(|_| unix_ms())
+            .transpose()?
+            .unwrap_or_default();
+        let checkpoint = match saved {
+            Some(saved) => saved,
+            None => {
+                // Older workers recorded requests and start time in the usage journal.
+                let usage = path.as_ref().and_then(|_| inner.runtime_usage());
+                let started = usage
+                    .as_ref()
                     .and_then(|usage| usage.started_at_ms)
-                    .and_then(|started| {
-                        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-                        u64::try_from(now.as_millis())
-                            .ok()?
-                            .checked_sub(started)
-                            .map(Duration::from_millis)
-                    })
-                    .unwrap_or_default();
-                Instant::now() + Duration::from_secs(seconds).saturating_sub(elapsed)
-            });
-        Self {
+                    .unwrap_or(now)
+                    .min(now);
+                let initial = Checkpoint {
+                    remaining: limit
+                        .unwrap_or_default()
+                        .saturating_sub(usage.map_or(0, |usage| usage.attempts)),
+                    deadline_ms: duration_ms.map(|duration| started.saturating_add(duration)),
+                };
+                if let Some(path) = &path {
+                    background_recovery::replace(path, &initial)?;
+                }
+                initial
+            }
+        };
+        let deadline = match (duration_ms, checkpoint.deadline_ms) {
+            (Some(duration), Some(deadline)) => Some(
+                Instant::now() + Duration::from_millis(deadline.saturating_sub(now).min(duration)),
+            ),
+            (None, None) => None,
+            _ => return Err("The time limit differs from the saved background budget.".into()),
+        };
+        Ok(Self {
             inner,
-            limit: budget.map(|budget| budget.requests),
-            attempts: AtomicU64::new(attempts),
+            limited: limit.is_some(),
+            remaining: Mutex::new(checkpoint.remaining.min(limit.unwrap_or_default())),
             deadline,
+            checkpoint: path.map(|path| (path, checkpoint.deadline_ms)),
             denied: AtomicBool::new(false),
-        }
+        })
     }
 
     pub(super) fn time_remaining(&self) -> Option<Duration> {
@@ -94,8 +148,8 @@ impl<'a, P: Provider> BudgetedProvider<'a, P> {
     }
 
     pub(super) fn remaining(&self) -> Option<u64> {
-        self.limit
-            .map(|limit| limit.saturating_sub(self.attempts.load(Relaxed)))
+        self.limited
+            .then(|| *self.remaining.lock().expect("request budget"))
     }
 
     pub(super) fn denied(&self) -> bool {
@@ -103,16 +157,25 @@ impl<'a, P: Provider> BudgetedProvider<'a, P> {
     }
 
     fn reserve(&self) -> Result<(), String> {
-        if let Some(limit) = self.limit
-            && (self.exhausted()
-                || self
-                    .attempts
-                    .fetch_update(Relaxed, Relaxed, |used| (used < limit).then(|| used + 1))
-                    .is_err())
-        {
+        if !self.limited {
+            return Ok(());
+        }
+        let mut remaining = self.remaining.lock().expect("request budget");
+        if *remaining == 0 || self.time_remaining().is_some_and(|time| time.is_zero()) {
             self.denied.store(true, Relaxed);
             return Err(LIMIT_REACHED.into());
         }
+        let next = *remaining - 1;
+        if let Some((path, deadline_ms)) = &self.checkpoint {
+            background_recovery::replace(
+                path,
+                &Checkpoint {
+                    remaining: next,
+                    deadline_ms: *deadline_ms,
+                },
+            )?;
+        }
+        *remaining = next;
         Ok(())
     }
 }

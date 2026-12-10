@@ -85,6 +85,7 @@ pub(crate) struct Candidate<'a> {
     pub baseline: Option<&'a workspace::ReviewSnapshot>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ReviewOutcome {
     pub text: String,
     pub next_step: Option<String>,

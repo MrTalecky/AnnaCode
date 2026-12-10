@@ -1362,3 +1362,101 @@ async fn user_budget_pauses_and_preserves_a_completed_tool_result() {
         if reply.text.contains("The model budget was reached")));
     assert_eq!(*provider.0.lock().unwrap(), 1);
 }
+
+#[tokio::test]
+async fn background_recovery_resumes_with_the_saved_budget_and_read_result() {
+    struct BackgroundModel(Mutex<usize>);
+    impl Provider for BackgroundModel {
+        async fn complete(
+            &self,
+            messages: &[Message],
+            _: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let mut step = self.0.lock().unwrap();
+            let remaining = 4 - *step;
+            assert!(matches!(&messages[0], Message::System(text)
+                if text.contains(&format!("{remaining} requests remain"))));
+            let reply = match *step {
+                0 => Reply {
+                    calls: vec![call(
+                        "start",
+                        "task_start",
+                        json!({
+                            "mode": "start",
+                            "text": "I will read the release note.",
+                            "assumption": "Use the current version.",
+                            "stop_before": null,
+                        }),
+                    )],
+                    ..Reply::default()
+                },
+                1 => Reply {
+                    calls: vec![call("read", "read_file", json!({"path": "release.txt"}))],
+                    ..Reply::default()
+                },
+                2 => {
+                    *step += 1;
+                    return Err("Worker stopped before receiving the reply.".into());
+                }
+                3 => {
+                    assert!(messages.iter().any(|message| matches!(message, Message::Tool { id, result }
+                        if id == "read" && result.contains("original note"))));
+                    Reply { text: "The release note was read.".into(), ..Reply::default() }
+                }
+                _ => panic!("New requests must stay within the restored budget."),
+            };
+            *step += 1;
+            Ok(reply)
+        }
+    }
+
+    let fixture = tempfile::tempdir().unwrap();
+    let journal = tempfile::tempdir().unwrap();
+    let drafts = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("release.txt");
+    std::fs::write(&source, "original note").unwrap();
+    let workspace = harness_core::Workspace::open(fixture.path()).unwrap();
+    let host = Trace::default();
+    let run = |provider| {
+        run_session(
+            provider,
+            Some(&workspace),
+            &[],
+            TurnInput {
+                id: "background-budget".into(),
+                prompt: "/budget 4 120s\nRead the release note and summarize it.".into(),
+                plan: false,
+            },
+            &host,
+            CancellationToken::new(),
+            Extensions {
+                background: true,
+                artifact_workspace: Some(harness_core::Workspace::open(drafts.path()).unwrap()),
+                recovery_directory: Some(journal.path().into()),
+                ..Default::default()
+            },
+        )
+    };
+    let first = BackgroundModel(Mutex::new(0));
+    assert_eq!(
+        run(&first).await.err().as_deref(),
+        Some("Worker stopped before receiving the reply.")
+    );
+    let read_budget = || -> Value {
+        serde_json::from_slice(&std::fs::read(journal.path().join("budget")).unwrap()).unwrap()
+    };
+    let saved = read_budget();
+    assert_eq!(saved["remaining"], 1);
+    assert!(saved["deadline_ms"].as_u64().is_some());
+    std::fs::write(&source, "changed note").unwrap();
+    let recovered = BackgroundModel(Mutex::new(3));
+    let turn = run(&recovered).await.unwrap();
+    assert!(!turn.paused);
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+        if reply.text == "The release note was read."));
+    assert_eq!(*recovered.0.lock().unwrap(), 4);
+    let restored = read_budget();
+    assert_eq!(restored["remaining"], 0);
+    assert_eq!(restored["deadline_ms"], saved["deadline_ms"]);
+}
