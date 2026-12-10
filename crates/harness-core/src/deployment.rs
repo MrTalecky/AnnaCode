@@ -101,7 +101,7 @@ impl Deployment {
         if !(4..=160).contains(&marker.chars().count()) || marker.chars().any(char::is_control) {
             return Err("Supply a distinctive expected response marker of 4 to 160 characters.".into());
         }
-        let (route, target) = routes.web_url(&ToolCall {
+        let (route, target, _) = routes.web_url(&ToolCall {
             id: call.id.clone(),
             name: routing::WEB_READ.into(),
             arguments: json!({"url":url.as_str()}).to_string(),

@@ -25,6 +25,7 @@ struct Source {
     passages: Vec<String>,
     truncated: bool,
     product_image: Option<Url>,
+    scope: Option<crate::public_web::SectionScope>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -114,6 +115,10 @@ impl WebEvidence {
         self.sources.get(source.checked_sub(1)?)?.product_image.as_ref()
     }
 
+    pub(crate) fn scope(&self, source: usize) -> Option<&crate::public_web::SectionScope> {
+        self.sources.get(source.checked_sub(1)?)?.scope.as_ref()
+    }
+
     pub(crate) fn complete_snapshots(&self) -> impl Iterator<Item = (usize, &Url, &[String])> {
         self.sources.iter().enumerate().filter_map(|(index, source)| {
             (!source.truncated).then_some((index + 1, &source.url, source.passages.as_slice()))
@@ -142,7 +147,15 @@ impl WebEvidence {
         let truncated =
             fragments.next().is_some() || document.get("truncated") == Some(&Value::Bool(true));
         drop(fragments);
+        let scope = match document.get("section").cloned().map(serde_json::from_value).transpose() {
+            Ok(scope) => scope,
+            Err(_) => return result,
+        };
+        if !truncated {
+            document.remove("headings");
+        }
         let source = Source {
+            scope,
             product_image: document.remove("product_image").and_then(|value| {
                 let image = crate::public_web::url(value.as_str()?).ok()?;
                 (image.origin() == url.origin()).then_some(image)

@@ -237,9 +237,11 @@ fn review_packets<'a>(
             .checked_sub(1)
             .and_then(|index| groups.get_mut(index))
             .ok_or(Issue::Unavailable)?;
-        group.push(json!({
-            "source":source,"ref":citation.marker,"passage":citation.excerpt,
-        }));
+        let mut passage = json!({"source":source,"ref":citation.marker,"passage":citation.excerpt});
+        if let Some(scope) = evidence.scope(source) {
+            passage["section"] = json!(scope);
+        }
+        group.push(passage);
     }
     let claim_count = groups.len();
     let facts: Vec<_> = draft
@@ -260,7 +262,11 @@ fn review_packets<'a>(
         let pages = sources["complete_pages"]
             .as_array_mut()
             .expect("review pages array");
-        pages.push(json!({"source":id,"url":url.as_str(),"passages":passages}));
+        let mut snapshot = json!({"source":id,"url":url.as_str(),"passages":passages});
+        if let Some(scope) = evidence.scope(id) {
+            snapshot["section"] = json!(scope);
+        }
+        pages.push(snapshot);
         if sources.to_string().len() > max_bytes {
             // A subset of the opened complete pages cannot establish coverage.
             included.clear();

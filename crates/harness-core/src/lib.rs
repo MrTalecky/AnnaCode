@@ -1503,7 +1503,7 @@ pub async fn run_session(
                 system.push_str(reason);
             }
             if routing_enabled && complete_list_requested {
-                system.push_str("\nThe user requested a complete list. Open authoritative pages that cover the exact list scope and follow any pagination before claiming completeness. If the boundary cannot be established, state the gap rather than presenting a sample as complete.");
+                system.push_str("\nThe user requested a complete list. Open authoritative pages that cover the exact list scope and follow any pagination before claiming completeness. If an HTML page was truncated and the relevant scope has identifiable headings, call web_read again with section.from and optionally section.through copied from headings. Include every heading in the relevant interval. Use ordinary numbered citations for the scoped passages. If the boundary cannot be established, state the gap rather than presenting a sample as complete.");
             }
             if review_required {
                 system.push_str("\nAn independent verifier checks the final candidate automatically. Complete the result first. Give concrete paths for saved deliverables. Reserve the final answer for the normal reply and leave the verdict to the verifier.");
@@ -2676,9 +2676,11 @@ pub async fn run_session(
                     }
                 } else {
                     match routes.web_url(&call, host) {
-                        Ok((id, url)) => {
+                        Ok((id, url, section)) => {
                             let outcome = if routes.verification_read(&id) {
                                 public_web::read_exact(url, &cancel).await
+                            } else if let Some(section) = section.as_ref() {
+                                public_web::read_section(url, &cancel, section).await
                             } else {
                                 public_web::read(url, &cancel).await
                             }.map(|page| routes.evidence.annotate_read(page));
@@ -5686,6 +5688,58 @@ printf '1 passed\n'
         )).await.unwrap();
         assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
             if reply.text == "The available sources did not establish a complete list."));
+    }
+
+    #[tokio::test]
+    async fn exhaustive_web_answer_reads_the_complete_requested_heading_range() {
+        const PAGE: &str = "https://catalog.example/team";
+        let html = format!(
+            "<main><h1>Directory</h1><h2 id='older'>Older teams</h2><p>{}</p>\
+             <h2 id='current'>Current teams</h2><p>Alpha belongs to the current teams.</p>\
+             <h2 id='regional'>Regional teams</h2><p>Beta belongs to the regional teams.</p>\
+             <h2 id='archive'>Archive</h2><p>Gamma belongs to the archive.</p></main>",
+            "Old roster member. ".repeat(2_000),
+        );
+        let read = |id: &str, arguments: serde_json::Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: routing::WEB_READ.into(), arguments: arguments.to_string() }],
+            ..Reply::default()
+        };
+        let provider = ScriptedProvider::new([
+            read("full", json!({"url":PAGE})),
+            read("range", json!({"url":PAGE,"section":{"from":"current","through":"regional"}})),
+            Reply { text: "Alpha belongs to the current teams. [[W2:2]]\nBeta belongs to the regional teams. [[W2:4]]".into(), ..Reply::default() },
+            Reply { text: json!({"status":"complete","sources":[2],"items":["Alpha","Beta"]}).to_string(), ..Reply::default() },
+            web_verdict(&[true, true], json!({"status":"complete","sources":[2],"items":[
+                {"item_id":1,"claim_id":1,"answer_excerpt":"Alpha"},
+                {"item_id":2,"claim_id":2,"answer_excerpt":"Beta"}
+            ]})),
+        ]);
+        let prompt = format!("List all members from Current teams through Regional teams inclusive on {PAGE}.");
+        let host = WebSearchTrace::default();
+        let turn = public_web::with_fixture_pages([(PAGE.into(), html)].into_iter().collect(), run_session(
+            &provider, None, &[], TurnInput { id: "heading-range".into(), prompt, plan: false },
+            &host, CancellationToken::new(), citation_extensions(),
+        )).await.unwrap();
+        assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+            if reply.text.contains("Alpha") && reply.text.contains("Beta") && !reply.text.contains("Gamma")));
+        let events = host.0.lock().unwrap();
+        let pages: Vec<serde_json::Value> = events.iter().filter_map(|event| match event {
+            Event::ToolFinished { name, result, .. } if name == routing::WEB_READ => serde_json::from_str(result).ok(),
+            _ => None,
+        }).collect();
+        assert_eq!(pages[0]["truncated"], true);
+        assert!(pages[0]["headings"].to_string().contains("regional"));
+        assert_eq!(pages[1]["truncated"], false);
+        assert_eq!(pages[1]["section"]["end_before"]["anchor"], "archive");
+        let calls = provider.requests.lock().unwrap();
+        let inventory = calls.iter().find(|(messages, _)| {
+            matches!(&messages[0], Message::System(text) if text == web_review::INVENTORY_PROMPT)
+        }).unwrap();
+        let Message::User(packet) = &inventory.0[1] else { panic!("Missing inventory packet"); };
+        let packet: serde_json::Value = serde_json::from_str(packet).unwrap();
+        assert_eq!(packet["complete_pages"].as_array().unwrap().len(), 1);
+        assert_eq!(packet["complete_pages"][0]["section"]["from"]["anchor"], "current");
+        assert!(!packet.to_string().contains("Gamma"));
     }
 
     #[tokio::test]

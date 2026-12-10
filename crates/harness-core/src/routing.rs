@@ -433,10 +433,14 @@ impl RouteRuntime {
             },
             ToolSpec {
                 name: WEB_READ,
-                description: "Open an exact public HTTPS page and get text with numbered citation passages. Pass url directly from search results or use the route_id of a public READ route. An ID from a search is not a read route. Use an authorized connector or browser for private or rendered pages.",
+                description: "Open an exact public HTTPS page and get text with numbered citation passages. Pass url directly from search results or use the route_id of a public READ route. An ID from a search is not a read route. For a truncated page, pass section with exact heading anchors returned in headings to read a complete section. Use an authorized connector or browser for private or rendered pages.",
                 schema: json!({"type":"object","properties":{
                     "url":{"type":"string","description":"Exact HTTPS page URL from search results or the user. Uses the public read route automatically."},
-                    "route_id":{"type":"string","description":"Existing public read route ID, used instead of url."}
+                    "route_id":{"type":"string","description":"Existing public read route ID, used instead of url."},
+                    "section":{"type":"object","properties":{
+                        "from":{"type":"string","description":"Starting heading anchor copied from headings, without #."},
+                        "through":{"type":"string","description":"Optional final heading anchor, inclusive, at the same level and in page order."}
+                    },"required":["from"],"additionalProperties":false}
                 },"oneOf":[{"required":["url"]},{"required":["route_id"]}],"additionalProperties":false}),
             },
         ]);
@@ -975,7 +979,9 @@ impl RouteRuntime {
         Ok((args.route_id, plan.request.target.trim().to_owned()))
     }
 
-    pub(crate) fn web_url(&mut self, call: &ToolCall, host: &impl Host) -> Result<(String, reqwest::Url), ToolFailure> {
+    pub(crate) fn web_url(
+        &mut self, call: &ToolCall, host: &impl Host,
+    ) -> Result<(String, reqwest::Url, Option<crate::public_web::SectionRequest>), ToolFailure> {
         let args: WebRead = parse(&call.arguments)?;
         let route_id = match (args.route_id, args.url) {
             (Some(id), None) => id,
@@ -995,7 +1001,10 @@ impl RouteRuntime {
         if plan.capability.id != PUBLIC_WEB {
             return Err("Use the exact HTTPS URL from the search result or select a public read route. A search route cannot read a page.".into());
         }
-        Ok((route_id, crate::public_web::url(plan.request.target.trim())?))
+        if plan.verification && args.section.is_some() {
+            return Err("Verification of an unresolved write requires reading the whole exact URL.".into());
+        }
+        Ok((route_id, crate::public_web::url(plan.request.target.trim())?, args.section))
     }
 
     pub(crate) fn after_deployment_probe(
@@ -1260,6 +1269,7 @@ struct RouteId {
 struct WebRead {
     route_id: Option<String>,
     url: Option<String>,
+    section: Option<crate::public_web::SectionRequest>,
 }
 
 #[derive(Deserialize)]
@@ -1312,7 +1322,7 @@ mod tests {
         let read = |url| ToolCall {
             id: "read".into(), name: WEB_READ.into(), arguments: json!({"url":url}).to_string(),
         };
-        let (id, url) = routes.web_url(&read("https://example.com/notice"), &IdleHost).unwrap();
+        let (id, url, _) = routes.web_url(&read("https://example.com/notice"), &IdleHost).unwrap();
         assert_eq!(url.as_str(), "https://example.com/notice");
         assert_eq!(routes.plans[&id].capability.id, PUBLIC_WEB);
         routes.after(&id, &Err(ToolFailure::new(ToolStatus::PermissionDenied, "Declined.")), &IdleHost);
@@ -1329,11 +1339,13 @@ mod tests {
         ];
         assert!(routes.pending_public_retrieval("turn", false).is_none());
         let call = routes.pending_public_retrieval("turn", true).unwrap();
-        let (id, url) = routes.web_url(&call, &IdleHost).unwrap();
+        let (id, url, _) = routes.web_url(&call, &IdleHost).unwrap();
         assert_eq!(url.as_str(), "https://example.com/official");
 
         let call = routes.pending_public_retrieval("turn", false).unwrap();
-        assert_eq!(routes.web_url(&call, &IdleHost).unwrap(), (id.clone(), url));
+        let (next_id, next_url, section) = routes.web_url(&call, &IdleHost).unwrap();
+        assert_eq!((next_id, next_url), (id.clone(), url));
+        assert!(section.is_none());
         routes.after(&id, &Err(ToolFailure::new(ToolStatus::Unavailable, "Unavailable.")), &IdleHost);
         assert!(routes.pending_public_retrieval("turn", true).is_none());
 

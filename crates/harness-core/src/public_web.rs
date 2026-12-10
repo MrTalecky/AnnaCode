@@ -5,6 +5,7 @@ use std::{
 
 use reqwest::{Url, header};
 use scraper::{ElementRef, Html};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -12,6 +13,33 @@ use crate::{ToolStatus, tool_result::ToolFailure};
 
 const EVIDENCE_LIMIT: usize = 32 * 1024;
 const HTML_DOWNLOAD_LIMIT: usize = 512 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SectionRequest {
+    from: String,
+    through: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct SectionScope {
+    from: Heading,
+    through: Heading,
+    end_before: Option<Heading>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+struct Heading {
+    anchor: Option<String>,
+    title: String,
+    level: u8,
+}
+
+fn valid_anchor(anchor: &str) -> bool {
+    !anchor.is_empty() && anchor.len() <= 120
+        && !anchor.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+}
+
 
 pub(crate) fn url(text: &str) -> Result<Url, ToolFailure> {
     let mut url = Url::parse(text).map_err(|_| "Enter a public HTTPS page URL.")?;
@@ -46,25 +74,43 @@ pub(crate) async fn with_fixture_pages<T>(
 }
 
 pub(crate) async fn read(url: Url, cancel: &CancellationToken) -> Result<String, ToolFailure> {
-    read_with_redirects(url, cancel, true).await
+    read_with_redirects(url, cancel, true, None).await
 }
 
 pub(crate) async fn read_exact(url: Url, cancel: &CancellationToken) -> Result<String, ToolFailure> {
-    read_with_redirects(url, cancel, false).await
+    read_with_redirects(url, cancel, false, None).await
 }
 
-async fn read_with_redirects(url: Url, cancel: &CancellationToken, follow_redirects: bool) -> Result<String, ToolFailure> {
+pub(crate) async fn read_section(
+    url: Url, cancel: &CancellationToken, section: &SectionRequest,
+) -> Result<String, ToolFailure> {
+    if !valid_anchor(&section.from) || section.through.as_deref().is_some_and(|id| !valid_anchor(id)) {
+        return Err("Use exact heading anchors from the web reader's heading list.".into());
+    }
+    read_with_redirects(url, cancel, true, Some(section)).await
+}
+
+async fn read_with_redirects(
+    url: Url, cancel: &CancellationToken, follow_redirects: bool, section: Option<&SectionRequest>,
+) -> Result<String, ToolFailure> {
     #[cfg(test)]
     if let Ok(result) = FIXTURE_PAGES.try_with(|pages| pages.get(url.as_str()).cloned()) {
         if cancel.is_cancelled() {
             return Err(ToolFailure::canceled());
         }
-        return result.ok_or_else(|| ToolFailure::new(ToolStatus::Unavailable, "No test page for this URL."));
+        let page = result.ok_or_else(|| ToolFailure::new(ToolStatus::Unavailable, "No test page for this URL."))?;
+        if page.starts_with('<') {
+            return page_evidence(&url, "text/html", &page, false, section);
+        }
+        if section.is_some() {
+            return Err("The test page has no HTML headings.".into());
+        }
+        return Ok(page);
     }
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(ToolFailure::canceled()),
-        result = tokio::time::timeout(Duration::from_secs(20), fetch(url, follow_redirects)) => {
+        result = tokio::time::timeout(Duration::from_secs(20), fetch(url, follow_redirects, section)) => {
             result.map_err(|_| ToolFailure::new(ToolStatus::RetryableError, "The public page did not respond in time."))?
         },
     }
@@ -174,7 +220,9 @@ pub(crate) async fn product_thumbnail(image: &Url, cancel: &CancellationToken) -
     }
 }
 
-async fn fetch(mut page: Url, follow_redirects: bool) -> Result<String, ToolFailure> {
+async fn fetch(
+    mut page: Url, follow_redirects: bool, section: Option<&SectionRequest>,
+) -> Result<String, ToolFailure> {
     for _ in 0..5 {
         let client = public_client(&page).await?;
         let mut response = client
@@ -211,12 +259,14 @@ async fn fetch(mut page: Url, follow_redirects: bool) -> Result<String, ToolFail
             })?;
             continue;
         }
-        return document(&page, &mut response).await;
+        return document(&page, &mut response, section).await;
     }
     Err("The public page exceeded the redirect limit.".into())
 }
 
-async fn document(page: &Url, response: &mut reqwest::Response) -> Result<String, ToolFailure> {
+async fn document(
+    page: &Url, response: &mut reqwest::Response, section: Option<&SectionRequest>,
+) -> Result<String, ToolFailure> {
     let status = response.status();
     if matches!(status.as_u16(), 401 | 403 | 407) {
         return Err(ToolFailure::new(
@@ -270,24 +320,53 @@ async fn document(page: &Url, response: &mut reqwest::Response) -> Result<String
             break;
         }
     }
-    let downloaded = String::from_utf8_lossy(&bytes);
+    page_evidence(page, &content_type, &String::from_utf8_lossy(&bytes), truncated, section)
+}
+
+fn page_evidence(
+    page: &Url, content_type: &str, downloaded: &str, truncated: bool,
+    section: Option<&SectionRequest>,
+) -> Result<String, ToolFailure> {
+    let html = matches!(content_type, "text/html" | "application/xhtml+xml");
+    if section.is_some() && (!html || truncated) {
+        return Err("A scoped read requires a complete HTML download with identifiable headings.".into());
+    }
+    let mut scope = None;
+    let mut headings = Vec::new();
     let (content, evidence_truncated) = if html {
-        html_evidence(&downloaded)
-    } else if !truncated && let Some(summary) = nhl_game_statistics(page, &downloaded) {
+        let document = Html::parse_document(downloaded);
+        if let Some(section) = section {
+            let (body, selected) = section_evidence(&document, section)?;
+            scope = Some(selected);
+            bounded_text(body.trim())
+        } else {
+            headings = page_headings(content_root(&document))
+                .filter_map(|(element, level)| {
+                    element.value().id().filter(|id| valid_anchor(id))?;
+                    Some(heading(element, level))
+                }).take(80).collect();
+            html_evidence(&document)
+        }
+    } else if !truncated && let Some(summary) = nhl_game_statistics(page, downloaded) {
         (summary, false)
     } else {
-        bounded_text(&downloaded)
+        bounded_text(downloaded)
     };
     let mut reference = page.clone();
     reference.set_query(None);
-    Ok(json!({
+    let mut result = json!({
         "url": reference.as_str(),
         "content_type": content_type,
         "truncated": truncated || evidence_truncated,
-        "product_image": if html { product_image_url(page, &downloaded).map(|url| url.to_string()) } else { None },
+        "product_image": if html && section.is_none() { product_image_url(page, downloaded).map(|url| url.to_string()) } else { None },
         "content": content
-    })
-    .to_string())
+    });
+    if let Some(scope) = scope {
+        result["section"] = json!(scope);
+    } else if !truncated && !headings.is_empty() {
+        result["headings"] = json!(headings);
+    }
+    Ok(result.to_string())
 }
 
 fn nhl_game_statistics(page: &Url, input: &str) -> Option<String> {
@@ -318,19 +397,21 @@ fn nhl_game_statistics(page: &Url, input: &str) -> Option<String> {
     (summary.len() > 1).then(|| summary.join("\n"))
 }
 
-fn html_evidence(input: &str) -> (String, bool) {
-    let document = Html::parse_document(input);
+fn content_root(document: &Html) -> ElementRef<'_> {
     let root = document.root_element();
-    let title: String = root
-        .descendent_elements()
+    root.descendent_elements().find(|element| {
+        element.value().name() == "main" || element.value().attr("role") == Some("main")
+    }).unwrap_or(root)
+}
+
+fn html_evidence(document: &Html) -> (String, bool) {
+    let root = document.root_element();
+    let title: String = root.descendent_elements()
         .find(|element| element.value().name() == "title")
         .map_or_else(String::new, |element| element.text().collect());
-    let main = root.descendent_elements().find(|element| {
-        element.value().name() == "main" || element.value().attr("role") == Some("main")
-    });
-    let mut body = main.map_or_else(String::new, visible_text);
+    let mut body = visible_text(content_root(document), None);
     if body.is_empty() {
-        body = visible_text(root);
+        body = visible_text(root, None);
     }
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     if !title.is_empty() && body.lines().next() != Some(title.as_str()) {
@@ -339,57 +420,85 @@ fn html_evidence(input: &str) -> (String, bool) {
     bounded_text(body.trim())
 }
 
-fn visible_text(root: ElementRef<'_>) -> String {
+fn hidden_element(element: ElementRef<'_>) -> bool {
+    let value = element.value();
+    value.attr("hidden").is_some() || value.attr("aria-hidden") == Some("true")
+        || matches!(value.name(), "head" | "script" | "style" | "noscript" | "template" | "svg" | "nav" | "footer")
+}
+
+fn page_headings(root: ElementRef<'_>) -> impl Iterator<Item = (ElementRef<'_>, u8)> {
+    root.descendent_elements().filter_map(|element| {
+        let name = element.value().name().as_bytes();
+        let [b'h', level @ b'1'..=b'6'] = name else { return None };
+        (!element.ancestors().filter_map(ElementRef::wrap).any(hidden_element)
+            && !hidden_element(element)).then_some((element, level - b'0'))
+    })
+}
+
+fn heading(element: ElementRef<'_>, level: u8) -> Heading {
+    Heading {
+        anchor: element.value().id().map(str::to_owned),
+        title: visible_text(element, None).chars().take(160).collect(),
+        level,
+    }
+}
+
+fn section_evidence(
+    document: &Html, section: &SectionRequest,
+) -> Result<(String, SectionScope), ToolFailure> {
+    let root = content_root(document);
+    let headings: Vec<_> = page_headings(root).collect();
+    let locate = |anchor: &str| {
+        let mut matches = headings.iter().enumerate().filter(|(_, (el, _))| el.value().id() == Some(anchor));
+        let (index, _) = matches.next()?;
+        matches.next().is_none().then_some(index)
+    };
+    let first = locate(&section.from).ok_or("The starting heading is missing or ambiguous.")?;
+    let last = locate(section.through.as_deref().unwrap_or(&section.from))
+        .ok_or("The ending heading is missing or ambiguous.")?;
+    let (start, level) = headings[first];
+    let (finish, last_level) = headings[last];
+    if first > last || level != last_level || headings[first..last].iter().any(|(_, rank)| *rank < level) {
+        return Err("Select headings of the same level in page order, within one parent section.".into());
+    }
+    let end = headings[last + 1..].iter().copied().find(|(_, rank)| *rank <= level);
+    let scope = SectionScope {
+        from: heading(start, level),
+        through: heading(finish, last_level),
+        end_before: end.map(|(element, rank)| heading(element, rank)),
+    };
+    Ok((visible_text(root, Some((start, end.map(|(element, _)| element)))), scope))
+}
+
+fn visible_text(root: ElementRef<'_>, range: Option<(ElementRef<'_>, Option<ElementRef<'_>>)>) -> String {
     let mut result = String::new();
     let mut previous_block = None;
     let mut trailing_space = false;
+    let mut started = range.is_none();
     for node in root.descendants() {
+        if let Some((start, end)) = range {
+            if end.is_some_and(|heading| node.id() == heading.id()) {
+                break;
+            }
+            started |= node.id() == start.id();
+        }
+        if !started {
+            continue;
+        }
         let Some(text) = node.value().as_text() else {
             continue;
         };
         let mut block = None;
         let mut hidden = false;
         for element in node.ancestors().filter_map(ElementRef::wrap) {
-            let value = element.value();
-            if value.attr("hidden").is_some()
-                || value.attr("aria-hidden") == Some("true")
-                || matches!(
-                    value.name(),
-                    "head"
-                        | "script"
-                        | "style"
-                        | "noscript"
-                        | "template"
-                        | "svg"
-                        | "nav"
-                        | "footer"
-                )
-            {
+            if hidden_element(element) {
                 hidden = true;
                 break;
             }
             if block.is_none()
-                && matches!(
-                    value.name(),
-                    "address"
-                        | "article"
-                        | "blockquote"
-                        | "dd"
-                        | "div"
-                        | "dt"
-                        | "h1"
-                        | "h2"
-                        | "h3"
-                        | "h4"
-                        | "h5"
-                        | "h6"
-                        | "li"
-                        | "p"
-                        | "pre"
-                        | "td"
-                        | "th"
-                        | "tr"
-                )
+                && matches!(element.value().name(),
+                    "address" | "article" | "blockquote" | "dd" | "div" | "dt"
+                    | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "p" | "pre" | "td" | "th" | "tr")
             {
                 block = Some(element.id());
             }
@@ -480,6 +589,23 @@ mod tests {
     }
 
     #[test]
+    fn scoped_read_rejects_missing_ambiguous_or_crossed_boundaries() {
+        let page = url("https://example.com/archive").unwrap();
+        let html = "<main><h2 id='start'>Start</h2><h3 id='nested'>Nested</h3>\
+                    <h2 id='duplicate'>A</h2><h2 id='duplicate'>B</h2>\
+                    <h1>Separate catalog</h1><h2 id='end'>End</h2></main>";
+        for (start, end) in [
+            ("missing", None), ("duplicate", None), ("start", Some("nested")),
+            ("end", Some("start")), ("start", Some("end")),
+        ] {
+            let section = SectionRequest { from: start.into(), through: end.map(str::to_owned) };
+            assert!(page_evidence(&page, "text/html", html, false, Some(&section)).is_err(), "{start} {end:?}");
+        }
+        let section = SectionRequest { from: "start".into(), through: None };
+        assert!(page_evidence(&page, "text/html", html, true, Some(&section)).is_err());
+    }
+
+    #[test]
     fn html_evidence_keeps_headings_and_text_after_large_markup() {
         let page = format!(
             "<title>Official registry</title><style>{}</style><nav>Repeated menu</nav>\
@@ -488,14 +614,14 @@ mod tests {
             <script>Deprecated value</script><p hidden>Hidden value</p></main>",
             " ".repeat(48 * 1024)
         );
-        let (text, truncated) = html_evidence(&page);
+        let (text, truncated) = html_evidence(&Html::parse_document(&page));
         assert!(!truncated);
         assert_eq!(
             text,
             "Official registry\n\nSpecial-Use Names\nThe name home.arpa is listed & current.\nDomain\nexample.org"
         );
         let (bounded, truncated) =
-            html_evidence(&format!("<p>{}</p>", "字".repeat(EVIDENCE_LIMIT)));
+            html_evidence(&Html::parse_document(&format!("<p>{}</p>", "字".repeat(EVIDENCE_LIMIT))));
         assert!(truncated);
         assert!(bounded.len() <= EVIDENCE_LIMIT);
     }
