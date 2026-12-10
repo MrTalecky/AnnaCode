@@ -6,6 +6,12 @@ Review the staged diff and run relevant checks before pushing. Keep private note
 
 For prompt changes, update the corresponding rule and acceptance evidence in the [prompt audit](PROMPT-AUDIT.md).
 
+## Verify an approved change on macOS
+
+Commit the approved changes on the branch that contains the full set of work under test. Run `sh scripts/package-qa-macos.sh` from that checkout. Each package gets a new QA version with the build time and commit SHA, uses its own app profile, and records the exact bundle in `/private/tmp/annacode-latest-qa/latest.json`. Use that bundle for subsequent checks. A test of the updater starts on the preceding version in a separate profile and finishes on the latest version.
+
+After the new QA build is verified, remove superseded QA bundles and their caches only when neither the app nor its managed command worker is running. Keep the working application and its profile out of the QA cleanup.
+
 ## Verify a macOS release
 
 Build from the commit you plan to release. Use the [source installer](README.md#from-source) on a fresh checkout. Run `npx playwright install chromium webkit`, then `npm run test:panels`. Run the [Rust tests](README.md#build-and-contribute).
