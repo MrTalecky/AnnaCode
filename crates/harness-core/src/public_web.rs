@@ -46,6 +46,14 @@ pub(crate) async fn with_fixture_pages<T>(
 }
 
 pub(crate) async fn read(url: Url, cancel: &CancellationToken) -> Result<String, ToolFailure> {
+    read_with_redirects(url, cancel, true).await
+}
+
+pub(crate) async fn read_exact(url: Url, cancel: &CancellationToken) -> Result<String, ToolFailure> {
+    read_with_redirects(url, cancel, false).await
+}
+
+async fn read_with_redirects(url: Url, cancel: &CancellationToken, follow_redirects: bool) -> Result<String, ToolFailure> {
     #[cfg(test)]
     if let Ok(result) = FIXTURE_PAGES.try_with(|pages| pages.get(url.as_str()).cloned()) {
         if cancel.is_cancelled() {
@@ -56,7 +64,7 @@ pub(crate) async fn read(url: Url, cancel: &CancellationToken) -> Result<String,
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(ToolFailure::canceled()),
-        result = tokio::time::timeout(Duration::from_secs(20), fetch(url)) => {
+        result = tokio::time::timeout(Duration::from_secs(20), fetch(url, follow_redirects)) => {
             result.map_err(|_| ToolFailure::new(ToolStatus::RetryableError, "The public page did not respond in time."))?
         },
     }
@@ -166,7 +174,7 @@ pub(crate) async fn product_thumbnail(image: &Url, cancel: &CancellationToken) -
     }
 }
 
-async fn fetch(mut page: Url) -> Result<String, ToolFailure> {
+async fn fetch(mut page: Url, follow_redirects: bool) -> Result<String, ToolFailure> {
     for _ in 0..5 {
         let client = public_client(&page).await?;
         let mut response = client
@@ -184,6 +192,9 @@ async fn fetch(mut page: Url) -> Result<String, ToolFailure> {
             })?;
         let status_code = response.status();
         if status_code.is_redirection() {
+            if !follow_redirects {
+                return Err("The exact verification URL redirected. The source write remains unresolved.".into());
+            }
             let location = response
                 .headers()
                 .get(header::LOCATION)

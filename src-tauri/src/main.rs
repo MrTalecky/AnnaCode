@@ -78,6 +78,8 @@ struct Session {
     pending_mcp_calls: BTreeSet<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     denied_source_targets: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    uncertain_source_writes: HashMap<String, harness_core::SourceWriteState>,
     #[serde(skip)]
     active: Option<CancellationToken>,
     #[serde(skip)]
@@ -276,6 +278,28 @@ impl AppState {
         Ok(changed)
     }
 
+    fn set_source_write_state(
+        &self, session_id: &str, target: &str, status: Option<harness_core::SourceWriteState>,
+    ) -> Result<(), String> {
+        let mut store = self.store.lock().expect("session state");
+        let updates = &mut store.sessions.get_mut(session_id).ok_or("Session is unavailable.")?
+            .uncertain_source_writes;
+        if updates.get(target) == status.as_ref() {
+            return Ok(());
+        }
+        let prior = match status {
+            Some(status) => updates.insert(target.into(), status),
+            None => updates.remove(target),
+        };
+        if let Err(error) = self.save(&store) {
+            if let Some(prior) = prior {
+                store.sessions.get_mut(session_id).unwrap().uncertain_source_writes.insert(target.into(), prior);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn code_journal(&self, session_id: &str) -> Option<PathBuf> {
         if self.worker || !valid_task_id(session_id) {
             return None;
@@ -421,6 +445,19 @@ impl Host for DesktopHost<'_> {
         } else {
             Ok(false)
         }
+    }
+
+    fn source_write_state(&self, target: &str) -> Option<harness_core::SourceWriteState> {
+        let (state, id) = self.session?;
+        state.store.lock().expect("session state").sessions.get(id)?
+            .uncertain_source_writes.get(target).cloned()
+    }
+
+    fn set_source_write_state(&self, target: &str, status: Option<harness_core::SourceWriteState>) -> Result<(), String> {
+        if let Some((state, id)) = self.session {
+            state.set_source_write_state(id, target, status)?;
+        }
+        Ok(())
     }
 
     fn set_mcp_call_pending(&self, server: &str, tool: &str, pending: bool) -> Result<(), String> {
@@ -897,7 +934,8 @@ impl AppState {
         let original = store.sessions.get(source).ok_or("The source Code session is unavailable.")?;
         original.ensure_unarchived()?;
         if original.active.is_some() || original.background_job.is_some()
-            || !original.pending_mcp_calls.is_empty() || Message::pending_decision(&original.history).is_some()
+            || !original.pending_mcp_calls.is_empty() || !original.uncertain_source_writes.is_empty()
+            || Message::pending_decision(&original.history).is_some()
         {
             return Err("Resolve the current task, decision or uncertain external operation before branching.".into());
         }
@@ -2229,6 +2267,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(one.join(source)).unwrap(), "export const value = 3;\n");
         assert_eq!(std::fs::read_to_string(two.join(source)).unwrap(), "export const value = 1;\n");
         assert_eq!(std::fs::read_to_string(repo.join("value.txt")).unwrap(), "local root edit\n");
+    }
+
+    #[test]
+    fn unresolved_source_write_survives_reload_until_cleared() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sessions.json");
+        let state = AppState::load(path.clone()).unwrap();
+        let target = "a".repeat(64);
+        state.store.lock().unwrap().sessions.insert("origin".into(), Session::default());
+        let pending: harness_core::SourceWriteState = serde_json::from_value(
+            serde_json::json!({"adapter":"fixture-drive","inspected":false})
+        ).unwrap();
+        state.set_source_write_state("origin", &target, Some(pending.clone())).unwrap();
+        let restored = AppState::load(path.clone()).unwrap();
+        assert_eq!(restored.store.lock().unwrap().sessions["origin"].uncertain_source_writes.get(&target), Some(&pending));
+        restored.set_source_write_state("origin", &target, None).unwrap();
+        assert!(AppState::load(path).unwrap().store.lock().unwrap().sessions["origin"].uncertain_source_writes.is_empty());
     }
 
     #[test]

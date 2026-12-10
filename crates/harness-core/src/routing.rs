@@ -25,16 +25,29 @@ fn target_fingerprint(key: &str) -> String {
     format!("{:x}", Sha256::digest(key.as_bytes()))
 }
 
-pub(crate) fn reopen_command(prompt: &str) -> Option<&str> {
-    let tail = prompt.trim_start().strip_prefix("/allow-source")?;
+pub(crate) fn source_command<'a>(prompt: &'a str, command: &str) -> Option<&'a str> {
+    let tail = prompt.trim_start().strip_prefix(command)?;
     (tail.is_empty() || tail.starts_with(char::is_whitespace)).then(|| tail.trim())
 }
 
-pub(crate) fn reopen_access(target: &str, host: &impl Host) -> Result<bool, String> {
+fn command_target(target: &str) -> Result<String, String> {
     if target.is_empty() || target.len() > 2_048 || target.chars().any(char::is_control) {
-        return Err("Supply one exact source target after /allow-source.".into());
+        return Err("Supply one exact source target.".into());
     }
-    host.set_source_access_denied(&target_fingerprint(&target_key(target)), false)
+    Ok(target_fingerprint(&target_key(target)))
+}
+
+pub(crate) fn reopen_access(target: &str, host: &impl Host) -> Result<bool, String> {
+    host.set_source_access_denied(&command_target(target)?, false)
+}
+
+pub(crate) fn resolve_write(target: &str, host: &impl Host) -> Result<bool, String> {
+    let key = command_target(target)?;
+    if !host.source_write_state(&key).is_some_and(|state| state.inspected) {
+        return Ok(false);
+    }
+    host.set_source_write_state(&key, None)?;
+    Ok(true)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -98,6 +111,21 @@ pub struct FileWriteBinding {
     pub destination_arg: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base64_arg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_back: Option<FileReadBinding>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileReadBinding {
+    pub tool: String,
+    pub target_arg: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SourceWriteState {
+    adapter: String,
+    inspected: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -234,7 +262,7 @@ impl RouteRequest {
 
 pub(crate) enum SurfaceScope<'a> {
     Browser(BrowserScope<'a>),
-    FileConnector { binding: &'a FileWriteBinding, operation: Operation, target: &'a str },
+    FileConnector { binding: &'a FileWriteBinding, operation: Operation, target: &'a str, verification: bool },
     Native { operation: Operation, tools: &'a BTreeMap<String, Operation> },
 }
 
@@ -249,6 +277,7 @@ struct Plan {
     request: RouteRequest,
     target_key: String,
     capability: Capability,
+    verification: bool,
 }
 
 pub(crate) struct RouteRuntime {
@@ -259,6 +288,7 @@ pub(crate) struct RouteRuntime {
     plans: HashMap<String, Plan>,
     unavailable: HashSet<(String, Operation, String)>,
     restricted: HashMap<String, RouteAccess>,
+    uncertain_writes: HashMap<String, SourceWriteState>,
     browser_pins: HashMap<(String, Operation), (String, Source)>,
     pending_public_access: BTreeMap<String, &'static str>,
     pending_mcp_discovery: BTreeMap<String, String>,
@@ -325,6 +355,7 @@ impl RouteRuntime {
             plans: HashMap::new(),
             unavailable: HashSet::new(),
             restricted: HashMap::new(),
+            uncertain_writes: HashMap::new(),
             browser_pins: HashMap::new(),
             pending_public_access: BTreeMap::new(),
             pending_mcp_discovery: BTreeMap::new(),
@@ -524,9 +555,16 @@ impl RouteRuntime {
             self.browser_pins
                 .insert(pin_key, (browser.clone(), request.source));
         }
-        let saved_denial = host.source_access_denied(&target_fingerprint(&target_key));
-        if let Some(access) = self.restricted.get(&target_key).copied()
-            .or(saved_denial.then_some(RouteAccess::PermissionDenied))
+        let fingerprint = target_fingerprint(&target_key);
+        let saved_denial = host.source_access_denied(&fingerprint);
+        if let Some(state) = host.source_write_state(&fingerprint) {
+            self.uncertain_writes.insert(target_key.clone(), state);
+        }
+        let unresolved = self.uncertain_writes.get(&target_key);
+        let verification = unresolved.is_some();
+        if let Some(access) = saved_denial.then_some(RouteAccess::PermissionDenied)
+            .or(self.restricted.get(&target_key).copied())
+            .or((verification && request.operation != Operation::Read).then_some(RouteAccess::OutcomeUnknown))
         {
             let reason = match access {
                 RouteAccess::PermissionPending => "This target is awaiting an access decision.",
@@ -538,7 +576,7 @@ impl RouteRuntime {
                     }
                 }
                 _ => {
-                    "The previous operation may already have taken effect. Verify its outcome before using another adapter."
+                    "The previous operation may already have taken effect. Read the exact target without changing it. After reviewing the result, the user can clear the write hold with /resolve-source followed by the exact target."
                 }
             };
             host.emit(Event::SourceRouted {
@@ -554,6 +592,10 @@ impl RouteRuntime {
             && request.browser.is_none();
         let candidates = self.catalog.iter().filter(|entry| {
             entry.supports(&request)
+                && unresolved.is_none_or(|state| entry.id == PUBLIC_WEB
+                    || entry.id == state.adapter && entry.profile.kind == CapabilityKind::Connector
+                        && entry.profile.file_write.as_ref().is_some_and(|binding| binding.read_back.as_ref()
+                            .is_some_and(|read| read.tool != binding.tool && !read.target_arg.is_empty())))
                 && (preferred != CapabilityKind::Connector
                     || entry.profile.kind == CapabilityKind::Connector
                     || request.service.as_deref().is_none_or(|name| entry.matches(name)))
@@ -589,6 +631,13 @@ impl RouteRuntime {
             viable.min_by_key(|entry| (entry.profile.kind != preferred, entry.id != PUBLIC_WEB))
         };
         let Some(capability) = selected else {
+            if verification {
+                let reason = "The write remains unresolved and no exact read-back route is available for this target.";
+                host.emit(Event::SourceRouted {
+                    decision: decision(&request, None, RouteAccess::OutcomeUnknown, reason),
+                });
+                return Err(ToolFailure::new(ToolStatus::OutcomeUnknown, reason));
+            }
             let installed_disabled = candidates.clone().any(|entry| !entry.enabled);
             let review = if request.source == Source::UserData && request.browser.is_none() && !ambiguous {
                 request.service.as_deref().and_then(|service| {
@@ -676,6 +725,7 @@ impl RouteRuntime {
                 request,
                 target_key,
                 capability: capability.clone(),
+                verification,
             },
         );
         host.emit(Event::SourceRouted { decision: event });
@@ -700,10 +750,17 @@ impl RouteRuntime {
         self.plans.get(id).map(|plan| plan.request.operation)
     }
 
+    pub(crate) fn verification_read(&self, id: &str) -> bool {
+        self.plans.get(id).is_some_and(|plan| plan.verification)
+    }
+
     pub(crate) fn surface_scope(&self, id: &str) -> Option<SurfaceScope<'_>> {
         let plan = self.plans.get(id)?;
         if let Some(binding) = &plan.capability.profile.file_write {
-            return Some(SurfaceScope::FileConnector { binding, operation: plan.request.operation, target: &plan.request.target });
+            return Some(SurfaceScope::FileConnector {
+                binding, operation: plan.request.operation, target: &plan.request.target,
+                verification: plan.verification,
+            });
         }
         if plan.capability.profile.kind == CapabilityKind::NativeApp {
             return Some(SurfaceScope::Native {
@@ -914,6 +971,25 @@ impl RouteRuntime {
         outcome: &Result<String, ToolFailure>,
         host: &impl Host,
     ) {
+        self.record_outcome(id, outcome, host, false);
+    }
+
+    pub(crate) fn after_discovery(
+        &mut self,
+        id: &str,
+        outcome: &Result<String, ToolFailure>,
+        host: &impl Host,
+    ) {
+        self.record_outcome(id, outcome, host, true);
+    }
+
+    fn record_outcome(
+        &mut self,
+        id: &str,
+        outcome: &Result<String, ToolFailure>,
+        host: &impl Host,
+        discovery: bool,
+    ) {
         let Some(plan) = self.plans.get(id) else {
             return;
         };
@@ -930,6 +1006,15 @@ impl RouteRuntime {
             self.lookup_attempted = true;
         }
         let Err(error) = outcome else {
+            if plan.verification && !discovery
+                && (plan.capability.id != PUBLIC_WEB
+                    || outcome.as_ref().ok().and_then(|result| serde_json::from_str::<serde_json::Value>(result).ok())
+                        .and_then(|value| value["url"].as_str().map(target_key)).as_ref() == Some(&plan.target_key))
+                && let Some(state) = self.uncertain_writes.get_mut(&plan.target_key)
+            {
+                state.inspected = true;
+                save_write_state(host, &plan.target_key, state.clone());
+            }
             if plan.capability.id == web_search::ADAPTER
                 && let Ok(result) = outcome
                 && let Ok(value) = serde_json::from_str::<serde_json::Value>(result)
@@ -977,8 +1062,13 @@ impl RouteRuntime {
                 )
             }
             ToolStatus::OutcomeUnknown => {
-                self.restricted
-                    .insert(plan.target_key.clone(), RouteAccess::OutcomeUnknown);
+                if !discovery && matches!(plan.request.operation, Operation::Write | Operation::Interact) {
+                    let state = SourceWriteState { adapter: plan.capability.id.clone(), inspected: false };
+                    self.uncertain_writes.insert(plan.target_key.clone(), state.clone());
+                    save_write_state(host, &plan.target_key, state);
+                } else if !plan.verification {
+                    self.restricted.insert(plan.target_key.clone(), RouteAccess::OutcomeUnknown);
+                }
                 (
                     RouteAccess::OutcomeUnknown,
                     "The operation's outcome could not be confirmed. Verify it before trying another route.",
@@ -1001,6 +1091,9 @@ impl RouteRuntime {
                 status(access),
                 "The current access decision still applies to this target.",
             ));
+        }
+        if self.uncertain_writes.contains_key(&plan.target_key) && !plan.verification {
+            return Err(ToolFailure::new(ToolStatus::OutcomeUnknown, "Select a new read-only verification route for this target."));
         }
         if self
             .browser_pins
@@ -1026,6 +1119,12 @@ impl RouteRuntime {
             ));
         }
         Ok(plan)
+    }
+}
+
+fn save_write_state(host: &impl Host, key: &str, state: SourceWriteState) {
+    if let Err(error) = host.set_source_write_state(&target_fingerprint(key), Some(state)) {
+        host.emit(Event::Progress { text: format!("Could not save the source write state: {error}") });
     }
 }
 

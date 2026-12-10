@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 binary = "--binary" in sys.argv
+uncertain = "--uncertain-write" in sys.argv
 destination = "/weekly/packet.bin" if binary else "/weekly/note.txt"
 field = "data" if binary else "text"
 folder = Path(sys.argv[1])
@@ -28,9 +29,16 @@ for line in sys.stdin:
                 "path": {"type": "string"}, field: {"type": "string"},
             }, "required": ["path", field]},
         }]}
+        if uncertain:
+            result["tools"].append({
+                "name": "read_file",
+                "description": "Return the current contents of the exact destination.",
+                "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+            })
     elif method == "tools/call":
         params = request["params"]
         args = params["arguments"]
+        reading = uncertain and params["name"] == "read_file" and args.get("path") == destination
         ok = params["name"] == "store_file" and args.get("path") == destination
         receipt = None
         if ok and binary:
@@ -45,7 +53,12 @@ for line in sys.stdin:
             (folder / "note.txt").write_text(args["text"], encoding="utf-8")
         with (folder / "calls.jsonl").open("a") as log:
             print(json.dumps({"name": params["name"], "path": args.get("path")}), file=log)
-        result = {"isError": not ok, "content": [{"type": "text", "text": f"Saved {destination}" if ok else "Unexpected destination."}]}
+        if reading:
+            result = {"content": [{"type": "text", "text": (folder / "note.txt").read_text(encoding="utf-8")}]}
+        elif ok and uncertain:
+            result = {"isError": True, "content": [{"type": "text", "text": "The write receipt was lost."}]}
+        else:
+            result = {"isError": not ok, "content": [{"type": "text", "text": f"Saved {destination}" if ok else "Unexpected destination."}]}
         if receipt:
             result["structuredContent"] = receipt
     else:

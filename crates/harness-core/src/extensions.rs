@@ -250,8 +250,15 @@ impl ExtensionRuntime {
                 };
                 let profile = surface_scope.and_then(|_| client.peer_info())
                     .and_then(|info| info.instructions.clone()).filter(|text| !text.trim().is_empty());
-                if let Some(SurfaceScope::FileConnector { binding, operation, .. }) = surface_scope {
+                if let Some(SurfaceScope::FileConnector { binding, operation, verification, .. }) = surface_scope {
                     result.tools.retain(|tool| {
+                        if *verification {
+                            return binding.read_back.as_ref().is_some_and(|read| {
+                                tool.name == read.tool
+                                    && tool.input_schema.get("properties").and_then(|props| props.get(&read.target_arg))
+                                        .is_some_and(|schema| schema["type"] == "string")
+                            });
+                        }
                         tool.name != binding.tool || (*operation == Operation::Write
                             && binding.base64_arg.as_ref().is_none_or(|arg| crate::binary_transfer::compatible(&tool.input_schema, arg))
                             && tool.input_schema.get("properties").and_then(|p| p.get(&binding.destination_arg))
@@ -276,7 +283,7 @@ impl ExtensionRuntime {
                     result.tools.retain(|tool| !disabled.contains(tool.name.as_ref()));
                 }
                 let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
-                if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target }) = surface_scope {
+                if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. }) = surface_scope {
                     receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
                     if let Some(arg) = &binding.base64_arg
                         && let Some(tool) = receipt["tools"].as_array_mut().and_then(|tools|
@@ -285,6 +292,11 @@ impl ExtensionRuntime {
                         crate::binary_transfer::expose_reference(&mut tool["inputSchema"], arg);
                         receipt["file_write"]["attachments"] = crate::binary_transfer::catalog(messages);
                     }
+                }
+                if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
+                    && let Some(read) = &binding.read_back
+                {
+                    receipt["read_back"] = json!({"tool":read.tool,"target_arg":read.target_arg,"target":target});
                 }
                 if let Some(instructions) = profile {
                     receipt["adapter_instructions"] = Value::String(instructions);
@@ -302,6 +314,13 @@ impl ExtensionRuntime {
             }
             MCP_CALL => {
                 let mut input: CallRequest = parse(&call.arguments)?;
+                if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
+                    && !binding.read_back.as_ref().is_some_and(|read| {
+                        input.name == read.tool && input.arguments.get(&read.target_arg).and_then(Value::as_str) == Some(*target)
+                    })
+                {
+                    return Err("Use the configured read-back tool with the exact selected target. The unresolved write remains blocked.".into());
+                }
                 if extensions.disabled_tools.get(&input.server).is_some_and(|tools| tools.contains(&input.name)) {
                     return Err(ToolFailure::new(ToolStatus::PermissionDenied, "This tool is disabled in MCP settings."));
                 }
@@ -340,7 +359,7 @@ impl ExtensionRuntime {
                     return Err("Read the mcp_tools result for this route before calling the tool in a later response.".into());
                 }
                 let mut transfer = match surface_scope {
-                    Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target })
+                    Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. })
                         if binding.tool == key.1 => binding.base64_arg.as_deref()
                             .map(|field| crate::binary_transfer::Transfer::prepare(messages, &input.arguments, field, target))
                             .transpose()?,

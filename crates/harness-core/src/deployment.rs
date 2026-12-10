@@ -106,7 +106,11 @@ impl Deployment {
             name: routing::WEB_READ.into(),
             arguments: json!({"url":url.as_str()}).to_string(),
         }, host)?;
-        let outcome = public_web::read(target, cancel).await;
+        let outcome = if routes.verification_read(&route) {
+            public_web::read_exact(target, cancel).await
+        } else {
+            public_web::read(target, cancel).await
+        };
         routes.after_deployment_probe(&route, &outcome, host);
         let page: Value = serde_json::from_str(&outcome?)
             .map_err(|_| "The deployment check did not return a readable response.")?;

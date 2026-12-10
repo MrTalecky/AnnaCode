@@ -74,7 +74,7 @@ pub use preview_scenario::{
     PreviewScenario, ScenarioAction, ScenarioActivity, ScenarioReport, ScenarioStepResult,
     ScenarioViewport,
 };
-pub use routing::{Capability, CapabilityKind, CapabilityProfile, FileWriteBinding, ConnectorSuggestion, Operation, RouteDecision};
+pub use routing::{Capability, CapabilityKind, CapabilityProfile, FileReadBinding, FileWriteBinding, ConnectorSuggestion, Operation, RouteDecision, SourceWriteState};
 pub use independent_review::ReviewVerdict;
 pub use result_route::OutputChoice;
 pub use subagent::{SubagentEvent, SubagentOutcome};
@@ -493,6 +493,14 @@ pub trait Host: Send + Sync {
         Ok(false)
     }
 
+    fn source_write_state(&self, _target: &str) -> Option<SourceWriteState> {
+        None
+    }
+
+    fn set_source_write_state(&self, _target: &str, _state: Option<SourceWriteState>) -> Result<(), String> {
+        Ok(())
+    }
+
     fn set_mcp_call_pending(
         &self,
         _server: &str,
@@ -656,18 +664,25 @@ pub async fn run_session(
     mut extensions: Extensions,
 ) -> Result<TurnHistory, String> {
     let request_limit = request_budget::take_from_prompt(&mut input.prompt)?;
+    let source_command = routing::source_command(&input.prompt, "/allow-source")
+        .map(|target| (target, false))
+        .or_else(|| routing::source_command(&input.prompt, "/resolve-source").map(|target| (target, true)));
     if !extensions.background && Message::pending_decision(history).is_none()
-        && let Some(target) = routing::reopen_command(&input.prompt)
+        && let Some((target, resolve_write)) = source_command
     {
         if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
-        let changed = routing::reopen_access(target, host)?;
+        let changed = if resolve_write { routing::resolve_write(target, host)? } else { routing::reopen_access(target, host)? };
         let russian = target.chars().chain(latest_user_message(history).0.chars())
             .any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
-        let text = match (changed, russian) {
-            (true, true) => "Сохранённый отказ снят для этого источника. Следующий вызов пройдёт обычную проверку разрешений.",
-            (false, true) => "Для этого источника в чате нет сохранённого отказа.",
-            (true, false) => "The saved denial was cleared for this source. The next call will use the normal approval checks.",
-            (false, false) => "This chat has no saved denial for that source.",
+        let text = match (resolve_write, changed, russian) {
+            (true, true, true) => "Проверка цели подтверждена пользователем. Следующая запись пройдёт обычную проверку разрешений.",
+            (true, true, false) => "You confirmed the target inspection. The next write will use the normal approval checks.",
+            (true, false, true) => "В чате нет неопределённой записи с выполненной проверкой этой цели.",
+            (true, false, false) => "This chat has no unresolved write with a completed inspection of that target.",
+            (false, true, true) => "Сохранённый отказ снят для этого источника. Следующий вызов пройдёт обычную проверку разрешений.",
+            (false, false, true) => "Для этого источника в чате нет сохранённого отказа.",
+            (false, true, false) => "The saved denial was cleared for this source. The next call will use the normal approval checks.",
+            (false, false, false) => "This chat has no saved denial for that source.",
         };
         host.emit(Event::ResponseStarted);
         host.emit(Event::Text { text: text.into() });
@@ -2602,8 +2617,11 @@ pub async fn run_session(
                 } else {
                     match routes.web_url(&call, host) {
                         Ok((id, url)) => {
-                            let outcome = public_web::read(url, &cancel).await
-                                .map(|page| routes.evidence.annotate_read(page));
+                            let outcome = if routes.verification_read(&id) {
+                                public_web::read_exact(url, &cancel).await
+                            } else {
+                                public_web::read(url, &cancel).await
+                            }.map(|page| routes.evidence.annotate_read(page));
                             routes.after(&id, &outcome, host);
                             outcome
                         }
@@ -2629,7 +2647,11 @@ pub async fn run_session(
                                         routes.awaiting_approval(&id, host)
                                     })
                                     .await;
-                                routes.after(&id, &outcome, host);
+                                if call.name == "mcp_tools" {
+                                    routes.after_discovery(&id, &outcome, host);
+                                } else {
+                                    routes.after(&id, &outcome, host);
+                                }
                                 outcome
                             }
                             Err(error) => Err(error),

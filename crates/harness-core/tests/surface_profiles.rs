@@ -346,6 +346,94 @@ async fn file_writer_is_bound_to_the_selected_destination_before_approval() {
 }
 
 #[tokio::test]
+async fn uncertain_write_requires_exact_read_back_before_user_resolution() {
+    use harness_core::SourceWriteState;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct RecoveryHost(Mutex<BTreeMap<String, SourceWriteState>>);
+    impl Host for RecoveryHost {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool { true }
+        fn source_write_state(&self, target: &str) -> Option<SourceWriteState> {
+            self.0.lock().unwrap().get(target).cloned()
+        }
+        fn set_source_write_state(&self, target: &str, state: Option<SourceWriteState>) -> Result<(), String> {
+            let mut writes = self.0.lock().unwrap();
+            if let Some(state) = state {
+                writes.insert(target.into(), state);
+            } else {
+                writes.remove(target);
+            }
+            Ok(())
+        }
+    }
+
+    const TARGET: &str = "/weekly/note.txt";
+    let remote = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let workspace = harness_core::Workspace::open(project.path()).unwrap();
+    let host = RecoveryHost::default();
+    let config = || {
+        let mut extensions = file_transfer(remote.path(), true);
+        let McpTransport::Stdio { args, .. } = &mut extensions.servers[0].transport else { unreachable!() };
+        args.push("--uncertain-write".into());
+        let mut profile = serde_json::to_value(&extensions.capabilities[0].profile).unwrap();
+        profile["file_write"]["read_back"] = json!({"tool":"read_file","target_arg":"path"});
+        extensions.capabilities[0].profile = serde_json::from_value(profile).unwrap();
+        extensions
+    };
+    let route = |id, operation| call(id, "route_source",
+        json!({"source":"user_data","operation":operation,"target":TARGET,"service":"fixture-drive"}));
+    let discover = || call("discovery", "mcp_tools", json!({"route_id":"source-1","server":"fixture-drive"}));
+    let invoke = |id, name, arguments| call(id, "mcp_call",
+        json!({"route_id":"source-1","server":"fixture-drive","name":name,"arguments":arguments}));
+    let write = |id| invoke(id, "store_file", json!({"path":TARGET,"text":"release-614"}));
+    let run = |provider, history, prompt: &str| run_session(
+        provider, Some(&workspace), history,
+        TurnInput { id: prompt.into(), prompt: prompt.into(), plan: false },
+        &host, CancellationToken::new(), config(),
+    );
+    let first = Script(Mutex::new(VecDeque::from([
+        vec![route("write-route", "write")], vec![discover()], vec![write("write-once")],
+        vec![write("stale-write-route")],
+    ])));
+    let lost = run(&first, &[], "Save the release file.").await.unwrap();
+    let before_read = Script(Mutex::new(VecDeque::new()));
+    run(&before_read, &lost.messages, "/resolve-source /weekly/note.txt").await.unwrap();
+    assert_eq!(host.0.lock().unwrap().len(), 1);
+    let next = Script(Mutex::new(VecDeque::from([
+        vec![route("write-blocked", "write"), route("verify-route", "read")],
+        vec![discover()],
+        vec![write("wrong-tool"), invoke("wrong-target", "read_file", json!({"path":"/weekly/other.txt"}))],
+        vec![invoke("exact-read", "read_file", json!({"path":TARGET}))],
+        vec![route("still-blocked", "write")],
+    ])));
+    let verified = run(&next, &lost.messages, "Inspect the saved file.").await.unwrap();
+    let result = |messages: &[Message], wanted: &str| messages.iter().rev().find_map(|message| match message {
+        Message::Tool { id, result } if id == wanted => Some(result.clone()),
+        _ => None,
+    }).unwrap();
+    assert!(result(&lost.messages, "write-once").contains("Outcome unknown"));
+    assert!(result(&lost.messages, "stale-write-route").contains("Outcome unknown"));
+    for id in ["write-blocked", "still-blocked"] {
+        assert!(result(&verified.messages, id).contains("Outcome unknown"));
+    }
+    for id in ["wrong-tool", "wrong-target"] {
+        assert!(result(&verified.messages, id).contains("exact selected target"));
+    }
+    assert!(!result(&verified.messages, "discovery").contains("store_file"));
+    assert!(result(&verified.messages, "exact-read").contains("release-614"));
+    let resolved = run(&before_read, &verified.messages, "/resolve-source /weekly/note.txt").await.unwrap();
+    assert!(host.0.lock().unwrap().is_empty());
+    assert!(matches!(resolved.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("You confirmed")));
+    let calls = std::fs::read_to_string(remote.path().join("calls.jsonl")).unwrap();
+    assert_eq!(calls.lines().count(), 2);
+    assert!(calls.lines().next().unwrap().contains("store_file"));
+    assert!(calls.lines().last().unwrap().contains("read_file"));
+}
+
+#[tokio::test]
 #[ignore = "uses OpenRouter and a local file connector fixture"]
 async fn audit_attachment_transfer() {
     let provider = OpenAiProvider::new(
