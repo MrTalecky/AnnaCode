@@ -1281,3 +1281,29 @@ async fn luna_live_omission_review_recovery() {
     }
     assert!(observed, "Inconclusive: no live omission led to actionable reviewer feedback; inspect the saved cases.");
 }
+
+#[tokio::test]
+async fn runtime_observations_track_failed_tools_and_unknown_usage() {
+    struct Agent(Mutex<usize>);
+    impl Provider for Agent {
+        async fn complete(&self, messages: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+            let mut step = self.0.lock().unwrap();
+            let Some(Message::System(system)) = messages.first() else { panic!("Missing runtime context") };
+            assert!(system.contains("token usage and cost are unknown"));
+            if *step == 2 {
+                assert!(system.contains("completed primary-loop tool calls: 2, non-successful: 2, consecutive identical non-successful tool calls: 2"), "{system}");
+                return Ok(Reply { text: "The file is unavailable.".into(), ..Reply::default() });
+            }
+            *step += 1;
+            Ok(Reply { calls: vec![ToolCall { id: format!("missing-{step}"), name: "read_file".into(),
+                arguments: json!({"path":"missing.txt"}).to_string() }], ..Reply::default() })
+        }
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = harness_core::Workspace::open(directory.path()).unwrap();
+    let trace = Trace::default();
+    let turn = run_session(&Agent(Mutex::new(0)), Some(&workspace), &[], TurnInput {
+        id: "runtime".into(), prompt: "Read missing.txt.".into(), plan: false,
+    }, &trace, CancellationToken::new(), Extensions::default()).await.unwrap();
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("unavailable")));
+}

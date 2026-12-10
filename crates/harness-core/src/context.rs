@@ -65,6 +65,17 @@ impl Context {
         }
     }
 
+    pub fn window_size(&self) -> usize {
+        self.window
+    }
+
+    pub fn estimate_request(&self, messages: &[Message], tools: &[ToolSpec]) -> usize {
+        let tool_tokens: usize = tools.iter()
+            .map(|tool| 12 + tokens(tool.name) + tokens(tool.description) + tokens(&tool.schema.to_string()))
+            .sum();
+        tool_tokens.saturating_add(request_tokens(messages))
+    }
+
     pub fn should_resume_fresh(&self, history: &[Message]) -> bool {
         const MIN_SAVED_CONTEXT_TOKENS: usize = 8_000;
         if Message::pending_decision(history).is_some()

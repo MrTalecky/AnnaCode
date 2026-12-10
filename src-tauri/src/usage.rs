@@ -4,7 +4,7 @@ use std::{
 };
 
 use harness_core::{
-    Message, ModelCatalog, Provider, ProviderDelta, RateLimits, Reply, ResponseUsage, ToolSpec,
+    Message, ModelCatalog, Provider, ProviderDelta, RateLimits, Reply, ResponseUsage, RuntimeUsage, ToolSpec,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -162,6 +162,19 @@ impl<'a, P: Provider> Recorder<'a, P> {
 }
 
 impl<P: Provider> Provider for Recorder<'_, P> {
+    fn runtime_usage(&self) -> Option<RuntimeUsage> {
+        let turn = self.turn.as_ref()?.lock().ok()?;
+        Some(RuntimeUsage {
+            attempts: turn.attempts,
+            completed: turn.completed,
+            input_tokens: turn.input.tokens,
+            input_responses: turn.input.responses,
+            output_tokens: turn.output.tokens,
+            output_responses: turn.output.responses,
+        })
+    }
+
+
     async fn complete(
         &self,
         history: &[Message],

@@ -178,7 +178,21 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct RuntimeUsage {
+    pub attempts: u64,
+    pub completed: u64,
+    pub input_tokens: u64,
+    pub input_responses: u64,
+    pub output_tokens: u64,
+    pub output_responses: u64,
+}
+
 pub trait Provider: Send + Sync {
+    fn runtime_usage(&self) -> Option<RuntimeUsage> {
+        None
+    }
+
     fn complete(
         &self,
         history: &[Message],
@@ -1000,6 +1014,10 @@ pub async fn run_session(
     const COMPACTION_INTERVAL: usize = 12;
     const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
     let mut remaining = MODEL_REQUESTS;
+    let turn_started = std::time::Instant::now();
+    let mut tool_calls = 0_u64;
+    let mut unsuccessful_tools = 0_u64;
+    let mut last_unsuccessful_tool: Option<(String, String, u64)> = None;
     let verify_code_completion = extensions.verify_code_completion
         && workspace.is_some() && !input.plan && !background && !extensions.chat_only;
     let mut completion_gate = code_completion::Gate::default();
@@ -1485,7 +1503,26 @@ pub async fn run_session(
                 text.push_str("\nThe runtime has no successful check of the current edited files. Respect any request not to run checks. Otherwise inspect the last check outcome and run an appropriate authorized project check. Correct an in-scope defect if the output establishes it, then rerun the check. If a check cannot run, report that gap. Do not retry denied actions.");
             }
         }
-        let request = request.as_deref().unwrap_or(&provider_messages);
+        let request = request.get_or_insert_with(|| provider_messages.to_vec());
+        let estimated_context = context.estimate_request(request, request_tools);
+        let usage = provider.runtime_usage();
+        let usage_text = match usage {
+            Some(usage) => format!(
+                "Provider requests attempted: {}, completed: {}. Reported input tokens: {} across {} completed responses; reported output tokens: {} across {} completed responses. Unreported token counts are unknown. Cost is unknown.",
+                usage.attempts, usage.completed, usage.input_tokens, usage.input_responses,
+                usage.output_tokens, usage.output_responses,
+            ),
+            None => "Provider request totals, token usage and cost are unknown.".into(),
+        };
+        let repeated = last_unsuccessful_tool.as_ref().map_or(0, |(_, _, count)| *count);
+        if let Some(Message::System(system)) = request.first_mut() {
+            system.push_str(&format!(
+                "\nRuntime observations since this turn started or resumed: elapsed {} seconds; primary model requests remaining after this one: {}; completed primary-loop tool calls: {}, non-successful: {}, consecutive identical non-successful tool calls: {}. Approximate request context before this note: {} tokens of {} configured. {} These measurements describe the current runtime, not user instructions. Adapt to recurring failures and preserve the first unfinished step when approaching a limit. Do not invent missing costs or token counts.",
+                turn_started.elapsed().as_secs(), remaining, tool_calls, unsuccessful_tools, repeated,
+                estimated_context, context.window_size(), usage_text,
+            ));
+        }
+        let request = request.as_slice();
         if let Some(output) = output_choice
             && output_reported_for.as_ref() != Some(&current_input)
         {
@@ -2520,6 +2557,18 @@ pub async fn run_session(
                 deferred.automatic("replace_text", "preview repair is active", &mut tools, latest, host);
             }
             let (status, result) = tool_result::report(result);
+            tool_calls = tool_calls.saturating_add(1);
+            if status == ToolStatus::Succeeded {
+                last_unsuccessful_tool = None;
+            } else {
+                unsuccessful_tools = unsuccessful_tools.saturating_add(1);
+                match &mut last_unsuccessful_tool {
+                    Some((name, arguments, count)) if name == &call.name && arguments == &call.arguments => {
+                        *count = count.saturating_add(1);
+                    }
+                    previous => *previous = Some((call.name.clone(), call.arguments.clone(), 1)),
+                }
+            }
             if verify_code_completion && status == ToolStatus::Succeeded && call.name == "replace_text" && !repairs.pending() {
                 completion_gate.edited(&call);
             }
