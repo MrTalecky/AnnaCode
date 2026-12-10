@@ -14,6 +14,29 @@ use crate::web_search;
 const PUBLIC_WEB: &str = "public-web";
 const WEATHER: &str = "open-meteo";
 
+fn target_key(target: &str) -> String {
+    crate::public_web::url(target)
+        .map(|url| url.to_string())
+        .unwrap_or_else(|_| target.to_ascii_lowercase())
+}
+
+fn target_fingerprint(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(key.as_bytes()))
+}
+
+pub(crate) fn reopen_command(prompt: &str) -> Option<&str> {
+    let tail = prompt.trim_start().strip_prefix("/allow-source")?;
+    (tail.is_empty() || tail.starts_with(char::is_whitespace)).then(|| tail.trim())
+}
+
+pub(crate) fn reopen_access(target: &str, host: &impl Host) -> Result<bool, String> {
+    if target.is_empty() || target.len() > 2_048 || target.chars().any(char::is_control) {
+        return Err("Supply one exact source target after /allow-source.".into());
+    }
+    host.set_source_access_denied(&target_fingerprint(&target_key(target)), false)
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapabilityKind {
@@ -493,9 +516,7 @@ impl RouteRuntime {
             });
             return Err(ToolFailure::new(ToolStatus::PermissionDenied, reason));
         }
-        let target_key = crate::public_web::url(target)
-            .map(|url| url.to_string())
-            .unwrap_or_else(|_| target.to_ascii_lowercase());
+        let target_key = target_key(target);
         let pin_key = (target_key.clone(), request.operation);
         if let Some((browser, _)) = self.browser_pins.get(&pin_key) {
             request.browser = Some(browser.clone());
@@ -503,11 +524,18 @@ impl RouteRuntime {
             self.browser_pins
                 .insert(pin_key, (browser.clone(), request.source));
         }
-        if let Some(&access) = self.restricted.get(&target_key) {
+        let saved_denial = host.source_access_denied(&target_fingerprint(&target_key));
+        if let Some(access) = self.restricted.get(&target_key).copied()
+            .or(saved_denial.then_some(RouteAccess::PermissionDenied))
+        {
             let reason = match access {
                 RouteAccess::PermissionPending => "This target is awaiting an access decision.",
                 RouteAccess::PermissionDenied => {
-                    "Access to this target was declined. A different adapter cannot override it."
+                    if saved_denial {
+                        "Access to this target was declined in this chat. A different adapter cannot override it. The user can reopen access with /allow-source followed by the exact target."
+                    } else {
+                        "Access to this target was declined. A different adapter cannot override it."
+                    }
                 }
                 _ => {
                     "The previous operation may already have taken effect. Verify its outcome before using another adapter."
@@ -934,6 +962,11 @@ impl RouteRuntime {
             ToolStatus::PermissionDenied => {
                 self.restricted
                     .insert(plan.target_key.clone(), RouteAccess::PermissionDenied);
+                if error.approval_declined && let Err(error) = host.set_source_access_denied(
+                    &target_fingerprint(&plan.target_key), true,
+                ) {
+                    host.emit(Event::Progress { text: format!("Could not save the source access decision: {error}") });
+                }
                 (
                     RouteAccess::PermissionDenied,
                     if plan.capability.id == web_search::ADAPTER {

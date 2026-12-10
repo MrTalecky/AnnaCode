@@ -18,6 +18,7 @@ pub enum ToolStatus {
 pub(crate) struct ToolFailure {
     pub(crate) status: ToolStatus,
     pub(crate) detail: String,
+    pub(crate) approval_declined: bool,
 }
 
 impl ToolFailure {
@@ -25,6 +26,7 @@ impl ToolFailure {
         Self {
             status,
             detail: detail.into(),
+            approval_declined: false,
         }
     }
 
@@ -79,7 +81,10 @@ pub(crate) async fn request_approval(
         allowed = host.approve(permission) => if allowed {
             Ok(())
         } else {
-            Err(ToolFailure::new(ToolStatus::PermissionDenied, "Approval was declined."))
+            Err(ToolFailure {
+                approval_declined: true,
+                ..ToolFailure::new(ToolStatus::PermissionDenied, "Approval was declined.")
+            })
         },
     }
 }

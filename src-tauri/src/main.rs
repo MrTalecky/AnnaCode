@@ -76,6 +76,8 @@ struct Session {
     provider: Option<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pending_mcp_calls: BTreeSet<(String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    denied_source_targets: BTreeSet<String>,
     #[serde(skip)]
     active: Option<CancellationToken>,
     #[serde(skip)]
@@ -257,6 +259,23 @@ impl AppState {
         Ok(())
     }
 
+    fn set_source_access_denied(&self, session_id: &str, target: &str, denied: bool) -> Result<bool, String> {
+        let mut store = self.store.lock().expect("session state");
+        let session = store.sessions.get_mut(session_id).ok_or("Session is unavailable.")?;
+        let changed = if denied {
+            session.denied_source_targets.insert(target.into())
+        } else {
+            session.denied_source_targets.remove(target)
+        };
+        if changed && let Err(error) = self.save(&store) {
+            if !denied {
+                store.sessions.get_mut(session_id).unwrap().denied_source_targets.insert(target.into());
+            }
+            return Err(error);
+        }
+        Ok(changed)
+    }
+
     fn code_journal(&self, session_id: &str) -> Option<PathBuf> {
         if self.worker || !valid_task_id(session_id) {
             return None;
@@ -387,6 +406,21 @@ impl Host for DesktopHost<'_> {
                         .contains(&(server.to_owned(), tool.to_owned()))
                 })
         })
+    }
+
+    fn source_access_denied(&self, target: &str) -> bool {
+        self.session.is_some_and(|(state, id)| {
+            state.store.lock().expect("session state").sessions.get(id)
+                .is_some_and(|session| session.denied_source_targets.contains(target))
+        })
+    }
+
+    fn set_source_access_denied(&self, target: &str, denied: bool) -> Result<bool, String> {
+        if let Some((state, id)) = self.session {
+            state.set_source_access_denied(id, target, denied)
+        } else {
+            Ok(false)
+        }
     }
 
     fn set_mcp_call_pending(&self, server: &str, tool: &str, pending: bool) -> Result<(), String> {
@@ -879,6 +913,7 @@ impl AppState {
             project_history_start: original.project_history_start,
             context_checkpoint: original.context_checkpoint.clone(),
             provider: original.provider.clone(),
+            denied_source_targets: original.denied_source_targets.clone(),
             ..Session::default()
         };
         let target_journal = self.code_journal(branch).ok_or("Missing branch journal path.")?;
@@ -2222,6 +2257,8 @@ mod tests {
             });
         }
         assert!(state.branch_code_session(&source, &rejected).is_err());
+        let denied_target = "a".repeat(64);
+        assert!(state.set_source_access_denied(&source, &denied_target, true).unwrap());
         state.store.lock().unwrap().sessions.get_mut(&source).unwrap().pending_mcp_calls.clear();
         let journal = state.code_journal(&source).unwrap();
         std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
@@ -2231,8 +2268,10 @@ mod tests {
         let reload = AppState::load(storage).unwrap();
         {
             let mut store = reload.store.lock().unwrap();
+            assert!(store.sessions[&source].denied_source_targets.contains(&denied_target));
             let copy = store.sessions.get_mut(&branch).unwrap();
             assert_eq!(copy.branched_from.as_deref(), Some(source.as_str()));
+            assert!(copy.denied_source_targets.contains(&denied_target));
             assert_eq!(copy.workspace.as_deref(), Some(project.path()));
             assert!(!copy.archived);
             assert!(copy.active.is_none());

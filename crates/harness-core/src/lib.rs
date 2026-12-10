@@ -485,6 +485,14 @@ pub trait Host: Send + Sync {
         false
     }
 
+    fn source_access_denied(&self, _target: &str) -> bool {
+        false
+    }
+
+    fn set_source_access_denied(&self, _target: &str, _denied: bool) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn set_mcp_call_pending(
         &self,
         _server: &str,
@@ -648,6 +656,28 @@ pub async fn run_session(
     mut extensions: Extensions,
 ) -> Result<TurnHistory, String> {
     let request_limit = request_budget::take_from_prompt(&mut input.prompt)?;
+    if !extensions.background && Message::pending_decision(history).is_none()
+        && let Some(target) = routing::reopen_command(&input.prompt)
+    {
+        if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
+        let changed = routing::reopen_access(target, host)?;
+        let russian = target.chars().chain(latest_user_message(history).0.chars())
+            .any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
+        let text = match (changed, russian) {
+            (true, true) => "Сохранённый отказ снят для этого источника. Следующий вызов пройдёт обычную проверку разрешений.",
+            (false, true) => "Для этого источника в чате нет сохранённого отказа.",
+            (true, false) => "The saved denial was cleared for this source. The next call will use the normal approval checks.",
+            (false, false) => "This chat has no saved denial for that source.",
+        };
+        host.emit(Event::ResponseStarted);
+        host.emit(Event::Text { text: text.into() });
+        let mut messages = history.to_vec();
+        messages.extend([Message::User(input.prompt), Message::Assistant(Reply { text: text.into(), ..Reply::default() })]);
+        return Ok(TurnHistory {
+            messages, user_message_ids: vec![(history.len(), input.id)],
+            checkpoint: extensions.context_checkpoint, mode: TaskMode::Start, paused: false,
+        });
+    }
     let budgeted = request_budget::BudgetedProvider::new(
         provider, host, request_limit, extensions.recovery_directory.as_deref(),
     )?;
@@ -5641,6 +5671,7 @@ printf '1 passed\n'
         struct RoutingHost {
             events: Mutex<Vec<Event>>,
             approvals: Mutex<Vec<Permission>>,
+            denied: Mutex<std::collections::BTreeSet<String>>,
         }
 
         impl Host for RoutingHost {
@@ -5651,6 +5682,15 @@ printf '1 passed\n'
             async fn approve(&self, permission: Permission) -> bool {
                 self.approvals.lock().unwrap().push(permission);
                 false
+            }
+
+            fn source_access_denied(&self, target: &str) -> bool {
+                self.denied.lock().unwrap().contains(target)
+            }
+
+            fn set_source_access_denied(&self, target: &str, denied: bool) -> Result<bool, String> {
+                let mut targets = self.denied.lock().unwrap();
+                Ok(if denied { targets.insert(target.into()) } else { targets.remove(target) })
             }
 
             fn preview_available(&self) -> bool {
@@ -5736,18 +5776,7 @@ printf '1 passed\n'
                 headers: Default::default(),
             },
         };
-        let turn = run_session(
-            &provider,
-            Some(&workspace),
-            &[],
-            TurnInput {
-                id: "route".into(),
-                prompt: "Compare the launch plan with its public page.".into(),
-                plan: false,
-            },
-            &host,
-            CancellationToken::new(),
-            Extensions {
+        let extensions = || Extensions {
                 source_routing: true,
                 context_window: Some(32_768),
                 servers: vec![server("notes"), server("Firefox")],
@@ -5772,7 +5801,19 @@ printf '1 passed\n'
                     ),
                 ],
                 ..Extensions::default()
+        };
+        let turn = run_session(
+            &provider,
+            Some(&workspace),
+            &[],
+            TurnInput {
+                id: "route".into(),
+                prompt: "Compare the launch plan with its public page.".into(),
+                plan: false,
             },
+            &host,
+            CancellationToken::new(),
+            extensions(),
         )
         .await
         .unwrap();
@@ -5806,6 +5847,36 @@ printf '1 passed\n'
             if decision.access == RouteAccess::PermissionPending && decision.label.as_deref() == Some("notes"))));
         assert!(events.iter().any(|event| matches!(event, Event::SourceRouted { decision }
             if decision.access == RouteAccess::PermissionDenied && decision.label.as_deref() == Some("notes"))));
+        drop(events);
+
+        assert_eq!(host.denied.lock().unwrap().len(), 1);
+        let fallback = call(
+            "later-fallback", "route_source",
+            json!({"source":"user_data","operation":"render","target":"fyi launch plan","browser":"Firefox"}),
+        );
+        let followup = ScriptedProvider::new([
+            Reply { calls: vec![fallback.clone()], ..Reply::default() },
+            Reply { text: "The source remains closed.".into(), ..Reply::default() },
+        ]);
+        let next = run_session(
+            &followup, Some(&workspace), &turn.messages,
+            TurnInput { id: "next".into(), prompt: "Continue with the available information.".into(), plan: false },
+            &host, CancellationToken::new(), extensions(),
+        ).await.unwrap();
+        assert!(next.messages.iter().any(|message| matches!(message, Message::Tool { id, result }
+            if id == "later-fallback" && result.contains("declined in this chat"))));
+        assert_eq!(host.approvals.lock().unwrap().len(), 1);
+
+        let no_model = ScriptedProvider::new([]);
+        run_session(
+            &no_model, Some(&workspace), &next.messages,
+            TurnInput { id: "restore".into(), prompt: "/allow-source FYI launch plan".into(), plan: false },
+            &host, CancellationToken::new(), extensions(),
+        ).await.unwrap();
+        assert!(no_model.requests.lock().unwrap().is_empty());
+        assert!(host.denied.lock().unwrap().is_empty());
+        let mut routes = routing::RouteRuntime::new(&extensions(), true);
+        assert!(routes.select(&fallback, &host).unwrap().contains("\"adapter_id\":\"Firefox\""));
     }
 
     #[tokio::test]
