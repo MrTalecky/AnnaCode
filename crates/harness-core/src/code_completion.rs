@@ -8,6 +8,7 @@ pub(crate) struct Gate {
     receipt: Option<u64>,
     command_edits: bool,
     command_receipt: Option<String>,
+    managed_version: Option<String>,
     task: Option<String>,
     retry_used: bool,
     state: State,
@@ -61,17 +62,37 @@ impl Gate {
         }
     }
 
-    pub async fn needs_final_check(&self, workspace: &Workspace, cancel: &tokio_util::sync::CancellationToken) -> bool {
-        if self.needs_check(workspace) {
-            return true;
-        }
-        if !self.command_edits {
+    pub fn watches_managed_command(&self) -> bool {
+        self.managed_version.is_some()
+    }
+
+    pub fn watch_managed_command(&mut self, version: String) {
+        self.managed_version = Some(version);
+    }
+
+    pub fn observe_managed_changes(&mut self, version: Option<&str>) -> bool {
+        let (Some(previous), Some(version)) = (self.managed_version.as_mut(), version) else {
+            return false;
+        };
+        if previous == version {
             return false;
         }
-        match &self.command_receipt {
-            Some(version) => workspace.review_version(cancel).await.as_ref() != Some(version),
-            None => true,
-        }
+        *previous = version.to_owned();
+        self.command_changed();
+        true
+    }
+
+    pub async fn needs_final_check(&mut self, workspace: &Workspace, cancel: &tokio_util::sync::CancellationToken) -> bool {
+        let version = if self.watches_managed_command() || self.command_receipt.is_some() {
+            workspace.review_version(cancel).await
+        } else {
+            None
+        };
+        self.observe_managed_changes(version.as_deref());
+        self.needs_check(workspace)
+            || (self.command_edits && self.command_receipt.as_deref().is_none_or(|receipt| {
+                version.as_deref() != Some(receipt)
+            }))
     }
 
     pub fn before_check(&self, workspace: &Workspace, call: &ToolCall) -> Option<u64> {

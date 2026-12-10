@@ -954,6 +954,65 @@ mod tests {
         json!({"executable":"sh","args":["-c",script],"timeout_seconds":10,"interactive":interactive})
     }
 
+    #[tokio::test]
+    async fn code_completion_requires_separate_evidence_for_managed_command_edits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for (case, edits, verified) in [
+            ("unverified", true, false),
+            ("verified", true, true),
+            ("interactive", true, false),
+            ("read-only", false, false),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let workspace = Workspace::open(directory.path()).unwrap();
+            fs::write(directory.path().join("note.txt"), "Old").unwrap();
+            let runner = directory.path().join("python3");
+            fs::write(&runner, "#!/bin/sh\n[ \"$(cat note.txt)\" = New ] || exit 1\nprintf '1 passed\\n'\n").unwrap();
+            fs::set_permissions(&runner, fs::Permissions::from_mode(0o700)).unwrap();
+            let registry = ProjectProcesses::default();
+            let host = TestHost { processes: &registry, session: case, approve: true };
+            let tool = |name, args| Reply { calls: vec![call(name, args)], ..Default::default() };
+            let text = |text: &str| Reply { text: text.into(), ..Default::default() };
+            let script = match case {
+                "interactive" => "read -r value && printf '%s' \"$value\" > note.txt && printf ready",
+                "read-only" => "cat note.txt",
+                _ => "printf New > note.txt && printf ready",
+            };
+            let mut replies = VecDeque::from([tool("start_project_process", start(case == "interactive", script))]);
+            if case == "interactive" {
+                replies.push_back(tool("write_project_process", json!({"process_id":1,"text":"New\n","close":true})));
+            }
+            replies.push_back(tool("read_project_process", json!({"process_id":1,"after":0,"wait_ms":10000})));
+            if verified {
+                replies.push_back(tool("run_check", json!({"executable":"env","args":[runner,"-m","pytest"]})));
+            }
+            replies.push_back(text("Finished the requested operation."));
+            if edits && !verified {
+                replies.push_back(text("Finished the requested operation."));
+            }
+            let provider = Actions(Mutex::new(replies));
+            let turn = run_session(
+                &provider, Some(&workspace), &[],
+                TurnInput { id: case.into(), prompt: "Carry out the requested project operation.".into(), plan: false },
+                &host, CancellationToken::new(),
+                Extensions { verify_code_completion: true, context_window: Some(64_000), ..Default::default() },
+            ).await.unwrap();
+
+            assert!(provider.0.lock().unwrap().is_empty(), "{case}");
+            assert_eq!(fs::read_to_string(directory.path().join("note.txt")).unwrap(),
+                if edits { "New" } else { "Old" }, "{case}");
+            assert_eq!(turn.paused, edits && !verified, "{case}");
+            let expected = if edits && !verified {
+                "no confirmed successful check"
+            } else {
+                "Finished the requested operation."
+            };
+            assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
+                if reply.text.contains(expected)), "{case}");
+        }
+    }
+
     async fn turn(
         workspace: &Workspace,
         host: &TestHost<'_>,

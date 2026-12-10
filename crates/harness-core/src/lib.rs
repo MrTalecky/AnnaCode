@@ -1318,7 +1318,8 @@ pub async fn run_session(
             && !review_required && preview_prompt.is_none() && output_choice.is_none();
         let skill_review_answer = pending_skill_answer.take()
             .filter(|(id, _)| id == &current_input).map(|(_, answer)| answer);
-        let withhold_draft = completion_gate.has_edits() || background || skill_review_answer.is_some() || check_recurring_brief || review_required
+        let withhold_draft = completion_gate.has_edits() || completion_gate.watches_managed_command()
+            || background || skill_review_answer.is_some() || check_recurring_brief || review_required
             || brief_evaluation
             || ask_first
             || check_citations
@@ -2684,16 +2685,29 @@ pub async fn run_session(
             } else if project_processes::handles(&call.name)
                 && let Some(workspace) = workspace
             {
-                project_processes::execute(workspace, &call, host, &cancel).await
+                let capture_baseline = verify_code_completion && !completion_gate.watches_managed_command()
+                    && matches!(call.name.as_str(), "start_project_process" | "write_project_process");
+                let baseline = if capture_baseline { workspace.review_version(&cancel).await } else { None };
+                let result = project_processes::execute(workspace, &call, host, &cancel).await;
+                if let Some(baseline) = baseline
+                    && (result.is_ok() || result.as_ref().is_err_and(|failure| failure.status == ToolStatus::OutcomeUnknown))
+                {
+                    completion_gate.watch_managed_command(baseline);
+                }
+                result
             } else if call.name == "run_check"
                 && let Some(workspace) = workspace
             {
-                let before = completion_gate.before_check(workspace, &call);
+                let mut before = completion_gate.before_check(workspace, &call);
                 let version_before = if verify_code_completion || (review_required && before.is_some()) {
                     workspace.review_version(&cancel).await
                 } else {
                     None
                 };
+                if completion_gate.observe_managed_changes(version_before.as_deref()) {
+                    before = completion_gate.before_check(workspace, &call);
+                    review_check = None;
+                }
                 let reuse = context.compacted_this_turn() || code_journal.as_ref().is_some_and(code_journal::Journal::resumed);
                 let result = check_results.run(workspace, &call, host, &cancel, &current_input, reuse).await;
                 let version_after = if version_before.is_some() {
@@ -2703,7 +2717,9 @@ pub async fn run_session(
                 };
                 let changed = matches!((&version_before, &version_after), (Some(old), Some(new)) if old != new);
                 if verify_code_completion && changed {
-                    completion_gate.command_changed();
+                    if !completion_gate.observe_managed_changes(version_after.as_deref()) {
+                        completion_gate.command_changed();
+                    }
                     review_check = None;
                 }
                 let before = before.filter(|_| !changed);
