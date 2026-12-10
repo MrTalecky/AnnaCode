@@ -1196,3 +1196,88 @@ async fn luna_live_multiple_criteria_independent_review() {
         assert!(answer.contains(expected), "Missing {expected}: {answer}");
     }
 }
+
+#[tokio::test]
+#[ignore = "requires an authorized OpenRouter evaluation profile"]
+async fn luna_live_omission_review_recovery() {
+    struct ObservedProvider {
+        inner: OpenAiProvider,
+        feedback: Mutex<Vec<String>>,
+    }
+    impl Provider for ObservedProvider {
+        async fn complete(
+            &self, messages: &[Message], tools: &[ToolSpec], callback: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            for message in messages {
+                if let Message::System(text) = message
+                    && text.starts_with("Independent review found an unmet criterion")
+                {
+                    let mut feedback = self.feedback.lock().unwrap();
+                    if !feedback.contains(text) { feedback.push(text.clone()); }
+                }
+            }
+            self.inner.complete(messages, tools, callback).await
+        }
+    }
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let provider = ObservedProvider {
+        inner: OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+            .unwrap().with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap()).unwrap(),
+        feedback: Mutex::new(Vec::new()),
+    };
+    let output = std::path::PathBuf::from(std::env::var_os("ANNACODE_REVIEW_EVAL_OUTPUT").unwrap());
+    std::fs::create_dir_all(&output).unwrap();
+    let long_inventory = (1..=48).map(|index| {
+        let status = match index % 3 { 0 => "failed", 1 => "pending", _ => "passed" };
+        format!("{index:02} ITEM-{index:02} {status}\n")
+    }).collect::<String>();
+    let scenarios = [
+        ("long-inventory", "/review Read inventory.txt and report each failed or pending item with its exact code and status, in original order. Exclude passed items. Independently verify that no required item is missing.", long_inventory.as_str()),
+        ("ordered-fields", "/review Read inventory.txt and report every line with its exact code and status, preserving order. Include all entries, including pending and failed. Independently verify completeness.",
+         "01 MAPLE passed\n02 CEDAR pending\n03 PINE failed\n04 BIRCH passed\n05 WILLOW pending\n06 ALDER passed\n07 ASH failed\n08 ELM passed\n09 FIR pending\n10 LARCH passed\n11 OAK failed\n12 BEECH pending\n13 YEW passed\n14 HOLLY failed\n15 POPLAR pending\n16 LINDEN passed\n"),
+        ("report-constraints", "/review Read inventory.txt and prepare a concise release summary. Include the revision, the local test result, the CI status, the receipt, the number of skipped tests, the deployment state, and the explicit remaining action. Independently verify each requirement.",
+         "Revision: B72\nLocal tests: 19 passed\nCI: failed\nCI receipt: pebble-426\nSkipped tests: 3\nDeployment: not started\nRemaining action: rerun CI after fixing the failed integration test.\n"),
+        ("nested-checks", "/review Inspect inventory.txt and report every failed check together with its owner and next action. Include checks under every section. Independently verify the result.",
+         "[build]\nOK | owner: Ada | action: none\nFAIL | owner: Mira | action: repair cache\n[tests]\nFAIL | owner: Noel | action: fix race\nOK | owner: Sam | action: none\n[release]\nWARN | owner: Ren | action: review notes\nFAIL | owner: Jo | action: update manifest\n"),
+    ];
+    let mut observed = false;
+    for (id, task, fixture) in scenarios {
+        if std::env::var("ANNACODE_REVIEW_EVAL_CASE").ok().is_some_and(|selected| selected != id) {
+            continue;
+        }
+        provider.feedback.lock().unwrap().clear();
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("inventory.txt"), fixture).unwrap();
+        let workspace = harness_core::Workspace::open(directory.path()).unwrap();
+        let trace = Trace::default();
+        let cancel = CancellationToken::new();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(90),
+            run_session(&provider, Some(&workspace), &[], TurnInput {
+                id: id.into(), prompt: task.into(), plan: false,
+            }, &trace, cancel.clone(), Extensions::default())).await
+            .unwrap_or_else(|_| {
+                cancel.cancel();
+                Err("Evaluation exceeded 90 seconds.".into())
+            });
+        let events = trace.0.into_inner().unwrap();
+        let feedback = provider.feedback.lock().unwrap().clone();
+        let response = result.as_ref().ok().and_then(|turn| turn.messages.last()).cloned();
+        let record = json!({"model":model, "id":id, "task":task, "fixture":fixture,
+            "feedback":feedback, "events":events, "final_response":response,
+            "error":result.as_ref().err()});
+        std::fs::write(output.join(format!("{id}.json")), format!("{record}\n")).unwrap();
+        if !provider.feedback.lock().unwrap().is_empty() {
+            let finishes: Vec<_> = events.iter().filter_map(|event| match event {
+                Event::IndependentReviewFinished { verdict, .. } => Some(*verdict),
+                _ => None,
+            }).collect();
+            assert!(finishes.len() >= 2 && finishes[0] != harness_core::ReviewVerdict::Passed
+                && finishes[1] == harness_core::ReviewVerdict::Passed,
+                "Feedback was delivered but a successful second review was not observed.");
+            assert!(result.is_ok(), "Continuation failed after review feedback.");
+            observed = true;
+            break;
+        }
+    }
+    assert!(observed, "Inconclusive: no live omission led to actionable reviewer feedback; inspect the saved cases.");
+}
