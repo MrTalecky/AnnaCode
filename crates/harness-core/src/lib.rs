@@ -1549,9 +1549,6 @@ pub async fn run_session(
                     system.push_str(&format!("\nThe complete heading range has source W{source}. For items in this range, use supporting passages from W{source}; the page preview is truncated. Use one cited sentence per item with no introductory heading or manual links. The runtime generates the links."));
                 }
             }
-            if review_required {
-                system.push_str("\nAn independent verifier checks the final candidate automatically. Complete the result first. Give concrete paths for saved deliverables. Reserve the final answer for the normal reply and leave the verdict to the verifier.");
-            }
             if deployment_required {
                 system.push_str(deployment::GUIDANCE);
             }
@@ -1723,6 +1720,11 @@ pub async fn run_session(
             if let Some(Message::System(text)) = request.first_mut() {
                 text.push_str(include_str!("../prompts/current-task-evidence.md"));
             }
+        }
+        if review_required
+            && let Some(Message::System(system)) = request.get_or_insert_with(|| provider_messages.to_vec()).first_mut()
+        {
+            system.push_str("\nThe runtime launches the independent verifier after your normal assistant reply. There is no verifier tool for you to call. Give the best candidate you have, with any unresolved criteria and concrete paths for saved deliverables. When the user requests independent review before further edits or final delivery, reply with a provisional assessment to trigger it. Do not ask for reviewer access solely because no verifier tool is listed. If the runtime returns reviewer feedback, apply it and send the updated candidate as a normal reply for another review.");
         }
         if check_before_final {
             let request = request.get_or_insert_with(|| provider_messages.to_vec());
@@ -5147,6 +5149,11 @@ exit 7
             ]);
             review_fixture(&provider, task, actual, verdict).await;
             let requests = provider.requests.lock().unwrap();
+            assert!(requests[..2].iter().any(|(messages, _)|
+                matches!(messages.first(), Some(Message::System(text))
+                    if text.contains("There is no verifier tool for you to call")
+                        && text.contains("reply with a provisional assessment"))),
+                "The primary loop needs the review handoff instructions before giving its candidate");
             let (messages, tools) = &requests[2];
             assert_eq!(messages.len(), 2);
             assert_eq!(tools, &["read_file"]);
