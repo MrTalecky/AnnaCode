@@ -21,6 +21,8 @@ mod scheduled_wakeup;
 mod providers;
 #[cfg(test)]
 mod protei_queue_audit;
+#[cfg(test)]
+mod source_recovery_tests;
 mod scenario_library;
 mod usage;
 mod voice;
@@ -214,6 +216,10 @@ impl AppState {
 
     fn save(&self, store: &SessionStore) -> Result<(), String> {
         if self.worker { return Ok(()); }
+        self.save_session_store(store, false)
+    }
+
+    fn save_session_store(&self, store: &SessionStore, durable: bool) -> Result<(), String> {
         let directory = self
             .path
             .parent()
@@ -222,6 +228,9 @@ impl AppState {
         let mut file =
             tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
         serde_json::to_writer(&mut file, store).map_err(|error| error.to_string())?;
+        if durable {
+            file.as_file().sync_all().map_err(|error| error.to_string())?;
+        }
         file.persist(&self.path)
             .map_err(|error| error.to_string())?;
         Ok(())
@@ -281,23 +290,37 @@ impl AppState {
     fn set_source_write_state(
         &self, session_id: &str, target: &str, status: Option<harness_core::SourceWriteState>,
     ) -> Result<(), String> {
+        self.update_source_write(session_id, target, status, false).map(|_| ())
+    }
+
+    fn update_source_write(
+        &self, session_id: &str, target: &str, status: Option<harness_core::SourceWriteState>,
+        before_dispatch: bool,
+    ) -> Result<bool, String> {
+        if self.worker && before_dispatch {
+            return Err("File writes require a chat with a persistent write journal.".into());
+        }
         let mut store = self.store.lock().expect("session state");
-        let updates = &mut store.sessions.get_mut(session_id).ok_or("Session is unavailable.")?
+        let writes = &mut store.sessions.get_mut(session_id).ok_or("Session is unavailable.")?
             .uncertain_source_writes;
-        if updates.get(target) == status.as_ref() {
-            return Ok(());
+        if (before_dispatch && writes.contains_key(target)) || writes.get(target) == status.as_ref() {
+            return Ok(false);
         }
         let prior = match status {
-            Some(status) => updates.insert(target.into(), status),
-            None => updates.remove(target),
+            Some(status) => writes.insert(target.into(), status),
+            None => writes.remove(target),
         };
-        if let Err(error) = self.save(&store) {
+        let saved = if before_dispatch { self.save_session_store(&store, true) } else { self.save(&store) };
+        if let Err(error) = saved {
+            let writes = &mut store.sessions.get_mut(session_id).expect("existing session").uncertain_source_writes;
             if let Some(prior) = prior {
-                store.sessions.get_mut(session_id).unwrap().uncertain_source_writes.insert(target.into(), prior);
+                writes.insert(target.into(), prior);
+            } else {
+                writes.remove(target);
             }
             return Err(error);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn code_journal(&self, session_id: &str) -> Option<PathBuf> {
@@ -458,6 +481,18 @@ impl Host for DesktopHost<'_> {
             state.set_source_write_state(id, target, status)?;
         }
         Ok(())
+    }
+
+    fn begin_source_write(&self, target: &str, status: harness_core::SourceWriteState) -> Result<bool, String> {
+        let (state, id) = self.session.ok_or("File writes require a chat with a persistent write journal.")?;
+        state.update_source_write(id, target, Some(status), true)
+    }
+
+    fn unresolved_source_writes(&self) -> Vec<harness_core::SourceWriteState> {
+        let Some((state, id)) = self.session else { return Vec::new() };
+        state.store.lock().expect("session state").sessions.get(id)
+            .map(|session| session.uncertain_source_writes.values().cloned().collect())
+            .unwrap_or_default()
     }
 
     fn set_mcp_call_pending(&self, server: &str, tool: &str, pending: bool) -> Result<(), String> {
@@ -1468,7 +1503,8 @@ async fn execute_turn(
                 configured.fresh_code_context = fresh_code_context;
                 configured.auto_code_context = resume_code_journal && !fresh_code_context && !standard_code_context
                     && state.store.lock().expect("session state").sessions.get(&session_id)
-                        .is_some_and(|session| session.pending_mcp_calls.is_empty());
+                        .is_some_and(|session| session.pending_mcp_calls.is_empty()
+                            && session.uncertain_source_writes.is_empty());
                 configured.verify_code_completion = workspace.is_some();
                 configured.design = design;
                 configured.output = output;

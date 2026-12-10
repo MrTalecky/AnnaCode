@@ -342,7 +342,12 @@ impl ExtensionRuntime {
                     .transpose()?;
                 let server = find_server(extensions, &input.server)?;
                 let key = (input.server, input.name);
-                if self.uncertain_calls.contains(&key) {
+                let tracked_write = match surface_scope {
+                    Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. })
+                        if binding.tool == key.1 => Some(crate::SourceWriteState::pending(&key.0, target)),
+                    _ => None,
+                };
+                if tracked_write.is_none() && self.uncertain_calls.contains(&key) {
                     return Err(ToolFailure::new(
                         ToolStatus::OutcomeUnknown,
                         "An earlier call to this MCP tool in this turn is unresolved. Use a separate read or ask the user to verify its state.",
@@ -414,16 +419,32 @@ impl ExtensionRuntime {
                 let issue = youtrack_comment_issue(&key.0, &key.1, &input.arguments);
                 let params =
                     CallToolRequestParams::new(key.1.clone()).with_arguments(input.arguments);
-                host.set_mcp_call_pending(&key.0, &key.1, true)
-                    .map_err(|error| {
-                        ToolFailure::new(
-                            ToolStatus::Unavailable,
-                            format!("Could not record the MCP call before dispatch: {error}"),
-                        )
-                    })?;
+                let record = if let Some((target, state)) = &tracked_write {
+                    host.begin_source_write(target, state.clone())
+                } else {
+                    host.set_mcp_call_pending(&key.0, &key.1, true).map(|()| true)
+                };
+                if !record.map_err(|error| {
+                    ToolFailure::new(
+                        ToolStatus::Unavailable,
+                        format!("Could not record the MCP call before dispatch: {error}"),
+                    )
+                })? {
+                    return Err(ToolFailure::new(
+                        ToolStatus::OutcomeUnknown,
+                        "A write to this exact destination remains unresolved. Inspect it using the configured read-back route.",
+                    ));
+                }
+                let clear_record = || {
+                    if let Some((target, _)) = &tracked_write {
+                        host.set_source_write_state(target, None)
+                    } else {
+                        host.set_mcp_call_pending(&key.0, &key.1, false)
+                    }
+                };
                 if cancel.is_cancelled() || extensions.revision.is_cancelled() {
-                    if !pending {
-                        host.set_mcp_call_pending(&key.0, &key.1, false)?;
+                    if tracked_write.is_some() || !pending {
+                        clear_record()?;
                     }
                     return Err(ToolFailure::canceled());
                 }
@@ -470,8 +491,10 @@ impl ExtensionRuntime {
                     host.emit(crate::Event::ExternalAction { id: call.id.clone(), issue, url });
                 }
                 if matches!(&outcome, Err(error) if error.status == ToolStatus::OutcomeUnknown) {
-                    self.uncertain_calls.insert(key);
-                } else if let Err(error) = host.set_mcp_call_pending(&key.0, &key.1, false) {
+                    if tracked_write.is_none() {
+                        self.uncertain_calls.insert(key);
+                    }
+                } else if let Err(error) = clear_record() {
                     self.uncertain_calls.insert(key);
                     let warning = format!(
                         "Could not clear the local record for this MCP call: {error}. The earlier call must be checked before retrying."

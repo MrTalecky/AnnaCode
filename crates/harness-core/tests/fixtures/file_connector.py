@@ -7,6 +7,8 @@ from pathlib import Path
 
 binary = "--binary" in sys.argv
 uncertain = "--uncertain-write" in sys.argv
+pause_write = "--pause-before-reply" in sys.argv
+read_back = uncertain or pause_write or "--read-back" in sys.argv
 destination = "/weekly/packet.bin" if binary else "/weekly/note.txt"
 field = "data" if binary else "text"
 folder = Path(sys.argv[1])
@@ -29,7 +31,7 @@ for line in sys.stdin:
                 "path": {"type": "string"}, field: {"type": "string"},
             }, "required": ["path", field]},
         }]}
-        if uncertain:
+        if read_back:
             result["tools"].append({
                 "name": "read_file",
                 "description": "Return the current contents of the exact destination.",
@@ -38,7 +40,7 @@ for line in sys.stdin:
     elif method == "tools/call":
         params = request["params"]
         args = params["arguments"]
-        reading = uncertain and params["name"] == "read_file" and args.get("path") == destination
+        reading = read_back and params["name"] == "read_file" and args.get("path") == destination
         ok = params["name"] == "store_file" and args.get("path") == destination
         receipt = None
         if ok and binary:
@@ -53,6 +55,10 @@ for line in sys.stdin:
             (folder / "note.txt").write_text(args["text"], encoding="utf-8")
         with (folder / "calls.jsonl").open("a") as log:
             print(json.dumps({"name": params["name"], "path": args.get("path")}), file=log)
+        if ok and pause_write:
+            # The parent can observe the committed write while the reply is still pending.
+            sys.stdin.read()
+            break
         if reading:
             result = {"content": [{"type": "text", "text": (folder / "note.txt").read_text(encoding="utf-8")}]}
         elif ok and uncertain:

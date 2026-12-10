@@ -502,6 +502,18 @@ pub trait Host: Send + Sync {
         Ok(())
     }
 
+    fn begin_source_write(&self, target: &str, state: SourceWriteState) -> Result<bool, String> {
+        if self.source_write_state(target).is_some() {
+            return Ok(false);
+        }
+        self.set_source_write_state(target, Some(state))?;
+        Ok(true)
+    }
+
+    fn unresolved_source_writes(&self) -> Vec<SourceWriteState> {
+        Vec::new()
+    }
+
     fn set_mcp_call_pending(
         &self,
         _server: &str,
@@ -1399,9 +1411,13 @@ pub async fn run_session(
             None
         };
         let guides: Vec<_> = deferred.guides(latest_user).collect();
+        let source_recovery = routing_enabled.then(|| routing::recovery_guidance(host)).flatten();
         let has_snapshots = messages.iter().any(|message| matches!(message, Message::UserWithFiles { files, .. } if !files.is_empty()));
         if let Message::System(system) = &mut messages[0] {
             system.truncate(base_system_length);
+            if let Some(guidance) = &source_recovery {
+                system.push_str(guidance);
+            }
             if has_snapshots {
                 system.push_str(include_str!("../prompts/attachment-transfer.md"));
             }
