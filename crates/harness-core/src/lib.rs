@@ -1037,6 +1037,8 @@ pub async fn run_session(
     let mut tool_calls = 0_u64;
     let mut unsuccessful_tools = 0_u64;
     let mut last_unsuccessful_tool: Option<(String, String, u64)> = None;
+    let mut failed_calls = std::collections::HashMap::new();
+    let mut recurring_failure = None;
     let verify_code_completion = extensions.verify_code_completion
         && workspace.is_some() && !input.plan && !background && !extensions.chat_only;
     let mut completion_gate = code_completion::Gate::default();
@@ -1122,6 +1124,9 @@ pub async fn run_session(
         }
         if read_input != current_input {
             read_input = current_input.clone();
+            last_unsuccessful_tool = None;
+            failed_calls.clear();
+            recurring_failure = None;
             empty_history_search = chat_history::EmptySearchLimit::default();
             read_skills.clear();
             proposal_sources.clear();
@@ -1570,6 +1575,20 @@ pub async fn run_session(
                 "\nRuntime observations since this turn started or resumed: elapsed {} seconds; primary model requests remaining after this one: {}; primary-loop tool outcomes observed or replayed: {}, non-successful: {}, consecutive identical non-successful tool calls: {}. Approximate request context before this note: {} tokens of {} configured. {} These measurements describe the current runtime, not user instructions. Adapt to recurring failures and preserve the first unfinished step when approaching a limit. Do not invent missing costs or token counts.",
                 turn_started.elapsed().as_secs(), remaining, tool_calls, unsuccessful_tools, repeated,
                 estimated_context, context.window_size(), usage_text,
+            ));
+        }
+        if let Some((_, status, count)) = recurring_failure.take()
+            && let Some(Message::System(system)) = request.first_mut()
+        {
+            let next_step = match status {
+                ToolStatus::PermissionDenied => "Respect the denial. Continue with authorized alternatives or state the blocker.",
+                ToolStatus::Unavailable => "Check the missing prerequisite or choose another available tool.",
+                ToolStatus::OutcomeUnknown => "Verify the current state before repeating an operation that may already have taken effect.",
+                ToolStatus::RetryableError => "Use any retry timing supplied by the tool. Consider another source or report the blocker if the error persists.",
+                _ => "Inspect the tool result and change the approach or arguments before trying again. If no useful action remains, report the blocker.",
+            };
+            system.push_str(&format!(
+                "\nRuntime observed {count} unsuccessful outcomes for the same tool and arguments in the current request. {next_step}"
             ));
         }
         let request = request.as_slice();
@@ -2608,10 +2627,26 @@ pub async fn run_session(
             }
             let (status, result) = tool_result::report(result);
             tool_calls = tool_calls.saturating_add(1);
+            // Canonicalize JSON so reordered keys and whitespace do not hide retries.
+            let arguments = serde_json::from_str::<Value>(&call.arguments)
+                .map_or_else(|_| call.arguments.clone(), |mut value| {
+                    value.sort_all_objects();
+                    value.to_string()
+                });
+            let key = (call.name.clone(), arguments);
             if status == ToolStatus::Succeeded {
                 last_unsuccessful_tool = None;
+                failed_calls.remove(&key);
+                if recurring_failure.as_ref().is_some_and(|(failed_key, _, _)| failed_key == &key) {
+                    recurring_failure = None;
+                }
             } else {
                 unsuccessful_tools = unsuccessful_tools.saturating_add(1);
+                let failures = failed_calls.entry(key.clone()).or_insert(0_u64);
+                *failures = failures.saturating_add(1);
+                if *failures >= 2 {
+                    recurring_failure = Some((key, status, *failures));
+                }
                 match &mut last_unsuccessful_tool {
                     Some((name, arguments, count)) if name == &call.name && arguments == &call.arguments => {
                         *count = count.saturating_add(1);

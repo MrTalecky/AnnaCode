@@ -1296,16 +1296,25 @@ async fn runtime_observations_track_failed_tools_and_unknown_usage() {
             let mut step = self.0.lock().unwrap();
             let Some(Message::System(system)) = messages.first() else { panic!("Missing runtime context") };
             assert!(system.contains("token usage and cost are unknown"));
-            if *step == 2 {
-                assert!(system.contains("primary-loop tool outcomes observed or replayed: 2, non-successful: 2, consecutive identical non-successful tool calls: 2"), "{system}");
+            if *step == 3 {
+                assert!(system.contains("primary-loop tool outcomes observed or replayed: 3, non-successful: 2, consecutive identical non-successful tool calls: 1"), "{system}");
+                assert!(system.contains("Runtime observed 2 unsuccessful outcomes for the same tool and arguments"));
+                assert!(system.contains("change the approach or arguments"));
                 return Ok(Reply { text: "The file is unavailable.".into(), ..Reply::default() });
             }
+            assert!(!system.contains("Runtime observed 2 unsuccessful outcomes"));
+            let arguments = match *step {
+                0 => r#"{"path":"missing.txt"}"#,
+                1 => r#"{"path":"available.txt"}"#,
+                _ => r#"{ "path": "missing.txt" }"#,
+            };
             *step += 1;
-            Ok(Reply { calls: vec![ToolCall { id: format!("missing-{step}"), name: "read_file".into(),
-                arguments: json!({"path":"missing.txt"}).to_string() }], ..Reply::default() })
+            Ok(Reply { calls: vec![ToolCall { id: format!("read-{step}"), name: "read_file".into(),
+                arguments: arguments.into() }], ..Reply::default() })
         }
     }
     let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("available.txt"), "A separate successful read.").unwrap();
     let workspace = harness_core::Workspace::open(directory.path()).unwrap();
     let trace = Trace::default();
     let turn = run_session(&Agent(Mutex::new(0)), Some(&workspace), &[], TurnInput {
