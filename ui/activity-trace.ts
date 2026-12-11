@@ -187,6 +187,7 @@ export const toolNames: Record<string, string> = {
   search_chat_history: 'Search chat history', list_recent_chats: 'Find recent chats', read_chat_history: 'Read original messages',
   catalog_capabilities: 'List source capabilities', route_source: 'Choose source route', web_read: 'Read public page', web_search: 'Search the public web',
   route_result: 'Choose result format and destination',
+  build_web_artifact: 'Build interactive app',
   create_document: 'Create document outline',
   write_document_section: 'Write document section',
   verify_document: 'Reopen and verify document',

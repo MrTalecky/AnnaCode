@@ -35,7 +35,7 @@ if [ "$operation" = init ]; then
   # The upstream bootstrap uses the latest template, which now includes React 19
   # and an absolute favicon path Parcel cannot resolve.
   pnpm add --save-exact react@18.3.1 react-dom@18.3.1 >&2
-  pnpm add -D --save-exact @types/react@18.3.28 @types/react-dom@18.3.7 >&2
+  pnpm add -D --save-exact @types/react@18.3.28 @types/react-dom@18.3.7 annacode-typescript-parser@npm:typescript@5.9.3 >&2
   node <<'JS'
 const fs = require("node:fs");
 const html = fs.readFileSync("index.html", "utf8");

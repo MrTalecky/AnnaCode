@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const project = process.argv[2];
-const ts = require(path.join(project, 'node_modules', 'typescript'));
+const ts = require(path.join(project, 'node_modules', 'annacode-typescript-parser'));
 const code = fs.readFileSync(path.join(project, 'src', 'App.tsx'), 'utf8');
 const source = ts.createSourceFile('App.tsx', code, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX);
 const allowed = /^(?:react|lucide-react|@\/components\/ui\/[a-z][a-z0-9-]*|@\/lib\/utils)$/;
@@ -13,6 +13,9 @@ function reject(message) {
 
 if (source.parseDiagnostics.length) {
   reject(ts.flattenDiagnosticMessageText(source.parseDiagnostics[0].messageText, '\n'));
+}
+if (source.pragmas.has('jsximportsource') || source.pragmas.has('jsxruntime')) {
+  reject('Use the React runtime configured by the builder.');
 }
 if (source.referencedFiles.length || source.typeReferenceDirectives.length || source.libReferenceDirectives.length) {
   reject('Triple-slash references are unavailable in chat apps.');
