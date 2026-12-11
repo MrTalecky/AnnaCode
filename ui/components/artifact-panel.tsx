@@ -122,6 +122,11 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
   useEffect(() => { if (visible && focusOnOpen) panel.current?.focus({ preventScroll: true }); }, [visible, focusOnOpen]);
   const [preview, setPreview] = useState<ArtifactPreview>();
   const [revision, setRevision] = useState(0);
+  const [loadedRevision, setLoadedRevision] = useState(0);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveError, setSaveError] = useState('');
+  const saving = useRef(false);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -149,13 +154,21 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
   const { project, path } = file;
   useEffect(() => {
     let current = true;
+    setLoadState('loading');
+    setLoadError('');
     previewArtifact({ project, path }).then(result => {
       if (!current) return;
-      setLoadError('');
+      if (result.kind === 'unavailable') throw new Error(result.message);
+      setLoadState('ready');
+      setLoadedRevision(revision);
       setPreview(previous => previous?.kind === 'editable_document' && result.kind === 'editable_document'
         && previous.document.revision > result.document.revision ? previous : result);
     })
-      .catch(error => { if (current) setLoadError(String(error)); });
+      .catch(error => {
+        if (!current) return;
+        setLoadError(error instanceof Error ? error.message : String(error));
+        setLoadState('error');
+      });
     return () => { current = false; };
   }, [project, path, revision, updates]);
 
@@ -175,6 +188,24 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
     void operation().catch(error => setError(String(error)));
   }
 
+  async function saveCopy() {
+    if (saving.current) return;
+    saving.current = true;
+    setSaveError('');
+    setSaveState('saving');
+    try {
+      setSaveState(await exportArtifact(file) ? 'saved' : 'idle');
+    } catch (problem) {
+      setSaveError(String(problem));
+      setSaveState('error');
+    } finally {
+      saving.current = false;
+    }
+  }
+
+  const reload = () => setRevision(value => value + 1);
+  const saveLabel = editable ? 'Download Markdown' : 'Save a copy';
+
   return <aside ref={panel} hidden={!visible} tabIndex={-1} aria-label="Artifact preview" className="changes-panel artifact-panel tab-reveal" data-expanded={expanded || undefined}>
     <header className="changes-heading artifact-heading">
       <div className="artifact-heading-title"><h2 title={path}>{editable?.title ?? name}</h2><small>{detail}{extension && ` · ${extension.toUpperCase()}`}</small></div>
@@ -192,7 +223,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" title="Artifact actions" aria-label="Artifact actions"><Ellipsis size={18} /></Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" sideOffset={6}>
-          <DropdownMenu.Item className="chat-context-item" onSelect={() => action(async () => { await exportArtifact(file); })}><Download size={15} />{editable ? 'Download Markdown' : 'Save a copy'}</DropdownMenu.Item>
+          <DropdownMenu.Item className="chat-context-item" disabled={saveState === 'saving'} onSelect={() => void saveCopy()}><Download size={15} />{saveLabel}</DropdownMenu.Item>
           {!editable && preview?.kind !== 'interactive_app' && <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => openArtifact(file))}><ExternalLink size={15} />{html ? 'Open in system browser' : 'Open original'}</DropdownMenu.Item>}
           {officeEditors.map(([id, label]) => <DropdownMenu.Item key={id} disabled={!preview?.revision} className="chat-context-item" onSelect={() => action(async () => {
             if (!preview?.revision) return;
@@ -201,11 +232,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
             setDelivery({ file: fileIdentity, editor: label, revision });
           })}><ExternalLink size={15} />Open in {label}</DropdownMenu.Item>)}
           <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => revealArtifact(file))}><FolderOpen size={15} />Show in Folder</DropdownMenu.Item>
-          <DropdownMenu.Item className="chat-context-item" onSelect={() => {
-            setLoadError('');
-            if (!editable) setPreview(undefined);
-            setRevision(value => value + 1);
-          }}><RefreshCw size={15} />Refresh preview</DropdownMenu.Item>
+          <DropdownMenu.Item className="chat-context-item" onSelect={reload}><RefreshCw size={15} />Refresh preview</DropdownMenu.Item>
         </DropdownMenu.Content></DropdownMenu.Portal>
       </DropdownMenu.Root>
       <Button size="sm" variant="ghost" title={expanded ? 'Exit full screen' : 'Full screen'} aria-label={expanded ? 'Exit full screen' : 'Full screen'} onClick={() => setExpanded(!expanded)}>
@@ -216,11 +243,25 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
     {delivery?.file === fileIdentity && <p className="artifact-announcement" role="status">
       Sent to {delivery.editor} · <code title={delivery.revision}>SHA-256 {delivery.revision.slice(0, 12)}</code>
     </p>}
-    {(error || loadError) && <p className="activity-error" role="alert">{error || loadError}</p>}
-    {!preview ? !loadError && <p className="subtle preview-message" role="status">Loading preview…</p>
+    {error && <p className="activity-error" role="alert">{error}</p>}
+    {saveState === 'saving' && <p className="artifact-feedback" role="status">Saving a copy…</p>}
+    {saveState === 'saved' && <p className="artifact-feedback" role="status"><BadgeCheck size={16} aria-hidden="true" />Copy saved</p>}
+    {saveState === 'error' && <div className="artifact-feedback" data-tone="error">
+      <div role="alert"><strong>Couldn’t save a copy</strong><small>{saveError}</small></div>
+      <Button size="sm" variant="secondary" onClick={() => void saveCopy()}>Try saving again</Button>
+    </div>}
+    {loadState === 'loading' && <p className="artifact-feedback" role="status"><RefreshCw size={15} aria-hidden="true" />
+      {preview ? 'Updating preview…' : 'Loading preview…'}
+    </p>}
+    {loadState === 'error' && <div className="artifact-feedback" data-tone="error">
+      <div role="alert"><strong>{preview ? 'Couldn’t update preview' : 'Couldn’t load preview'}</strong>
+        <small>{preview && 'Showing the last loaded version. '}{loadError}</small></div>
+      <Button size="sm" variant="secondary" onClick={reload}>Retry preview</Button>
+    </div>}
+    {!preview ? null
       : preview.kind === 'unavailable' ? <p className="subtle preview-message">{preview.message}</p>
-      : preview.kind === 'table' ? <TablePreview key={revision} {...preview} />
-      : preview.kind === 'interactive_app' ? <InteractiveArtifact key={revision} html={preview.content} visible={visible} />
+      : preview.kind === 'table' ? <TablePreview key={loadedRevision} {...preview} />
+      : preview.kind === 'interactive_app' ? <InteractiveArtifact key={loadedRevision} html={preview.content} visible={visible} />
       : preview.kind === 'pdf' ? <ArtifactPdfPreview data={preview.data} />
       : preview.kind === 'media' ? <MediaPreview mediaType={preview.media_type} data={preview.data} name={name} />
       : preview.kind === 'editable_document' ? <EditableDocumentView file={file} document={preview.document} readOnly={preview.read_only}
@@ -235,7 +276,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
       </div>
       : html ? <>
         <div className="artifact-canvas" hidden={mode === 'source'}>
-          <DesignPreview key={revision} file={file} html={preview.content} onRefine={onRefine} onHandoff={onHandoff} />
+          <DesignPreview key={loadedRevision} file={file} html={preview.content} onRefine={onRefine} onHandoff={onHandoff} />
         </div>
         {mode === 'source' && <div className="artifact-preview-body artifact-source" tabIndex={0} role="region" aria-label="HTML source">
           <pre><code>{preview.content}</code></pre>

@@ -3250,3 +3250,20 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .usage-activity-track > span { flex-shrink: 0; }
 .usage-activity-legend { justify-content: center; }
 .usage-summary > div { background: transparent; border: 0; border-top: 1px solid var(--border); border-radius: 0; padding-inline: 0; }
+
+.artifact-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.artifact-feedback > div { flex: 1 1 12rem; min-width: 0; }
+.artifact-feedback small { display: block; margin-top: 2px; }
+.artifact-feedback[data-tone="error"] strong { color: var(--foreground); }

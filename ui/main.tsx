@@ -1895,7 +1895,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           if (visibleSession.current === chatId && opensInArtifactPreview(file)) {
             if (chat.mode !== "code") setChanges(null);
             setPreviewTab(undefined);
-            setPreview({ file, revision: id(), focus: false });
+            setPreview(current => current?.file.project === file.project && current.file.path === file.path
+              ? { ...current, updates: (current.updates ?? 0) + 1 }
+              : { file, revision: id(), focus: false });
           }
           break;
         }

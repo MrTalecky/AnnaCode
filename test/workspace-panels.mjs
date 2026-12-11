@@ -161,6 +161,15 @@ try {
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
+          if(command==='preview_artifact' && args.path==='preview-states.txt') {
+            if (window.fixturePreviewDelay) await new Promise(resolve => setTimeout(resolve, 600));
+            if (window.fixturePreviewError) throw Error('Fixture preview unavailable');
+            return {kind:'text',format:'txt',content:window.fixturePreviewText ?? 'Initial artifact'};
+          }
+          if(command==='export_artifact' && args.path==='preview-states.txt') {
+            if (window.fixtureExportError) throw Error('Fixture save failed');
+            return window.fixtureExportSaved ?? false;
+          }
           if(command==='preview_artifact' && args.path==='release-notes.md') {
             return {kind:'text',format:'markdown',content:'# Release checklist\n\nVerify the project before publishing.'};
           }
@@ -221,6 +230,15 @@ try {
             return args.path;
           }
           if(command==='run_turn') {
+            if (['Create preview fixture','Refine preview fixture'].includes(args.request.prompt)) {
+              if (args.request.prompt === 'Refine preview fixture') window.fixturePreviewText = 'Artifact refined in chat';
+              args.events.onmessage({type:'response_started'});
+              args.events.onmessage({type:'chat_artifact_available',path:'preview-states.txt'});
+              args.events.onmessage({type:'text',text:'Artifact ready.'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused:false};
+            }
+
             if (args.request.prompt === 'Check the selected repository') {
               args.events.onmessage({type:'workspace_selected',path:'/tmp/neighbor-repo'});
               args.events.onmessage({type:'response_started'});
@@ -381,6 +399,60 @@ try {
         }};
       },{origin,chatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_ARTIFACT_QA === '1') {
+        await page.evaluate(() => {
+          window.fixtureArtifacts = {files:[{project:'/tmp/example',path:'preview-states.txt'}],errors:[]};
+          window.fixturePreviewDelay = true;
+        });
+        const send = async text => {
+          const task = page.getByRole('textbox',{name:'Task',exact:true});
+          await task.fill(text);
+          await page.getByRole('button',{name:'Send',exact:true}).click();
+        };
+        await send('Create preview fixture');
+        const panel = page.getByRole('complementary',{name:'Artifact preview'});
+        await panel.getByText('Loading preview…',{exact:true}).waitFor();
+        await panel.getByText('Initial artifact',{exact:true}).waitFor();
+        await send('Refine preview fixture');
+        await panel.getByText('Updating preview…',{exact:true}).waitFor();
+        await panel.getByText('Initial artifact',{exact:true}).waitFor();
+        await panel.getByText('Artifact refined in chat',{exact:true}).waitFor();
+        const menu = async name => {
+          await panel.getByRole('button',{name:'Artifact actions'}).click();
+          await page.getByRole('menuitem',{name,exact:true}).click();
+        };
+        for (const theme of ['light','dark']) {
+          await page.evaluate(theme => {
+            document.documentElement.dataset.theme = theme;
+            window.fixturePreviewError = true;
+          }, theme);
+          await menu('Refresh preview');
+          await panel.getByText('Updating preview…',{exact:true}).waitFor();
+          assert.equal(await panel.locator('.document-page').isVisible(),true);
+          await panel.getByText('Couldn’t update preview',{exact:true}).waitFor();
+          assert.equal(await panel.getByText(/Showing the last loaded version/).isVisible(),true);
+          if (process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-'+theme+'.png'});
+          await page.evaluate(theme => {
+            window.fixturePreviewError = false;
+            window.fixturePreviewText = 'Updated artifact ' + theme;
+            window.fixtureExportError = true;
+          }, theme);
+          await panel.getByRole('button',{name:'Retry preview'}).click();
+          await panel.getByText('Updated artifact '+theme,{exact:true}).waitFor();
+          await menu('Save a copy');
+          await panel.getByText('Couldn’t save a copy',{exact:true}).waitFor();
+          await page.evaluate(() => { window.fixtureExportError = false; window.fixtureExportSaved = false; });
+          await panel.getByRole('button',{name:'Try saving again'}).click();
+          await panel.getByText('Saving a copy…',{exact:true}).waitFor({state:'hidden'});
+          assert.equal(await panel.getByText('Copy saved',{exact:true}).count(),0);
+          await page.evaluate(() => { window.fixtureExportSaved = true; });
+          await menu('Save a copy');
+          await panel.getByText('Copy saved',{exact:true}).waitFor();
+        }
+        console.log(engine+': artifact loading, retained preview, retry, and save in both themes passed');
+        continue;
+      }
+
       assert.equal(await page.getByRole('button', {name:'GEPA / HALO report'}).count(), 0);
       const insight = page.getByRole('region',{name:'File not found at that path'});
       assert.equal(await insight.count(), 0);
