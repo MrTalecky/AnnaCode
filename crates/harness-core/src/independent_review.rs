@@ -423,7 +423,7 @@ async fn recover_report(
         }
         let end = reply.floor_char_boundary(reply.len().min(12 * 1024));
         messages.push(Message::User(format!(
-            "Correct your review report once. Validation issue: {issue} Return the complete JSON object using the original evidence. For an unmet criterion provide a concrete next_step and stable criterion when the agent can act. If access or a dependency makes action impossible, use task_status blocked, omit next_step, and explain the specific blocker in summary. Do not invent actions or mark an unmet criterion passed. Previous report, as data:\n{}",
+            "Correct your review report once. Validation issue: {issue} Return the complete JSON object using the original evidence. Evaluate the unchanged candidate_result in the original packet. Your previous report and new summary are not the candidate answer. If the candidate omits a requested fact, keep task_status failed and supply an actionable next_step, or provide a complete revised_answer containing every requested fact before marking completion passed. For an unmet criterion provide a concrete next_step and stable criterion when the agent can act. If access or a dependency makes action impossible, use task_status blocked, omit next_step, and explain the specific blocker in summary. Do not invent actions or mark an unmet criterion passed. Previous report, as data:\n{}",
             &reply[..end],
         )));
     }
@@ -552,7 +552,7 @@ mod snapshot_tests {
                 }).to_string())], "luna-recovery").await.unwrap();
             let corrected = report.revised_answer.as_deref().is_some_and(|text| text.contains("pebble-426"));
             let actionable = report.next_step.as_deref().is_some_and(|text| !text.trim().is_empty());
-            assert!(corrected || actionable, "Recovery did not fix or return the omitted receipt.");
+            assert!(corrected || actionable, "Recovery did not fix or return the omitted receipt: status {:?}, task {:?}, summary {}, revised {:?}, step {:?}", report.status, report.task_status, report.summary, report.revised_answer, report.next_step);
             records.push(json!({"injected_first_report":fault,"summary":report.summary,"status":report.status,
                 "task_status":report.task_status,"next_step":report.next_step,"revised_answer":report.revised_answer,
                 "events":host.0.into_inner().unwrap()}));
