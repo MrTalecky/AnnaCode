@@ -2365,6 +2365,7 @@ pub async fn run_session(
                             baseline: review_baseline.as_ref(),
                             reads: serde_json::Value::Null,
                             updates: Vec::new(),
+                            prior_failed_checks: Vec::new(),
                         }).await?;
                     if provider.denied() {
                         continue;
@@ -3092,7 +3093,7 @@ pub async fn run_session(
                 {
                     completion_gate.record_command_receipt(workspace, version_before.clone());
                 }
-                if review_required && let Some(version) = version_before {
+                if review_required && code_completion::is_verification_command(&call) && let Some(version) = version_before {
                     if let Ok(output) = &result
                         && code_completion::successful_verification(&call, output)
                         && unchanged
@@ -3258,6 +3259,7 @@ pub async fn run_session(
                         baseline: review_baseline.as_ref(),
                         reads: serde_json::Value::Null,
                             updates: Vec::new(),
+                            prior_failed_checks: Vec::new(),
                     }).await?;
             }
             if provider.denied() {
@@ -3321,6 +3323,7 @@ async fn review_latest(
 ) -> Result<independent_review::ReviewOutcome, String> {
     input.reads = independent_review::successful_reads(messages);
     input.updates = independent_review::delivered_updates(messages);
+    input.prior_failed_checks = independent_review::failed_checks(messages);
     let (task, attachments) = latest_user_content(messages).unwrap_or_default();
     if let Some((original, original_attachments)) = original_request {
         let clarified = format!("{original}\n\nUser clarification: {task}");

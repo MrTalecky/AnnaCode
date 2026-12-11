@@ -246,6 +246,10 @@ enum CheckKind {
     Project,
 }
 
+pub(crate) fn is_verification_command(call: &ToolCall) -> bool {
+    call.name == "run_check" && verification_command(call).is_some()
+}
+
 fn verification_command(call: &ToolCall) -> Option<CheckKind> {
     let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
     let args: Vec<_> = check.args.iter().map(String::as_str).collect();

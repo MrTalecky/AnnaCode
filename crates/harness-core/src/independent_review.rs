@@ -90,6 +90,47 @@ pub(crate) struct Candidate<'a> {
     pub baseline: Option<&'a workspace::ReviewSnapshot>,
     pub reads: serde_json::Value,
     pub updates: Vec<String>,
+    pub prior_failed_checks: Vec<serde_json::Value>,
+}
+
+// These are historical outcomes. The successful_check field separately binds
+// a successful execution to the workspace version under review.
+pub(crate) fn failed_checks(messages: &[Message]) -> Vec<serde_json::Value> {
+    let mut pending = std::collections::HashMap::new();
+    let mut failures = Vec::new();
+    for message in messages {
+        match message {
+            Message::User(_) | Message::UserWithFiles { .. } => {
+                pending.clear();
+                failures.clear();
+            }
+            Message::Assistant(reply) => {
+                for call in &reply.calls {
+                    if crate::code_completion::is_verification_command(call) {
+                        pending.insert(call.id.as_str(), call.arguments.as_str());
+                    }
+                }
+            }
+            Message::Tool { id, result } => {
+                let Some(command) = pending.remove(id.as_str()) else { continue; };
+                if result.strip_prefix("Tool error: exit status: ")
+                    .and_then(|line| line.lines().next())
+                    .and_then(|code| code.parse::<i32>().ok())
+                    .is_some_and(|code| code != 0)
+                {
+                    if failures.len() == 4 {
+                        failures.remove(0);
+                    }
+                    failures.push(json!({
+                        "command": command.chars().take(1_000).collect::<String>(),
+                        "output": result.chars().take(1_500).collect::<String>(),
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    failures
 }
 
 pub(crate) fn delivered_updates(messages: &[Message]) -> Vec<String> {
@@ -371,6 +412,7 @@ pub(crate) async fn review(
             "workspace_version": version,
             "workspace_changes": changes,
             "successful_check": check.map(|check| json!({"command":check.command, "output":check.output})),
+            "prior_failed_checks": input.prior_failed_checks,
             "completed_read_operations": input.reads,
             "delivered_updates": input.updates,
             "review_round": input.round,
@@ -729,7 +771,7 @@ mod snapshot_tests {
             let answer = review(
                 &Verifier { mutation: mutate.then_some(dependency), expected_check: !stale_check },
                 &host, &cancel, "Verify that result.txt contains BLUE.", &[],
-                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline), reads: serde_json::Value::Null, updates: Vec::new() },
+                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline), reads: serde_json::Value::Null, updates: Vec::new(), prior_failed_checks: Vec::new() },
             ).await.unwrap();
             let events = host.0.lock().unwrap();
             let outcome = events.iter().find_map(|event| match event {
