@@ -1959,6 +1959,8 @@ try {
       await continuing.waitFor();
       await continuing.locator('.anna-thinking').waitFor();
       await checkpoint.waitFor({state:'hidden'});
+      await continuing.click();
+      await checkpoint.waitFor();
       await page.evaluate(()=>Object.values(window.finishSplit).forEach(finish=>finish()));
       await alpha.getByText('Alpha result').waitFor();
       await beta.getByText('Beta result').waitFor();

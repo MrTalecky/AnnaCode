@@ -142,7 +142,7 @@ function missingProjectFile(trace: TraceEntry) {
 
 export function TurnEntries({ code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   const journalPrefix = useId();
-  const [openRequest, setOpenRequest] = useState<{ id: string }>();
+  const [openRequest, setOpenRequest] = useState<{ id: string; running: boolean }>();
   const output: ReactNode[] = [];
   let turn: Entry[] = [];
   const latestPrompt = entries.findLast(entry => entry.kind === 'user');
@@ -151,12 +151,18 @@ export function TurnEntries({ code, entries, insights, onSearchFile, render, onP
     if (!turn.length) return;
     const trace = turn.findLast(entry => entry.kind === 'trace');
     const running = trace?.outcome === 'running';
+    const livePhase = live ?? { status: '', permission: null };
     const technicalNotes = new Set(turn.filter(entry => entry.kind === 'agent-message'
       && trace?.steps.some(step => step.kind === 'progress' && step.text === entry.text)));
     const updates = new Set(turn.filter(entry => !technicalNotes.has(entry)
       && (entry.kind === 'agent-message' || entry.kind === 'task-start')));
+    const newestUpdate = [...updates].at(-1);
+    const interim = newestUpdate && (newestUpdate.kind === 'agent-message' || newestUpdate.kind === 'task-start') ? newestUpdate.text : undefined;
+    // The live status already presents this update. Keep its full text in the
+    // disclosure so it is available without repeating it in the transcript.
+    const liveUpdate = running && interim && liveTurnPhase(livePhase, trace, interim).label === interim ? newestUpdate : undefined;
     const activities = turn.filter(entry => ['thought', 'trace', 'tool'].includes(entry.kind)
-      || (trace && !running && updates.has(entry)));
+      || (trace && updates.has(entry) && (!running || entry === liveUpdate)));
     const reviewed = trace?.outcome === 'complete' && trace.steps.some(step => step.kind === 'subagent' && step.verification?.verdict);
     if (reviewed) activities.push(...turn.filter(entry => entry.kind === 'code-audit'));
     const folded = new Set(activities);
@@ -164,17 +170,15 @@ export function TurnEntries({ code, entries, insights, onSearchFile, render, onP
     const prompt = turn[0]?.kind === 'user' ? turn[0].text : '';
     const journalId = `${journalPrefix}-${turn[0].id}`;
     const russian = /[А-Яа-яЁё]/u.test(prompt);
-    const newestUpdate = [...updates].at(-1);
-    const interim = newestUpdate && (newestUpdate.kind === 'agent-message' || newestUpdate.kind === 'task-start') ? newestUpdate.text : undefined;
     const budgetNotice = trace?.outcome === 'paused' && trace.budgetPause ? turn.findLast(entry => entry.kind === 'agent') : undefined;
-    const activity = activities.length > 0 && <Activity key={'activity-' + turn[0].id} code={code}
+    const activity = activities.length > 0 && <Activity key={'activity-' + turn[0].id + (running ? '-live' : '-settled')} code={code}
       entries={activities} live={trace?.outcome === 'running' ? live : undefined} render={render} onProjectLink={onProjectLink} journalId={journalId}
-      openRequest={openRequest?.id === journalId ? openRequest : undefined}
+      openRequest={openRequest?.id === journalId && openRequest.running === running ? openRequest : undefined}
       continuing={interim}/>;
 
     const journalLink = <a className="turn-journal-link" href={`#${journalId}`} onClick={event => {
       event.preventDefault();
-      setOpenRequest({ id: journalId });
+      setOpenRequest({ id: journalId, running });
     }}>{russian ? 'Открыть журнал действий' : 'Open activity log'}</a>;
 
     function renderFailure(id: string, details?: string) {
