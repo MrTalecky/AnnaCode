@@ -413,6 +413,58 @@ try {
         }};
       },{origin,chatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_SPLIT_QA === '1') {
+        await page.evaluate(() => {
+          const key = 'agent-harness/workbench/v1';
+          const saved = JSON.parse(localStorage.getItem(key));
+          const primary = saved.chats.find(chat => chat.id === saved.active);
+          const secondary = {...primary,id:'b'.repeat(32),title:'Compare the release candidate',entries:[],prompt:''};
+          saved.chats = [primary,secondary];
+          localStorage.setItem(key,JSON.stringify(saved));
+          localStorage.setItem('annacode/open-session-split',JSON.stringify({primary:primary.id,secondary:secondary.id}));
+          localStorage.setItem('annacode/open-project-panes',JSON.stringify({chatId:primary.id,panes:['files','git','terminal']}));
+        });
+        for (const theme of ['light','dark']) {
+          await page.evaluate(theme => localStorage.setItem('agent-harness/theme',theme),theme);
+          await page.reload();
+          const divider = page.getByRole('separator',{name:'Resize Code sessions'});
+          const dock = page.locator('.workspace-dock');
+          const sessions = page.getByRole('main',{name:'Code Split-screen'});
+          for (const [width,height] of [[1440,900],[740,530]]) {
+            await page.setViewportSize({width,height});
+            const orientation = width === 740 ? 'horizontal' : 'vertical';
+            await page.waitForFunction(orientation =>
+              document.querySelector('.session-split-divider')?.getAttribute('aria-orientation') === orientation,orientation);
+            if (width === 740) {
+              const switcher = dock.getByRole('navigation',{name:'Workspace panes'});
+              for (const [label,pane] of [['Files','files'],['Terminal','terminal'],['Changes','git']]) {
+                await switcher.getByRole('button',{name:label,exact:true}).click();
+                assert.equal(await dock.locator(`[data-dock-pane=${pane}]`).isVisible(),true);
+                assert.equal(await dock.locator('.dock-tile:visible').count(),1);
+              }
+            } else {
+              await dock.getByRole('button',{name:'Move Terminal'}).waitFor();
+              assert.equal(await dock.locator('.dock-tile:visible').count(),3);
+            }
+            const [chatBox,dockBox] = await Promise.all([sessions.boundingBox(),dock.boundingBox()]);
+            assert.ok(width === 740 ? chatBox.y + chatBox.height <= dockBox.y + 1
+              : chatBox.x + chatBox.width <= dockBox.x + 1, 'dock must not cover conversations');
+            const fields = await sessions.getByRole('textbox',{name:'Task',exact:true}).all();
+            assert.equal(fields.length,2);
+            for (const field of fields) {
+              await field.focus();
+              const box = await field.boundingBox();
+              assert.ok(box.width >= 160 && box.y + box.height <= chatBox.y + chatBox.height + 1);
+            }
+            await divider.focus();
+            assert.equal(await divider.evaluate(node => getComputedStyle(node).outlineWidth),'2px');
+            if (process.env.ANNACODE_QA_SCREENSHOTS)
+              await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+`/${engine}-split-${theme}-${width}.png`});
+          }
+        }
+        console.log(engine+': split and Code dock remain separate in both themes at 1440 and 740 px');
+        continue;
+      }
       if (process.env.ANNACODE_ARTIFACT_QA === '1') {
         await page.evaluate(() => {
           window.fixtureArtifacts = {files:[{project:'/tmp/example',path:'preview-states.txt'}],errors:[]};

@@ -2369,7 +2369,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       event.dataTransfer.dropEffect = 'none';
     }} onDrop={event => {
       if (event.dataTransfer.types.includes('Files')) event.preventDefault();
-    }} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={showRightPanel || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
+    }} data-code-session={(sessionVisible && chat.mode === "code") || undefined} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={showRightPanel || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
       {!sidebarHidden && !incognito && <PanelDivider side="left"/>}
       {showRightPanel && <PanelDivider side="right"/>}
       {incognito ? <header className="incognito-toolbar">

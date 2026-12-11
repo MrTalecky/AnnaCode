@@ -116,7 +116,7 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
     </header>}
     {!panes && <nav className="project-tool-tabs" aria-label="Project tools">{(consoleAvailable ? ["changes", "files", "terminal"] : ["changes", "files"]).map(name =>
       <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); if (name === "terminal") setTerminalSession(sessionId); }}>{name}</button>)}</nav>}
-    <WorkspaceDock content={{ files: files || null, git: git || null, terminal: terminal || null,
+    <WorkspaceDock readerPath={path} content={{ files: files || null, git: git || null, terminal: terminal || null,
       reader: reader || null, browser: preview, sideChat }} onClose={{ terminal: onCloseTerminal, sideChat: onCloseSideChat }}/>
   </aside>;
 }

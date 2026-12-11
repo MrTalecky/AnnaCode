@@ -1,6 +1,6 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { GripVertical, ListTree, PanelTop, Terminal, X } from 'lucide-react';
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Button } from './arc/button/button';
 
 const names = { files: 'Project tree', git: 'Git', terminal: 'Terminal', reader: 'File reader', browser: 'Browser', sideChat: 'Side chat' };
@@ -42,8 +42,8 @@ function capture(event: PointerEvent<HTMLElement>) {
   return true;
 }
 
-export function WorkspaceDock({ content, onClose }: {
-  content: Partial<Record<DockPane, ReactNode>>; onClose?: Partial<Record<DockPane, () => void>>;
+export function WorkspaceDock({ content, onClose, readerPath }: {
+  content: Partial<Record<DockPane, ReactNode>>; onClose?: Partial<Record<DockPane, () => void>>; readerPath?: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState(readLayout);
@@ -52,6 +52,23 @@ export function WorkspaceDock({ content, onClose }: {
   const [layoutMenu, setLayoutMenu] = useState<DockPane>();
   const visible = layout.columns.map(col => col.filter(pane => content[pane] != null));
   const split = visible.every(col => col.length);
+  const [compact, setCompact] = useState(() => matchMedia('(max-width: 830px)').matches);
+  const [selectedPane, setSelectedPane] = useState<DockPane>();
+  const openPanes = visible.flat();
+  const activePane = selectedPane && openPanes.includes(selectedPane)
+    ? selectedPane : openPanes.includes('git') ? 'git' : openPanes[0];
+  useEffect(() => {
+    if (readerPath) setSelectedPane('reader');
+  }, [readerPath]);
+
+  useEffect(() => {
+    const query = matchMedia('(max-width: 830px)');
+    const update = () => setCompact(query.matches);
+    query.addEventListener('change', update);
+    update();
+    return () => query.removeEventListener('change', update);
+  }, []);
+
   const bounds = (pane: DockPane) => root.current?.querySelector<HTMLElement>('[data-dock-pane="' + pane + '"]')?.getBoundingClientRect();
 
   function save(next: Layout) {
@@ -116,7 +133,14 @@ export function WorkspaceDock({ content, onClose }: {
     });
   });
   const pointer = useRef<{ x: number; y: number } | null>(null);
-  return <div ref={root} className="dock-grid" data-dock-moving={moving || undefined}>
+  return <>
+    {compact && openPanes.length > 1 && <nav className="dock-compact-switcher" aria-label="Workspace panes">
+      {openPanes.map(pane => <Button key={pane} type="button" size="sm" variant="ghost"
+        aria-pressed={pane === activePane} onClick={() => setSelectedPane(pane)}>
+        {pane === 'files' ? 'Files' : pane === 'git' ? 'Changes' : names[pane]}
+      </Button>)}
+    </nav>}
+    <div ref={root} className="dock-grid" data-compact={compact || undefined} data-dock-moving={moving || undefined}>
     {panes.map(pane => {
       const item = positions.get(pane);
       if (!item) return null;
@@ -124,7 +148,7 @@ export function WorkspaceDock({ content, onClose }: {
       const column: Column = layout.columns[0].includes(pane) ? 0 : 1;
       const previous = visible[column][visible[column].indexOf(pane) - 1];
       const close = onClose?.[pane];
-      return <section key={pane} className="dock-tile" data-dock-pane={pane} aria-label={pane === 'sideChat' ? 'Code side chat' : undefined} style={{
+      return <section key={pane} className="dock-tile" data-dock-pane={pane} hidden={compact && pane !== activePane} aria-label={pane === 'sideChat' ? 'Code side chat' : undefined} style={compact ? undefined : {
         left: left + '%', width: width + '%', top: top + '%', height: height + '%',
       }}>
         <header className="dock-tile-heading">
@@ -192,5 +216,6 @@ export function WorkspaceDock({ content, onClose }: {
       width: split ? 100 * (target.column === 0 ? layout.split : 1 - layout.split) + '%' : '50%',
       top: target.before ? positions.get(target.before)?.top + '%' : visible[target.column].length ? 'calc(100% - 3px)' : '0%',
     }}/>}
-  </div>;
+    </div>
+  </>;
 }
