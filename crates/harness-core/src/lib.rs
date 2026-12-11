@@ -5315,7 +5315,7 @@ exit 7
             (ReviewVerdict::Blocked, "Unstructured response"),
         ] {
             let actual = if verdict == ReviewVerdict::Passed { "BLUE" } else { "RED" };
-            let provider = ScriptedProvider::new([
+            let mut replies = vec![
                 Reply { text: "PARENT_TOOL_ROUND_SENTINEL".into(), calls: vec![ToolCall {
                     id: "parent-read".into(), name: "read_file".into(), arguments: r#"{"path":"result.txt"}"#.into(),
                 }], ..Reply::default() },
@@ -5324,7 +5324,18 @@ exit 7
                     id: "verify-read".into(), name: "read_file".into(), arguments: r#"{"path":"result.txt"}"#.into(),
                 }], ..Reply::default() },
                 Reply { text: report.into(), ..Reply::default() },
-            ]);
+            ];
+            if verdict != ReviewVerdict::Passed {
+                let repaired = if verdict == ReviewVerdict::Failed {
+                    r#"{"status":"failed","summary":"Replace RED with BLUE in result.txt.","criterion":"BLUE content","next_step":"Replace RED with BLUE in result.txt."}"#
+                } else { report };
+                replies.push(Reply { text: repaired.into(), ..Reply::default() });
+                if verdict == ReviewVerdict::Failed {
+                    replies.push(Reply { text: "result.txt still contains RED.".into(), ..Reply::default() });
+                    replies.push(Reply { text: repaired.into(), ..Reply::default() });
+                }
+            }
+            let provider = ScriptedProvider::new(replies);
             review_fixture(&provider, task, actual, verdict).await;
             let requests = provider.requests.lock().unwrap();
             assert!(requests[..2].iter().any(|(messages, _)|
