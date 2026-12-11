@@ -8,6 +8,7 @@ mod chat_history;
 mod communication;
 mod code_journal;
 mod code_completion;
+mod design_guidance;
 mod deployment;
 pub use code_journal::{can_resume as can_resume_code_task, clear as clear_code_task};
 mod task_progress;
@@ -1733,6 +1734,16 @@ pub async fn run_session(
             }
         }
         let request = request.get_or_insert_with(|| provider_messages.to_vec());
+        let design_history = messages.get(1 + extensions.workspace_history_start..).unwrap_or_default();
+        let latest_design_request = latest_user_message(design_history).0;
+        let explicit_design = extensions.design || output_choice == Some(OutputChoice::Design);
+        if let Some(design) = design_guidance::scope(latest_design_request, design_history, explicit_design) {
+            let input_budget = context.window_size() * 3 / 4;
+            let available = input_budget.saturating_sub(context.estimate_request(request, request_tools));
+            if let Some(Message::System(system)) = request.first_mut() {
+                design.append(system, available);
+            }
+        }
         let estimated_context = context.estimate_request(request, request_tools);
         let usage = provider.runtime_usage();
         let usage_text = match usage {
@@ -3453,6 +3464,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn design_guidance_reaches_only_relevant_primary_requests() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let site = Message::User("Сделай сайт для студии печати.".into());
+        let database = Message::User("Проверь миграцию PostgreSQL.".into());
+        for (prompt, history, with_workspace, history_start, expectation) in [
+            ("Сделай сайт для студии печати.", vec![], false, 0, "frontend"),
+            ("Обнови вёрстку сайта, покажи только HTML.", vec![], true, 0, "frontend"),
+            ("Build an admin dashboard in React.", vec![], true, 0, "frontend"),
+            ("Построй график продаж из этих чисел.", vec![], false, 0, "visual"),
+            ("Продолжай.", vec![site.clone()], false, 0, "frontend"),
+            ("Продолжай.", vec![site.clone(), database], true, 0, "neither"),
+            ("Продолжай.", vec![site.clone()], true, 1, "neither"),
+            ("Исправь баг оплаты, не меняй дизайн сайта.", vec![site], true, 0, "neither"),
+            ("Найди статьи про то, как создать сайт.", vec![], false, 0, "neither"),
+            ("Fix the website backend deployment error.", vec![], true, 0, "neither"),
+            ("Открой сайт https://example.com", vec![], false, 0, "neither"),
+        ] {
+            let provider = ScriptedProvider::new([Reply { text: "Done.".into(), ..Default::default() }]);
+            let host = ReviewTrace::default();
+            let turn = run_session(
+                &provider, with_workspace.then_some(&workspace), &history,
+                TurnInput { id: "design-profile".into(), prompt: prompt.into(), plan: false },
+                &host, CancellationToken::new(),
+                Extensions { context_window: Some(64_000), workspace_history_start: history_start, ..Default::default() },
+            ).await.unwrap();
+            let requests = provider.requests.lock().unwrap();
+            let Some(Message::System(system)) = requests[0].0.first() else {
+                panic!("Missing system instructions for {prompt}");
+            };
+            assert_eq!(system.contains("<frontend_design_skill>"), expectation == "frontend", "{prompt}");
+            assert_eq!(system.contains("<annacode_visual_design>"), expectation == "visual", "{prompt}");
+            assert!(turn.messages.iter().all(|message| !matches!(message,
+                Message::System(text) if text.contains("<frontend_design_skill>") || text.contains("<annacode_visual_design>"))));
+        }
+    }
+
+    #[tokio::test]
     async fn composer_design_reaches_model_and_rejects_an_incompatible_route() {
         let directory = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(directory.path()).unwrap();
@@ -3477,7 +3526,8 @@ mod tests {
 
         let requests = provider.requests.lock().unwrap();
         assert!(matches!(requests[0].0.as_slice(), [Message::System(system), Message::User(text)]
-            if system.contains("current request: Design") && text.starts_with(prompt) && text.contains("Composer output selection")));
+            if system.contains("current request: Design") && system.contains("<annacode_design_delivery>")
+                && text.starts_with(prompt) && text.contains("Composer output selection")));
         assert!(matches!(turn.messages.first(), Some(Message::User(text)) if text == prompt));
         assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text == "The preview is ready."));
         assert!(turn.messages.iter().any(|message| matches!(message, Message::Tool { id, result }
