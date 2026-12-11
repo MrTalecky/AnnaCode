@@ -154,6 +154,8 @@ pub(crate) fn successful_reads(messages: &[Message]) -> serde_json::Value {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ReviewOutcome {
+    #[serde(default)]
+    pub passed_workspace_version: Option<String>,
     pub text: String,
     pub next_step: Option<String>,
     #[serde(default)]
@@ -432,7 +434,7 @@ pub(crate) async fn review(
         id,
         verdict: task_status,
         summary: report.summary.clone(),
-        workspace_version: if snapshot_changed { None } else { version },
+        workspace_version: if snapshot_changed { None } else { version.clone() },
     });
     let label = match (task_status, russian) {
         (ReviewVerdict::Passed, true) => "Независимая проверка пройдена",
@@ -460,7 +462,10 @@ pub(crate) async fn review(
     };
     let criterion = report.criterion.filter(|criterion| !criterion.trim().is_empty())
         .map(|criterion| criterion.chars().take(240).collect());
-    Ok(ReviewOutcome { text, next_step, criterion })
+    Ok(ReviewOutcome {
+        passed_workspace_version: if task_status == ReviewVerdict::Passed && !snapshot_changed { version } else { None },
+        text, next_step, criterion,
+    })
 }
 
 async fn recover_report(

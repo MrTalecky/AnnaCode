@@ -173,6 +173,7 @@ mod tests {
         journal.record(&Reply::default()).unwrap();
         journal
             .record_review(&ReviewOutcome {
+                passed_workspace_version: None,
                 text: "The result is still unverified.".into(),
                 next_step: Some("Check the output.".into()),
                 criterion: None,

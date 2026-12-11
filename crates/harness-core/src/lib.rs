@@ -270,7 +270,9 @@ pub struct CodeAuditFile {
 #[derive(Clone, Debug, Serialize)]
 pub struct CodeAuditEvidence {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub current_unittest: Option<String>,
+    pub current_python_test: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub current_independent_review: bool,
     pub coverage: String,
     pub files: Vec<CodeAuditFile>,
     pub file_count: usize,
@@ -627,7 +629,8 @@ async fn wait_for_steering(
 
 #[derive(Clone, Debug, Default)]
 pub struct TurnHistory {
-    pub current_unittest: Option<String>,
+    pub current_python_test: Option<String>,
+    pub current_independent_review: bool,
     pub messages: Vec<Message>,
     /// User inputs appended by this run, indexed in the returned history (without the system message).
     pub user_message_ids: Vec<(usize, String)>,
@@ -639,7 +642,8 @@ pub struct TurnHistory {
 impl From<Vec<Message>> for TurnHistory {
     fn from(messages: Vec<Message>) -> Self {
         Self {
-            current_unittest: None,
+            current_python_test: None,
+            current_independent_review: false,
             messages,
             user_message_ids: Vec::new(),
             checkpoint: None,
@@ -720,7 +724,8 @@ pub async fn run_session(
         let mut messages = history.to_vec();
         messages.extend([Message::User(input.prompt), Message::Assistant(Reply { text: text.into(), ..Reply::default() })]);
         return Ok(TurnHistory {
-            current_unittest: None,
+            current_python_test: None,
+            current_independent_review: false,
             messages, user_message_ids: vec![(history.len(), input.id)],
             checkpoint: extensions.context_checkpoint, mode: TaskMode::Start, paused: false,
         });
@@ -751,7 +756,8 @@ pub async fn run_session(
                 let mut messages = history.to_vec();
                 messages.extend([Message::User(input.prompt), Message::Assistant(Reply { text, ..Reply::default() })]);
                 return Ok(TurnHistory {
-                    current_unittest: None,
+                    current_python_test: None,
+                    current_independent_review: false,
                     messages, user_message_ids: vec![(history.len(), input.id)],
                     checkpoint: extensions.context_checkpoint, mode: TaskMode::PrepareOnly,
                     paused: false,
@@ -790,7 +796,8 @@ pub async fn run_session(
         let mut messages = history.to_vec();
         messages.extend([Message::User(input.prompt), Message::Assistant(Reply { text, ..Reply::default() })]);
         return Ok(TurnHistory {
-            current_unittest: None,
+            current_python_test: None,
+            current_independent_review: false,
             messages, user_message_ids: vec![(history.len(), input.id)],
             checkpoint: extensions.context_checkpoint, mode: TaskMode::Start,
             paused,
@@ -843,7 +850,8 @@ pub async fn run_session(
             ..Reply::default()
         }));
         return Ok(TurnHistory {
-            current_unittest: None,
+            current_python_test: None,
+            current_independent_review: false,
             messages,
             user_message_ids,
             checkpoint: extensions.context_checkpoint,
@@ -1301,7 +1309,8 @@ pub async fn run_session(
             host.emit(Event::Text { text: text.clone() });
             messages.push(Message::Assistant(Reply { text, ..Reply::default() }));
             return Ok(TurnHistory {
-                current_unittest: None,
+                current_python_test: None,
+                current_independent_review: false,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -1368,7 +1377,8 @@ pub async fn run_session(
             host.emit(Event::Text { text: text.clone() });
             messages.push(Message::Assistant(Reply { text, ..Reply::default() }));
             return Ok(TurnHistory {
-                current_unittest: None,
+                current_python_test: None,
+                current_independent_review: false,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -2338,6 +2348,7 @@ pub async fn run_session(
                 }
                 return Err(EMPTY_REPLY.into());
             }
+            let mut current_independent_review = false;
             if review_required && !completion_pending && !deployment_pending {
                 let draft = preview_text.as_deref().unwrap_or(&reply.text);
                 let visual = visual_evidence.as_ref().filter(|(id, _)| id == &current_input)
@@ -2377,6 +2388,9 @@ pub async fn run_session(
                     pending_review = Some((current_input.clone(), outcome));
                     continue;
                 }
+                if let (Some(workspace), Some(version)) = (workspace, outcome.passed_workspace_version.as_deref()) {
+                    current_independent_review = workspace.review_version(&cancel).await.as_deref() == Some(version);
+                }
                 if !web_answer_checked {
                     reply.text = outcome.text;
                 }
@@ -2395,14 +2409,15 @@ pub async fn run_session(
                 }
                 host.emit(Event::Text { text: reply.text.clone() });
             }
-            let current_unittest = match workspace {
+            let current_python_test = match workspace {
                 Some(workspace) if !completion_pending && !deployment_pending =>
-                    completion_gate.current_unittest(workspace, &cancel).await,
+                    completion_gate.current_python_test(workspace, &cancel).await,
                 _ => None,
             };
             messages.push(Message::Assistant(reply));
             return Ok(TurnHistory {
-                current_unittest,
+                current_python_test,
+                current_independent_review,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -2436,7 +2451,8 @@ pub async fn run_session(
                         preface: reply.text,
                     });
                     return Ok(TurnHistory {
-                        current_unittest: None,
+                        current_python_test: None,
+                        current_independent_review: false,
                         messages: messages.split_off(1),
                         user_message_ids,
                         checkpoint: context.checkpoint(),
@@ -3220,7 +3236,8 @@ pub async fn run_session(
             host.emit(Event::Text { text: answer.text.clone() });
             messages.push(Message::Assistant(answer));
             return Ok(TurnHistory {
-                current_unittest: None,
+                current_python_test: None,
+                current_independent_review: false,
                 messages: messages.split_off(1), user_message_ids,
                 checkpoint: context.checkpoint(), mode: communication.mode(),
                 paused: false,
@@ -3249,7 +3266,8 @@ pub async fn run_session(
             host.emit(Event::Text { text: verified.text.clone() });
             messages.push(Message::Assistant(Reply { text: verified.text, ..Reply::default() }));
             return Ok(TurnHistory {
-                current_unittest: None,
+                current_python_test: None,
+                current_independent_review: false,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -3270,7 +3288,8 @@ pub async fn run_session(
             && !waiting_for_output
         {
             return Ok(TurnHistory {
-                current_unittest: None,
+                current_python_test: None,
+                current_independent_review: false,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -5342,6 +5361,7 @@ exit 7
             provider, Some(&workspace), &history, TurnInput { id: "verification-test".into(), prompt: task.into(), plan: false },
             &host, CancellationToken::new(), Extensions::default(),
         ).await.unwrap();
+        assert_eq!(result.current_independent_review, expected == ReviewVerdict::Passed);
         let events = host.0.lock().unwrap();
         let start = events.iter().position(|event| matches!(event,
             Event::IndependentReviewStarted { task: original, candidate, history_messages: 0, .. }

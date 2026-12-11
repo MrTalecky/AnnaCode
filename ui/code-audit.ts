@@ -104,10 +104,10 @@ function checkRuns(steps: TraceStep[]) {
 export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], steps: TraceStep[]): CodeAuditReport {
   const { allow, checks } = taskContract(tasks);
   const runs = checkRuns(steps);
-  const currentUnittest = evidence.current_unittest?.trim().replace(/\s+/gu, ' ');
-  const matchesCurrentUnittest = (expected: string) =>
-    currentUnittest === expected || currentUnittest?.startsWith(expected + ' ') === true;
-  if (currentUnittest && !checks.some(matchesCurrentUnittest)) checks.push(currentUnittest);
+  const currentPythonTest = evidence.current_python_test?.trim().replace(/\s+/gu, ' ');
+  const matchesCurrentPythonTest = (expected: string) =>
+    currentPythonTest === expected || currentPythonTest?.startsWith(expected + ' ') === true;
+  if (currentPythonTest && !checks.some(matchesCurrentPythonTest)) checks.push(currentPythonTest);
   const contract: Contract = {
     baselineSha: '', goal: tasks.at(-1) ?? null, allow, deny: [],
     requiredChecks: [], budget: { maxToolCalls: 0, maxFilesChanged: 0, maxChurnPct: 0 }, thresholds: {},
@@ -134,8 +134,8 @@ export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], st
     rows.push({ label: 'File scope unverified', status: 'unknown', details: ['Declare a scope with “Allowed files: src/**” to compare it.'] });
   }
   for (const expected of checks) {
-    if (matchesCurrentUnittest(expected)) {
-      rows.push({ label: expected, status: 'confirmed', details: [`Passed on current files · ${currentUnittest}`] });
+    if (matchesCurrentPythonTest(expected)) {
+      rows.push({ label: expected, status: 'confirmed', details: [`Passed on current files · ${currentPythonTest}`] });
       continue;
     }
     // Match command boundaries before handing events to Blastcheck, which uses
@@ -150,7 +150,7 @@ export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], st
     const last = matching.at(-1);
     rows.push({
       label: expected, status: last?.status === 'succeeded' && result.status === 'pass'
-        ? (/\s-m\s+unittest(?:\s|$)/u.test(expected) ? 'observed' : 'confirmed')
+        ? (/(?:^pytest(?:\s|$)|\s-m\s+(?:pytest|unittest)(?:\s|$))/u.test(expected) ? 'observed' : 'confirmed')
         : result.status === 'fail' || last?.status === 'failed' ? 'issue' : 'unknown',
       details: last?.status === 'failed' ? [`Failed · ${last.command}`]
         : result.findings.length ? result.findings.map(finding => finding.message)
@@ -164,6 +164,9 @@ export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], st
       details: runs.slice(-15).map(run => `${run.status === 'failed' ? 'Failed' : run.status === 'succeeded' ? 'Succeeded' : 'Outcome unknown'} · ${run.command}`),
     });
   }
+  if (evidence.current_independent_review) rows.push({
+    label: 'Independent review', status: 'confirmed', details: ['Passed on current files'],
+  });
   const artifacts = steps.filter((step): step is Extract<TraceStep, {kind: 'artifact-check'}> => step.kind === 'artifact-check');
   const artifactResults = [...new Map(artifacts.map(step => [JSON.stringify([step.path, step.method]), step])).values()];
   if (artifactResults.length) rows.push({

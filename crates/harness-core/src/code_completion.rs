@@ -6,7 +6,7 @@ use crate::{ToolCall, ToolStatus, Workspace, workspace::Check};
 pub(crate) struct Gate {
     paths: BTreeSet<String>,
     receipt: Option<u64>,
-    unittest_command: Option<String>,
+    python_test_command: Option<String>,
     command_edits: bool,
     command_receipt: Option<String>,
     managed_version: Option<Option<String>>,
@@ -32,7 +32,7 @@ impl Gate {
         }
         self.task = Some(task.into());
         self.receipt = None;
-        self.unittest_command = None;
+        self.python_test_command = None;
         self.command_receipt = None;
         self.retry_used = false;
         self.state = State::Missing;
@@ -48,7 +48,7 @@ impl Gate {
         if let Some(path) = path {
             self.paths.insert(path);
             self.receipt = None;
-            self.unittest_command = None;
+            self.python_test_command = None;
             self.state = State::Missing;
         }
     }
@@ -56,7 +56,7 @@ impl Gate {
     pub fn command_changed(&mut self) {
         self.command_edits = true;
         self.receipt = None;
-        self.unittest_command = None;
+        self.python_test_command = None;
         self.command_receipt = None;
         self.state = State::Missing;
     }
@@ -135,8 +135,8 @@ impl Gate {
             status == ToolStatus::Succeeded && successful_verification(call, output)
                 && workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) == Some(*fingerprint)
         });
-        self.unittest_command = self.receipt.and_then(|_| {
-            if verification_command(call) != Some(CheckKind::Unittest) {
+        self.python_test_command = self.receipt.and_then(|_| {
+            if !matches!(verification_command(call), Some(CheckKind::Pytest | CheckKind::Unittest)) {
                 return None;
             }
             let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
@@ -149,12 +149,12 @@ impl Gate {
         };
     }
 
-    pub async fn current_unittest(&mut self, workspace: &Workspace, cancel: &tokio_util::sync::CancellationToken) -> Option<String> {
-        self.unittest_command.as_ref()?;
+    pub async fn current_python_test(&mut self, workspace: &Workspace, cancel: &tokio_util::sync::CancellationToken) -> Option<String> {
+        self.python_test_command.as_ref()?;
         if self.needs_final_check(workspace, cancel).await {
             return None;
         }
-        self.unittest_command.clone()
+        self.python_test_command.clone()
     }
 
     pub fn needs_check(&self, workspace: &Workspace) -> bool {
@@ -249,24 +249,23 @@ enum CheckKind {
 fn verification_command(call: &ToolCall) -> Option<CheckKind> {
     let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
     let args: Vec<_> = check.args.iter().map(String::as_str).collect();
-    let unittest_python = match (check.executable.as_str(), args.as_slice()) {
-        ("env", [program, "-m", "unittest", ..]) => Some(*program),
-        (program, ["-m", "unittest", ..]) => Some(program),
+    let module = match (check.executable.as_str(), args.as_slice()) {
+        ("env", [program, "-m", module, ..]) => Some((*program, *module)),
+        (program, ["-m", module, ..]) => Some((program, *module)),
         _ => None,
     };
-    if unittest_python.is_some_and(|program| {
-        std::path::Path::new(program).file_name().and_then(|name| name.to_str())
+    if let Some((program, module)) = module
+        && std::path::Path::new(program).file_name().and_then(|name| name.to_str())
             .and_then(|name| name.strip_prefix("python"))
             .is_some_and(|version| version.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.'))
-    }) {
-        return Some(CheckKind::Unittest);
+    {
+        match module {
+            "unittest" => return Some(CheckKind::Unittest),
+            "pytest" => return Some(CheckKind::Pytest),
+            _ => {}
+        }
     }
-    let direct_pytest = matches!((check.executable.as_str(), args.as_slice()),
-        ("pytest", _) | ("python" | "python3", ["-m", "pytest", ..]));
-    let env_pytest = check.executable == "env" && matches!(args.as_slice(),
-        [program, "-m", "pytest", ..] if std::path::Path::new(program).file_name()
-            .and_then(|path| path.to_str()).is_some_and(|name| name.starts_with("python")));
-    if direct_pytest || env_pytest {
+    if check.executable == "pytest" {
         return Some(CheckKind::Pytest);
     }
     matches!((check.executable.as_str(), args.as_slice()),
@@ -316,11 +315,11 @@ mod tests {
         gate.checked(&workspace, &check, after, ToolStatus::Succeeded,
             "exit status: 0\nRan 2 tests in 0.001s\n\nOK\n");
         let cancel = tokio_util::sync::CancellationToken::new();
-        assert_eq!(gate.current_unittest(&workspace, &cancel).await.as_deref(),
+        assert_eq!(gate.current_python_test(&workspace, &cancel).await.as_deref(),
             Some("python3 -m unittest -v"));
         std::fs::write(&source, "return subtotal + fee + 1").unwrap();
         assert!(gate.needs_check(&workspace));
-        assert_eq!(gate.current_unittest(&workspace, &cancel).await, None);
+        assert_eq!(gate.current_python_test(&workspace, &cancel).await, None);
     }
 
     #[test]
