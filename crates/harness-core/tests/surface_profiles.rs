@@ -1726,6 +1726,7 @@ async fn unfinished_review_survives_a_handoff_that_drops_the_next_step() {
             if *step > 0 {
                 assert!(system.contains("Unfinished independent-review work for the current task"));
                 assert!(system.contains("receipt-current-task"));
+                assert!(system.contains("first independent review have ALREADY happened"));
                 assert!(system.contains("Read receipt.txt, verify the current receipt"));
             }
             let reply = if *step == 0 { Reply { text: "Unconfirmed receipt.".into(), ..Default::default() } }

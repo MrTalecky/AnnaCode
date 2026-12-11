@@ -1756,6 +1756,17 @@ pub async fn run_session(
             // Reattach it after projection/compaction and only for this user input.
             if let Some((_, outcome)) = pending_review.as_ref().filter(|(id, _)| id == &current_input) {
                 outcome.append_continuation(system);
+                let receipts = independent_review::successful_reads(&messages);
+                if let Some(reads) = receipts["reads"].as_array().filter(|reads| !reads.is_empty()) {
+                    system.push_str("\nAlready observed successful read operations in this task (paths and character offsets; not proof of full-file coverage):");
+                    for read in reads.iter().rev().take(32).rev() {
+                        if let Some(path) = read["path"].as_str() {
+                            let end = path.floor_char_boundary(path.len().min(128));
+                            system.push_str(&format!("\n- {} @ {}", &path[..end], read["offset"]));
+                        }
+                    }
+                    system.push_str("\nDo not restart these operations merely because a generated handoff omitted them. Retrieve only genuinely missing content; continue the remaining corrective work and checks.");
+                }
             }
         }
         if check_before_final {
