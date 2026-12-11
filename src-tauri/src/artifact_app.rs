@@ -136,10 +136,7 @@ mod macos {
                 .arg(&bundle),
             "Couldn’t verify the app signature",
         )?;
-        if target.symlink_metadata().is_ok() {
-            return Err("An app with this name appeared during installation. It was kept.".into());
-        }
-        fs::rename(&bundle, &target).map_err(|error| error.to_string())?;
+        publish(&bundle, &target)?;
         let launch_error = run(
             Command::new("/usr/bin/open").arg(&target),
             "Couldn’t open the installed app",
@@ -149,6 +146,33 @@ mod macos {
             path: target.to_string_lossy().into_owned(),
             launch_error,
         })
+    }
+
+    fn publish(bundle: &Path, target: &Path) -> Result<(), String> {
+        use std::{
+            ffi::CString,
+            io,
+            os::raw::{c_char, c_int, c_uint},
+        };
+
+        unsafe extern "C" {
+            fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+        }
+        // Darwin's RENAME_EXCL fails atomically if anything already exists at the target.
+        const RENAME_EXCL: c_uint = 0x0000_0004;
+        let from = CString::new(bundle.as_os_str().as_encoded_bytes())
+            .map_err(|error| error.to_string())?;
+        let to = CString::new(target.as_os_str().as_encoded_bytes())
+            .map_err(|error| error.to_string())?;
+        if unsafe { renamex_np(from.as_ptr(), to.as_ptr(), RENAME_EXCL) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            Err("An app with this name already exists. It was kept.".into())
+        } else {
+            Err(error.to_string())
+        }
     }
 
     fn title(stem: &str) -> String {

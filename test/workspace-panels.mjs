@@ -161,6 +161,13 @@ try {
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
+          if(command==='preview_artifact' && args.path==='offline-tally.webapp.html')
+            return {kind:'interactive_app',content:'<button>Count</button>'};
+          if(command==='interactive_artifact_surface') return {loading:false,error:null};
+          if(command==='install_artifact_app') {
+            window.fixtureInstallCalls = [...(window.fixtureInstallCalls ?? []), args];
+            return {path:'/tmp/Offline Tally.app',launch_error:null};
+          }
           if(command==='preview_artifact' && args.path==='preview-states.txt') {
             if (window.fixturePreviewDelay) await new Promise(resolve => setTimeout(resolve, 600));
             if (window.fixturePreviewError) throw Error('Fixture preview unavailable');
@@ -230,6 +237,13 @@ try {
             return args.path;
           }
           if(command==='run_turn') {
+            if (args.request.prompt === 'Create install fixture') {
+              args.events.onmessage({type:'response_started'});
+              args.events.onmessage({type:'chat_artifact_available',path:'offline-tally.webapp.html'});
+              args.events.onmessage({type:'text',text:'Interactive app ready.'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused:false};
+            }
             if (['Create preview fixture','Refine preview fixture'].includes(args.request.prompt)) {
               if (args.request.prompt === 'Refine preview fixture') window.fixturePreviewText = 'Artifact refined in chat';
               args.events.onmessage({type:'response_started'});
@@ -474,7 +488,28 @@ try {
         await page.reload();
         await page.getByRole('textbox',{name:'Task',exact:true}).waitFor();
         assert.equal(await panel.count(),0);
-        console.log(engine+': artifact states, chat switching, reload, and explicit close passed');
+        await send('Create install fixture');
+        const install = async () => {
+          await panel.getByRole('button',{name:'Artifact actions'}).click();
+          await page.getByRole('menuitem',{name:'Install as app…'}).click();
+          return page.getByRole('dialog',{name:'Install as a Mac app?'});
+        };
+        for (const theme of ['light','dark']) {
+          await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+          const dialog = await install();
+          await dialog.getByText(/runs offline/).waitFor();
+          assert.equal(await dialog.getByRole('button',{name:'Cancel'}).evaluate(el => el === document.activeElement),true);
+          await dialog.getByRole('button',{name:'Cancel'}).click();
+          await dialog.waitFor({state:'hidden'});
+          assert.equal(await page.evaluate(() => (window.fixtureInstallCalls ?? []).length),0);
+        }
+        const dialog = await install();
+        await dialog.getByRole('button',{name:'Install and open'}).click();
+        await panel.getByText('App installed',{exact:true}).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.fixtureInstallCalls),[
+          {project:'chat:'+chatId,path:'offline-tally.webapp.html'},
+        ]);
+        console.log(engine+': artifact states, restoration, and install confirmation in both themes passed');
         continue;
       }
 
