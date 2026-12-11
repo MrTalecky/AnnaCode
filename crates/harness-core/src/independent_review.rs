@@ -89,6 +89,36 @@ pub(crate) struct Candidate<'a> {
     pub check: Option<&'a VerifiedCheck>,
     pub baseline: Option<&'a workspace::ReviewSnapshot>,
     pub reads: serde_json::Value,
+    pub updates: Vec<String>,
+}
+
+pub(crate) fn delivered_updates(messages: &[Message]) -> Vec<String> {
+    let mut pending = std::collections::HashMap::new();
+    let mut updates = Vec::new();
+    for message in messages {
+        match message {
+            Message::User(_) | Message::UserWithFiles { .. } => {
+                pending.clear();
+                updates.clear();
+            }
+            Message::Assistant(reply) => {
+                for call in &reply.calls {
+                    if call.name == crate::communication::USER_MESSAGE {
+                        pending.insert(call.id.as_str(), &call.arguments);
+                    }
+                }
+            }
+            Message::Tool { id, result } if result == "Message delivered." => {
+                let Some(args) = pending.remove(id.as_str()) else { continue; };
+                let Ok(args) = serde_json::from_str::<serde_json::Value>(args) else { continue; };
+                if let Some(text) = args["text"].as_str().filter(|_| updates.len() < 12) {
+                    updates.push(text[..text.floor_char_boundary(text.len().min(512))].into());
+                }
+            }
+            _ => {}
+        }
+    }
+    updates
 }
 
 pub(crate) fn successful_reads(messages: &[Message]) -> serde_json::Value {
@@ -340,6 +370,7 @@ pub(crate) async fn review(
             "workspace_changes": changes,
             "successful_check": check.map(|check| json!({"command":check.command, "output":check.output})),
             "completed_read_operations": input.reads,
+            "delivered_updates": input.updates,
             "review_round": input.round,
 
             "candidate_result": input.result,
@@ -537,6 +568,25 @@ mod snapshot_tests {
     use std::{path::PathBuf, sync::Mutex};
 
     #[test]
+    fn progress_evidence_requires_a_delivery_receipt_in_the_current_task() {
+        let update = |id: &str, text: &str| Message::Assistant(Reply {
+            calls: vec![ToolCall { id: id.into(), name: "user_message".into(),
+                arguments: json!({"channel":"message","text":text}).to_string() }],
+            ..Reply::default()
+        });
+        let receipt = |id: &str, result: &str| Message::Tool { id: id.into(), result: result.into() };
+        let messages = [
+            Message::User("Previous task".into()), update("old", "Old message"),
+            receipt("old", "Message delivered."),
+            Message::User("Current task".into()), update("current", "Checked the spec."),
+            receipt("current", "Message delivered."),
+            update("duplicate", "Checked the spec."), receipt("duplicate", "This message has already been delivered."),
+            update("failed", "Never delivered"), receipt("failed", "Tool error: denied"),
+        ];
+        assert_eq!(delivered_updates(&messages), ["Checked the spec."]);
+    }
+
+    #[test]
     fn read_receipts_exclude_old_tasks_failed_reads_and_assistant_claims() {
         let read = |id: &str, path: &str| Message::Assistant(Reply {
             calls: vec![ToolCall { id: id.into(), name: "read_file".into(), arguments: json!({"path":path}).to_string() }],
@@ -674,7 +724,7 @@ mod snapshot_tests {
             let answer = review(
                 &Verifier { mutation: mutate.then_some(dependency), expected_check: !stale_check },
                 &host, &cancel, "Verify that result.txt contains BLUE.", &[],
-                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline), reads: serde_json::Value::Null },
+                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline), reads: serde_json::Value::Null, updates: Vec::new() },
             ).await.unwrap();
             let events = host.0.lock().unwrap();
             let outcome = events.iter().find_map(|event| match event {

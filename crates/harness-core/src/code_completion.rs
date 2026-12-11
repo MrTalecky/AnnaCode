@@ -120,21 +120,15 @@ impl Gate {
     }
 
     pub fn checked(&mut self, workspace: &Workspace, call: &ToolCall, before: Option<u64>, status: ToolStatus, output: &str) {
-        let Some(kind) = verification_command(call).filter(|_| self.has_edits()) else { return; };
-        let lower = output.to_ascii_lowercase();
-        let zero_tests = lower.lines().any(|line| {
-            line.contains("no tests ran") || line.contains("no tests to run")
-                || line.contains("running 0 tests") || line.contains("test result: ok. 0 passed")
-        });
-        let tests_ran = lower.lines().any(has_nonzero_test_summary);
-        let no_tests = (zero_tests || kind == CheckKind::Pytest) && !tests_ran;
+        if !self.has_edits() || verification_command(call).is_none() {
+            return;
+        }
         let reused = output.starts_with("[Reused a successful pytest run");
         if (status == ToolStatus::PermissionDenied || reused) && !self.needs_check(workspace) {
             return;
         }
         self.receipt = before.filter(|fingerprint| {
-            status == ToolStatus::Succeeded && !no_tests
-                && output.starts_with("exit status: 0\n")
+            status == ToolStatus::Succeeded && successful_verification(call, output)
                 && workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) == Some(*fingerprint)
         });
         self.state = match status {
@@ -179,6 +173,19 @@ impl Gate {
             (_, false) => "Changes were saved. There is no confirmed successful check for the current version of the edited files.",
         }
     }
+}
+
+pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
+    let Some(kind) = verification_command(call) else { return false; };
+    if !output.starts_with("exit status: 0\n") { return false; }
+    let lower = output.to_ascii_lowercase();
+    let zero_tests = lower.lines().any(|line| {
+        line.contains("no tests ran") || line.contains("no tests to run")
+        || line.contains("running 0 tests") || line.contains("test result: ok. 0 passed")
+    });
+    let tests_ran = lower.lines().any(has_nonzero_test_summary);
+    let no_tests = (zero_tests || kind == CheckKind::Pytest) && !tests_ran;
+    !no_tests
 }
 
 fn has_nonzero_test_summary(line: &str) -> bool {
