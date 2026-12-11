@@ -1,4 +1,4 @@
-import { Activity, Gauge, RefreshCw } from 'lucide-react';
+import { Gauge, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { listUsage, type UsageLimits, type UsageModel, type UsageSnapshot, type UsageTokens, type UsageTurn } from '../desktop';
 import { localDate, messageActivity, type Chat } from '../sessions';
@@ -98,16 +98,24 @@ function ProviderLimits({ models, limits, responses }: {
   </section>;
 }
 
-function RequestActivity({ days }: { days: ActivityDay[] }) {
+function RequestActivity({ days, weekly, onWeekly }: {
+  days: ActivityDay[]; weekly: boolean; onWeekly: (weekly: boolean) => void;
+}) {
   const [split, setSplit] = useState<typeof splits[number]['value']>('total');
-  const maximum = Math.max(...days.map(day => day.chat + day.code), 1);
+  const peak = Math.max(1, ...days.map(day => day.chat + day.code));
+  const unit = 10 ** Math.floor(Math.log10(peak));
+  const maximum = Math.ceil(peak / unit) * unit;
   return <section className="usage-section" aria-label="Local request activity">
-    <div className="usage-section-heading"><h3><Activity size={17} aria-hidden="true" />Request activity</h3>
-      <AnimatedChoices label="Chart grouping" choices={splits} value={split} onChange={setSplit} /></div>
-    <p className="settings-intro">Requests on this Mac over the last 7 days</p>
-    <ul className="usage-activity" aria-label="Daily requests">
-      {days.map(({ date, chat, code }) => {
-        const label = date.toLocaleDateString(undefined, { weekday: 'short' });
+    <div className="usage-controls">
+      <AnimatedChoices label="Chart grouping" choices={splits} value={split} onChange={setSplit} />
+      <AnimatedChoices label="Time granularity" choices={[{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly' }]} value={weekly ? 'weekly' : 'daily'} onChange={value => onWeekly(value === 'weekly')} />
+    </div>
+    <h3>{weekly ? 'Weekly' : 'Daily'} requests <small className="subtle">· Local time</small></h3>
+    <div className="usage-plot">
+      <div className="usage-axis" aria-hidden="true">{[maximum, maximum / 2, 0].map(value => <span key={value}>{value.toLocaleString()}</span>)}</div>
+    <ul className="usage-activity" aria-label={weekly ? 'Weekly requests' : 'Daily requests'} style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
+      {days.map(({ date, chat, code }, index) => {
+        const label = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
         const count = chat + code;
         const detail = `${date.toLocaleDateString()} · ${count} requests (${chat} Chat, ${code} Code)`;
         return <li key={localDate(date)} title={detail} aria-label={detail}>
@@ -118,10 +126,10 @@ function RequestActivity({ days }: { days: ActivityDay[] }) {
               <span className="usage-activity-code" style={{ height: `${100 * code / maximum}%` }} />
             </>}
           </span>
-          <span aria-hidden="true">{label}</span>
+          <span aria-hidden="true">{(days.length <= 10 || [0, days.length - 1].includes(index)) ? label : ''}</span>
         </li>;
       })}
-    </ul>
+    </ul></div>
     {split === 'workspace' && <p className="usage-activity-legend"><span>Chat</span><span>Code</span></p>}
   </section>;
 }
@@ -135,6 +143,7 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
   const [view, setView] = useState<typeof views[number]['value']>('models');
   const [mode, setMode] = useState('all');
   const [model, setModel] = useState('');
+  const [weekly, setWeekly] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -153,10 +162,14 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
   const start = period === 'all' ? '' : localDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() - Number(period) + 1));
   const inPeriod = (date: string | null) => !start || !!date && date >= start && date <= end;
   const bySession = new Map((snapshot?.sessions ?? []).map(session => [session.id, session.turns]));
-  const days = new Map<string, ActivityDay>(Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + index);
-    return [localDate(date), { date, chat: 0, code: 0 }];
-  }));
+  const days = new Map<string, ActivityDay>();
+  const bucket = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate() - (weekly ? (date.getDay() + 6) % 7 : 0));
+  if (period !== 'all') {
+    for (let offset = Number(period) - 1; offset >= 0; offset--) {
+      const date = bucket(new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset));
+      days.set(localDate(date), { date, chat: 0, code: 0 });
+    }
+  }
   const messages = new Map<string, number>();
   for (const entry of messageActivity(chats)) {
     if (inPeriod(entry.date)) messages.set(entry.session, (messages.get(entry.session) ?? 0) + 1);
@@ -175,9 +188,12 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
       if (turn.rate_limits && (limits.get(key)?.at ?? 0) <= turn.rate_limits.at) limits.set(key, turn.rate_limits);
       if (model && key !== model) continue;
       const date = localDate(new Date(turn.at));
-      const day = days.get(date);
-      if (day) day[chat.mode] += turn.attempts;
       if (!inPeriod(date)) continue;
+      const bucketDate = bucket(new Date(turn.at));
+      const bucketKey = localDate(bucketDate);
+      const day = days.get(bucketKey) ?? { date: bucketDate, chat: 0, code: 0 };
+      day[chat.mode] += turn.attempts;
+      days.set(bucketKey, day);
       const group = modelTurns.get(key) ?? [];
       group.push(turn);
       modelTurns.set(key, group);
@@ -210,8 +226,8 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
         {models.map(item => <option key={item.key} value={item.key}>{item.name} · {item.provider}</option>)}
       </select></label>
     </div>
-    <ProviderLimits models={models.filter(item => !model || item.key === model)} limits={limits} responses={responses} />
-    {snapshot && <RequestActivity days={[...days.values()]} />}
+
+    {snapshot && days.size > 0 && <RequestActivity days={[...days.values()].sort((a, b) => +a.date - +b.date)} weekly={weekly} onWeekly={setWeekly} />}
     <section className="usage-section" aria-label="Usage breakdown">
     <h3>Usage breakdown</h3>
     <dl className="usage-summary">
@@ -246,6 +262,7 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
     {(view === 'models' ? !modelTurns.size : !rows.length) && <p className="subtle">No recorded usage for these filters.</p>}
     {view === 'sessions' && <p className="settings-intro">Messages come from local chat history. Model requests and tokens are available from the start of usage tracking.</p>}
     </section>
+    <ProviderLimits models={models.filter(item => !model || item.key === model)} limits={limits} responses={responses} />
     <p className="settings-intro">Refresh reads this device's records. Incognito, title generation and background memory updates are outside these totals.</p>
   </>;
 }

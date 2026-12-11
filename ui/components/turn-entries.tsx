@@ -20,6 +20,14 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
   const trace = entries.findLast(entry => entry.kind === 'trace');
   const steps = useMemo(() => entries.flatMap(entry => entry.kind === 'trace' ? entry.steps : []), [entries]);
   const running = trace?.outcome === 'running';
+  const review = steps.findLast(step => step.kind === 'subagent' && step.verification);
+  const verdict = review?.kind === 'subagent' ? review.verification?.verdict : undefined;
+  const lastChange = steps.findLastIndex(step => step.kind === 'tool' && step.status === 'succeeded'
+    && ['replace_text', 'write_artifact'].includes(step.name));
+  const check = steps.slice(lastChange + 1).findLast(step => step.kind === 'tool'
+    && step.name === 'run_check' && step.status === 'succeeded' && step.result?.startsWith('exit status: 0'));
+  const tests = check?.kind === 'tool' ? check.result?.match(/\b([1-9]\d*) passed\b/)?.[1] : undefined;
+
   const readSkills = useMemo(() => [...new Set(steps.flatMap(step => {
     if (step.kind !== 'tool' || step.name !== 'read_skill' || step.status !== 'succeeded') return [];
     const skill = traceExtension(step.name, step.input);
@@ -48,7 +56,7 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
   const finishedLabel = outcome === 'paused' ? 'Ready to continue' : outcome === 'waiting' ? 'Waiting for your input' : failed ? 'Turn failed'
     : outcome === 'canceled' || outcome === 'interrupted' ? 'Work stopped'
     : settled && seconds > 0 ? `Worked for ${duration}` : settled ? 'Work complete' : 'Activity';
-  const FinishedIcon = settled ? CircleCheck : failed ? CircleX : outcome ? CirclePause : Brain;
+  const FinishedIcon = settled && verdict !== "failed" && verdict !== "blocked" ? CircleCheck : failed || verdict === "failed" ? CircleX : outcome ? CirclePause : Brain;
   const { action, approval, writing, label } = liveTurnPhase(live ?? { status: '', permission: null }, running ? trace : undefined, continuing);
   const Icon = approval ? Shield : !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
     : action.icon === 'docs' ? BookOpen : action.icon === 'edit' ? PenLine : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
@@ -61,9 +69,9 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
             : <ThoughtLine working label={label} glyph={!approval && !action ? emblem : <Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
                 style={{ '--tl-font': 'var(--text-base)' } as CSSProperties}/>}
         </span> : <span className="agent-current-phase" key={finishedLabel} data-outcome={outcome}>
-          <FinishedIcon size={15} aria-hidden="true" />{finishedLabel}
+          <FinishedIcon size={15} aria-hidden="true" />{settled && verdict ? (verdict === 'passed' ? 'Independent review passed' : verdict === 'failed' ? 'Review found issues' : 'Review needs evidence') : finishedLabel}{settled && verdict === 'passed' && review?.kind === 'subagent' && review.verification?.evidence.includes('Successful command from the same workspace version') && tests && <small className="subtle"> · {tests} tests passed</small>}
         </span>}
-        {code && trace && <span className="code-turn-metrics">
+        {code && trace && (running || !verdict) && <span className="code-turn-metrics">
           {trace.workspace && <span title={trace.workspace} aria-label={`Working directory: ${trace.workspace}`}>
             <FolderOpen size={13} aria-hidden="true" />{folderName(trace.workspace)}
           </span>}
@@ -148,7 +156,9 @@ export function TurnEntries({ code, entries, insights, onSearchFile, render, onP
     const updates = new Set(turn.filter(entry => !technicalNotes.has(entry)
       && (entry.kind === 'agent-message' || entry.kind === 'task-start')));
     const activities = turn.filter(entry => ['thought', 'trace', 'tool'].includes(entry.kind)
-      || (trace && updates.has(entry)));
+      || (trace && !running && updates.has(entry)));
+    const reviewed = trace?.outcome === 'complete' && trace.steps.some(step => step.kind === 'subagent' && step.verification?.verdict);
+    if (reviewed) activities.push(...turn.filter(entry => entry.kind === 'code-audit'));
     const folded = new Set(activities);
     const steps = activities.flatMap(entry => entry.kind === 'trace' ? entry.steps : []);
     const prompt = turn[0]?.kind === 'user' ? turn[0].text : '';

@@ -3240,3 +3240,13 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.usage-plot { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; margin-block: 20px; }
+.usage-axis { display: flex; flex-direction: column; justify-content: space-between; height: 184px; padding-top: 2px; color: var(--text-secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.usage-plot .usage-activity { margin: 0; gap: clamp(2px, .7vw, 10px); background: repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px 45px) top / 100% 181px no-repeat; }
+.usage-plot .usage-activity li { grid-template-rows: 181px auto; }
+.usage-plot .usage-activity-count { display: none; }
+.usage-plot .usage-activity-track { background: transparent; border-radius: 4px 4px 0 0; }
+.usage-activity-track > span { flex-shrink: 0; }
+.usage-activity-legend { justify-content: center; }
+.usage-summary > div { background: transparent; border: 0; border-top: 1px solid var(--border); border-radius: 0; padding-inline: 0; }
