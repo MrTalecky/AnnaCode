@@ -1700,3 +1700,53 @@ async fn background_recovery_resumes_with_the_saved_budget_and_read_result() {
     assert_eq!(restored["remaining"], 0);
     assert_eq!(restored["deadline_ms"], saved["deadline_ms"]);
 }
+
+#[tokio::test]
+async fn unfinished_review_survives_a_handoff_that_drops_the_next_step() {
+    #[derive(Default)]
+    struct Agent { step: Mutex<usize>, reviews: Mutex<usize>, compacted: Mutex<bool> }
+    impl Provider for Agent {
+        async fn complete(&self, messages: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+            let Message::System(system) = &messages[0] else { panic!("system missing") };
+            if system.starts_with("Write a concise handoff") {
+                *self.compacted.lock().unwrap() = true;
+                // A plausible but incomplete generated summary must not erase the obligation.
+                return Ok(Reply { text: "Files were read. Changes are ready for delivery.".into(), ..Default::default() });
+            }
+            if matches!(messages.get(1), Some(Message::User(packet)) if serde_json::from_str::<Value>(packet).ok().is_some_and(|p| p.get("candidate_result").is_some())) {
+                let mut reviews = self.reviews.lock().unwrap();
+                *reviews += 1;
+                return Ok(Reply { text: if *reviews == 1 {
+                    json!({"status":"failed","summary":"Receipt has not been checked.","criterion":"receipt-current-task","next_step":"Read receipt.txt, verify the current receipt, then submit for repeat review."}).to_string()
+                } else {
+                    json!({"status":"passed","summary":"Receipt is confirmed.","revised_answer":"Receipt confirmed."}).to_string()
+                }, ..Default::default() });
+            }
+            let mut step = self.step.lock().unwrap();
+            if *step > 0 {
+                assert!(system.contains("Unfinished independent-review work for the current task"));
+                assert!(system.contains("receipt-current-task"));
+                assert!(system.contains("Read receipt.txt, verify the current receipt"));
+            }
+            let reply = if *step == 0 { Reply { text: "Unconfirmed receipt.".into(), ..Default::default() } }
+            else if *step <= 14 { Reply { calls: vec![call(&format!("read-{step}"), "read_file", json!({"path":format!("context-{step}.txt")}))], ..Default::default() } }
+            else if *step == 15 { Reply { calls: vec![call("receipt", "read_file", json!({"path":"receipt.txt"}))], ..Default::default() } }
+            else { Reply { text: "Receipt confirmed.".into(), ..Default::default() } };
+            *step += 1;
+            Ok(reply)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for i in 1..=14 { std::fs::write(dir.path().join(format!("context-{i}.txt")), format!("Context {i}: {}", "Historical detail. ".repeat(300))).unwrap(); }
+    std::fs::write(dir.path().join("receipt.txt"), "current receipt: amber-482").unwrap();
+    let workspace = harness_core::Workspace::open(dir.path()).unwrap();
+    let provider = Agent::default();
+    let trace = Trace::default();
+    let result = run_session(&provider, Some(&workspace), &[], TurnInput {
+        id: "repair-compaction".into(), prompt: "/review Verify the current receipt and finish the task.".into(), plan: false,
+    }, &trace, CancellationToken::new(), Extensions { context_window: Some(64_000), ..Default::default() }).await.unwrap();
+    assert!(*provider.compacted.lock().unwrap(), "Regression must actually compact");
+    assert_eq!(*provider.reviews.lock().unwrap(), 2);
+    assert!(!result.paused);
+    assert!(matches!(result.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("Receipt confirmed")));
+}

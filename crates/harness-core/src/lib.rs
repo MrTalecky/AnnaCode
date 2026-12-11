@@ -1752,11 +1752,16 @@ pub async fn run_session(
             && let Some(Message::System(system)) = request.get_or_insert_with(|| provider_messages.to_vec()).first_mut()
         {
             system.push_str("\nThe runtime launches the independent verifier after your normal assistant reply. There is no verifier tool for you to call. Give the best candidate you have, with any unresolved criteria and concrete paths for saved deliverables. When the user requests independent review before further edits or final delivery, reply with a provisional assessment to trigger it. Do not ask for reviewer access solely because no verifier tool is listed. If the runtime returns reviewer feedback, apply it and send the updated candidate as a normal reply for another review.");
+            // Runtime state, not the generated handoff, owns unfinished review work.
+            // Reattach it after projection/compaction and only for this user input.
+            if let Some((_, outcome)) = pending_review.as_ref().filter(|(id, _)| id == &current_input) {
+                outcome.append_continuation(system);
+            }
         }
         if check_before_final {
             let request = request.get_or_insert_with(|| provider_messages.to_vec());
             if let Some(Message::System(text)) = request.first_mut() {
-                text.push_str("\nThe runtime has no successful check of the current edited files. Respect any request not to run checks. Otherwise inspect the last check outcome and run an appropriate authorized project check. Correct an in-scope defect if the output establishes it, then rerun the check. If a check cannot run, report that gap. Do not retry denied actions.");
+                text.push_str("\nThe runtime has no successful check of the current edited files. Respect any request not to run checks. Otherwise inspect the last check outcome and call run_check with an appropriate authorized project check before delivering another candidate. Choosing route_result does not execute a check. A missing standalone pytest executable does not establish that python3 -m pytest is unavailable: attempt the authorized module command. Correct an in-scope defect if the output establishes it, then rerun the check. If a check cannot run, report the observed failure. Do not retry denied actions.");
             }
         }
         let request = request.get_or_insert_with(|| provider_messages.to_vec());
