@@ -178,6 +178,9 @@ impl Gate {
 pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
     let Some(kind) = verification_command(call) else { return false; };
     if !output.starts_with("exit status: 0\n") { return false; }
+    if kind == CheckKind::Unittest {
+        return unittest_passed(output);
+    }
     let lower = output.to_ascii_lowercase();
     let zero_tests = lower.lines().any(|line| {
         line.contains("no tests ran") || line.contains("no tests to run")
@@ -188,6 +191,30 @@ pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
     !no_tests
 }
 
+fn unittest_passed(output: &str) -> bool {
+    let mut lines = output.lines().map(str::trim).filter(|line| !line.is_empty()).rev();
+    let Some(result) = lines.next() else { return false; };
+    let Some(count) = lines.next().and_then(|line| {
+        let mut words = line.strip_prefix("Ran ")?.split_whitespace();
+        let count = words.next()?.parse::<usize>().ok()?;
+        matches!(words.next()?, "test" | "tests").then_some(count)
+    }) else { return false; };
+    if result == "OK" {
+        return count > 0;
+    }
+    result.strip_prefix("OK (").and_then(|text| text.strip_suffix(')')).is_some_and(|text| {
+        let mut skipped = 0;
+        for entry in text.split(", ") {
+            let Some(number) = entry.strip_prefix("skipped=")
+                .or_else(|| entry.strip_prefix("expected failures="))
+                .and_then(|number| number.parse::<usize>().ok())
+            else { return false; };
+            skipped += number.min(count.saturating_sub(skipped));
+        }
+        count > skipped
+    })
+}
+
 fn has_nonzero_test_summary(line: &str) -> bool {
     line.split_once(" passed").and_then(|(prefix, _)| prefix.split_whitespace().last())
         .and_then(|count| count.parse::<u32>().ok()).is_some_and(|count| count > 0)
@@ -196,12 +223,19 @@ fn has_nonzero_test_summary(line: &str) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CheckKind {
     Pytest,
+    Unittest,
     Project,
 }
 
 fn verification_command(call: &ToolCall) -> Option<CheckKind> {
     let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
     let args: Vec<_> = check.args.iter().map(String::as_str).collect();
+    if matches!((check.executable.as_str(), args.as_slice()),
+        ("python" | "python3", ["-m", "unittest", ..])
+        | ("env", ["python" | "python3", "-m", "unittest", ..]))
+    {
+        return Some(CheckKind::Unittest);
+    }
     let direct_pytest = matches!((check.executable.as_str(), args.as_slice()),
         ("pytest", _) | ("python" | "python3", ["-m", "pytest", ..]));
     let env_pytest = check.executable == "env" && matches!(args.as_slice(),
@@ -226,6 +260,39 @@ mod tests {
     fn git(root: &Path, args: &[&str]) {
         let output = Command::new("git").current_dir(root).args(args).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn unittest_receipt_confirms_only_the_tested_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("totals.py");
+        std::fs::write(&source, "return subtotal").unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let check = ToolCall {
+            id: "check".into(), name: "run_check".into(),
+            arguments: r#"{"executable":"python3","args":["-m","unittest","-v"]}"#.into(),
+        };
+        let mut gate = Gate::default();
+        gate.edited(&ToolCall {
+            id: "edit".into(), name: "replace_text".into(),
+            arguments: r#"{"path":"totals.py"}"#.into(),
+        });
+        let before = gate.before_check(&workspace, &check);
+        assert!(before.is_some());
+        gate.checked(&workspace, &check, before, ToolStatus::Failed,
+            "exit status: 1\nRan 2 tests in 0.001s\n\nFAILED (failures=1)\n");
+        assert!(gate.needs_check(&workspace));
+        std::fs::write(&source, "return subtotal + fee").unwrap();
+        let after = gate.before_check(&workspace, &check);
+        for output in ["Ran 0 tests in 0.001s\n\nOK", "Ran 2 tests in 0.001s\n\nOK (skipped=2)",
+            "Ran 2 tests in 0.001s\n\nFAILED (failures=1)"] {
+            assert!(!successful_verification(&check, &format!("exit status: 0\n{output}")));
+        }
+        gate.checked(&workspace, &check, after, ToolStatus::Succeeded,
+            "exit status: 0\nRan 2 tests in 0.001s\n\nOK\n");
+        assert!(gate.confirmed(&workspace));
+        std::fs::write(&source, "return subtotal + fee + 1").unwrap();
+        assert!(gate.needs_check(&workspace));
     }
 
     #[test]
