@@ -68,7 +68,18 @@ pub(crate) fn create(paragraphs: &[Paragraph]) -> Result<Vec<u8>, String> {
     let mut document = String::from(
         r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
     );
-    for paragraph in paragraphs {
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        // The outline and title can name the same opening section.
+        if index == 1
+            && matches!(paragraphs[0].style, ParagraphStyle::Title)
+            && matches!(paragraph.style, ParagraphStyle::Heading)
+            && paragraph
+                .text
+                .split_whitespace()
+                .eq(paragraphs[0].text.split_whitespace())
+        {
+            continue;
+        }
         let style = match paragraph.style {
             ParagraphStyle::Paragraph => "Normal",
             ParagraphStyle::Title => "Title",
@@ -532,6 +543,37 @@ mod tests {
         assert_eq!(
             attachment_excerpt(&original).unwrap(),
             "repeat repeat\nend here\nbegin there"
+        );
+    }
+
+    #[test]
+    fn keeps_title_body_and_later_headings_when_opening_heading_repeats_title() {
+        let paragraphs = [
+            Paragraph {
+                style: ParagraphStyle::Title,
+                text: "Проверка панели".into(),
+            },
+            Paragraph {
+                style: ParagraphStyle::Heading,
+                text: "Проверка  панели".into(),
+            },
+            Paragraph {
+                style: ParagraphStyle::Paragraph,
+                text: "QA ALPHA".into(),
+            },
+            Paragraph {
+                style: ParagraphStyle::Heading,
+                text: "Детали".into(),
+            },
+            Paragraph {
+                style: ParagraphStyle::Paragraph,
+                text: "QA ALPHA".into(),
+            },
+        ];
+        let bytes = create(&paragraphs).unwrap();
+        assert_eq!(
+            document_text(&bytes).unwrap(),
+            "Проверка панели\nQA ALPHA\nДетали\nQA ALPHA"
         );
     }
 }
