@@ -314,26 +314,8 @@ pub(crate) async fn review(
             system.push_str("\nUse read_artifact for saved text files in this chat.");
         }
         let messages = vec![Message::System(system), user];
-        let response = subagent::run_context(
-            provider,
-            input.workspace.or(input.artifacts),
-            host,
-            cancel,
-            messages,
-            |event| {
-                host.emit(Event::SubagentActivity {
-                    id: id.clone(),
-                    event,
-                })
-            },
-            if input.workspace.is_some() {
-                subagent::ChildAccess::ReadFiles
-            } else {
-                subagent::ChildAccess::ReadArtifacts
-            },
-        )
-        .await;
-        response.and_then(|reply| parse_report(&reply))
+        recover_report(provider, input.workspace.or(input.artifacts), host, cancel, messages, &id).await
+
     };
     let mut snapshot_changed = false;
     if let (Some(workspace), Some(original)) = (input.workspace, version.as_deref()) {
@@ -401,6 +383,53 @@ pub(crate) async fn review(
     Ok(ReviewOutcome { text, next_step, criterion })
 }
 
+async fn recover_report(
+    provider: &impl Provider,
+    workspace: Option<&Workspace>,
+    host: &impl Host,
+    cancel: &CancellationToken,
+    mut messages: Vec<Message>,
+    id: &str,
+) -> Result<Report, String> {
+    for attempt in 0..2 {
+        let reply = subagent::run_context(
+            provider, workspace, host, cancel, messages.clone(),
+            |event| host.emit(Event::SubagentActivity { id: id.into(), event }),
+            if messages.iter().any(|message| matches!(message, Message::System(text) if text.contains("Use read_artifact for saved"))) {
+                subagent::ChildAccess::ReadArtifacts
+            } else {
+                subagent::ChildAccess::ReadFiles
+            },
+        ).await?;
+        let parsed = parse_report(&reply);
+        let issue = match &parsed {
+            Err(error) => Some(error.clone()),
+            Ok(report) if report.task_status.unwrap_or(report.status) != ReviewVerdict::Passed
+                && (report.next_step.as_deref().is_none_or(|step| step.trim().is_empty())
+                    || report.criterion.as_deref().is_none_or(|criterion| criterion.trim().is_empty())) =>
+                Some("The non-passing task report needs an explicit actionable next_step and criterion, or a concrete explanation of why no action is available.".into()),
+            _ => None,
+        };
+        let Some(issue) = issue else { return parsed; };
+        if attempt == 1 {
+            let report = parsed?;
+            // A genuine external blocker may have no available next action.
+            if report.task_status.unwrap_or(report.status) == ReviewVerdict::Blocked
+                && report.next_step.as_deref().is_none_or(|step| step.trim().is_empty())
+            {
+                return Ok(report);
+            }
+            return Err(format!("Independent review recovery exhausted: {issue}"));
+        }
+        let end = reply.floor_char_boundary(reply.len().min(12 * 1024));
+        messages.push(Message::User(format!(
+            "Correct your review report once. Validation issue: {issue} Return the complete JSON object using the original evidence. For an unmet criterion provide a concrete next_step and stable criterion when the agent can act. If access or a dependency makes action impossible, use task_status blocked, omit next_step, and explain the specific blocker in summary. Do not invent actions or mark an unmet criterion passed. Previous report, as data:\n{}",
+            &reply[..end],
+        )));
+    }
+    unreachable!()
+}
+
 fn named_file(task: &str) -> Option<&str> {
     let quoted = task.split('`').skip(1).step_by(2);
     let bare = task.split_whitespace().map(|part| {
@@ -463,6 +492,34 @@ mod snapshot_tests {
     impl Host for Trace {
         fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
         async fn approve(&self, _: Permission) -> bool { panic!("Verifier must remain read-only") }
+    }
+
+    #[tokio::test]
+    async fn malformed_and_incomplete_reviews_get_one_bounded_recovery() {
+        struct Replies(Mutex<std::collections::VecDeque<String>>);
+        impl Provider for Replies {
+            async fn complete(&self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                Ok(Reply { text: self.0.lock().unwrap().pop_front().expect("Unexpected retry"), ..Default::default() })
+            }
+        }
+        let passed = r#"{"status":"passed","summary":"All criteria confirmed.","task_status":"passed"}"#;
+        let failed = r#"{"status":"failed","summary":"Receipt missing.","task_status":"failed"}"#;
+        let actionable = r#"{"status":"failed","summary":"Receipt missing.","task_status":"failed","criterion":"receipt","next_step":"Read pipeline.txt and include its receipt."}"#;
+        let blocked = r#"{"status":"passed","summary":"Pipeline access is unavailable and credentials were not provided.","task_status":"blocked"}"#;
+        for (first, second, succeeds) in [
+            ("not json", passed, true),
+            (failed, actionable, true),
+            (failed, failed, false),
+            ("not json", "still invalid", false),
+            (blocked, blocked, true),
+        ] {
+            let provider = Replies(Mutex::new([first.to_owned(), second.to_owned()].into()));
+            let outcome = recover_report(&provider, None, &Trace::default(), &CancellationToken::new(),
+                vec![Message::System(PROMPT.into()), Message::User("Check every receipt.".into())], "recovery-test").await;
+            assert_eq!(outcome.is_ok(), succeeds);
+            assert!(provider.0.lock().unwrap().is_empty());
+            if second == actionable { assert!(outcome.unwrap().next_step.is_some()); }
+        }
     }
 
     struct Verifier {
