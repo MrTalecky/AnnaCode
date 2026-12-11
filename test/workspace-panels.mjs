@@ -449,7 +449,32 @@ try {
           await menu('Save a copy');
           await panel.getByText('Copy saved',{exact:true}).waitFor();
         }
-        console.log(engine+': artifact loading, retained preview, retry, and save in both themes passed');
+        const mode = page.getByRole('group',{name:'Workspace mode'});
+        await mode.getByRole('button',{name:'Chat mode',exact:true}).click();
+        await panel.waitFor({state:'hidden'});
+        await mode.getByRole('button',{name:'Code mode',exact:true}).click();
+        await panel.getByText('Updated artifact dark',{exact:true}).waitFor();
+        const activePreview = () => page.evaluate(() => {
+          const saved = JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+          return saved.chats.find(chat => chat.id === saved.active)?.artifactPreview?.path ?? null;
+        });
+        await page.waitForFunction(() => {
+          const saved = JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+          return saved.active === 'a'.repeat(32) && saved.chats.find(chat => chat.id === saved.active)?.artifactPreview;
+        });
+        assert.equal(await activePreview(),'preview-states.txt');
+        await page.reload();
+        await panel.getByText('Initial artifact',{exact:true}).waitFor();
+        await panel.getByRole('button',{name:'Close preview',exact:true}).click();
+        await panel.waitFor({state:'hidden'});
+        await page.waitForFunction(() => {
+          const saved = JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+          return !saved.chats.find(chat => chat.id === saved.active)?.artifactPreview;
+        });
+        await page.reload();
+        await page.getByRole('textbox',{name:'Task',exact:true}).waitFor();
+        assert.equal(await panel.count(),0);
+        console.log(engine+': artifact states, chat switching, reload, and explicit close passed');
         continue;
       }
 

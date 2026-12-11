@@ -130,6 +130,7 @@ export type Chat = {
   preset: Preset;
   connection: Connection;
   recentModels?: ModelSelection[];
+  artifactPreview?: Artifact;
   entries: Entry[];
 };
 

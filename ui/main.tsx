@@ -199,7 +199,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const [selectedProject, setSelectedProject] = useState<string | undefined>(() => view === 'projects' ? initialProject ?? undefined : undefined);
   const [projectContextStart, setProjectContextStart] = useState<string>();
   const [selectedConnector, setSelectedConnector] = useState<string>();
-  const [preview, setPreview] = useState<{ file: Artifact; revision: string; focus: boolean; updates?: number }>();
+  const [localPreview, setLocalPreview] = useState<{ file: Artifact; revision: string; focus: boolean; updates?: number; chatId?: string }>();
   const [restoredBrowser] = useState(() => {
     const chatId = liveBrowserAvailable() ? localStorage.getItem('annacode/open-browser') : null;
     return chatId ? { chatId, id: id() } : undefined;
@@ -277,6 +277,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const splitId = splitChat?.id;
   const splitPickerPrimary = !incognito && view === 'session' && splitPickerFor === chat.id ? chat : undefined;
   const configuredChat = incognito ? chat : chats.find(item => item.id === settingsSession) ?? chat;
+  const savedPreview = !incognito && (view === 'session' || inProjectConversation) ? chat.artifactPreview : undefined;
+  const preview = (localPreview && (!localPreview.chatId || localPreview.chatId === chat.id) ? localPreview : undefined)
+    ?? (savedPreview ? { file: savedPreview, revision: artifactPreviewKey(chat.id, savedPreview), focus: false } : undefined);
   const hasArtifactPreview = !incognito && !!preview;
   const canPreview = !incognito && !chat.archived && view === 'session' && chat.mode === 'code' && !!chat.folder;
   const hasDevPreview = canPreview && devPreviewChat === chat.id;
@@ -765,7 +768,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     followLatest.current = restorePosition.current === undefined;
     setPanel(null);
     setSplitPickerFor(undefined);
-    setPreview(undefined);
+    setLocalPreview(undefined);
     setPreviewTab(undefined);
     previewTrigger.current = null;
     setSelectedProject(location.project);
@@ -881,15 +884,36 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     return created;
   }
 
-  function previewFile(file: Artifact) {
+  function artifactPreviewKey(chatId: string, file: Artifact) {
+    return JSON.stringify([chatId, file.project, file.path]);
+  }
+
+  function showChatArtifact(chatId: string, file: Artifact, focus: boolean) {
+    const key = artifactPreviewKey(chatId, file);
+    updateChat(chatId, { artifactPreview: file });
+    setLocalPreview(current => ({
+      file, chatId, revision: key, focus,
+      updates: current?.revision === key ? (current.updates ?? 0) + 1 : 1,
+    }));
+  }
+
+  function previewFile(file: Artifact, remember = view === 'session' || inProjectConversation) {
     if (!previewOpen) previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (chat.mode !== "code") setChanges(null);
     setPreviewTab(undefined);
-    setPreview({ file, revision: id(), focus: true });
+    if (!incognito && remember) showChatArtifact(chat.id, file, true);
+    else setLocalPreview({ file, revision: id(), focus: true });
+  }
+
+  function dismissArtifactPreview() {
+    setLocalPreview(undefined);
+    if (savedPreview && (!localPreview || localPreview.chatId === chat.id)) {
+      updateChat(chat.id, { artifactPreview: undefined });
+    }
   }
 
   function closePreview() {
-    setPreview(undefined);
+    dismissArtifactPreview();
     const trigger = previewTrigger.current;
     previewTrigger.current = null;
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
@@ -1107,7 +1131,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   }
 
   function openChanges(reviewId = '') {
-    if (chat.mode !== "code") { setDevPreviewChat(undefined); setPreview(undefined); setPreviewTab(undefined); }
+    if (chat.mode !== "code") { setDevPreviewChat(undefined); dismissArtifactPreview(); setPreviewTab(undefined); }
     if (!changesOpen) changesTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setChanges(previous => ({ chatId: chat.id, reviewId, panes: [...new Set<ProjectPane>([...(previous?.chatId === chat.id ? previous.panes : []), 'git'])] }));
     if (!reviewId) void refreshDiff(chat.id);
@@ -1869,8 +1893,16 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         case 'document_updated': {
           const project = background ? `chat:${chatId}` : chat.worktree ?? chat.folder ?? `chat:${chatId}`;
           if (visibleSession.current === chatId) {
-            setPreview(current => current?.file.project === project && current.file.path === event.path
-              ? { ...current, updates: (current.updates ?? 0) + 1 } : current);
+            const file = { project, path: event.path };
+            const key = artifactPreviewKey(chatId, file);
+            const saved = latestChats.current.find(item => item.id === chatId)?.artifactPreview;
+            setLocalPreview(current => {
+              if (current?.file.project === project && current.file.path === event.path) {
+                return { ...current, updates: (current.updates ?? 0) + 1 };
+              }
+              return !current && saved && artifactPreviewKey(chatId, saved) === key
+                ? { file, chatId, revision: key, focus: false, updates: 1 } : current;
+            });
           }
           break;
         }
@@ -1878,9 +1910,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           if (incognito || visibleSession.current !== chatId) break;
           const file = { project: `chat:${chatId}`, path: event.path };
           setPreviewTab(undefined);
-          setPreview(current => current?.file.project === file.project && current.file.path === file.path
-            ? { ...current, updates: (current.updates ?? 0) + 1 }
-            : { file, revision: id(), focus: false });
+          showChatArtifact(chatId, file, false);
           break;
         }
         case 'chat_artifact_available':
@@ -1895,9 +1925,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           if (visibleSession.current === chatId && opensInArtifactPreview(file)) {
             if (chat.mode !== "code") setChanges(null);
             setPreviewTab(undefined);
-            setPreview(current => current?.file.project === file.project && current.file.path === file.path
-              ? { ...current, updates: (current.updates ?? 0) + 1 }
-              : { file, revision: id(), focus: false });
+            showChatArtifact(chatId, file, false);
           }
           break;
         }
@@ -2206,7 +2234,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                     {savedVisual === entry.id && !reduceMotion && <Suspense fallback={null}><div className="artifact-save-motion" inert aria-hidden="true">
                       <SavedFolder intro draggable={false} size={.4} variant="solid" items={[{ title: entry.file.path.split('/').at(-1) }]} />
                     </div></Suspense>}
-                    <ArtifactCard compact file={entry.file} onPreview={previewFile}
+                    <ArtifactCard compact file={entry.file} onPreview={file => previewFile(file, primary)}
                       selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} />
                   </div> : <ActivityEntry code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} streaming={state.streamingReply === entry.id} pending={!chat.archived && entry.id === question?.id}
                   onSideQuestion={primary && canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
@@ -2215,7 +2243,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                     updateSideThread(chat.id, current => ({ ...current, anchor }));
                     setSideOpen(chat.id);
                   } : undefined} replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(chat, replies.get(entry.id)!) : undefined} onReview={primary && chat.folder && !incognito ? openChanges : undefined}
-                  onPreview={incognito ? undefined : previewFile} onHistoryLink={incognito ? undefined : openHistoryMessage}
+                  onPreview={incognito ? undefined : file => previewFile(file, primary)} onHistoryLink={incognito ? undefined : openHistoryMessage}
                   onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? (path, range) => openProjectLink(chat, path, range) : undefined}
                   historySource={historySource?.chat_id === chat.id && historySource.message_id === entry.id ? historySource : undefined}
                   onVisualFollowUp={chat.archived ? undefined : text => {
@@ -2237,7 +2265,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                     append(chat.id, { id: artifactId, kind: 'artifact', file });
                     setSavedVisual(artifactId);
                     setArtifactRevision(revision => revision + 1);
-                    previewFile(file);
+                    previewFile(file, primary);
                     return file;
                   }}
                   onReviewConnector={connector => navigate('plugins', chat.id, undefined, connector)}
@@ -2418,7 +2446,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           if (opened) searchMessage.current = anchor;
           return opened;
         }}
-        onProject={openProject} onArtifact={file => { navigate('artifacts'); previewFile(file); }}
+        onProject={openProject} onArtifact={file => { navigate('artifacts'); previewFile(file, false); }}
         onPage={navigate} onNew={() => void createChat()} returnFocus={returnSearchFocus} />
       {projectAction && <ProjectActionDialog key={projectAction.folder} name={projectActivity[projectAction.folder]?.name || folderName(projectAction.folder)}
         close={() => setProjectAction(undefined)} remove={() => {
