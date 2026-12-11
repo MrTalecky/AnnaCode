@@ -53,16 +53,24 @@ final class ArtifactApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.addUserScript(WKUserScript(
-            source: "for (const type of ['dragover','drop']) addEventListener(type, event => { event.preventDefault(); event.stopImmediatePropagation(); }, true);",
+            source: """
+            for (const type of ['dragover', 'drop']) {
+                addEventListener(type, event => { event.preventDefault(); event.stopImmediatePropagation(); }, true);
+            }
+            for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) {
+                Object.defineProperty(globalThis, name, { value: undefined, configurable: false, writable: false });
+            }
+            """,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
-        let browser = WKWebView(frame: .zero, configuration: configuration)
+        let frame = NSRect(x: 0, y: 0, width: 900, height: 680)
+        let browser = WKWebView(frame: frame, configuration: configuration)
         browser.navigationDelegate = self
         browser.uiDelegate = self
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 680),
+            contentRect: frame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -105,8 +113,7 @@ final class ArtifactApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let initialDocument = action.targetFrame?.isMainFrame == true
-            && action.request.url?.absoluteString == "about:blank"
-            && action.navigationType == .other
+            && action.request.url?.absoluteString.split(separator: "#").first == "about:blank"
         decisionHandler(initialDocument ? .allow : .cancel)
     }
 

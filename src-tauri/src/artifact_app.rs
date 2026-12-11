@@ -58,7 +58,7 @@ mod macos {
 
     const RUNNER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/artifact-app"));
     const SANDBOX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>"#;
+<plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.network.client</key><true/></dict></plist>"#;
 
     pub(super) fn install(source: PathBuf, directory: PathBuf) -> Result<InstalledApp, String> {
         let stem = source
