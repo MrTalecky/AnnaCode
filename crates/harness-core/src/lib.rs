@@ -2321,6 +2321,7 @@ pub async fn run_session(
                             workspace, artifacts: chat_output,
                             check: review_check.as_ref().filter(|check| check.input == current_input),
                             baseline: review_baseline.as_ref(),
+                            reads: serde_json::Value::Null,
                         }).await?;
                     if provider.denied() {
                         continue;
@@ -3194,6 +3195,7 @@ pub async fn run_session(
                         workspace, artifacts: chat_output,
                         check: review_check.as_ref().filter(|check| check.input == current_input),
                         baseline: review_baseline.as_ref(),
+                        reads: serde_json::Value::Null,
                     }).await?;
             }
             if provider.denied() {
@@ -3249,8 +3251,9 @@ async fn review_latest(
     cancel: &CancellationToken,
     messages: &[Message],
     original_request: Option<(&str, &[Attachment])>,
-    input: independent_review::Candidate<'_>,
+    mut input: independent_review::Candidate<'_>,
 ) -> Result<independent_review::ReviewOutcome, String> {
+    input.reads = independent_review::successful_reads(messages);
     let (task, attachments) = latest_user_content(messages).unwrap_or_default();
     if let Some((original, original_attachments)) = original_request {
         let clarified = format!("{original}\n\nUser clarification: {task}");

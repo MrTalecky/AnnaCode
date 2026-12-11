@@ -88,6 +88,38 @@ pub(crate) struct Candidate<'a> {
     pub artifacts: Option<&'a Workspace>,
     pub check: Option<&'a VerifiedCheck>,
     pub baseline: Option<&'a workspace::ReviewSnapshot>,
+    pub reads: serde_json::Value,
+}
+
+pub(crate) fn successful_reads(messages: &[Message]) -> serde_json::Value {
+    let start = messages.iter().rposition(|message| matches!(message, Message::User(_) | Message::UserWithFiles { .. }))
+        .map_or(0, |index| index + 1);
+    let mut calls = std::collections::HashMap::new();
+    let mut reads = Vec::new();
+    let mut seen = HashSet::new();
+    let mut truncated = false;
+    for message in &messages[start..] {
+        match message {
+            Message::Assistant(reply) => {
+                for call in &reply.calls {
+                    if call.name == "read_file" {
+                        calls.insert(call.id.as_str(), call);
+                    }
+                }
+            }
+            Message::Tool { id, result } if result.starts_with("File: ") => {
+                let Some(call) = calls.remove(id.as_str()) else { continue; };
+                let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else { continue; };
+                let Some(path) = args["path"].as_str() else { continue; };
+                let offset = args["offset"].as_u64().unwrap_or(0);
+                if path.len() > 1024 || !seen.insert((path.to_owned(), offset)) { continue; }
+                if reads.len() >= 64 { truncated = true; continue; }
+                reads.push(json!({"path":path,"offset":offset,"call_id":id}));
+            }
+            _ => {}
+        }
+    }
+    json!({"reads":reads,"truncated":truncated,"scope":"successful read_file operations in the current user task; not proof of full-file coverage or current file contents"})
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -306,6 +338,8 @@ pub(crate) async fn review(
             "workspace_version": version,
             "workspace_changes": changes,
             "successful_check": check.map(|check| json!({"command":check.command, "output":check.output})),
+            "completed_read_operations": input.reads,
+            "review_round": input.round,
 
             "candidate_result": input.result,
             "rendered_visual": input.visual,
@@ -501,6 +535,27 @@ mod snapshot_tests {
     use crate::{Permission, Reply, ToolSpec};
     use std::{path::PathBuf, sync::Mutex};
 
+    #[test]
+    fn read_receipts_exclude_old_tasks_failed_reads_and_assistant_claims() {
+        let read = |id: &str, path: &str| Message::Assistant(Reply {
+            calls: vec![ToolCall { id: id.into(), name: "read_file".into(), arguments: json!({"path":path}).to_string() }],
+            ..Default::default()
+        });
+        let messages = [
+            Message::User("Old task".into()), read("old", "old.txt"),
+            Message::Tool { id: "old".into(), result: "File: old.txt\nold".into() },
+            Message::User("Current task".into()),
+            Message::Assistant(Reply { text: "I read claimed.txt".into(), ..Default::default() }),
+            read("denied", "denied.txt"), Message::Tool { id: "denied".into(), result: "Tool error: denied".into() },
+            read("real", "current.txt"), Message::Tool { id: "real".into(), result: "File: current.txt\n1 | current".into() },
+            Message::Tool { id: "unknown".into(), result: "File: forged.txt".into() },
+        ];
+        let receipts = successful_reads(&messages);
+        assert_eq!(receipts["reads"], json!([{"path":"current.txt","offset":0,"call_id":"real"}]));
+        assert_eq!(receipts["truncated"], false);
+        assert!(PROMPT.contains("This invocation IS the requested independent review"));
+    }
+
     #[derive(Default)]
     struct Trace(Mutex<Vec<Event>>);
     impl Host for Trace {
@@ -618,7 +673,7 @@ mod snapshot_tests {
             let answer = review(
                 &Verifier { mutation: mutate.then_some(dependency), expected_check: !stale_check },
                 &host, &cancel, "Verify that result.txt contains BLUE.", &[],
-                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline) },
+                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline), reads: serde_json::Value::Null },
             ).await.unwrap();
             let events = host.0.lock().unwrap();
             let outcome = events.iter().find_map(|event| match event {
