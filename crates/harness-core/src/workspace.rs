@@ -1053,7 +1053,11 @@ pub(super) async fn save_docx(
     approval: bool,
 ) -> Result<String, ToolFailure> {
     let relative = authorize_save(workspace, &document.name, &document.excerpt, host, cancel, approval).await?;
-    workspace.write_docx(&document.name, &document.bytes, host)?;
+    if let Some(original) = &document.original {
+        workspace.replace_binary_artifact(&document.name, original, &document.bytes, crate::ArtifactCheckMethod::ParseDocx, host)?;
+    } else {
+        workspace.write_docx(&document.name, &document.bytes, host)?;
+    }
     Ok(publish_output(&document.name, relative, host))
 }
 

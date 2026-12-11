@@ -422,6 +422,7 @@ impl TurnCommunication {
             && matches!(
                 name,
                 "write_artifact"
+                    | crate::pdf_tools::WRITE
                     | crate::word_tools::WRITE
                     | crate::word_tools::EDIT
                     | crate::word_tools::FILL

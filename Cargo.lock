@@ -2044,6 +2044,7 @@ dependencies = [
  "httpdate",
  "icu_locale_core",
  "libc",
+ "lopdf",
  "process-wrap",
  "quick-xml 0.42.0",
  "regex",

@@ -63,7 +63,8 @@ impl OutputChoice {
     }
 
     fn accepts(self, selection: &Selection) -> bool {
-        selection.destination == Destination::Artifact
+        (selection.destination == Destination::Artifact
+            || (self == Self::Artifact && selection.destination == Destination::AttachmentEdit))
             && match self {
                 Self::Docs => selection.format.as_deref() == Some("docs"),
                 Self::Design => selection.format.as_deref() == Some("html"),
@@ -186,7 +187,8 @@ impl ResultRoutes {
                 (Some(crate::word_tools::WRITE), _) => Some("Call write_docx with this route_id, a .docx filename and paragraphs. Use title and heading styles when appropriate."),
                 (Some(crate::office::XLSX), _) => Some("Call write_xlsx with the route_id, an .xlsx filename and named sheets with row arrays."),
                 (Some(crate::office::PPTX), _) => Some("Call write_pptx with the route_id, a .pptx filename and slides with titles and bullets."),
-                (Some(crate::word_tools::EDIT), _) => Some("Call edit_docx with this route_id, the attachment ID or exact attached filename, a .docx filename and exact before/after changes."),
+                (Some(crate::word_tools::EDIT), _) => Some("Call edit_docx with this route_id and exact before/after changes. For a saved chat DOCX, provide source_artifact and the same output name. For an attachment, provide its ID or exact filename and an output name."),
+                (Some(crate::pdf_tools::WRITE), _) => Some("Call write_pdf with this route_id, a .pdf filename and full plain text. For an explicitly requested update use the existing filename and replace_existing: true."),
                 (Some("write_artifact"), Some("txt")) => Some("Call write_artifact with route_id, filename and content. For a copy or exact replacement, compare content with the supplied source before calling. Preserve all other characters. Do not add a final period if the source ends without one. Exclude quotation marks and punctuation used only to introduce or delimit the source."),
                 (Some("write_artifact"), Some("csv")) => Some("Call write_artifact with this route_id, filename and rows. Put the header in the first array and each record in another array."),
                 (Some(_), _) => Some("Call write_artifact with this route_id, filename and content."),
@@ -411,6 +413,7 @@ impl Selection {
             (Destination::Artifact | Destination::File, Some("docx")) => {
                 Some(crate::word_tools::WRITE)
             }
+            (Destination::Artifact | Destination::File, Some("pdf")) if crate::pdf_tools::available() => Some(crate::pdf_tools::WRITE),
             (Destination::Artifact | Destination::File, Some("xlsx")) => Some(crate::office::XLSX),
             (Destination::Artifact | Destination::File, Some("pptx")) => Some(crate::office::PPTX),
             (Destination::AttachmentEdit, Some("docx")) => Some(crate::word_tools::EDIT),

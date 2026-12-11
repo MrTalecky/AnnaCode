@@ -187,7 +187,7 @@ export type AgentEvent =
   | { type: 'chat_history_requested'; id: number; request: HistoryRequest }
   | { type: 'artifact_available' | 'chat_artifact_available'; path: string }
   | { type: 'document_updated' | 'web_artifact_updated'; path: string }
-  | { type: 'artifact_checked'; path: string; method: 'read_back' | 'parse_json' | 'parse_docx' | 'parse_xlsx' | 'parse_pptx' | 'reopen_document'; status: 'passed' | 'failed' | 'blocked'; error: string | null }
+  | { type: 'artifact_checked'; path: string; method: 'read_back' | 'parse_json' | 'parse_docx' | 'parse_pdf' | 'parse_xlsx' | 'parse_pptx' | 'reopen_document'; status: 'passed' | 'failed' | 'blocked'; error: string | null }
   | { type: 'preview_draft'; source: string; error: string | null }
   | { type: 'dev_preview_ready'; url: string }
   | { type: 'preview_scenario_activity'; id: string; attempt: number; event: ScenarioActivity }

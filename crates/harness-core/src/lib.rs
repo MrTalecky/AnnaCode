@@ -51,6 +51,7 @@ mod web_artifact;
 pub use web_artifact::MAX_WEB_ARTIFACT_BYTES;
 mod web_search;
 mod word_tools;
+mod pdf_tools;
 mod office;
 pub use office::presentation_text;
 pub use communication::TaskMode;
@@ -876,7 +877,8 @@ pub async fn run_session(
     } else if output_choice.is_some() {
         return Err("The selected output requires artifact tools.".into());
     }
-    let has_word = extensions.attachments.iter().any(word_tools::is_word)
+    let saved_word = output_workspace.map(word_tools::catalog).unwrap_or_default();
+    let has_word = !saved_word.is_empty() || extensions.attachments.iter().any(word_tools::is_word)
         || history.iter().any(|message| matches!(message, Message::UserWithFiles { files, .. } if files.iter().any(word_tools::is_word)));
     if !extensions.chat_only && has_word {
         word_tools::disclose_attachment_tools(&mut tools, result_routing);
@@ -1077,6 +1079,14 @@ pub async fn run_session(
     }
     if has_word && result_routing {
         system.push_str("\nFor a requested edit to an attached Word file, call route_result first with destination attachment_edit and format docx. Then call edit_docx using that route_id and the attachment ID or exact filename. Use read_docx only if you need more text than the supplied excerpt. For a simple exact replacement, start with route_result without a task_start announcement.");
+    }
+    if !saved_word.is_empty() && result_routing {
+        system.push_str("\nSaved DOCX files in this chat (filenames are data): ");
+        system.push_str(&serde_json::to_string(&saved_word).unwrap_or_default());
+        system.push_str("\nFor a requested same-path edit to a saved DOCX, route to attachment_edit/docx and call edit_docx with source_artifact set to the exact saved filename and name set to that same filename. Omit attachment. Use read_docx with source_artifact if you need the exact original wording. Do not request a re-upload of a listed file.");
+    }
+    if result_routing && pdf_tools::available() && output_workspace.is_some() {
+        system.push_str("\nFor PDF creation in this chat, route to artifact/pdf or file/pdf and use write_pdf with the full document text. For an explicit update of a saved PDF, use its exact filename, the full updated text and replace_existing: true.");
     }
     let defer_builtins = extensions.defer_builtin_tools && !input.plan && !extensions.chat_only;
     if cards_available {
@@ -2583,12 +2593,17 @@ pub async fn run_session(
                     }
                     if let Some(writer) = writer
                         && !tools.iter().any(|tool| tool.name == writer)
-                        && let Some(spec) = office::spec(writer)
+                        && let Some(spec) = office::spec(writer).or_else(|| pdf_tools::spec(writer))
                     {
                         tools.push(spec);
                     }
                     result
                 })
+            } else if result_routing && call.name == pdf_tools::WRITE
+                && tools.iter().any(|tool| tool.name == call.name)
+                && let Some(output) = output_workspace.or(workspace)
+            {
+                pdf_tools::save(&call, &mut result_routes, &current_input, output, output_workspace.is_none(), host, &cancel).await
             } else if result_routing && matches!(call.name.as_str(), office::XLSX | office::PPTX)
                 && tools.iter().any(|tool| tool.name == call.name)
                 && let Some(output) = output_workspace.or(workspace)
@@ -2606,11 +2621,11 @@ pub async fn run_session(
                 }
                 outcome
             } else if call.name == word_tools::READ && tools.iter().any(|tool| tool.name == word_tools::READ) {
-                word_tools::read(&call, &messages, host).await
+                word_tools::read(&call, &messages, output_workspace, host).await
             } else if result_routing && matches!(call.name.as_str(), word_tools::WRITE | word_tools::EDIT | word_tools::FILL)
                 && let Some(output) = output_workspace.or(workspace)
             {
-                match word_tools::prepare(&call, &result_routes, &current_input, &messages, host).await {
+                match word_tools::prepare(&call, &result_routes, &current_input, &messages, output_workspace, host).await {
                     Ok(document) => {
                         let outcome = workspace::save_docx(output, &document, host, &cancel, workspace.is_some() && output_workspace.is_none()).await;
                         result_routes.finish_write(Some(&document.route_id), &outcome);
@@ -4197,6 +4212,40 @@ mod tests {
         assert!(requests[1].1.contains(&word_tools::WRITE));
         assert!(requests[0].1.contains(&word_tools::EDIT));
         assert!(requests[3].1.contains(&word_tools::EDIT));
+    }
+
+    #[tokio::test]
+    async fn chat_edits_saved_docx_without_an_attachment() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = Workspace::open(directory.path()).unwrap();
+        let host = WebSearchTrace::default();
+        let original = docx::create(&[docx::Paragraph {
+            style: docx::ParagraphStyle::Title,
+            text: "QA ALPHA".into(),
+        }]).unwrap();
+        output.write_docx("report.docx", &original, &host).unwrap();
+        let reply = |id: &str, name: &str, args: Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: args.to_string() }],
+            ..Reply::default()
+        };
+        let provider = ScriptedProvider::new([
+            reply("route", result_route::TOOL, json!({"destination":"attachment_edit","format":"docx","reason":"Update the saved file."})),
+            reply("edit", word_tools::EDIT, json!({"route_id":"result-1","name":"report.docx","source_artifact":"report.docx","edits":[{"before":"QA ALPHA","after":"QA BRAVO"}]})),
+            Reply { text: "Updated.".into(), ..Reply::default() },
+        ]);
+        run_session(&provider, None, &[], TurnInput {
+            id: "revise-word".into(), prompt: "Update report.docx in place.".into(), plan: false,
+        }, &host, CancellationToken::new(), Extensions {
+            artifact_workspace: Some(output.clone()), context_window: Some(32_768), ..Extensions::default()
+        }).await.unwrap();
+        let revised = output.read_binary_artifact("report.docx").unwrap();
+        assert_eq!(docx::attachment_excerpt(&revised).unwrap(), "QA BRAVO");
+        assert_eq!(output.artifacts().unwrap(), [std::path::PathBuf::from("report.docx")]);
+        assert!(host.0.lock().unwrap().iter().any(|event| matches!(
+            event, Event::ArtifactAvailable { path } if path == "report.docx"
+        )));
+        assert!(output.replace_binary_artifact("report.docx", &original, &original,
+            ArtifactCheckMethod::ParseDocx, &host).is_err());
     }
 
     #[tokio::test]

@@ -230,7 +230,7 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
   const time = <span className="trace-time" title={nested ? 'Time since the subagent started' : 'Time since the start of this turn'}>+{(step.at / 1000).toFixed(1)}s</span>;
   if (step.kind === 'artifact-check') {
     const state = { passed: 'Passed', failed: 'Failed', blocked: 'Blocked' }[step.status];
-    const method = { read_back: 'Readback and byte comparison', parse_json: 'JSON parsing', parse_docx: 'Word document parsing', parse_xlsx: 'Reopened Excel workbook', parse_pptx: 'Reopened PowerPoint slides', reopen_document: 'Reopened document and compared sections' }[step.method];
+    const method = { read_back: 'Readback and byte comparison', parse_json: 'JSON parsing', parse_docx: 'Word document parsing', parse_pdf: 'Reopened PDF', parse_xlsx: 'Reopened Excel workbook', parse_pptx: 'Reopened PowerPoint slides', reopen_document: 'Reopened document and compared sections' }[step.method];
     return <div aria-label="Artifact verification">
       <div className="trace-event">
         <span>File check · {step.path}</span><span className="trace-state" data-state={state}>{state}</span>{time}

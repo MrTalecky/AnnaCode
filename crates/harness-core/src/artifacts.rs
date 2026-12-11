@@ -16,6 +16,7 @@ pub enum ArtifactCheckMethod {
     ReadBack,
     ParseJson,
     ParseDocx,
+    ParsePdf,
     ParseXlsx,
     ParsePptx,
     ReopenDocument,
@@ -198,6 +199,37 @@ impl Workspace {
         self.commit_verified_artifact(name, content, method, false, host)
     }
 
+    pub(crate) fn read_binary_artifact(&self, name: &str) -> Result<Vec<u8>, String> {
+        if !valid_file_name(name) {
+            return Err("Use an exact artifact filename.".into());
+        }
+        let directory = self.artifact_directory(false)?.ok_or("Artifact directory does not exist.")?;
+        let path = directory.join(name);
+        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        if !metadata.is_file() || metadata.len() > 32 * 1024 * 1024 {
+            return Err("Expected a regular artifact no larger than 32 MiB.".into());
+        }
+        fs::read(path).map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn replace_binary_artifact(
+        &self, name: &str, expected: &[u8], content: &[u8],
+        method: ArtifactCheckMethod, host: &impl Host,
+    ) -> Result<(), String> {
+        if !valid_file_name(name) {
+            return Err("Use an exact artifact filename.".into());
+        }
+        let directory = self.harness_directory(&["artifact-locks"], true)?
+            .ok_or("Could not lock the artifact.")?;
+        let lock = fs::OpenOptions::new().write(true).create(true).truncate(false)
+            .open(directory.join(name)).map_err(|error| error.to_string())?;
+        lock.try_lock().map_err(|_| "The artifact is already being updated. Read it again before retrying.")?;
+        if self.read_binary_artifact(name)? != expected {
+            return Err("The artifact changed during the edit. Read it again before retrying.".into());
+        }
+        self.commit_verified_artifact(name, content, method, true, host)
+    }
+
     fn commit_verified_artifact(
         &self,
         name: &str,
@@ -272,6 +304,7 @@ fn verify_staged_artifact(
             if slides.iter().any(Vec::is_empty) { Err("A slide did not reopen with readable text.".into()) }
             else { Ok(()) }
         }),
+        ArtifactCheckMethod::ParsePdf => crate::pdf_tools::verify(&saved),
         ArtifactCheckMethod::ParseDocx => crate::docx::document_text(&saved).map(|_| ()),
     };
     parsed.map_err(|error| (ArtifactCheckStatus::Failed, error))
@@ -329,7 +362,7 @@ pub(crate) fn is_docx(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
 }
 
-fn valid_file_name(name: &str) -> bool {
+pub(crate) fn valid_file_name(name: &str) -> bool {
     Path::new(name).file_name().and_then(|value| value.to_str()) == Some(name)
         && !name.contains(['/', '\\', ':', '\0'])
 }

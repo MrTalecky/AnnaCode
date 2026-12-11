@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    Attachment, AttachmentContent, Host, Message, ToolCall, ToolSpec, artifacts, docx,
+    Attachment, AttachmentContent, Host, Message, ToolCall, ToolSpec, Workspace, artifacts, docx,
     result_route::ResultRoutes, tool_result::ToolFailure,
 };
 
@@ -30,15 +30,16 @@ pub(crate) fn write_specs() -> [ToolSpec; 2] {
         },
         ToolSpec {
             name: EDIT,
-            description: "Save a revised copy of an attached DOCX. First choose route_result with attachment_edit and format docx. Then replace exact text while preserving formatting.",
+            description: "Edit a saved chat DOCX in place or save an edited copy of an attachment. Use route_result with attachment_edit and docx first.",
             schema: json!({"type":"object","properties":{
                 "route_id":route,"name":name,
                 "attachment":{"type":"string","description":"ID or exact filename of an attached DOCX."},
+                "source_artifact":{"type":"string","description":"Exact DOCX filename already saved in this chat. Name must match. Omit attachment."},
                 "edits":{"type":"array","items":{"type":"object","properties":{
                     "before":{"type":"string","description":"Exact existing text within one paragraph. Include surrounding text if the phrase repeats."},
                     "after":{"type":"string","description":"Replacement text including any surrounding text that should stay."}
                 },"required":["before","after"],"additionalProperties":false}}
-            },"required":["route_id","name","attachment","edits"],"additionalProperties":false}),
+            },"required":["route_id","name","edits"],"additionalProperties":false}),
         },
     ]
 }
@@ -59,11 +60,12 @@ pub(crate) fn fill_spec() -> ToolSpec {
 pub(crate) fn read_spec() -> ToolSpec {
     ToolSpec {
         name: READ,
-        description: "Read text from a DOCX attachment. Use the returned next_offset to continue.",
+        description: "Read text from an attached or saved chat DOCX. Use the returned next_offset to continue.",
         schema: json!({"type":"object","properties":{
             "attachment":{"type":"string","description":"ID or exact filename of an attached DOCX."},
+            "source_artifact":{"type":"string","description":"Exact saved chat DOCX filename. Omit attachment."},
             "offset":{"type":"integer","minimum":0,"description":"Character offset. Defaults to zero."}
-        },"required":["attachment"],"additionalProperties":false}),
+        },"additionalProperties":false}),
     }
 }
 
@@ -82,6 +84,7 @@ pub(crate) struct WordOutput {
     pub(crate) route_id: String,
     pub(crate) bytes: Vec<u8>,
     pub(crate) excerpt: String,
+    pub(crate) original: Option<Arc<[u8]>>,
 }
 
 #[derive(Deserialize)]
@@ -106,7 +109,8 @@ struct FillRequest {
 struct EditRequest {
     route_id: String,
     name: String,
-    attachment: String,
+    attachment: Option<String>,
+    source_artifact: Option<String>,
     edits: Vec<docx::Replacement>,
 }
 
@@ -115,6 +119,7 @@ pub(crate) async fn prepare(
     routes: &ResultRoutes,
     input: &str,
     messages: &[Message],
+    output: Option<&Workspace>,
     host: &impl Host,
 ) -> Result<WordOutput, ToolFailure> {
     if call.name == WRITE {
@@ -141,10 +146,17 @@ pub(crate) async fn prepare(
     let args: EditRequest = parse(call)?;
     artifacts::validate_docx_name(&args.name)?;
     routes.check_writer(input, Some(&args.route_id), &args.name, EDIT)?;
-    let (source, _) = attachment(&args.attachment, messages, host).await?;
+    if args.source_artifact.as_ref().is_some_and(|source| source != &args.name) {
+        return Err("Use the same name when updating a saved chat DOCX.".into());
+    }
+    let (source, _, in_place) = source_bytes(args.attachment, args.source_artifact, messages, output, host).await?;
     job(move || {
         let bytes = docx::edit(&source, &args.edits)?;
-        word_output(args.name, args.route_id, bytes)
+        let mut document = word_output(args.name, args.route_id, bytes)?;
+        if in_place {
+            document.original = Some(source);
+        }
+        Ok(document)
     })
     .await
 }
@@ -152,17 +164,19 @@ pub(crate) async fn prepare(
 pub(crate) async fn read(
     call: &ToolCall,
     messages: &[Message],
+    output: Option<&Workspace>,
     host: &impl Host,
 ) -> Result<String, ToolFailure> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct ReadRequest {
-        attachment: String,
+        attachment: Option<String>,
+        source_artifact: Option<String>,
         #[serde(default)]
         offset: usize,
     }
     let args: ReadRequest = parse(call)?;
-    let (bytes, name) = attachment(&args.attachment, messages, host).await?;
+    let (bytes, name, _) = source_bytes(args.attachment, args.source_artifact, messages, output, host).await?;
     job(move || {
         let document = docx::document_text(&bytes)?;
         let mut chars = document.chars().skip(args.offset);
@@ -176,6 +190,33 @@ pub(crate) async fn read(
 
 pub(crate) fn is_word(file: &Attachment) -> bool {
     artifacts::is_docx(Path::new(&file.name))
+}
+
+pub(crate) fn catalog(output: &Workspace) -> Vec<String> {
+    output.artifacts().unwrap_or_default().into_iter()
+        .filter_map(|path| path.into_os_string().into_string().ok())
+        .filter(|name| artifacts::validate_docx_name(name).is_ok())
+        .take(64)
+        .collect()
+}
+
+async fn source_bytes(
+    attached: Option<String>,
+    saved: Option<String>,
+    messages: &[Message],
+    output: Option<&Workspace>,
+    host: &impl Host,
+) -> Result<(Arc<[u8]>, String, bool), ToolFailure> {
+    match (attached, saved) {
+        (Some(key), None) => attachment(&key, messages, host).await.map(|(bytes, name)| (bytes, name, false)),
+        (None, Some(name)) => {
+            artifacts::validate_docx_name(&name)?;
+            let workspace = output.ok_or("Saved chat artifacts are unavailable in this turn.")?;
+            let bytes = workspace.read_binary_artifact(&name)?;
+            Ok((bytes.into(), name, true))
+        }
+        _ => Err("Supply exactly one of attachment or source_artifact.".into()),
+    }
 }
 
 async fn attachment(
@@ -222,6 +263,7 @@ fn word_output(name: String, route_id: String, bytes: Vec<u8>) -> Result<WordOut
         route_id,
         bytes,
         excerpt,
+        original: None,
     })
 }
 
