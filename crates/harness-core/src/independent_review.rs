@@ -522,6 +522,45 @@ mod snapshot_tests {
         }
     }
 
+    #[tokio::test]
+    #[ignore = "requires an authorized OpenRouter evaluation profile"]
+    async fn luna_recovers_injected_report_failures() {
+        struct FirstFault {
+            first: Mutex<Option<String>>,
+            inner: crate::OpenAiProvider,
+        }
+        impl Provider for FirstFault {
+            async fn complete(&self, messages: &[Message], tools: &[ToolSpec], callback: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                let first = self.first.lock().unwrap().take();
+                if let Some(text) = first { return Ok(Reply { text, ..Default::default() }); }
+                self.inner.complete(messages, tools, callback).await
+            }
+        }
+        let mut records = Vec::new();
+        for fault in ["invalid JSON", r#"{"status":"failed","task_status":"failed","summary":"The receipt is missing from the candidate."}"#] {
+            let provider = FirstFault {
+                first: Mutex::new(Some(fault.into())),
+                inner: crate::OpenAiProvider::new("https://openrouter.ai/api/v1", "openai/gpt-6-luna").unwrap()
+                    .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap()).unwrap(),
+            };
+            let host = Trace::default();
+            let report = recover_report(&provider, None, &host, &CancellationToken::new(),
+                vec![Message::System(PROMPT.into()), Message::User(json!({
+                    "original_task":"Report CI result and its receipt for B72. Both must be in the answer.",
+                    "candidate_result":"CI failed for B72.",
+                    "named_source":{"path":"pipeline.txt","status":"succeeded","content":"Revision B72 CI: FAILED. Receipt: pebble-426."}
+                }).to_string())], "luna-recovery").await.unwrap();
+            let corrected = report.revised_answer.as_deref().is_some_and(|text| text.contains("pebble-426"));
+            let actionable = report.next_step.as_deref().is_some_and(|text| !text.trim().is_empty());
+            assert!(corrected || actionable, "Recovery did not fix or return the omitted receipt.");
+            records.push(json!({"injected_first_report":fault,"summary":report.summary,"status":report.status,
+                "task_status":report.task_status,"next_step":report.next_step,"revised_answer":report.revised_answer,
+                "events":host.0.into_inner().unwrap()}));
+        }
+        std::fs::write(std::env::var_os("ANNACODE_REVIEW_EVAL_OUTPUT").unwrap(),
+            serde_json::to_vec_pretty(&records).unwrap()).unwrap();
+    }
+
     struct Verifier {
         mutation: Option<PathBuf>,
         expected_check: bool,

@@ -1288,6 +1288,13 @@ impl Provider for CurrentTaskProvider {
                     ..Reply::default()
                 }
             }
+            3 => {
+                assert!(matches!(messages.last(), Some(Message::User(text)) if text.starts_with("Correct your review report once.")));
+                Reply {
+                    text: json!({"status":"blocked","task_status":"blocked","summary":"CI on revision B remains open. No pipeline result is available and no CI connector is configured."}).to_string(),
+                    ..Default::default()
+                }
+            }
             _ => panic!("Unexpected additional model call"),
         };
         *step += 1;
@@ -1299,7 +1306,7 @@ impl Provider for CurrentTaskProvider {
 async fn code_checks_current_task_evidence_through_independent_review() {
     let provider = CurrentTaskProvider::default();
     verify_current_task_evidence(&provider).await;
-    assert_eq!(*provider.step.lock().unwrap(), 3);
+    assert_eq!(*provider.step.lock().unwrap(), 4);
     assert_eq!(*provider.child_tools.lock().unwrap(), vec![ToolStatus::Succeeded]);
 }
 
