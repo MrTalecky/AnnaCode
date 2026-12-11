@@ -456,8 +456,9 @@ try {
               const box = await field.boundingBox();
               assert.ok(box.width >= 160 && box.y + box.height <= chatBox.y + chatBox.height + 1);
             }
-            await divider.focus();
+            await divider.press(orientation === 'horizontal' ? 'ArrowDown' : 'ArrowRight');
             assert.equal(await divider.evaluate(node => getComputedStyle(node).outlineWidth),'2px');
+            await divider.press(orientation === 'horizontal' ? 'ArrowUp' : 'ArrowLeft');
             if (process.env.ANNACODE_QA_SCREENSHOTS)
               await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+`/${engine}-split-${theme}-${width}.png`});
           }

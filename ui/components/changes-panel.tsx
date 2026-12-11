@@ -74,6 +74,9 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
           <code title={state.diff?.base ?? undefined}>{state.diff?.base?.slice(0, 8) || 'HEAD'}</code>
           <span aria-hidden="true">→</span>
           <span>{workspace !== project ? 'Session worktree' : 'Working tree'}</span>
+          <Button className="git-context-refresh" size="sm" variant="ghost" aria-label="Refresh" title="Refresh changes" onClick={onRefresh}>
+            <RefreshCw size={14} aria-hidden="true" />
+          </Button>
         </div>
         {discussion && <LineComments sessionId={sessionId} discussion={discussion} />}
         {state.diffError ? <p className="activity-error" role="alert">{state.diffError}</p>
@@ -81,9 +84,7 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
             onAdd={discussion?.readOnly ? undefined : discussion?.onAdd} />
           : <p className="subtle" role="status">{state.diff ? 'No Git changes.' : 'Loading project changes…'}</p>}
       </div>
-      <footer className="changes-actions">
-        <Button size="sm" variant="ghost" onClick={onRefresh}><RefreshCw size={14} aria-hidden="true" />Refresh</Button>
-      </footer>
+
     </>}
     </section>;
   const reader = reading && <aside className="document-reader" aria-label="File reader" onKeyDown={event => {

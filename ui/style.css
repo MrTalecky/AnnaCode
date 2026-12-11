@@ -2241,7 +2241,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 }
 @media (max-width: 830px) {
   .workbench[data-code-session][data-changes-open] {
-    grid-template-rows: 46px minmax(0, 1fr) clamp(150px, 32vh, 260px);
+    grid-template-rows: 46px minmax(0, 1fr) clamp(150px, 29vh, 260px);
   }
   .workbench[data-code-session][data-changes-open] > .sidebar { grid-row: 2 / 4; }
   .workbench[data-code-session][data-changes-open] > .workspace-dock {
@@ -3324,3 +3324,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 }
 .dock-grid[data-compact] .dock-tile-heading { min-height: 0; border: 0; }
 .dock-grid[data-compact] .dock-tile-heading:not(:has(.dock-pane-action:last-child)) { display: none; }
+
+.git-context .git-context-refresh { margin-inline-start: auto; }
+.dock-grid[data-compact] .changes-content { padding-inline: var(--space-2); padding-block-end: var(--space-2); }
+.dock-grid[data-compact] .git-context { margin-block: 0 var(--space-1); }
