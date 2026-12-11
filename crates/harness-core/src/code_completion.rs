@@ -230,10 +230,16 @@ enum CheckKind {
 fn verification_command(call: &ToolCall) -> Option<CheckKind> {
     let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
     let args: Vec<_> = check.args.iter().map(String::as_str).collect();
-    if matches!((check.executable.as_str(), args.as_slice()),
-        ("python" | "python3", ["-m", "unittest", ..])
-        | ("env", ["python" | "python3", "-m", "unittest", ..]))
-    {
+    let unittest_python = match (check.executable.as_str(), args.as_slice()) {
+        ("env", [program, "-m", "unittest", ..]) => Some(*program),
+        (program, ["-m", "unittest", ..]) => Some(program),
+        _ => None,
+    };
+    if unittest_python.is_some_and(|program| {
+        std::path::Path::new(program).file_name().and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("python"))
+            .is_some_and(|version| version.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.'))
+    }) {
         return Some(CheckKind::Unittest);
     }
     let direct_pytest = matches!((check.executable.as_str(), args.as_slice()),
