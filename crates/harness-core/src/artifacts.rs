@@ -125,14 +125,26 @@ impl Workspace {
     }
 
     pub(crate) fn write_web_artifact(
-        &self, name: &str, content: &str, host: &impl Host,
+        &self, name: &str, content: &str, expected: Option<&str>, host: &impl Host,
     ) -> Result<(), String> {
         if !valid_file_name(name) || !name.ends_with(".webapp.html") || content.is_empty()
             || content.len() > crate::MAX_WEB_ARTIFACT_BYTES
         {
             return Err("Invalid Web Artifacts Builder output.".into());
         }
-        self.write_verified_artifact(name, content.as_bytes(), ArtifactCheckMethod::ReadBack, host)
+        let lock_dir = self.harness_directory(&["web-artifact-locks"], true)?
+            .ok_or("Could not lock the app.")?;
+        let lock = fs::OpenOptions::new().write(true).create(true).truncate(false)
+            .open(lock_dir.join(name)).map_err(|error| error.to_string())?;
+        lock.try_lock().map_err(|_| "The app is already being updated. Read it again before retrying.")?;
+        let Some(expected) = expected else {
+            return self.write_verified_artifact(name, content.as_bytes(), ArtifactCheckMethod::ReadBack, host);
+        };
+        let latest = crate::web_artifact::read_bundle(self, name)?;
+        if crate::web_artifact::revision(&latest) != expected {
+            return Err("The app changed during the build. Read its source again before retrying.".into());
+        }
+        self.commit_verified_artifact(name, content.as_bytes(), ArtifactCheckMethod::ReadBack, true, host)
     }
 
     pub(crate) fn write_docx(
@@ -183,6 +195,17 @@ impl Workspace {
         method: ArtifactCheckMethod,
         host: &impl Host,
     ) -> Result<(), String> {
+        self.commit_verified_artifact(name, content, method, false, host)
+    }
+
+    fn commit_verified_artifact(
+        &self,
+        name: &str,
+        content: &[u8],
+        method: ArtifactCheckMethod,
+        replace: bool,
+        host: &impl Host,
+    ) -> Result<(), String> {
         let (file, destination) = self.stage_artifact(name, content)?;
         if let Err((status, error)) = verify_staged_artifact(&file, content, method) {
             host.emit(Event::ArtifactChecked {
@@ -193,8 +216,11 @@ impl Workspace {
             });
             return Err(format!("File check did not pass for {name}: {error}"));
         }
-        file.persist_noclobber(destination)
-            .map_err(|error| error.to_string())?;
+        if replace {
+            file.persist(destination).map_err(|error| error.to_string())?;
+        } else {
+            file.persist_noclobber(destination).map_err(|error| error.to_string())?;
+        }
         host.emit(Event::ArtifactChecked {
             path: name.into(),
             method,

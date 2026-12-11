@@ -953,7 +953,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   function refineDesign(file: Artifact) {
     const path = file.project.startsWith('chat:') ? file.path : '.agent-harness/artifacts/' + file.path;
-    const draft = 'Refine the prototype in ' + JSON.stringify(path) + '.\n\n';
+    const app = file.project.startsWith('chat:') && file.path.endsWith('.webapp.html');
+    const draft = app
+      ? 'Update the app ' + JSON.stringify(path.slice(0, -'.webapp.html'.length)) + ' in place.\n\n'
+      : 'Refine the prototype in ' + JSON.stringify(path) + '.\n\n';
     const matches = (item: Chat) => item.entries.some(entry => entry.kind === 'artifact'
       && entry.file.project === file.project && entry.file.path === file.path);
     const source = matches(chat) ? chat : chats.find(matches);
@@ -962,8 +965,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       return;
     }
     updateChat(source.id, item => ({ prompt: item.prompt || draft }));
-    if (source.id === chat.id && view === 'session') closePreview();
-    else select(source.id, source.mode);
+    if (source.id === chat.id && view === 'session') {
+      if (app) focusSessionInput(source.id);
+      else closePreview();
+    } else select(source.id, source.mode);
   }
 
   function handoffDesign(file: Artifact, defaults: Record<string, string>) {
@@ -1867,6 +1872,15 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             setPreview(current => current?.file.project === project && current.file.path === event.path
               ? { ...current, updates: (current.updates ?? 0) + 1 } : current);
           }
+          break;
+        }
+        case 'web_artifact_updated': {
+          if (incognito || visibleSession.current !== chatId) break;
+          const file = { project: `chat:${chatId}`, path: event.path };
+          setPreviewTab(undefined);
+          setPreview(current => current?.file.project === file.project && current.file.path === file.path
+            ? { ...current, updates: (current.updates ?? 0) + 1 }
+            : { file, revision: id(), focus: false });
           break;
         }
         case 'chat_artifact_available':

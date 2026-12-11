@@ -187,6 +187,8 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
           setCopied(true);
         })}>{copied ? <BadgeCheck size={16} /> : <Copy size={16} />}<span>{copied ? 'Copied' : 'Copy'}</span></Button>}
       {copied && <span className="artifact-announcement" role="status">Copied to clipboard</span>}
+      {preview?.kind === 'interactive_app' && <Button size="sm" variant="ghost" title="Refine in chat"
+        aria-label="Refine in chat" onClick={() => onRefine(file)}><MessageSquare size={16} /></Button>}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" title="Artifact actions" aria-label="Artifact actions"><Ellipsis size={18} /></Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" sideOffset={6}>

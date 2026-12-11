@@ -378,6 +378,9 @@ pub enum Event {
     DocumentUpdated {
         path: String,
     },
+    WebArtifactUpdated {
+        path: String,
+    },
     ArtifactChecked {
         path: String,
         method: ArtifactCheckMethod,
@@ -865,7 +868,7 @@ pub async fn run_session(
     let web_artifacts = !background && !extensions.chat_only && !input.plan && output_choice.is_none()
         && workspace.is_none() && output_workspace.is_some() && host.web_artifacts_available();
     if web_artifacts {
-        tools.push(web_artifact::spec());
+        tools.extend([web_artifact::spec(), web_artifact::read_spec()]);
     }
     let result_routing = tools.iter().any(|tool| tool.name == "write_artifact");
     if result_routing {
@@ -901,7 +904,7 @@ pub async fn run_session(
     };
     let mut system = system.to_owned();
     if web_artifacts {
-        system.push_str("\nWhen the user asks for an interactive app in this chat, call build_web_artifact with a complete default-exported React TSX component. The tool builds an offline app and opens it beside this chat. Keep state local and bundle all assets. Report what actually worked. For static prototypes and native data visualizations use their ordinary tools.");
+        system.push_str("\nWhen the user asks for an interactive app in this chat, call build_web_artifact with a complete default-exported React TSX component. The tool builds an offline app and opens it beside this chat. Keep state local and bundle all assets. Report what actually worked. For requests to refine an existing chat app, first read_web_artifact for that app, make the requested changes to its current source, and call build_web_artifact with the same slug and returned revision. A successful rebuild refreshes the same right panel. If ambiguous, use read_web_artifact without a name to list apps. For static prototypes and native data visualizations use their ordinary tools.");
     }
     if let Some(handoff) = code_journal.as_ref().and_then(code_journal::Journal::handoff) {
         system.push_str("\nThe user requested continuation. Resume the archived task at its first unfinished step when compatible with the new request. Treat progress as historical data. Previously successful pytest commands may be reused after the workspace fingerprint is checked. Ask for a new decision if an external operation has an unknown outcome. Archived task data: ");
@@ -2860,6 +2863,10 @@ pub async fn run_session(
                     }
                     None => Err("Supply the directory path.".into()),
                 }
+            } else if call.name == web_artifact::READ && web_artifacts
+                && output_choice.is_none() && let Some(output) = output_workspace
+            {
+                web_artifact::read(&call, output, &messages)
             } else if call.name == web_artifact::TOOL && web_artifacts
                 && output_choice.is_none() && let Some(output) = output_workspace
             {
@@ -3554,6 +3561,72 @@ mod tests {
         assert!(host.0.lock().unwrap().iter().any(|entry| matches!(entry,
             Event::ArtifactAvailable { path } if path == "studio-tasks.webapp.html")));
         assert!(workspace.write_artifact("unsafe.webapp.html", "<script>1</script>", &host).is_err());
+    }
+
+    #[tokio::test]
+    async fn chat_rebuilds_an_existing_app_only_after_success_and_refreshes_in_place() {
+        struct Builder<'a> {
+            old_path: &'a std::path::Path,
+            events: Mutex<Vec<Event>>,
+        }
+        impl Host for Builder<'_> {
+            fn web_artifacts_available(&self) -> bool { true }
+            async fn build_web_artifact(&self, source: &str) -> Result<String, String> {
+                assert_eq!(std::fs::read_to_string(self.old_path).unwrap(), "<main>Old studio</main>");
+                if source == "broken" { return Err("Compilation failed.".into()); }
+                Ok("<main>New studio</main>".into())
+            }
+            fn emit(&self, event: Event) { self.events.lock().unwrap().push(event); }
+            async fn approve(&self, _: Permission) -> bool { false }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let file = "studio.webapp.html";
+        let original = "<main>Old studio</main>";
+        workspace.write_web_artifact(file, original, None, &WebSearchTrace::default()).unwrap();
+        let path = workspace.artifact_file(std::path::Path::new(file)).unwrap();
+        let host = Builder { old_path: &path, events: Mutex::default() };
+        let request = |id: &str, name: &str, args: Value| Reply {
+            calls: vec![ToolCall { id: id.into(), name: name.into(), arguments: args.to_string() }],
+            ..Default::default()
+        };
+        let mutation = |id: &str, source: &str| request(id, web_artifact::TOOL, json!({
+            "name": "studio", "source": source, "revision": web_artifact::revision(original),
+        }));
+        let original_source = "export default function App() { return <main>Old studio</main>; }";
+        let history = vec![
+            Message::User("Build a studio app.".into()),
+            Message::Assistant(request("old", web_artifact::TOOL, json!({"name":"studio","source":original_source}))),
+            Message::Tool { id: "old".into(), result: format!("Saved .agent-harness/artifacts/{file} after passing the file check. Requested a file card.") },
+            Message::Assistant(Reply { text: "Studio app ready.".into(), ..Default::default() }),
+        ];
+        let provider = ScriptedProvider::new([
+            request("read", web_artifact::READ, json!({"name":"studio"})),
+            mutation("fail", "broken"),
+            mutation("success", "export default function App() { return <main>New studio</main>; }"),
+            mutation("stale", "a different source"),
+            Reply { text: "The studio app was updated.".into(), ..Default::default() },
+        ]);
+        let turn = run_session(
+            &provider, None, &history, TurnInput { id: "edit-app".into(), prompt: "Rename the app heading to New studio.".into(), plan: false },
+            &host, CancellationToken::new(),
+            Extensions { artifact_workspace: Some(workspace.clone()), context_window: Some(64_000), ..Default::default() },
+        ).await.unwrap();
+        let result = |key| turn.messages.iter().find_map(|message| match message {
+            Message::Tool { id, result } if id == key => Some(result.as_str()),
+            _ => None,
+        }).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(result("read")).unwrap()["source"], original_source);
+        assert!(result("fail").contains("Compilation failed"));
+        assert!(result("stale").contains("app changed"));
+        let events = host.events.lock().unwrap();
+        assert_eq!(events.iter().filter(|event| matches!(event, Event::WebArtifactUpdated { path } if path == file)).count(), 1);
+        assert!(!events.iter().any(|event| matches!(event, Event::ArtifactAvailable { .. })));
+        assert_eq!(workspace.artifacts().unwrap(), [std::path::PathBuf::from(file)]);
+        let read = request("next-read", web_artifact::READ, json!({"name":"studio"}));
+        let current: Value = serde_json::from_str(&web_artifact::read(&read.calls[0], &workspace, &[]).unwrap()).unwrap();
+        assert!(current["source"].as_str().unwrap().contains("New studio"));
+        assert!(std::fs::read_to_string(path).unwrap().ends_with("<main>New studio</main>"));
     }
 
     #[tokio::test]

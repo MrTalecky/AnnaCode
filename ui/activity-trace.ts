@@ -188,6 +188,7 @@ export const toolNames: Record<string, string> = {
   catalog_capabilities: 'List source capabilities', route_source: 'Choose source route', web_read: 'Read public page', web_search: 'Search the public web',
   route_result: 'Choose result format and destination',
   build_web_artifact: 'Build interactive app',
+  read_web_artifact: 'Read app source',
   create_document: 'Create document outline',
   write_document_section: 'Write document section',
   verify_document: 'Reopen and verify document',
