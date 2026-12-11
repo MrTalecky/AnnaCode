@@ -269,6 +269,8 @@ pub struct CodeAuditFile {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CodeAuditEvidence {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_unittest: Option<String>,
     pub coverage: String,
     pub files: Vec<CodeAuditFile>,
     pub file_count: usize,
@@ -625,6 +627,7 @@ async fn wait_for_steering(
 
 #[derive(Clone, Debug, Default)]
 pub struct TurnHistory {
+    pub current_unittest: Option<String>,
     pub messages: Vec<Message>,
     /// User inputs appended by this run, indexed in the returned history (without the system message).
     pub user_message_ids: Vec<(usize, String)>,
@@ -636,6 +639,7 @@ pub struct TurnHistory {
 impl From<Vec<Message>> for TurnHistory {
     fn from(messages: Vec<Message>) -> Self {
         Self {
+            current_unittest: None,
             messages,
             user_message_ids: Vec::new(),
             checkpoint: None,
@@ -716,6 +720,7 @@ pub async fn run_session(
         let mut messages = history.to_vec();
         messages.extend([Message::User(input.prompt), Message::Assistant(Reply { text: text.into(), ..Reply::default() })]);
         return Ok(TurnHistory {
+            current_unittest: None,
             messages, user_message_ids: vec![(history.len(), input.id)],
             checkpoint: extensions.context_checkpoint, mode: TaskMode::Start, paused: false,
         });
@@ -746,6 +751,7 @@ pub async fn run_session(
                 let mut messages = history.to_vec();
                 messages.extend([Message::User(input.prompt), Message::Assistant(Reply { text, ..Reply::default() })]);
                 return Ok(TurnHistory {
+                    current_unittest: None,
                     messages, user_message_ids: vec![(history.len(), input.id)],
                     checkpoint: extensions.context_checkpoint, mode: TaskMode::PrepareOnly,
                     paused: false,
@@ -784,6 +790,7 @@ pub async fn run_session(
         let mut messages = history.to_vec();
         messages.extend([Message::User(input.prompt), Message::Assistant(Reply { text, ..Reply::default() })]);
         return Ok(TurnHistory {
+            current_unittest: None,
             messages, user_message_ids: vec![(history.len(), input.id)],
             checkpoint: extensions.context_checkpoint, mode: TaskMode::Start,
             paused,
@@ -836,6 +843,7 @@ pub async fn run_session(
             ..Reply::default()
         }));
         return Ok(TurnHistory {
+            current_unittest: None,
             messages,
             user_message_ids,
             checkpoint: extensions.context_checkpoint,
@@ -1293,6 +1301,7 @@ pub async fn run_session(
             host.emit(Event::Text { text: text.clone() });
             messages.push(Message::Assistant(Reply { text, ..Reply::default() }));
             return Ok(TurnHistory {
+                current_unittest: None,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -1359,6 +1368,7 @@ pub async fn run_session(
             host.emit(Event::Text { text: text.clone() });
             messages.push(Message::Assistant(Reply { text, ..Reply::default() }));
             return Ok(TurnHistory {
+                current_unittest: None,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -2385,8 +2395,14 @@ pub async fn run_session(
                 }
                 host.emit(Event::Text { text: reply.text.clone() });
             }
+            let current_unittest = match workspace {
+                Some(workspace) if !completion_pending && !deployment_pending =>
+                    completion_gate.current_unittest(workspace, &cancel).await,
+                _ => None,
+            };
             messages.push(Message::Assistant(reply));
             return Ok(TurnHistory {
+                current_unittest,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -2420,6 +2436,7 @@ pub async fn run_session(
                         preface: reply.text,
                     });
                     return Ok(TurnHistory {
+                        current_unittest: None,
                         messages: messages.split_off(1),
                         user_message_ids,
                         checkpoint: context.checkpoint(),
@@ -3203,6 +3220,7 @@ pub async fn run_session(
             host.emit(Event::Text { text: answer.text.clone() });
             messages.push(Message::Assistant(answer));
             return Ok(TurnHistory {
+                current_unittest: None,
                 messages: messages.split_off(1), user_message_ids,
                 checkpoint: context.checkpoint(), mode: communication.mode(),
                 paused: false,
@@ -3231,6 +3249,7 @@ pub async fn run_session(
             host.emit(Event::Text { text: verified.text.clone() });
             messages.push(Message::Assistant(Reply { text: verified.text, ..Reply::default() }));
             return Ok(TurnHistory {
+                current_unittest: None,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),
@@ -3251,6 +3270,7 @@ pub async fn run_session(
             && !waiting_for_output
         {
             return Ok(TurnHistory {
+                current_unittest: None,
                 messages: messages.split_off(1),
                 user_message_ids,
                 checkpoint: context.checkpoint(),

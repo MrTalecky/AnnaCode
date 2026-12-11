@@ -54,7 +54,7 @@ export function pendingAuditTasks(entries: Entry[]) {
 
 export const codeAuditId = (turnId: string) => 'code-audit-' + turnId;
 
-const command = /^(?:npm|pnpm|yarn|bun|cargo|pytest|uv|python3?|go|make|dotnet|swift|xcodebuild|npx|git)\s+[^\r\n;&|<>]+$/u;
+const command = /^(?:npm|pnpm|yarn|bun|cargo|pytest|uv|python[\d.]*|go|make|dotnet|swift|xcodebuild|npx|git)\s+[^\r\n;&|<>]+$/u;
 
 function taskContract(tasks: string[]) {
   // Later explicit scope declarations replace earlier ones in the same task.
@@ -104,6 +104,10 @@ function checkRuns(steps: TraceStep[]) {
 export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], steps: TraceStep[]): CodeAuditReport {
   const { allow, checks } = taskContract(tasks);
   const runs = checkRuns(steps);
+  const currentUnittest = evidence.current_unittest?.trim().replace(/\s+/gu, ' ');
+  const matchesCurrentUnittest = (expected: string) =>
+    currentUnittest === expected || currentUnittest?.startsWith(expected + ' ') === true;
+  if (currentUnittest && !checks.some(matchesCurrentUnittest)) checks.push(currentUnittest);
   const contract: Contract = {
     baselineSha: '', goal: tasks.at(-1) ?? null, allow, deny: [],
     requiredChecks: [], budget: { maxToolCalls: 0, maxFilesChanged: 0, maxChurnPct: 0 }, thresholds: {},
@@ -130,6 +134,10 @@ export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], st
     rows.push({ label: 'File scope unverified', status: 'unknown', details: ['Declare a scope with “Allowed files: src/**” to compare it.'] });
   }
   for (const expected of checks) {
+    if (matchesCurrentUnittest(expected)) {
+      rows.push({ label: expected, status: 'confirmed', details: [`Passed on current files · ${currentUnittest}`] });
+      continue;
+    }
     // Match command boundaries before handing events to Blastcheck, which uses
     // substring matching. For example npm test:watch is not npm test.
     const matching = runs.filter(run => run.command === expected || run.command.startsWith(expected + ' '));
@@ -141,7 +149,8 @@ export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], st
       trajectory: { events, diagnostics: [], coverage: { totalLines: events.length, acceptedLines: events.length, rejectedLines: 0, hasStep: true, hasExitCode: events.every(event => event.exitCode !== undefined), hasTimestamps: false, hasStdoutTail: false, missingFields: [] } } }, [requiredChecksCheck]).results;
     const last = matching.at(-1);
     rows.push({
-      label: expected, status: last?.status === 'succeeded' && result.status === 'pass' ? 'confirmed'
+      label: expected, status: last?.status === 'succeeded' && result.status === 'pass'
+        ? (/\s-m\s+unittest(?:\s|$)/u.test(expected) ? 'observed' : 'confirmed')
         : result.status === 'fail' || last?.status === 'failed' ? 'issue' : 'unknown',
       details: last?.status === 'failed' ? [`Failed · ${last.command}`]
         : result.findings.length ? result.findings.map(finding => finding.message)

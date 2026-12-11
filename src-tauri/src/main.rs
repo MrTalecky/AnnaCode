@@ -1367,6 +1367,7 @@ async fn execute_turn(
         }
         let turn = if pending_question || session.provider.as_ref() == Some(&identity) {
             TurnHistory {
+                current_unittest: None,
                 messages: session.history.clone(),
                 checkpoint: session.context_checkpoint.clone(),
                 ..TurnHistory::default()
@@ -1595,7 +1596,9 @@ async fn execute_turn(
         } else {
             None
         };
-        Some(code_audit::Snapshot::compare(audit_baseline, after))
+        let mut evidence = code_audit::Snapshot::compare(audit_baseline, after);
+        evidence.current_unittest = result.as_ref().ok().and_then(|turn| turn.current_unittest.clone());
+        Some(evidence)
     } else {
         None
     };
@@ -2620,6 +2623,7 @@ mod tests {
                 "private-test-session",
                 provider.clone(),
                 Ok(TurnHistory {
+                    current_unittest: None,
                     messages: vec![Message::User(secret.into())],
                     checkpoint: Some(checkpoint),
                     ..TurnHistory::default()

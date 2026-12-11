@@ -149,6 +149,7 @@ export function runProjectScenario(project: string, id: string) {
 }
 
 export type CodeAuditEvidence = {
+  current_unittest?: string;
   coverage: 'complete' | 'partial' | 'unavailable';
   files: { path: string; change: 'added' | 'removed' | 'modified' }[];
   file_count: number;

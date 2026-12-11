@@ -1062,6 +1062,7 @@ mod tests {
                 "prepared",
                 ("local".into(), "fixture".into()),
                 Ok(TurnHistory {
+                    current_unittest: None,
                     mode: TaskMode::PrepareOnly,
                     ..exchange().into()
                 }),
@@ -1197,6 +1198,7 @@ mod tests {
                 "one",
                 ("local".into(), "fixture".into()),
                 Ok(TurnHistory {
+                    current_unittest: None,
                     user_message_ids: vec![(0, "a".repeat(32))],
                     ..exchange().into()
                 }),

@@ -6,6 +6,7 @@ use crate::{ToolCall, ToolStatus, Workspace, workspace::Check};
 pub(crate) struct Gate {
     paths: BTreeSet<String>,
     receipt: Option<u64>,
+    unittest_command: Option<String>,
     command_edits: bool,
     command_receipt: Option<String>,
     managed_version: Option<Option<String>>,
@@ -31,6 +32,7 @@ impl Gate {
         }
         self.task = Some(task.into());
         self.receipt = None;
+        self.unittest_command = None;
         self.command_receipt = None;
         self.retry_used = false;
         self.state = State::Missing;
@@ -46,6 +48,7 @@ impl Gate {
         if let Some(path) = path {
             self.paths.insert(path);
             self.receipt = None;
+            self.unittest_command = None;
             self.state = State::Missing;
         }
     }
@@ -53,6 +56,7 @@ impl Gate {
     pub fn command_changed(&mut self) {
         self.command_edits = true;
         self.receipt = None;
+        self.unittest_command = None;
         self.command_receipt = None;
         self.state = State::Missing;
     }
@@ -131,11 +135,26 @@ impl Gate {
             status == ToolStatus::Succeeded && successful_verification(call, output)
                 && workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) == Some(*fingerprint)
         });
+        self.unittest_command = self.receipt.and_then(|_| {
+            if verification_command(call) != Some(CheckKind::Unittest) {
+                return None;
+            }
+            let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
+            Some(std::iter::once(check.executable).chain(check.args).collect::<Vec<_>>().join(" "))
+        });
         self.state = match status {
             ToolStatus::PermissionDenied => State::Declined,
             ToolStatus::Succeeded => State::Unverified,
             _ => State::Failed,
         };
+    }
+
+    pub async fn current_unittest(&mut self, workspace: &Workspace, cancel: &tokio_util::sync::CancellationToken) -> Option<String> {
+        self.unittest_command.as_ref()?;
+        if self.needs_final_check(workspace, cancel).await {
+            return None;
+        }
+        self.unittest_command.clone()
     }
 
     pub fn needs_check(&self, workspace: &Workspace) -> bool {
@@ -268,8 +287,8 @@ mod tests {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
 
-    #[test]
-    fn unittest_receipt_confirms_only_the_tested_edit() {
+    #[tokio::test]
+    async fn unittest_receipt_confirms_only_the_tested_edit() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("totals.py");
         std::fs::write(&source, "return subtotal").unwrap();
@@ -296,9 +315,12 @@ mod tests {
         }
         gate.checked(&workspace, &check, after, ToolStatus::Succeeded,
             "exit status: 0\nRan 2 tests in 0.001s\n\nOK\n");
-        assert!(gate.confirmed(&workspace));
+        let cancel = tokio_util::sync::CancellationToken::new();
+        assert_eq!(gate.current_unittest(&workspace, &cancel).await.as_deref(),
+            Some("python3 -m unittest -v"));
         std::fs::write(&source, "return subtotal + fee + 1").unwrap();
         assert!(gate.needs_check(&workspace));
+        assert_eq!(gate.current_unittest(&workspace, &cancel).await, None);
     }
 
     #[test]
