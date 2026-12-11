@@ -16,7 +16,7 @@ impl Publication {
                 .is_some_and(|path| path.ends_with(".html") || path.ends_with(".htm"))
         };
         let publishes = match call.name.as_str() {
-            crate::preview::START => true,
+            crate::preview::START | crate::web_artifact::TOOL => true,
             "write_artifact" => output_path("name"),
             "present_artifact" => output_path("path"),
             _ => false,

@@ -73,6 +73,13 @@ export function updateBrowserSurface(surface: LiveBrowserSurface | null) {
   return invokeBrowser('live_browser_surface', { surface });
 }
 
+export function updateInteractiveArtifact(
+  surface: { id: string; html?: string; frame: LiveBrowserSurface['frame'] } | null,
+  close?: string,
+) {
+  return invokeBrowser('interactive_artifact_surface', { surface, close });
+}
+
 export function actOnBrowser(id: string, action: LiveBrowserAction) {
   return invokeBrowser('live_browser_action', { id, action });
 }
@@ -614,6 +621,7 @@ export type EditableDocument = {
 
 export type ArtifactPreview = { revision?: string } & (
   | { kind: 'text'; content: string; format: string }
+  | { kind: 'interactive_app'; content: string }
   | { kind: 'table'; sheets: { name: string; rows: string[][] }[]; truncated: boolean }
   | { kind: 'document'; paragraphs: { text: string; heading: number }[] }
   | { kind: 'editable_document'; document: EditableDocument; read_only: boolean }

@@ -124,6 +124,17 @@ impl Workspace {
         self.write_verified_artifact(name, content.as_bytes(), method, host)
     }
 
+    pub(crate) fn write_web_artifact(
+        &self, name: &str, content: &str, host: &impl Host,
+    ) -> Result<(), String> {
+        if !valid_file_name(name) || !name.ends_with(".webapp.html") || content.is_empty()
+            || content.len() > crate::MAX_WEB_ARTIFACT_BYTES
+        {
+            return Err("Invalid Web Artifacts Builder output.".into());
+        }
+        self.write_verified_artifact(name, content.as_bytes(), ArtifactCheckMethod::ReadBack, host)
+    }
+
     pub(crate) fn write_docx(
         &self,
         name: &str,
@@ -248,6 +259,7 @@ pub(crate) fn validate_text_artifact(name: &str, content: &str) -> Result<(), St
         .is_some_and(text_format);
     if !valid_file_name(name)
         || !allowed_extension
+        || name.to_ascii_lowercase().ends_with(".webapp.html")
         || content.len() > 64 * 1024
         || content.contains('\0')
     {

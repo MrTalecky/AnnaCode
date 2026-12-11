@@ -24,5 +24,5 @@
       "requireSignedVersion": true
     }
   },
-  "bundle": { "active": true, "resources": ["resources/voice/*", "../ui/vendor/blastcheck/LICENSE", "../ui/vendor/blastcheck/SOURCE.md", "../crates/harness-core/prompts/frontend-design/LICENSE.txt", "../crates/harness-core/prompts/frontend-design/SOURCE.md"], "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
+  "bundle": { "active": true, "resources": ["resources/voice/*", "../ui/vendor/blastcheck/LICENSE", "../ui/vendor/blastcheck/SOURCE.md", "../crates/harness-core/prompts/frontend-design/LICENSE.txt", "../crates/harness-core/prompts/frontend-design/SOURCE.md", "../scripts/web-artifact.sh", "../scripts/validate-web-artifact.cjs", "../scripts/vendor/web-artifacts-builder/**/*"], "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
 }

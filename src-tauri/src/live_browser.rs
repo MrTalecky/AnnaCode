@@ -17,6 +17,44 @@ pub(crate) struct BrowserSurface {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct InteractiveSurface {
+    id: String,
+    html: Option<String>,
+    frame: BrowserFrame,
+}
+
+#[tauri::command]
+pub(crate) async fn interactive_artifact_surface(
+    window: WebviewWindow,
+    surface: Option<InteractiveSurface>,
+    close: Option<String>,
+) -> Result<Option<BrowserStatus>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if surface.as_ref().and_then(|surface| surface.html.as_ref())
+            .is_some_and(|html| html.len() > harness_core::MAX_WEB_ARTIFACT_BYTES)
+        {
+            return Err("The interactive artifact is too large.".into());
+        }
+        native::on_main(&window, true, move |parent, browser| {
+            if let Some(id) = close {
+                return browser.perform(&id, BrowserAction::Close);
+            }
+            let (surface, html) = surface.map(|item| (
+                Some(BrowserSurface { id: item.id, initial_url: None, frame: item.frame }),
+                item.html,
+            )).unwrap_or_default();
+            browser.show(parent, surface, true, html)
+        }).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, surface, close);
+        Err("Interactive artifact preview is available on macOS.".into())
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum BrowserAction {
     Navigate { url: String },
@@ -45,8 +83,8 @@ pub(crate) async fn live_browser_surface(
 ) -> Result<Option<BrowserStatus>, String> {
     #[cfg(target_os = "macos")]
     {
-        native::on_main(&window, move |parent, browser| {
-            browser.show(parent, surface)
+        native::on_main(&window, false, move |parent, browser| {
+            browser.show(parent, surface, false, None)
         })
         .await
     }
@@ -65,7 +103,7 @@ pub(crate) async fn live_browser_action(
 ) -> Result<Option<BrowserStatus>, String> {
     #[cfg(target_os = "macos")]
     {
-        native::on_main(&window, move |_, browser| browser.perform(&id, action)).await
+        native::on_main(&window, false, move |_, browser| browser.perform(&id, action)).await
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -107,10 +145,12 @@ mod native {
 
     thread_local! {
         static BROWSER: RefCell<Browser> = RefCell::new(Browser::default());
+        static ARTIFACT: RefCell<Browser> = RefCell::new(Browser::default());
     }
 
     #[derive(Default)]
     struct NavigationState {
+        offline: bool,
         error: RefCell<Option<String>>,
         new_tab: RefCell<Option<String>>,
     }
@@ -132,6 +172,13 @@ mod native {
                 complete: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
             ) {
                 let request = unsafe { action.request() };
+                if self.ivars().offline {
+                    let allowed = unsafe { action.targetFrame() }.is_some()
+                        && request.URL().and_then(|url| url.absoluteString())
+                            .is_some_and(|url| matches!(url.to_string().split('#').next(), Some("about:blank")));
+                    complete.call((if allowed { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+                    return;
+                }
                 let url = request
                     .URL()
                     .and_then(|url| url.absoluteString())
@@ -167,9 +214,9 @@ mod native {
     );
 
     impl PageNavigation {
-        fn new(thread: MainThreadMarker) -> Retained<Self> {
+        fn new(thread: MainThreadMarker, offline: bool) -> Retained<Self> {
             let this: Allocated<Self> = Self::alloc(thread);
-            let this = this.set_ivars(NavigationState::default());
+            let this = this.set_ivars(NavigationState { offline, ..Default::default() });
             unsafe { msg_send![super(this), init] }
         }
 
@@ -189,7 +236,7 @@ mod native {
     }
 
     impl Tab {
-        fn new(host_view: &NSView, frame: NSRect) -> Self {
+        fn new(host_view: &NSView, frame: NSRect, offline: bool) -> Self {
             let thread = MainThreadMarker::new().expect("WebKit is hosted on the main thread");
             let configuration = unsafe { WKWebViewConfiguration::new(thread) };
             // Use an independent, in-memory website store with no Tauri scripts or handlers.
@@ -207,10 +254,17 @@ mod native {
                     &configuration,
                 )
             };
-            let navigation = PageNavigation::new(thread);
+            let navigation = PageNavigation::new(thread, offline);
             unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*navigation))) };
             host_view.addSubview(&view);
             Self { view, navigation }
+        }
+
+        fn load_artifact(&self, html: &str) {
+            // The navigation delegate also rejects external navigations and popup requests.
+            let policy = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'\">";
+            let page = NSString::from_str(&format!("{policy}{html}"));
+            unsafe { self.view.loadHTMLString_baseURL(&page, None) };
         }
 
         fn navigate(&self, value: &str) -> Result<(), String> {
@@ -266,6 +320,8 @@ mod native {
             &mut self,
             parent: &WKWebView,
             surface: Option<BrowserSurface>,
+            offline: bool,
+            html: Option<String>,
         ) -> Result<Option<BrowserStatus>, String> {
             let host_view = unsafe { parent.superview() }
                 .ok_or("The browser is not attached to its main window.")?;
@@ -293,8 +349,11 @@ mod native {
                 if self.tabs.len() >= 40 {
                     return Err("Close another browser tab first.".into());
                 }
-                let tab = Tab::new(&host_view, frame);
-                if let Some(url) = &surface.initial_url {
+                let app = if offline { Some(html.as_deref().ok_or("The interactive artifact has no content.")?) } else { None };
+                let tab = Tab::new(&host_view, frame, offline);
+                if let Some(app) = app {
+                    tab.load_artifact(app);
+                } else if let Some(url) = &surface.initial_url {
                     tab.navigate(url)?;
                 }
                 self.tabs.insert(surface.id.clone(), tab);
@@ -375,6 +434,7 @@ mod native {
 
     pub(super) async fn on_main<T: Send + 'static>(
         window: &WebviewWindow,
+        offline: bool,
         action: impl FnOnce(&WKWebView, &mut Browser) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
         let (send, receive) = tokio::sync::oneshot::channel();
@@ -382,7 +442,8 @@ mod native {
             .with_webview(move |platform| {
                 // The Tauri window owns this native view and dispatches onto its UI thread.
                 let parent = unsafe { &*platform.inner().cast::<WKWebView>() };
-                let result = BROWSER.with(|browser| action(parent, &mut browser.borrow_mut()));
+                let surface = if offline { &ARTIFACT } else { &BROWSER };
+                let result = surface.with(|browser| action(parent, &mut browser.borrow_mut()));
                 let _ = send.send(result);
             })
             .map_err(|error| error.to_string())?;

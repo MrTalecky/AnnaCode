@@ -686,6 +686,7 @@ pub enum Preview {
         content: String,
         format: String,
     },
+    InteractiveApp { content: String },
     Table {
         sheets: Vec<Sheet>,
         truncated: bool,
@@ -805,7 +806,10 @@ fn preview(file: &Path, read_only: bool) -> Result<Preview, String> {
         "mov" => Some("video/quicktime"),
         _ => None,
     };
-    let limit = if media.is_some() {
+    let interactive = file.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(".webapp.html"));
+    let limit = if interactive {
+        harness_core::MAX_WEB_ARTIFACT_BYTES as u64
+    } else if media.is_some() {
         12 * 1024 * 1024
     } else if matches!(ext.as_str(), "xlsx" | "docx" | "pptx" | "pdf") {
         8 * 1024 * 1024
@@ -838,6 +842,9 @@ fn preview(file: &Path, read_only: bool) -> Result<Preview, String> {
         });
     }
     match ext.as_str() {
+        "html" if interactive => Ok(Preview::InteractiveApp {
+            content: String::from_utf8(bytes).map_err(|_| "This preview requires UTF-8 text.")?,
+        }),
         "xlsx" => spreadsheet(bytes),
         "pptx" => {
             let paragraphs = harness_core::presentation_text(&bytes)?.into_iter().flat_map(|slide| {

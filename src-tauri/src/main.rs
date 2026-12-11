@@ -10,6 +10,7 @@ mod incognito;
 mod library;
 mod preview_browser;
 mod live_browser;
+mod web_artifacts;
 mod preview_feedback;
 mod preview_scenario;
 mod project_context;
@@ -147,6 +148,7 @@ struct AppState {
     previews: dev_preview::DevPreviews,
     scenarios: scenario_library::ScenarioLibrary,
     project_processes: harness_core::ProjectProcesses,
+    web_artifact_builder: Option<PathBuf>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -205,6 +207,7 @@ impl AppState {
             model_profiles,
             worker: false,
             recovery_directory: None,
+            web_artifact_builder: None,
             store: Mutex::new(store),
             extensions_revision: Mutex::default(),
             incognito: incognito::Incognito::default(),
@@ -405,6 +408,18 @@ impl Host for DesktopHost<'_> {
         tauri_plugin_opener::open_path(folder.path(), Some("Finder")).map_err(|e| e.to_string())?;
         Ok(format!("Opened {} in Finder.", folder.path().display()))
     }
+    fn web_artifacts_available(&self) -> bool {
+        cfg!(target_os = "macos") && self.session.is_some_and(|(state, _)| {
+            !state.worker && state.web_artifact_builder.is_some()
+        })
+    }
+
+    async fn build_web_artifact(&self, source: &str) -> Result<String, String> {
+        let script = self.session.and_then(|(state, _)| state.web_artifact_builder.as_deref())
+            .ok_or("Web Artifacts Builder was not installed.")?;
+        web_artifacts::build(script, source).await
+    }
+
     fn chat_cards_available(&self) -> bool {
         true
     }
@@ -1953,6 +1968,9 @@ fn main() {
             let directory = app.path().app_data_dir()?;
             let mut state = AppState::load(directory.join("sessions.json"))?;
             state.project_processes = harness_core::ProjectProcesses::desktop(directory.join("project-commands"));
+            state.web_artifact_builder = app.path()
+                .resolve("_up_/scripts/web-artifact.sh", tauri::path::BaseDirectory::Resource)
+                .ok().filter(|path| path.is_file());
             app.manage(state);
             app.manage(project_console::Terminals::default());
             app.manage(workspace_window::DockWindow::default());
@@ -2058,6 +2076,7 @@ fn main() {
             preview_feedback::capture_preview_feedback,
             preview_feedback::attach_preview_feedback,
             live_browser::live_browser_surface,
+            live_browser::interactive_artifact_surface,
             live_browser::live_browser_action,
             worktree_diff,
             read_diff_source,

@@ -7,6 +7,7 @@ import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { MarkdownReply } from './markdown-reply';
 import { EditableDocumentView } from './editable-document';
+import { InteractiveArtifact } from './interactive-artifact';
 import { ArtifactPdfPreview } from './project-preview';
 
 function artifactExtension(path: string) {
@@ -16,6 +17,7 @@ function artifactExtension(path: string) {
 function artifactLabel(file: Artifact) {
   const name = folderName(file.path);
   const extension = artifactExtension(name);
+  if (name.endsWith('.webapp.html')) return { name: name.replace(/\.webapp\.html$/, ''), extension: '', detail: 'Interactive app', Icon: Braces };
   if (extension === 'docs') return { name: name.replace(/\.docs$/i, ''), extension: '', detail: 'Editable document', Icon: FileText };
   if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) return { name, extension, detail: 'Image', Icon: ImageIcon };
   if (['htm', 'html'].includes(extension)) return { name, extension, detail: 'Web prototype', Icon: Braces };
@@ -189,7 +191,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
         <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" title="Artifact actions" aria-label="Artifact actions"><Ellipsis size={18} /></Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" sideOffset={6}>
           <DropdownMenu.Item className="chat-context-item" onSelect={() => action(async () => { await exportArtifact(file); })}><Download size={15} />{editable ? 'Download Markdown' : 'Save a copy'}</DropdownMenu.Item>
-          {!editable && <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => openArtifact(file))}><ExternalLink size={15} />{html ? 'Open in system browser' : 'Open original'}</DropdownMenu.Item>}
+          {!editable && preview?.kind !== 'interactive_app' && <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => openArtifact(file))}><ExternalLink size={15} />{html ? 'Open in system browser' : 'Open original'}</DropdownMenu.Item>}
           {officeEditors.map(([id, label]) => <DropdownMenu.Item key={id} disabled={!preview?.revision} className="chat-context-item" onSelect={() => action(async () => {
             if (!preview?.revision) return;
             setDelivery(undefined);
@@ -216,6 +218,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
     {!preview ? !loadError && <p className="subtle preview-message" role="status">Loading preview…</p>
       : preview.kind === 'unavailable' ? <p className="subtle preview-message">{preview.message}</p>
       : preview.kind === 'table' ? <TablePreview key={revision} {...preview} />
+      : preview.kind === 'interactive_app' ? <InteractiveArtifact key={revision} html={preview.content} visible={visible} />
       : preview.kind === 'pdf' ? <ArtifactPdfPreview data={preview.data} />
       : preview.kind === 'media' ? <MediaPreview mediaType={preview.media_type} data={preview.data} name={name} />
       : preview.kind === 'editable_document' ? <EditableDocumentView file={file} document={preview.document} readOnly={preview.read_only}

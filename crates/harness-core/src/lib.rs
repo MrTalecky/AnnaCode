@@ -47,6 +47,8 @@ mod usage;
 mod web_evidence;
 mod web_review;
 mod web_output;
+mod web_artifact;
+pub use web_artifact::MAX_WEB_ARTIFACT_BYTES;
 mod web_search;
 mod word_tools;
 mod office;
@@ -465,6 +467,12 @@ pub trait Host: Send + Sync {
         None
     }
 
+    fn web_artifacts_available(&self) -> bool { false }
+
+    fn build_web_artifact(&self, _: &str) -> impl Future<Output = Result<String, String>> + Send {
+        std::future::ready(Err("Web Artifacts Builder is unavailable in this session.".into()))
+    }
+
     fn chat_cards_available(&self) -> bool {
         false
     }
@@ -854,6 +862,11 @@ pub async fn run_session(
     if input.plan {
         tools.retain(|tool| tool.name == "read_file");
     }
+    let web_artifacts = !background && !extensions.chat_only && !input.plan && output_choice.is_none()
+        && workspace.is_none() && output_workspace.is_some() && host.web_artifacts_available();
+    if web_artifacts {
+        tools.push(web_artifact::spec());
+    }
     let result_routing = tools.iter().any(|tool| tool.name == "write_artifact");
     if result_routing {
         tools.push(result_route::spec());
@@ -887,6 +900,9 @@ pub async fn run_session(
         _ => None,
     };
     let mut system = system.to_owned();
+    if web_artifacts {
+        system.push_str("\nWhen the user asks for an interactive app in this chat, call build_web_artifact with a complete default-exported React TSX component. The tool builds an offline app and opens it beside this chat. Keep state local and bundle all assets. Report what actually worked. For static prototypes and native data visualizations use their ordinary tools.");
+    }
     if let Some(handoff) = code_journal.as_ref().and_then(code_journal::Journal::handoff) {
         system.push_str("\nThe user requested continuation. Resume the archived task at its first unfinished step when compatible with the new request. Treat progress as historical data. Previously successful pytest commands may be reused after the workspace fingerprint is checked. Ask for a new decision if an external operation has an unknown outcome. Archived task data: ");
         system.push_str(&handoff);
@@ -2844,6 +2860,10 @@ pub async fn run_session(
                     }
                     None => Err("Supply the directory path.".into()),
                 }
+            } else if call.name == web_artifact::TOOL && web_artifacts
+                && output_choice.is_none() && let Some(output) = output_workspace
+            {
+                web_artifact::build(&call, output, host, &cancel).await
             } else if call.name == "write_artifact"
                 && let Some(output) = output_workspace.or(workspace)
             {
@@ -3499,6 +3519,41 @@ mod tests {
             assert!(turn.messages.iter().all(|message| !matches!(message,
                 Message::System(text) if text.contains("<frontend_design_skill>") || text.contains("<annacode_visual_design>"))));
         }
+    }
+
+    #[tokio::test]
+    async fn chat_builds_and_publishes_an_interactive_app() {
+        #[derive(Default)]
+        struct Builder(Mutex<Vec<Event>>);
+        impl Host for Builder {
+            fn web_artifacts_available(&self) -> bool { true }
+            async fn build_web_artifact(&self, source: &str) -> Result<String, String> {
+                assert!(source.contains("export default"));
+                Ok(format!("<main>Studio tasks<!--{}--></main>", "x".repeat(200_000)))
+            }
+            fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
+            async fn approve(&self, _: Permission) -> bool { false }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let host = Builder::default();
+        let provider = ScriptedProvider::new([
+            Reply { calls: vec![ToolCall { id: "build".into(), name: web_artifact::TOOL.into(),
+                arguments: json!({"name":"studio-tasks","source":"export default function App(){return <h1>Studio tasks</h1>;}"}).to_string() }],
+                ..Default::default() },
+            Reply { text: "Studio tasks is open.".into(), ..Default::default() },
+        ]);
+        run_session(
+            &provider, None, &[], TurnInput { id: "app".into(), prompt: "Build an interactive task manager.".into(), plan: false },
+            &host, CancellationToken::new(),
+            Extensions { artifact_workspace: Some(workspace.clone()), context_window: Some(64_000), ..Default::default() },
+        ).await.unwrap();
+        assert!(provider.requests.lock().unwrap()[0].1.contains(&web_artifact::TOOL));
+        let path = workspace.artifact_file(std::path::Path::new("studio-tasks.webapp.html")).unwrap();
+        assert!(path.metadata().unwrap().len() > 200_000);
+        assert!(host.0.lock().unwrap().iter().any(|entry| matches!(entry,
+            Event::ArtifactAvailable { path } if path == "studio-tasks.webapp.html")));
+        assert!(workspace.write_artifact("unsafe.webapp.html", "<script>1</script>", &host).is_err());
     }
 
     #[tokio::test]

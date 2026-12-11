@@ -4,7 +4,7 @@ import { actOnBrowser, openMessageLink, updateBrowserSurface, type LiveBrowserAc
 import type { LiveBrowserTab } from './browser-pages';
 import { Button } from './arc/button/button';
 
-const overlays = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [role="dialog"][aria-modal="true"], [data-dock-moving]';
+export const nativeViewOverlays = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [role="dialog"][aria-modal="true"], [data-dock-moving]';
 
 function typedAddress(input: string) {
   const value = input.trim();
@@ -55,7 +55,7 @@ export function LiveBrowserPanel({ tab, focusAddress, onClose, onTabStatus, onNe
     function sync() {
       if (!active || inFlight) return;
       const { x, y, width, height } = element!.getBoundingClientRect();
-      const visible = width >= 4 && height >= 4 && !document.hidden && !document.querySelector(overlays);
+      const visible = width >= 4 && height >= 4 && !document.hidden && !document.querySelector(nativeViewOverlays);
       if (!visible && covered) return;
       covered = !visible;
       inFlight = true;
