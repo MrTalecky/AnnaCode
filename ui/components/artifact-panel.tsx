@@ -1,8 +1,9 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, Minimize2, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
+import { AppWindow, BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, Minimize2, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { copyText, exportArtifact, openArtifact, openArtifactInEditor, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
+import { copyText, exportArtifact, installArtifactApp, liveBrowserAvailable, openArtifact, openArtifactInEditor, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
 import { folderName } from '../sessions';
+import { Dialog, DialogContent } from './arc/dialog/dialog';
 import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { MarkdownReply } from './markdown-reply';
@@ -204,6 +205,29 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
   }
 
   const reload = () => setRevision(value => value + 1);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState('');
+  const [installed, setInstalled] = useState<{ file: string; path: string; launch_error: string | null }>();
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const cancelInstall = useRef<HTMLButtonElement>(null);
+  const installAvailable = preview?.kind === 'interactive_app' && liveBrowserAvailable();
+  const installedApp = installed?.file === fileIdentity ? installed : undefined;
+  async function installApp() {
+    if (installing) return;
+    setInstalling(true);
+    setInstallError('');
+    try {
+      const result = await installArtifactApp(file);
+      setInstalled({ ...result, file: fileIdentity });
+      setInstallOpen(false);
+    } catch (problem) {
+      setInstallError(String(problem));
+    } finally {
+      setInstalling(false);
+    }
+  }
+
   const saveLabel = editable ? 'Download Markdown' : 'Save a copy';
 
   return <aside ref={panel} hidden={!visible} tabIndex={-1} aria-label="Artifact preview" className="changes-panel artifact-panel tab-reveal" data-expanded={expanded || undefined}>
@@ -221,8 +245,12 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
       {preview?.kind === 'interactive_app' && <Button size="sm" variant="ghost" title="Refine in chat"
         aria-label="Refine in chat" onClick={() => onRefine(file)}><MessageSquare size={16} /></Button>}
       <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" title="Artifact actions" aria-label="Artifact actions"><Ellipsis size={18} /></Button></DropdownMenu.Trigger>
+        <DropdownMenu.Trigger asChild><Button ref={actionsTrigger} size="sm" variant="ghost" title="Artifact actions" aria-label="Artifact actions"><Ellipsis size={18} /></Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" sideOffset={6}>
+          {installAvailable && <DropdownMenu.Item className="chat-context-item" onSelect={() => {
+            setInstallError('');
+            setInstallOpen(true);
+          }}><AppWindow size={15} />Install as app…</DropdownMenu.Item>}
           <DropdownMenu.Item className="chat-context-item" disabled={saveState === 'saving'} onSelect={() => void saveCopy()}><Download size={15} />{saveLabel}</DropdownMenu.Item>
           {!editable && preview?.kind !== 'interactive_app' && <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => openArtifact(file))}><ExternalLink size={15} />{html ? 'Open in system browser' : 'Open original'}</DropdownMenu.Item>}
           {officeEditors.map(([id, label]) => <DropdownMenu.Item key={id} disabled={!preview?.revision} className="chat-context-item" onSelect={() => action(async () => {
@@ -240,6 +268,24 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
       </Button>
       <Button size="sm" variant="ghost" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={17} /></Button>
     </header>
+    <Dialog open={installOpen} onOpenChange={open => { if (!installing) setInstallOpen(open); }}>
+      <DialogContent title="Install as a Mac app?" description={`“${name}” gets its own window and icon in your Applications folder.`}
+        onOpenAutoFocus={event => { event.preventDefault(); cancelInstall.current?.focus(); }}
+        onCloseAutoFocus={event => { event.preventDefault(); actionsTrigger.current?.focus(); }}
+        onEscapeKeyDown={event => { if (installing) event.preventDefault(); }}>
+        <p className="subtle">The app runs offline. It has no access to your files, network, or AnnaCode tools. This installs a copy of the current version.</p>
+        {installError && <p className="activity-error" role="alert">{installError}</p>}
+        <div className="dialog-actions">
+          <Button ref={cancelInstall} variant="secondary" disabled={installing} onClick={() => setInstallOpen(false)}>Cancel</Button>
+          <Button disabled={installing} onClick={() => void installApp()}>{installing ? 'Installing…' : 'Install and open'}</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+    {installedApp && <div className="artifact-feedback" role="status">
+      <BadgeCheck size={16} aria-hidden="true" />
+      <div><strong>App installed</strong><small>{installedApp.path}</small>
+        {installedApp.launch_error && <small>{installedApp.launch_error}</small>}</div>
+    </div>}
     {delivery?.file === fileIdentity && <p className="artifact-announcement" role="status">
       Sent to {delivery.editor} · <code title={delivery.revision}>SHA-256 {delivery.revision.slice(0, 12)}</code>
     </p>}

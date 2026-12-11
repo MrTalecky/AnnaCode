@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
+pub(crate) const ARTIFACT_CSP: &str = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'\">";
+
 #[derive(Deserialize)]
 pub(crate) struct BrowserFrame {
     x: f64,
@@ -262,8 +264,7 @@ mod native {
 
         fn load_artifact(&self, html: &str) {
             // The navigation delegate also rejects external navigations and popup requests.
-            let policy = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'\">";
-            let page = NSString::from_str(&format!("{policy}{html}"));
+            let page = NSString::from_str(&format!("{}{html}", super::ARTIFACT_CSP));
             unsafe { self.view.loadHTMLString_baseURL(&page, None) };
         }
 

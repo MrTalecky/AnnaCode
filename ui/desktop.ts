@@ -730,3 +730,10 @@ export function runOptimizationPilot() {
 export function applyOptimizationPilot(sessionId: string, runId: string) {
   return invoke<void>('apply_optimization_pilot', { sessionId, runId });
 }
+
+export function installArtifactApp(file: Artifact) {
+  return invoke<{ path: string; launch_error: string | null }>('install_artifact_app', {
+    project: file.project,
+    path: file.path,
+  });
+}

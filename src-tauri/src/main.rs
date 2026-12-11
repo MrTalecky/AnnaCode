@@ -11,6 +11,7 @@ mod library;
 mod preview_browser;
 mod live_browser;
 mod web_artifacts;
+mod artifact_app;
 mod preview_feedback;
 mod preview_scenario;
 mod project_context;
@@ -2103,6 +2104,7 @@ fn main() {
             library::preview_artifact,
             library::save_document,
             library::export_artifact,
+            artifact_app::install_artifact_app,
             library::copy_text,
             library::export_conversation,
             library::export_visual,
