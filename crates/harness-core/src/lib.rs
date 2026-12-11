@@ -1174,7 +1174,7 @@ pub async fn run_session(
     let mut review_repairs = independent_review::Repairs::default();
     let mut pending_review = None::<(String, independent_review::ReviewOutcome)>;
     let mut review_baseline = None;
-    let mut review_baseline_attempted = false;
+    let mut review_baseline_for = None;
     let mut check_before_final = false;
     let mut section_requests = 24;
     let mut pause_after_empty_reply = false;
@@ -1326,6 +1326,13 @@ pub async fn run_session(
 
         review_requested |= independent_review::requested(latest_user);
         let review_required = communication.independent_review() || review_requested;
+        if review_required && review_baseline_for.as_ref() != Some(&current_input) {
+            review_baseline_for = Some(current_input.clone());
+            review_baseline = match workspace {
+                Some(workspace) => workspace.review_snapshot(&cancel).await,
+                None => None,
+            };
+        }
         let attachments_in_history = communication::refers_to_attachment(latest_user).then(|| {
             messages.iter().any(|message| matches!(message,
                 Message::UserWithFiles { files, .. } if !files.is_empty()))
@@ -2475,13 +2482,6 @@ pub async fn run_session(
                     .await?,
                 );
                 continue;
-            }
-            if review_required && permitted && schema_sent && question_error.is_none()
-                && call.name == "replace_text" && !review_baseline_attempted
-                && let Some(workspace) = workspace
-            {
-                review_baseline_attempted = true;
-                review_baseline = workspace.review_snapshot(&cancel).await;
             }
             host.emit(Event::ToolStarted {
                 id: call.id.clone(),
@@ -5304,6 +5304,34 @@ exit 7
             assert!(host.0.lock().unwrap().iter().any(|event| matches!(event,
                 Event::Text { text } if *text == reply.text)));
         }
+    }
+
+    #[tokio::test]
+    async fn readonly_review_receives_a_pre_turn_snapshot() {
+        struct ReadReview;
+        impl Provider for ReadReview {
+            async fn complete(&self, messages: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                if matches!(messages.first(), Some(Message::System(text)) if text.starts_with("You are the independent verifier.")) {
+                    let Some(Message::User(packet)) = messages.get(1) else { panic!("Missing packet") };
+                    let packet: Value = serde_json::from_str(packet).unwrap();
+                    assert_eq!(packet["workspace_changes"]["count"], 0);
+                    assert_eq!(packet["workspace_changes"]["truncated"], false);
+                    assert!(packet["successful_check"].is_null());
+                    Ok(Reply { text: r#"{"status":"passed","task_status":"passed","summary":"BLUE confirmed. No file contents changed in the bounded snapshot."}"#.into(), ..Default::default() })
+                } else {
+                    Ok(Reply { text: "result.txt contains BLUE.".into(), ..Default::default() })
+                }
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("result.txt"), "BLUE").unwrap();
+        let workspace = Workspace::open(directory.path()).unwrap();
+        let trace = ReviewTrace::default();
+        run_session(&ReadReview, Some(&workspace), &[],
+            TurnInput { id: "readonly-review".into(), prompt: "/review Read result.txt and report its value. Do not change files.".into(), plan: false },
+            &trace, CancellationToken::new(), Extensions::default()).await.unwrap();
+        assert!(trace.0.lock().unwrap().iter().any(|event| matches!(event,
+            Event::IndependentReviewFinished { verdict: ReviewVerdict::Passed, .. })));
     }
 
     #[tokio::test]
