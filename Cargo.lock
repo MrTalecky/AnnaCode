@@ -95,6 +95,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "harness-core",
+ "image",
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",

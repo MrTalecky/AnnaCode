@@ -1878,17 +1878,20 @@ try {
       await main.getByRole('heading',{name:'Artifacts',exact:true}).waitFor();
       const card=main.getByRole('button',{name:'Preview release-notes.md'});
       await card.waitFor();
+      await main.getByRole('button',{name:'Show as grid'}).click();
       await card.locator('.artifact-thumbnail-paper').getByText(/Release checklist/).waitFor();
       assert.equal(await main.getByText('/tmp/missing-project',{exact:false}).isVisible(),false);
       await main.getByText('Show details').click();
       await main.getByText('/tmp/missing-project: No such file or directory',{exact:true}).waitFor();
-      await main.getByRole('button',{name:'Filter artifacts'}).click();
-      await main.getByRole('combobox',{name:'Artifact type'}).selectOption('Images');
-      await main.getByText('No matching artifacts').waitFor();
-      await main.getByRole('combobox',{name:'Artifact type'}).selectOption('');
+      for (const type of ['Images','Any']) {
+        await main.getByRole('button',{name:'Filter artifacts'}).click();
+        await page.getByRole('menuitem',{name:/Type/}).click();
+        await page.getByRole('menuitemradio',{name:type,exact:true}).click();
+        if(type==='Images') await main.getByText('No matching artifacts').waitFor();
+      }
       await main.getByRole('button',{name:'Show as list'}).click();
       assert.equal(await card.locator('.artifact-thumbnail').count(),0);
-      await main.getByRole('button',{name:/^Document Start a draft$/}).click();
+      await main.getByRole('button',{name:'Docs',exact:true}).click();
       const outputFormat = page.locator('button[aria-label="Output format: Docs"]');
       const idleBackground = await outputFormat.evaluate(button => getComputedStyle(button).backgroundColor);
       await outputFormat.click();

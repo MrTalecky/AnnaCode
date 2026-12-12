@@ -1,3 +1,4 @@
+import { SidebarFilterOptions } from './components/filter-options';
 import { CodeAuditCard } from './components/code-audit-card';
 import { InlineName } from './components/inline-name';
 import type { ProjectActivity } from './components/project-catalog';
@@ -91,29 +92,6 @@ function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { co
     </Menu.Item>}
     <Menu.Item className="chat-context-item" data-danger disabled={busy} onSelect={() => onAction('delete')}><Trash2 size={15} aria-hidden="true" />Delete</Menu.Item>
   </>;
-}
-
-function SidebarFilterOptions({ label, value, options, onChange }: {
-  label: string;
-  value: string;
-  options: ReadonlyArray<readonly [string, string]>;
-  onChange: (value: string) => void;
-}) {
-  return <DropdownMenu.Sub>
-    <DropdownMenu.SubTrigger className="chat-context-item sidebar-filter-option">
-      <span>{label}</span><small>{options.find(([key]) => key === value)?.[1]}</small>
-      <ChevronRight size={13} aria-hidden="true"/>
-    </DropdownMenu.SubTrigger>
-    <DropdownMenu.Portal>
-      <DropdownMenu.SubContent className="chat-context sidebar-menu" collisionPadding={8} sideOffset={6}>
-        <DropdownMenu.RadioGroup value={value} onValueChange={onChange}>
-          {options.map(([key, text]) => <DropdownMenu.RadioItem className="chat-context-item sidebar-filter-radio" key={key} value={key}>
-            {text}<DropdownMenu.ItemIndicator><Check size={14} aria-hidden="true"/></DropdownMenu.ItemIndicator>
-          </DropdownMenu.RadioItem>)}
-        </DropdownMenu.RadioGroup>
-      </DropdownMenu.SubContent>
-    </DropdownMenu.Portal>
-  </DropdownMenu.Sub>;
 }
 
 function ConversationRow({ chat, selected, status, question, data, onSelect, onAction }: {

@@ -38,6 +38,8 @@ pub(crate) async fn interactive_artifact_surface(
         {
             return Err("The interactive artifact is too large.".into());
         }
+        use tauri::Manager;
+        let app = window.app_handle().clone();
         native::on_main(&window, true, move |parent, browser| {
             if let Some(id) = close {
                 return browser.perform(&id, BrowserAction::Close);
@@ -46,7 +48,7 @@ pub(crate) async fn interactive_artifact_surface(
                 Some(BrowserSurface { id: item.id, initial_url: None, frame: item.frame }),
                 item.html,
             )).unwrap_or_default();
-            browser.show(parent, surface, true, html)
+            browser.show(parent, surface, Some(app), html)
         }).await
     }
     #[cfg(not(target_os = "macos"))]
@@ -86,7 +88,7 @@ pub(crate) async fn live_browser_surface(
     #[cfg(target_os = "macos")]
     {
         native::on_main(&window, false, move |parent, browser| {
-            browser.show(parent, surface, false, None)
+            browser.show(parent, surface, None, None)
         })
         .await
     }
@@ -145,6 +147,41 @@ mod native {
     };
     use std::{cell::RefCell, collections::HashMap, time::Duration};
 
+    fn save_canvas(app: tauri::AppHandle, data: String) {
+        use base64::Engine;
+        use tauri_plugin_dialog::DialogExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static SAVING: AtomicBool = AtomicBool::new(false);
+        if SAVING.swap(true, Ordering::AcqRel) { return; }
+        tauri::async_runtime::spawn_blocking(move || {
+            // Validate and re-encode only pixels. Never accept a path from the page.
+            let save = || -> Result<(), String> {
+                let bytes = base64::engine::general_purpose::STANDARD.decode(data)
+                    .map_err(|e| e.to_string())?;
+                let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+                let mut limits = image::Limits::default();
+                limits.max_image_width = Some(8192);
+                limits.max_image_height = Some(8192);
+                limits.max_alloc = Some(96 << 20);
+                reader.limits(limits);
+                let image = reader.decode().map_err(|e| e.to_string())?;
+                if let Some(file) = app.dialog().file().set_file_name("Drawing.png")
+                    .add_filter("PNG", &["png"]).blocking_save_file() {
+                    let path = file.into_path().map_err(|e| e.to_string())?;
+                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")) {
+                        return Err("Choose a .png filename".into());
+                    }
+                    image.save_with_format(path, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            };
+            if let Err(message) = save() {
+                app.dialog().message(message).title("Could not save PNG").show(|_| {});
+            }
+            SAVING.store(false, Ordering::Release);
+        });
+    }
+
     thread_local! {
         static BROWSER: RefCell<Browser> = RefCell::new(Browser::default());
         static ARTIFACT: RefCell<Browser> = RefCell::new(Browser::default());
@@ -152,7 +189,7 @@ mod native {
 
     #[derive(Default)]
     struct NavigationState {
-        offline: bool,
+        app: Option<tauri::AppHandle>,
         error: RefCell<Option<String>>,
         new_tab: RefCell<Option<String>>,
     }
@@ -169,12 +206,21 @@ mod native {
             #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
             fn decide_policy(
                 &self,
-                _: &WKWebView,
+                view: &WKWebView,
                 action: &WKNavigationAction,
                 complete: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
             ) {
                 let request = unsafe { action.request() };
-                if self.ivars().offline {
+                if let Some(app) = &self.ivars().app {
+                    if !view.isHidden() && unsafe { action.shouldPerformDownload() }
+                        && let Some(url) = request.URL().and_then(|u| u.absoluteString())
+                        && url.length() <= 16 * 1024 * 1024
+                        && let Some(data) = url.to_string().strip_prefix("data:image/png;base64,")
+                    {
+                        complete.call((WKNavigationActionPolicy::Cancel,));
+                        save_canvas(app.clone(), data.to_owned());
+                        return;
+                    }
                     let allowed = unsafe { action.targetFrame() }.is_some()
                         && request.URL().and_then(|url| url.absoluteString())
                             .is_some_and(|url| matches!(url.to_string().split('#').next(), Some("about:blank")));
@@ -216,9 +262,9 @@ mod native {
     );
 
     impl PageNavigation {
-        fn new(thread: MainThreadMarker, offline: bool) -> Retained<Self> {
+        fn new(thread: MainThreadMarker, app: Option<tauri::AppHandle>) -> Retained<Self> {
             let this: Allocated<Self> = Self::alloc(thread);
-            let this = this.set_ivars(NavigationState { offline, ..Default::default() });
+            let this = this.set_ivars(NavigationState { app, ..Default::default() });
             unsafe { msg_send![super(this), init] }
         }
 
@@ -238,7 +284,7 @@ mod native {
     }
 
     impl Tab {
-        fn new(host_view: &NSView, frame: NSRect, offline: bool) -> Self {
+        fn new(host_view: &NSView, frame: NSRect, app: Option<tauri::AppHandle>) -> Self {
             let thread = MainThreadMarker::new().expect("WebKit is hosted on the main thread");
             let configuration = unsafe { WKWebViewConfiguration::new(thread) };
             // Use an independent, in-memory website store with no Tauri scripts or handlers.
@@ -256,7 +302,7 @@ mod native {
                     &configuration,
                 )
             };
-            let navigation = PageNavigation::new(thread, offline);
+            let navigation = PageNavigation::new(thread, app);
             unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*navigation))) };
             host_view.addSubview(&view);
             Self { view, navigation }
@@ -321,7 +367,7 @@ mod native {
             &mut self,
             parent: &WKWebView,
             surface: Option<BrowserSurface>,
-            offline: bool,
+            app: Option<tauri::AppHandle>,
             html: Option<String>,
         ) -> Result<Option<BrowserStatus>, String> {
             let host_view = unsafe { parent.superview() }
@@ -350,9 +396,9 @@ mod native {
                 if self.tabs.len() >= 40 {
                     return Err("Close another browser tab first.".into());
                 }
-                let app = if offline { Some(html.as_deref().ok_or("The interactive artifact has no content.")?) } else { None };
-                let tab = Tab::new(&host_view, frame, offline);
-                if let Some(app) = app {
+                let html_content = if app.is_some() { Some(html.as_deref().ok_or("The interactive artifact has no content.")?) } else { None };
+                let tab = Tab::new(&host_view, frame, app);
+                if let Some(app) = html_content {
                     tab.load_artifact(app);
                 } else if let Some(url) = &surface.initial_url {
                     tab.navigate(url)?;

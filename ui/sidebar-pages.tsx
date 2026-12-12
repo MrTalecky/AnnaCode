@@ -1,5 +1,7 @@
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { SidebarFilterOptions } from './components/filter-options';
 import { ProjectFileList } from './components/project-file-list';
-import { Braces, CalendarClock, FileText, Grid2X2, List, ListFilter, Package, Palette, Plug, RefreshCw, Search } from 'lucide-react';
+import { Braces, CalendarClock, File, Presentation, Plus, Grid2X2, List, ListFilter, Package, Palette, Plug, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Alert } from './components/arc/alert/alert';
 import { Button } from './components/arc/button/button';
@@ -28,7 +30,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
   connector?: string;
   onPreview: (file: Artifact) => void;
   onStartDesign: (project: string) => void;
-  onStartArtifact: (output: OutputChoice) => void;
+  onStartArtifact: (output: OutputChoice, draft?: string) => void;
   onOpenProject: (project: string) => void;
   onPickProject: () => void;
   onNewProject: () => void;
@@ -114,9 +116,9 @@ function DesignStart({ projects, busy, onStart, onNew }: {
 }
 
 const artifactStarters = [
-  { output: 'docs', title: 'Document', detail: 'Start a draft', Icon: FileText },
-  { output: 'artifact', title: 'Artifact', detail: 'Build a file or visualization', Icon: Package },
-  { output: 'design', title: 'Prototype', detail: 'Design an interactive page', Icon: Palette },
+  { output: 'docs', title: 'Docs', Icon: File, draft: '' },
+  { output: 'artifact', title: 'Slides', Icon: Presentation, draft: 'Create a PPTX presentation about ' },
+  { output: 'design', title: 'Design', Icon: Palette, draft: '' },
 ] as const;
 
 function Artifacts({ revision, project, projects = [], design, onPreview, onStart, busy }: {
@@ -125,15 +127,16 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
   projects?: string[];
   design?: boolean;
   busy?: boolean;
-  onStart?: (output: OutputChoice) => void;
+  onStart?: (output: OutputChoice, draft?: string) => void;
   onPreview: (file: Artifact) => void;
 }) {
   const [picked, setPicked] = useState(project ?? '');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
   const [sort, setSort] = useState('recent');
-  const [grid, setGrid] = useState(!design);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [grid, setGrid] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [origin, setOrigin] = useState('All');
   const [refresh, setRefresh] = useState(0);
   const scope = projects.includes(picked) ? picked : undefined;
   const [response, setResponse] = useState<{
@@ -148,6 +151,7 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
     const extension = folderName(file.path).split('.').at(-1)?.toLowerCase() ?? '';
     const category = artifactKinds.find(item => item.extensions.includes(extension))?.title ?? 'Other files';
     if (design && category !== 'Prototypes') return false;
+    if (origin !== 'All' && file.project.startsWith('chat:') !== (origin === 'Chats')) return false;
     return (!kind || category === kind) &&
       (!term || `${file.path} ${artifactSource(file)}`.toLocaleLowerCase().includes(term));
   }).sort((a, b) => {
@@ -172,39 +176,40 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
   return <>
     {design ? <div className="section-actions">{refreshButton}</div> :
       <div className="artifact-library-toolbar" aria-label="Artifact library controls">
-        <label className="project-search">
-          <Search size={16} aria-hidden="true" />
-          <input type="search" aria-label="Search artifacts" placeholder="Search artifacts" value={query} onChange={event => setQuery(event.currentTarget.value)} />
-        </label>
-        <Button size="sm" variant="ghost" className="catalog-icon" aria-label="Filter artifacts" title="Filter artifacts"
-          aria-expanded={filtersOpen} data-filtered={scope || kind || sort !== 'recent' ? true : undefined}
-          onClick={() => setFiltersOpen(open => !open)}><ListFilter size={16} aria-hidden="true" /></Button>
-        <Button size="sm" variant="ghost" className="catalog-icon" aria-label={grid ? 'Show as list' : 'Show as grid'} title={grid ? 'Show as list' : 'Show as grid'} onClick={() => setGrid(value => !value)}>
+        <div className="library-tabs">
+          {['All', 'Chats', 'Projects'].map(tab => <button key={tab} aria-pressed={tab === origin}
+            onClick={() => { setOrigin(tab); setPicked(''); }}>{tab}</button>)}
+        </div>
+        <Button size="sm" variant="ghost" className="catalog-icon" aria-label="Search artifacts" aria-expanded={searching}
+          onClick={() => { setSearching(!searching); setQuery(''); }}><Search size={16} /></Button>
+        <Menu.Root>
+          <Menu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label="Filter artifacts"
+            data-filtered={scope || kind || sort !== 'recent' ? true : undefined}><ListFilter size={16} /></Button></Menu.Trigger>
+          <Menu.Portal><Menu.Content className="chat-context sidebar-menu sidebar-filter-menu" align="end" sideOffset={6} collisionPadding={8}>
+            <SidebarFilterOptions label="Sort by" value={sort} onChange={setSort} options={[['recent','Recently modified'],['name','Name']]} />
+            <SidebarFilterOptions label="Project" value={scope ?? ''} onChange={value => { setPicked(value); setOrigin('All'); }}
+              options={[['','All'],...projects.map(path => [path,folderName(path)] as const)]} />
+            <SidebarFilterOptions label="Type" value={kind} onChange={setKind}
+              options={[['','Any'],...artifactKinds.map(({title}) => [title,title] as const)]} />
+            <Menu.Separator className="chat-context-separator" />
+            <Menu.Item className="chat-context-item" onSelect={() => setRefresh(count => count + 1)}><RefreshCw size={14} />Refresh artifacts</Menu.Item>
+          </Menu.Content></Menu.Portal>
+        </Menu.Root>
+        <Button size="sm" variant="ghost" className="catalog-icon" aria-label={grid ? 'Show as list' : 'Show as grid'} onClick={() => setGrid(value => !value)}>
           {grid ? <List size={16} /> : <Grid2X2 size={16} />}
         </Button>
-        {refreshButton}
-        {filtersOpen && <div className="artifact-library-filters">
-          <select aria-label="Artifact project" value={scope ?? ''} onChange={event => setPicked(event.currentTarget.value)}>
-            <option value="">All projects and chats</option>
-            {projects.map(path => <option key={path} value={path} title={path}>{folderName(path)}</option>)}
-          </select>
-          <select aria-label="Artifact type" value={kind} onChange={event => setKind(event.currentTarget.value)}>
-            <option value="">All types</option>
-            {artifactKinds.map(({ title }) => <option key={title}>{title}</option>)}
-          </select>
-          <select aria-label="Sort artifacts" value={sort} onChange={event => setSort(event.currentTarget.value)}>
-            <option value="recent">Recently modified</option>
-            <option value="name">Name</option>
-          </select>
-        </div>}
+        {onStart && <Button size="sm" variant="ghost" className="catalog-icon" aria-label="New artifact" disabled={busy} onClick={() => onStart('artifact')}><Plus size={18}/></Button>}
+        {searching && <input autoFocus type="search" aria-label="Search artifacts" placeholder="Search artifacts" value={query}
+          onKeyDown={event => { if (event.key === 'Escape') { setQuery(''); setSearching(false); } }}
+          onChange={event => setQuery(event.currentTarget.value)} />}
       </div>}
     {onStart && !term && !kind && <section className="artifact-start">
-      <h2>Create from chat</h2>
+      <h2>Make something new</h2>
       <div className="artifact-start-options">
-        {artifactStarters.map(({ output, title, detail, Icon }) =>
-          <button key={output} type="button" className="artifact-starter catalog-button" data-output={output} disabled={busy} onClick={() => onStart(output)}>
-            <span className="catalog-emblem"><Icon size={18} aria-hidden="true" /></span>
-            <span className="catalog-copy"><strong>{title}</strong><small>{detail}</small></span>
+        {artifactStarters.map(({ output, title, draft, Icon }) =>
+          <button key={output} type="button" className="library-tile" data-output={output} disabled={busy} onClick={() => onStart(output, draft)}>
+            <span><Icon size={34} strokeWidth={1.7} aria-hidden="true" /></span>
+            {title}
           </button>)}
       </div>
     </section>}
@@ -218,7 +223,7 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
     </div>}
     {result?.library ? (
       files.length ? !grid ? <ProjectFileList rows={files.map(file => ({
-        id: JSON.stringify([file.project, file.path]), content: <ArtifactCard file={file} onPreview={onPreview} showSource />
+        id: JSON.stringify([file.project, file.path]), content: <ArtifactCard file={file} onPreview={onPreview} libraryRow={!design} showSource />
       }))} /> : <ul className={design ? "catalog" : "catalog artifact-library"} data-grid={grid || undefined}>
         {files.map(file => <li key={JSON.stringify([file.project, file.path])}>
           <ArtifactCard file={file} onPreview={onPreview} compact={grid} gallery={grid} showSource />

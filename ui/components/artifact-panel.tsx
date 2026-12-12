@@ -88,8 +88,8 @@ function ArtifactThumbnail({ file, extension, Icon }: { file: Artifact; extensio
   </span>;
 }
 
-export function ArtifactCard({ file, onPreview, compact = false, gallery = false, selected = false, showSource = !compact }: {
-  file: Artifact; onPreview: (file: Artifact) => void; compact?: boolean; gallery?: boolean; selected?: boolean; showSource?: boolean;
+export function ArtifactCard({ file, onPreview, compact = false, gallery = false, selected = false, libraryRow, showSource = !compact }: {
+  file: Artifact; onPreview: (file: Artifact) => void; compact?: boolean; gallery?: boolean; selected?: boolean; libraryRow?: boolean; showSource?: boolean;
 }) {
   const [error, setError] = useState('');
   const { name, extension, detail, Icon } = artifactLabel(file);
@@ -102,10 +102,19 @@ export function ArtifactCard({ file, onPreview, compact = false, gallery = false
         : [detail, extension.toUpperCase()].filter(Boolean).join(' · ')}</small></span>
       {compact && !gallery && <ChevronRight className="artifact-card-arrow" size={16} aria-hidden="true" />}
     </button>
+    {libraryRow ? <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label={'Actions for ' + name}><Ellipsis size={16}/></Button></DropdownMenu.Trigger>
+      <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" collisionPadding={8}>
+        <DropdownMenu.Item className="chat-context-item" onSelect={() => {
+          setError('');
+          void revealArtifact(file).catch(error => setError(String(error)));
+        }}><FolderOpen size={15}/>Show in Folder</DropdownMenu.Item>
+      </DropdownMenu.Content></DropdownMenu.Portal>
+    </DropdownMenu.Root> :
     <Button size="sm" variant="ghost" title="Show in Folder" aria-label={'Show in Folder: ' + name} onClick={() => {
       setError('');
       void revealArtifact(file).catch(error => setError(String(error)));
-    }}><FolderOpen size={16} aria-hidden="true" />{!compact && <span>Show in Folder</span>}</Button>
+    }}><FolderOpen size={16} aria-hidden="true" />{!compact && <span>Show in Folder</span>}</Button>}
     {error && <p className="activity-error" role="alert">{error}</p>}
   </div>;
 }

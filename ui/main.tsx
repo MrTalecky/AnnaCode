@@ -2424,7 +2424,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         <SidebarPage onProjectAction={manageProject} onRenameProject={renameProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
           project={selectedProject} connector={selectedConnector} onPreview={previewFile}
           onStartDesign={folder => void createChat('chat', folder, '', true)}
-          onStartArtifact={output => void createChat('chat', selectedProject, '', output === 'design', output)}
+          onStartArtifact={(output, draft) => void createChat('chat', selectedProject, draft, output === 'design', output)}
           onOpenProject={openProject} onPickProject={openFolderFromProjects}
           onNewProject={() => { setProjectError(''); setCatalogProjectOpen('hub'); }} onPinProject={pinProject} onSettings={() => openSettings('models')}
           onExtensions={() => navigate('plugins')} onUseSkill={skill => {
