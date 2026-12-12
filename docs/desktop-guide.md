@@ -121,7 +121,9 @@ The budget covers the main agent, subagents, independent review and context summ
 
 ## Workspace settings
 
-Open **Settings** from the account menu or press Cmd+, / Ctrl+,. Search for appearance, model connections, dictation and keyboard shortcuts. **Appearance → Chat font** changes messages and the composer. Appearance also controls the interface font, transcript width, contrast, theme and reduced motion. Update your local display name under **Profile**.
+Open **Settings** from the account menu or press Cmd+, / Ctrl+,. Search for appearance, model connections, dictation and keyboard shortcuts. Under **Appearance**, choose Anna (default), Paper (warm) or Slate (cool). Keep your preferred light, dark or system mode. Choose **Match scheme** to use the built-in accent or pick a separate accent. If you previously used Aqua, choose Blue to keep a blue accent across all three schemes.
+
+**Appearance → Chat font** changes messages and the composer. Appearance also controls the interface font, transcript width, contrast, theme and reduced motion. Update your local display name under **Profile**.
 
 Use **Usage** to filter recorded requests by model and session type, compare daily or weekly totals and inspect reported token counts.
 

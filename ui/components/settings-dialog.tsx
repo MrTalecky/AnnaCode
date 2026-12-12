@@ -1,9 +1,9 @@
-import { ChevronRight, Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
+import { Check, ChevronRight, Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { listPlugins, type LocalPlugin, exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
 import type { Chat } from '../sessions';
-import { contextLimit, paletteRoles, palettes, preferenceChoices, writingProfileLimit, type PaletteRole, type WorkspacePreferences } from '../workspace-preferences';
+import { colorSchemes, contextLimit, paletteRoles, palettes, preferenceChoices, writingProfileLimit, type PaletteRole, type WorkspacePreferences } from '../workspace-preferences';
 import { writingPreferenceLimit, writingScopes, type WritingScope } from '../writing-preferences';
 import { AppUpdates, type useAppUpdates } from './app-updates';
 import { AnimatedChoices } from './animated-choices';
@@ -24,7 +24,7 @@ const braveSearch: CredentialTarget = { kind: 'brave_search' };
 
 const sections = [
   { id: 'profile', label: 'Profile', icon: UserRound, search: 'name local account avatar' },
-  { id: 'appearance', label: 'Appearance', icon: Palette, search: 'theme palette accent colors fonts interface response transcript width motion contrast accessibility dark light' },
+  { id: 'appearance', label: 'Appearance', icon: Palette, search: 'theme scheme anna paper slate palette accent colors fonts interface response transcript width motion contrast accessibility dark light' },
   { id: 'assistant', label: 'Assistant', icon: Sparkles, search: 'instructions memory preferences personalization writing profile tone import export' },
   { id: 'models', label: 'Models & API keys', icon: Settings2, search: 'model connection provider key endpoint ollama anthropic openai context code brave search web' },
   { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn, search: 'tokens requests sessions models limits telemetry consumption billing cost' },
@@ -62,24 +62,31 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
   </SettingRow>;
   return <><h2>General</h2>
     <SettingRow title="Theme"><AnimatedChoices choices={themes} value={theme} label="Theme" onChange={onTheme} /></SettingRow>
-    {(['fontSize', 'interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
-    <h3>Accessibility</h3>{(['motion', 'contrast'] as const).map(draw)}
-    <h3>Colors</h3>
-    <SettingRow title="Color palette" description="Choose the colors for actions, links, and your messages.">
-      <Select label="Color palette" value={preferences.palette}
-        options={[...Object.entries(palettes).map(([value, { label }]) => ({ value, label })), { value: 'custom', label: 'Custom' }]}
+    <h3>Color scheme</h3>
+    <div className="scheme-choices" role="group" aria-label="Color scheme">
+      {(Object.keys(colorSchemes) as WorkspacePreferences['scheme'][]).map(id =>
+        <button key={id} type="button" aria-pressed={preferences.scheme === id} onClick={() => onPreferences({scheme: id})}>
+          <span className="scheme-sample" data-swatch={id} aria-hidden="true"><i /><i /><i /></span>
+          <span>{colorSchemes[id]}{preferences.scheme === id && <Check size={14} aria-hidden="true" />}</span>
+        </button>)}
+    </div>
+    <SettingRow title="Accent color">
+      <Select label="Accent color" value={preferences.palette}
+        options={[{ value: 'scheme', label: 'Match scheme' }, ...Object.entries(palettes).map(([value, { label }]) => ({ value, label })), { value: 'custom', label: 'Custom' }]}
         onValueChange={palette => onPreferences({ palette: palette as WorkspacePreferences['palette'] })} />
     </SettingRow>
-    <div className="appearance-colors" aria-label="Palette colors">
+    {preferences.palette === 'custom' && <div className="appearance-colors" aria-label="Palette colors">
       {(Object.keys(paletteRoles) as PaletteRole[]).map(role => <label key={role}>
-        <input type="color" aria-label={paletteRoles[role]} value={(preferences.palette === 'custom' ? preferences.customPalette : palettes[preferences.palette])[role]}
+        <input type="color" aria-label={paletteRoles[role]} value={preferences.customPalette[role]}
           onChange={event => {
-            const current = preferences.palette === 'custom' ? preferences.customPalette : palettes[preferences.palette];
-            onPreferences({ palette: 'custom', customPalette: { action: current.action, links: current.links, messages: current.messages, [role]: event.currentTarget.value } });
+            onPreferences({ customPalette: { ...preferences.customPalette, [role]: event.currentTarget.value } });
           }} />
         <span>{paletteRoles[role]}</span>
       </label>)}
-    </div>
+    </div>}
+    <h3>Typography</h3>
+    {(['fontSize', 'interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
+    <h3>Accessibility</h3>{(['motion', 'contrast'] as const).map(draw)}
   </>;
 }
 

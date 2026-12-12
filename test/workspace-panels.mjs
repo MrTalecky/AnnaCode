@@ -814,6 +814,56 @@ try {
         console.log(engine+' Design passed');
         continue;
       }
+      if (process.env.ANNACODE_SCHEMES_QA) {
+        const settings = page.getByRole('dialog',{name:'Settings'});
+        const appearance = async () => {
+          await page.locator('.sidebar-account-trigger').click();
+          await page.getByRole('menuitem',{name:/Settings/}).click();
+          await settings.getByRole('button',{name:'Appearance',exact:true}).click();
+        };
+        const key = 'agent-harness/workspace-preferences/v1';
+        const root = page.locator('html');
+        const scheme = name => settings.getByRole('group',{name:'Color scheme'}).getByRole('button',{name,exact:true});
+        const choose = async name => {
+          await settings.getByRole('combobox',{name:'Accent color'}).click();
+          await page.getByRole('option',{name,exact:true}).click();
+        };
+        await appearance();
+        assert.equal(await scheme('Anna').getAttribute('aria-pressed'),'true');
+        for (const [name,light,dark] of [['Paper','#fcf9f3','#211f1c'],['Slate','#f7f9fc','#191d24'],['Anna','#fbfbfa','#1c1c1d']]) {
+          await scheme(name).click();
+          for (const [theme,color] of [['light',light],['dark',dark]]) {
+            await page.setViewportSize({width:theme==='light'?1120:740,height:790});
+            await page.evaluate(t=>{document.documentElement.dataset.theme=t},theme);
+            assert.equal(await root.evaluate(el=>getComputedStyle(el).getPropertyValue('--conversation-canvas').trim()),color);
+            assert.equal(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+            if(process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+theme+name+'.png'});
+          }
+        }
+        await choose('Jade');
+        await scheme('Paper').click();
+        assert.equal(await root.getAttribute('data-palette'),'jade');
+        await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k))?.scheme==='paper',key);
+        await page.reload();
+        await appearance();
+        assert.equal(await scheme('Paper').getAttribute('aria-pressed'),'true');
+        assert.equal(await root.getAttribute('data-palette'),'jade');
+        await choose('Custom');
+        await settings.getByLabel('Actions',{exact:true}).fill('#334455');
+        await choose('Match scheme');
+        assert.equal(await root.evaluate(el=>el.style.getPropertyValue('--palette-action')),'');
+        await choose('Custom');
+        assert.equal(await settings.getByLabel('Actions',{exact:true}).inputValue(),'#334455');
+        for (const [saved,expected] of [[{palette:'aqua'},'scheme'],[{palette:'iris'},'iris'],[{scheme:'invalid',palette:'bad'},'scheme']]) {
+          await page.evaluate(([k,value])=>localStorage.setItem(k,JSON.stringify(value)),[key,saved]);
+          await page.reload();
+          await page.locator('.session').first().waitFor();
+          assert.equal(await root.getAttribute('data-scheme'),'anna');
+          assert.equal(await root.getAttribute('data-palette'),expected);
+        }
+        console.log(engine+' workspace schemes passed');
+        continue;
+      }
       if (process.env.ANNACODE_SETTINGS_QA === '1') {
         await page.keyboard.press('Meta+,');
         const dialog = page.getByRole('dialog',{name:'Settings'});

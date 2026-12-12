@@ -13,18 +13,21 @@ export const preferenceChoices = {
 
 type Choice = keyof typeof preferenceChoices;
 type Choices = { [K in Choice]: typeof preferenceChoices[K][number]['value'] };
+export const colorSchemes = { anna: 'Anna', paper: 'Paper', slate: 'Slate' } as const;
+type ColorScheme = keyof typeof colorSchemes;
 export const paletteRoles = { action: 'Actions', links: 'Links', messages: 'Your messages' } as const;
 export type PaletteRole = keyof typeof paletteRoles;
 export const palettes = {
-  aqua: { label: 'Anna Aqua', action: '#588ce0', links: '#447dce', messages: '#3e70af' },
+  aqua: { label: 'Blue', action: '#588ce0', links: '#447dce', messages: '#3e70af' },
   jade: { label: 'Jade', action: '#36a580', links: '#249472', messages: '#388571' },
   iris: { label: 'Iris', action: '#8a6ee2', links: '#a080e8', messages: '#7861b4' },
   ember: { label: 'Ember', action: '#d78544', links: '#d38f4f', messages: '#ac6346' },
 } as const;
 type ColorPalette = Record<PaletteRole, string>;
-type Palette = keyof typeof palettes | 'custom';
+type Palette = keyof typeof palettes | 'scheme' | 'custom';
 
 export type WorkspacePreferences = Choices & {
+  scheme: ColorScheme;
   palette: Palette;
   customPalette: ColorPalette;
   profileName: string;
@@ -44,7 +47,7 @@ export type WorkspacePreferences = Choices & {
 const defaults: WorkspacePreferences = {
   fontSize: 'small', interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
   profileName: '', preferredName: '', instructions: '', writingProfile: '', writingPreferences: {}, memory: '', suppressedTopics: [], useMemory: false, referenceHistory: true,
-  palette: 'aqua', customPalette: { action: palettes.aqua.action, links: palettes.aqua.links, messages: palettes.aqua.messages },
+  scheme: 'anna', palette: 'scheme', customPalette: { action: palettes.aqua.action, links: palettes.aqua.links, messages: palettes.aqua.messages },
 };
 const key = 'agent-harness/workspace-preferences/v1';
 export const contextLimit = 4000;
@@ -67,7 +70,10 @@ export function readWorkspacePreferences(): WorkspacePreferences {
       if (typeof value === 'string') writingPreferences[scope] = value.slice(0, writingPreferenceLimit);
     }
     return {
-      palette: saved.palette === 'custom' || Object.hasOwn(palettes, saved.palette) ? saved.palette : defaults.palette,
+      scheme: typeof saved.scheme === 'string' && Object.hasOwn(colorSchemes, saved.scheme) ? saved.scheme : defaults.scheme,
+      // Before schemes, Aqua was saved even when the user hadn't chosen an accent.
+      palette: saved.palette === 'aqua' && !saved.scheme ? defaults.palette
+        : typeof saved.palette === 'string' && (saved.palette === 'custom' || Object.hasOwn(palettes, saved.palette)) ? saved.palette : defaults.palette,
       customPalette: {
         action: readColor(saved.customPalette?.action, defaults.customPalette.action),
         links: readColor(saved.customPalette?.links, defaults.customPalette.links),
@@ -102,10 +108,12 @@ export function applyWorkspaceAppearance(value: WorkspacePreferences) {
   root.dataset.transcriptWidth = value.transcriptWidth;
   root.dataset.motion = value.motion;
   root.dataset.contrast = value.contrast;
+  root.dataset.scheme = value.scheme;
   root.dataset.palette = value.palette;
-  const palette = value.palette === 'custom' ? value.customPalette : palettes[value.palette];
+  const palette = value.palette === 'custom' ? value.customPalette : value.palette === 'scheme' ? null : palettes[value.palette];
   for (const role of Object.keys(paletteRoles) as PaletteRole[]) {
-    root.style.setProperty(`--palette-${role}`, palette[role]);
+    if (palette) root.style.setProperty(`--palette-${role}`, palette[role]);
+    else root.style.removeProperty(`--palette-${role}`);
   }
 }
 

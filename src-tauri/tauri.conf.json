@@ -1,6 +1,6 @@
 {
   "productName": "AnnaCode",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "identifier": "com.mrtalecky.agentharness",
   "build": { "beforeBuildCommand": "npm run build && sh scripts/bundle-optimization.sh", "frontendDist": "../dist" },
   "app": {

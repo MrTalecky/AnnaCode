@@ -8,10 +8,8 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  --paper: color-mix(in srgb, var(--surface) 96%, #b49868);
-  --clay: #ba5633;
   color: var(--foreground);
-  background: var(--paper);
+  background: var(--workspace-chrome);
   font-size: var(--text-sm);
   container-type: inline-size;
 }
@@ -80,7 +78,7 @@
 }
 .ds-home > aside {
   padding: 32px 18px;
-  background: color-mix(in srgb, var(--paper) 93%, #b49868);
+  background: var(--workspace-rail);
 }
 .ds-home > section {
   padding: 32px clamp(14px, 3vw, 44px);
@@ -99,7 +97,7 @@
   margin: 0 0 34px;
 }
 .ds-home h1 svg {
-  color: var(--clay);
+  color: var(--accent);
 }
 .ds-home nav button[aria-pressed='true'] {
   background: var(--surface);
@@ -132,8 +130,8 @@
   margin: 12px 0 24px;
 }
 .ds-home .ds-primary {
-  background: var(--clay);
-  color: white;
+  background: var(--accent);
+  color: var(--accent-foreground);
   min-height: 36px;
 }
 .ds-pair {
@@ -149,12 +147,12 @@
   font-size: var(--text-sm);
 }
 .ds-pair button[aria-pressed='true'] {
-  outline: 2px solid #3479b7;
+  outline: 2px solid var(--accent);
 }
 .ds-pair svg {
   width: 100%;
   height: auto;
-  background: #efeee7;
+  background: var(--surface-muted);
   border-radius: 6px;
 }
 .ds-pair b {
@@ -203,8 +201,8 @@
   width: calc(100% + 24px);
   margin-inline: -12px;
   height: 112px;
-  background: linear-gradient(160deg, #ebf6ff, #cfdfeb);
-  color: #384152;
+  background: linear-gradient(160deg, var(--surface-muted), var(--accent-subtle));
+  color: var(--accent-strong);
   padding: 28px;
 }
 .ds-cards button > strong {
@@ -287,7 +285,7 @@
 }
 .ds-work > aside > header,
 .ds-work > section > header:first-child {
-  background: var(--paper);
+  background: var(--workspace-chrome);
 }
 .ds-work > aside > header button,
 .ds-work > section > header:not(:first-child) button,
@@ -304,7 +302,7 @@
   background: transparent;
 }
 .ds-work > aside > header button:first-child {
-  color: light-dark(#ac482a, #ffa88b);
+  color: var(--accent);
   background: var(--surface-raised);
   border-color: var(--border);
   box-shadow: 0 1px 2px #0000000a;
@@ -535,7 +533,7 @@
 .ds-page h3 {
   margin: 0;
   padding: 10px;
-  background: var(--paper);
+  background: var(--workspace-chrome);
   font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -602,8 +600,8 @@
   background: var(--surface-muted);
 }
 .ds-sketch header button[aria-pressed='true'] {
-  color: light-dark(#963b18, #ffb79c);
-  background: color-mix(in srgb, var(--clay) 16%, transparent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .ds-sketch header button:is([aria-label='Pen'], [aria-label='Undo'], .ds-save) {
   margin-left: 9px;
@@ -635,8 +633,8 @@
   flex-basis: 100%;
 }
 .ds-page header button[aria-pressed='true'] {
-  background: var(--clay);
-  color: white;
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 .ds-page {
   flex: 1;
@@ -741,7 +739,7 @@
   align-items: center;
   gap: 12px;
   padding: 18px;
-  background: var(--paper);
+  background: var(--workspace-chrome);
   overflow: auto;
   overflow-wrap: anywhere;
   border-left: 1px solid var(--border);
@@ -755,8 +753,8 @@
   background: white;
 }
 .ds-files button[aria-pressed='true'] {
-  background: #246bc1;
-  color: white;
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 .ds-files button {
   overflow-wrap: anywhere;
@@ -783,17 +781,12 @@
   font-size: var(--text-xs);
   margin-top: 3px;
 }
-.ds-work .user-message-body {
-  --message-fill: var(--surface-muted);
-  --message-edge: transparent;
-  border-radius: 12px;
-}
 .ds-result {
   display: flex;
   align-items: center;
   gap: 5px;
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 91%, #7671ce);
+  background: var(--accent-subtle);
   padding: 8px;
   overflow: hidden;
   border-radius: 11px;
@@ -844,8 +837,8 @@
   width: 38px;
   height: 43px;
 
-  color: white;
-  background: linear-gradient(145deg, #54469d, #15104f);
+  color: var(--accent-foreground);
+  background: var(--accent);
   border-radius: 7px;
 }
 .ds-result small svg {
@@ -905,7 +898,7 @@
   width: 100%;
   margin-top: 7px;
   padding: 10px;
-  background: var(--paper);
+  background: var(--workspace-chrome);
 }
 .ds-system label {
   display: block;
@@ -956,7 +949,7 @@
 .ds-page > header {
   padding: 8px;
   gap: 4px;
-  background: var(--paper);
+  background: var(--workspace-chrome);
 }
 .ds-page > header :is(button, select) {
   padding: 6px;
@@ -979,7 +972,7 @@
   min-height: 80px;
 }
 .ds-frame aside {
-  background: var(--paper);
+  background: var(--workspace-chrome);
   overflow-wrap: anywhere;
 }
 .ds-frame aside section {
@@ -1140,7 +1133,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  background: light-dark(#f4f4f5, #101012);
+  background: var(--workspace-rail);
 }
 .ds-board > header,
 .ds-page > header {
@@ -1189,8 +1182,8 @@
 }
 .ds .ds-tools button[aria-pressed='true'],
 .ds .ds-tools button.ds-send-edits {
-  background: light-dark(#dceaff, #103361);
-  color: light-dark(#0d499d, #92c6ff);
+  background: var(--accent-subtle);
+  color: var(--accent-strong);
 }
 .ds-tools input {
   width: 105px;
@@ -1220,7 +1213,7 @@
 }
 .ds-artboard[data-current='true'],
 .ds-artboard:focus-within {
-  outline: 2px solid #528def;
+  outline: 2px solid var(--accent);
   z-index: 1;
 }
 .ds .ds-artboard button {
@@ -1268,7 +1261,7 @@
   width: 13px;
   height: 13px;
   background: var(--surface);
-  border: 1px solid #528def;
+  border: 1px solid var(--accent);
   cursor: nwse-resize;
 }
 .ds-viewport[data-tool='Frame'] {
@@ -1341,7 +1334,7 @@
   align-items: center;
   gap: 5px;
   padding: 3px 7px;
-  background: var(--paper);
+  background: var(--workspace-chrome);
   color: var(--text-secondary);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1414,9 +1407,9 @@
   padding: 4px;
 }
 .ds-work .session[data-empty] .composer-actions .send {
-  background: #ad4928;
+  background: var(--accent);
   border-radius: 7px;
-  color: white;
+  color: var(--accent-foreground);
   padding: 4px 9px;
   gap: 4px;
   min-width: max-content;
@@ -1426,5 +1419,5 @@
   height: 14px;
 }
 .ds-work .session[data-empty] .composer-actions .send:hover:not(:disabled) {
-  background: #9c4123;
+  background: var(--accent-strong);
 }

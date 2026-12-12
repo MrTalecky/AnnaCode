@@ -4,69 +4,70 @@ AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** w
 
 [Download for Mac](https://annacode.dev/download/) · [Model setup](https://annacode.dev/docs/local-models/) · [Parallel sessions](https://annacode.dev/docs/parallel-sessions/) · [Build from source](#from-source)
 
-![AnnaCode code review with a Git diff and test results](docs/images/0.1.7/code-light.webp)
+![AnnaCode code review with a Git diff and test results](docs/images/0.1.10/anna-code-light.webp)
 
-**[New in 0.1.9](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.9)** · Find sessions with the keyboard, review skills and connector tools in Plugins, and recognize your design projects by their previews.
+**[New in 0.1.10](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.10)** · Choose Anna, warm Paper or cool Slate in **Settings → Appearance**. Each scheme works in light and dark mode, with an optional accent of your own.
 
 ## See AnnaCode in action
 
-[Explore the gallery](https://annacode.dev/#workspace) · [Download all 42 PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.9/AnnaCode-0.1.9-screenshots.zip)
+[Explore the gallery](https://annacode.dev/#workspace) · [Download all 132 PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.10/AnnaCode-0.1.10-screenshots.zip)
 
-These 2880 × 1800 screenshots show AnnaCode 0.1.7 and 0.1.9 with sample projects and data. The app preview uses a test host for the interactive timer.
+Compare 22 views of AnnaCode 0.1.10 across three color schemes in light and dark mode. Each screenshot is 2880 × 1800 and uses sample projects and data. The app preview uses a test host for the interactive timer.
 
 ### Code
 
-| View | Light | Dark |
-| --- | --- | --- |
-| Git diff | [Light](docs/images/0.1.7/code-light.webp) | [Dark](docs/images/0.1.7/code-dark.webp) |
-| Files | [Light](docs/images/0.1.7/tree-light.webp) | [Dark](docs/images/0.1.7/tree-dark.webp) |
-| Panels | [Light](docs/images/0.1.7/panels-light.webp) | [Dark](docs/images/0.1.7/panels-dark.webp) |
-| Split | [Light](docs/images/0.1.7/split-light.webp) | [Dark](docs/images/0.1.7/split-dark.webp) |
+| View | Anna | Paper | Slate |
+| --- | --- | --- | --- |
+| Git diff | [Light](docs/images/0.1.10/anna-code-light.webp) · [Dark](docs/images/0.1.10/anna-code-dark.webp) | [Light](docs/images/0.1.10/paper-code-light.webp) · [Dark](docs/images/0.1.10/paper-code-dark.webp) | [Light](docs/images/0.1.10/slate-code-light.webp) · [Dark](docs/images/0.1.10/slate-code-dark.webp) |
+| Files | [Light](docs/images/0.1.10/anna-tree-light.webp) · [Dark](docs/images/0.1.10/anna-tree-dark.webp) | [Light](docs/images/0.1.10/paper-tree-light.webp) · [Dark](docs/images/0.1.10/paper-tree-dark.webp) | [Light](docs/images/0.1.10/slate-tree-light.webp) · [Dark](docs/images/0.1.10/slate-tree-dark.webp) |
+| Panels | [Light](docs/images/0.1.10/anna-panels-light.webp) · [Dark](docs/images/0.1.10/anna-panels-dark.webp) | [Light](docs/images/0.1.10/paper-panels-light.webp) · [Dark](docs/images/0.1.10/paper-panels-dark.webp) | [Light](docs/images/0.1.10/slate-panels-light.webp) · [Dark](docs/images/0.1.10/slate-panels-dark.webp) |
+| Split | [Light](docs/images/0.1.10/anna-split-light.webp) · [Dark](docs/images/0.1.10/anna-split-dark.webp) | [Light](docs/images/0.1.10/paper-split-light.webp) · [Dark](docs/images/0.1.10/paper-split-dark.webp) | [Light](docs/images/0.1.10/slate-split-light.webp) · [Dark](docs/images/0.1.10/slate-split-dark.webp) |
 
 ### Design
 
-![Six exhibition poster concepts arranged on the Design canvas](docs/images/0.1.7/canvas-dark.webp)
+![Six exhibition poster concepts arranged on the Design canvas](docs/images/0.1.10/slate-canvas-dark.webp)
 
-| View | Light | Dark |
-| --- | --- | --- |
-| Canvas | [Light](docs/images/0.1.7/canvas-light.webp) | [Dark](docs/images/0.1.7/canvas-dark.webp) |
-| Editor | [Light](docs/images/0.1.7/design-light.webp) | [Dark](docs/images/0.1.7/design-dark.webp) |
-| Sketch | [Light](docs/images/0.1.7/sketch-light.webp) | [Dark](docs/images/0.1.7/sketch-dark.webp) |
-| Gallery | [Light](docs/images/0.1.9/gallery-light.webp) | [Dark](docs/images/0.1.9/gallery-dark.webp) |
-| System | [Light](docs/images/0.1.9/system-light.webp) | [Dark](docs/images/0.1.9/system-dark.webp) |
+| View | Anna | Paper | Slate |
+| --- | --- | --- | --- |
+| Canvas | [Light](docs/images/0.1.10/anna-canvas-light.webp) · [Dark](docs/images/0.1.10/anna-canvas-dark.webp) | [Light](docs/images/0.1.10/paper-canvas-light.webp) · [Dark](docs/images/0.1.10/paper-canvas-dark.webp) | [Light](docs/images/0.1.10/slate-canvas-light.webp) · [Dark](docs/images/0.1.10/slate-canvas-dark.webp) |
+| Editor | [Light](docs/images/0.1.10/anna-design-light.webp) · [Dark](docs/images/0.1.10/anna-design-dark.webp) | [Light](docs/images/0.1.10/paper-design-light.webp) · [Dark](docs/images/0.1.10/paper-design-dark.webp) | [Light](docs/images/0.1.10/slate-design-light.webp) · [Dark](docs/images/0.1.10/slate-design-dark.webp) |
+| Sketch | [Light](docs/images/0.1.10/anna-sketch-light.webp) · [Dark](docs/images/0.1.10/anna-sketch-dark.webp) | [Light](docs/images/0.1.10/paper-sketch-light.webp) · [Dark](docs/images/0.1.10/paper-sketch-dark.webp) | [Light](docs/images/0.1.10/slate-sketch-light.webp) · [Dark](docs/images/0.1.10/slate-sketch-dark.webp) |
+| Gallery | [Light](docs/images/0.1.10/anna-gallery-light.webp) · [Dark](docs/images/0.1.10/anna-gallery-dark.webp) | [Light](docs/images/0.1.10/paper-gallery-light.webp) · [Dark](docs/images/0.1.10/paper-gallery-dark.webp) | [Light](docs/images/0.1.10/slate-gallery-light.webp) · [Dark](docs/images/0.1.10/slate-gallery-dark.webp) |
+| System | [Light](docs/images/0.1.10/anna-system-light.webp) · [Dark](docs/images/0.1.10/anna-system-dark.webp) | [Light](docs/images/0.1.10/paper-system-light.webp) · [Dark](docs/images/0.1.10/paper-system-dark.webp) | [Light](docs/images/0.1.10/slate-system-light.webp) · [Dark](docs/images/0.1.10/slate-system-dark.webp) |
 
 ### Apps & chat
 
-![Studio timer with a circular countdown next to its chat](docs/images/0.1.7/apps-light.webp)
+![Studio timer with a circular countdown next to its chat](docs/images/0.1.10/anna-apps-light.webp)
 
-| View | Light | Dark |
-| --- | --- | --- |
-| Apps | [Light](docs/images/0.1.7/apps-light.webp) | [Dark](docs/images/0.1.7/apps-dark.webp) |
-| Artifacts | [Light](docs/images/0.1.7/artifacts-light.webp) | [Dark](docs/images/0.1.7/artifacts-dark.webp) |
-| Answers | [Light](docs/images/0.1.7/answers-light.webp) | [Dark](docs/images/0.1.7/answers-dark.webp) |
-| Plugins | [Light](docs/images/0.1.9/plugins-light.webp) | [Dark](docs/images/0.1.9/plugins-dark.webp) |
+| View | Anna | Paper | Slate |
+| --- | --- | --- | --- |
+| Apps | [Light](docs/images/0.1.10/anna-apps-light.webp) · [Dark](docs/images/0.1.10/anna-apps-dark.webp) | [Light](docs/images/0.1.10/paper-apps-light.webp) · [Dark](docs/images/0.1.10/paper-apps-dark.webp) | [Light](docs/images/0.1.10/slate-apps-light.webp) · [Dark](docs/images/0.1.10/slate-apps-dark.webp) |
+| Artifacts | [Light](docs/images/0.1.10/anna-artifacts-light.webp) · [Dark](docs/images/0.1.10/anna-artifacts-dark.webp) | [Light](docs/images/0.1.10/paper-artifacts-light.webp) · [Dark](docs/images/0.1.10/paper-artifacts-dark.webp) | [Light](docs/images/0.1.10/slate-artifacts-light.webp) · [Dark](docs/images/0.1.10/slate-artifacts-dark.webp) |
+| Answers | [Light](docs/images/0.1.10/anna-answers-light.webp) · [Dark](docs/images/0.1.10/anna-answers-dark.webp) | [Light](docs/images/0.1.10/paper-answers-light.webp) · [Dark](docs/images/0.1.10/paper-answers-dark.webp) | [Light](docs/images/0.1.10/slate-answers-light.webp) · [Dark](docs/images/0.1.10/slate-answers-dark.webp) |
+| Plugins | [Light](docs/images/0.1.10/anna-plugins-light.webp) · [Dark](docs/images/0.1.10/anna-plugins-dark.webp) | [Light](docs/images/0.1.10/paper-plugins-light.webp) · [Dark](docs/images/0.1.10/paper-plugins-dark.webp) | [Light](docs/images/0.1.10/slate-plugins-light.webp) · [Dark](docs/images/0.1.10/slate-plugins-dark.webp) |
 
 ### Workspace setup
 
-![Meeting notes skill and its Markdown source](docs/images/0.1.9/skill-light.webp)
+![Paper selected in Appearance alongside Anna and Slate](docs/images/0.1.10/paper-appearance-light.webp)
 
-| View | Light | Dark |
-| --- | --- | --- |
-| Search | [Light](docs/images/0.1.9/search-light.webp) | [Dark](docs/images/0.1.9/search-dark.webp) |
-| Skills | [Light](docs/images/0.1.9/skill-light.webp) | [Dark](docs/images/0.1.9/skill-dark.webp) |
-| Assistant | [Light](docs/images/0.1.9/assistant-light.webp) | [Dark](docs/images/0.1.9/assistant-dark.webp) |
-| Usage | [Light](docs/images/0.1.9/usage-light.webp) | [Dark](docs/images/0.1.9/usage-dark.webp) |
+| View | Anna | Paper | Slate |
+| --- | --- | --- | --- |
+| Appearance | [Light](docs/images/0.1.10/anna-appearance-light.webp) · [Dark](docs/images/0.1.10/anna-appearance-dark.webp) | [Light](docs/images/0.1.10/paper-appearance-light.webp) · [Dark](docs/images/0.1.10/paper-appearance-dark.webp) | [Light](docs/images/0.1.10/slate-appearance-light.webp) · [Dark](docs/images/0.1.10/slate-appearance-dark.webp) |
+| Search | [Light](docs/images/0.1.10/anna-search-light.webp) · [Dark](docs/images/0.1.10/anna-search-dark.webp) | [Light](docs/images/0.1.10/paper-search-light.webp) · [Dark](docs/images/0.1.10/paper-search-dark.webp) | [Light](docs/images/0.1.10/slate-search-light.webp) · [Dark](docs/images/0.1.10/slate-search-dark.webp) |
+| Skills | [Light](docs/images/0.1.10/anna-skill-light.webp) · [Dark](docs/images/0.1.10/anna-skill-dark.webp) | [Light](docs/images/0.1.10/paper-skill-light.webp) · [Dark](docs/images/0.1.10/paper-skill-dark.webp) | [Light](docs/images/0.1.10/slate-skill-light.webp) · [Dark](docs/images/0.1.10/slate-skill-dark.webp) |
+| Assistant | [Light](docs/images/0.1.10/anna-assistant-light.webp) · [Dark](docs/images/0.1.10/anna-assistant-dark.webp) | [Light](docs/images/0.1.10/paper-assistant-light.webp) · [Dark](docs/images/0.1.10/paper-assistant-dark.webp) | [Light](docs/images/0.1.10/slate-assistant-light.webp) · [Dark](docs/images/0.1.10/slate-assistant-dark.webp) |
+| Usage | [Light](docs/images/0.1.10/anna-usage-light.webp) · [Dark](docs/images/0.1.10/anna-usage-dark.webp) | [Light](docs/images/0.1.10/paper-usage-light.webp) · [Dark](docs/images/0.1.10/paper-usage-dark.webp) | [Light](docs/images/0.1.10/slate-usage-light.webp) · [Dark](docs/images/0.1.10/slate-usage-dark.webp) |
 
 ### Data
 
-![Map tile flow diagram with the cache node selected and its connections listed](docs/images/0.1.7/diagram-dark.webp)
+![Map tile flow diagram with the cache node selected and its connections listed](docs/images/0.1.10/anna-diagram-dark.webp)
 
-| View | Light | Dark |
-| --- | --- | --- |
-| Diagrams | [Light](docs/images/0.1.7/diagram-light.webp) | [Dark](docs/images/0.1.7/diagram-dark.webp) |
-| Dashboard | [Light](docs/images/0.1.7/dashboard-light.webp) | [Dark](docs/images/0.1.7/dashboard-dark.webp) |
-| Charts | [Light](docs/images/0.1.7/chart-light.webp) | [Dark](docs/images/0.1.7/chart-dark.webp) |
-| OHLC | [Light](docs/images/0.1.7/candles-light.webp) | [Dark](docs/images/0.1.7/candles-dark.webp) |
+| View | Anna | Paper | Slate |
+| --- | --- | --- | --- |
+| Diagrams | [Light](docs/images/0.1.10/anna-diagram-light.webp) · [Dark](docs/images/0.1.10/anna-diagram-dark.webp) | [Light](docs/images/0.1.10/paper-diagram-light.webp) · [Dark](docs/images/0.1.10/paper-diagram-dark.webp) | [Light](docs/images/0.1.10/slate-diagram-light.webp) · [Dark](docs/images/0.1.10/slate-diagram-dark.webp) |
+| Dashboard | [Light](docs/images/0.1.10/anna-dashboard-light.webp) · [Dark](docs/images/0.1.10/anna-dashboard-dark.webp) | [Light](docs/images/0.1.10/paper-dashboard-light.webp) · [Dark](docs/images/0.1.10/paper-dashboard-dark.webp) | [Light](docs/images/0.1.10/slate-dashboard-light.webp) · [Dark](docs/images/0.1.10/slate-dashboard-dark.webp) |
+| Charts | [Light](docs/images/0.1.10/anna-chart-light.webp) · [Dark](docs/images/0.1.10/anna-chart-dark.webp) | [Light](docs/images/0.1.10/paper-chart-light.webp) · [Dark](docs/images/0.1.10/paper-chart-dark.webp) | [Light](docs/images/0.1.10/slate-chart-light.webp) · [Dark](docs/images/0.1.10/slate-chart-dark.webp) |
+| OHLC | [Light](docs/images/0.1.10/anna-candles-light.webp) · [Dark](docs/images/0.1.10/anna-candles-dark.webp) | [Light](docs/images/0.1.10/paper-candles-light.webp) · [Dark](docs/images/0.1.10/paper-candles-dark.webp) | [Light](docs/images/0.1.10/slate-candles-light.webp) · [Dark](docs/images/0.1.10/slate-candles-dark.webp) |
 
 ## What you can do
 
@@ -83,7 +84,7 @@ These 2880 × 1800 screenshots show AnnaCode 0.1.7 and 0.1.9 with sample project
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.9) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.10) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 

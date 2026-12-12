@@ -234,63 +234,119 @@
   outline-offset: var(--focus-outline-offset, 2px) !important;
 }
 
-/* AnnaCode's default desktop palette. */
-:root[data-accent="aqua"] {
-  --background: #f5f5f6;
-  --workspace-rail: #f6f5f4;
-  --workspace-chrome: #fdfcfb;
-  --workspace-inspector: #f8f8f9;
-  --conversation-canvas: #fefdfc;
-  --conversation-bubble: #f0efed;
-  --surface: #fdfdfd;
-  --surface-raised: #fff;
-  --surface-muted: #ededf0;
-  --foreground: #242322;
-  --text-secondary: #555351;
-  --text-muted: #666361;
-  --border: #e0ddda;
-  --border-strong: #a9aeb9;
-  --accent: #365f99;
-  --accent-strong: #2e507f;
-  --accent-subtle: #e4ebf5;
-  --accent-foreground: #fff;
-  --control-on: var(--accent);
-  --info: var(--accent);
-  --arc-gradient-from: #e2e8f1;
-  --arc-gradient-to: #eaecef;
-  --arc-gradient-foreground: var(--foreground);
-  --arc-gradient-soft: linear-gradient(135deg, #f1f3f6, #f5f5f6);
-  --arc-gradient-line: linear-gradient(100deg, #a4b8d2, #c0c6d1);
-  --arc-gradient-ink: linear-gradient(100deg, #365f99, #435068);
-  --permission-confirm-ink: #fff;
-  --permission-confirm-fill: #855307;
+/* Shared by the workbench and the miniature previews in Appearance. */
+:root[data-scheme="anna"], :root [data-swatch="anna"] {
+  --scheme-canvas: #fbfbfa;
+  --scheme-rail: #f3f3f2;
+  --scheme-bubble: #ededeb;
+  --scheme-raised: #ffffff;
+  --scheme-ink: #242423;
+  --scheme-muted: #60605e;
+  --scheme-line: #e0e0dc;
+  --scheme-accent: #345e94;
+  --scheme-selection: #e4ebf5;
 }
-:root[data-theme="dark"][data-accent="aqua"] {
-  --background: #17181b;
-  --workspace-rail: #1c1d21;
-  --workspace-chrome: #232429;
-  --workspace-inspector: #202126;
-  --conversation-canvas: #191a1e;
-  --conversation-bubble: #2b2d33;
-  --surface: #202126;
-  --surface-raised: #26272d;
-  --surface-muted: #2d2f36;
-  --foreground: #eff0f3;
-  --text-secondary: #b4b8c2;
-  --text-muted: #9da3af;
-  --border: #383b44;
-  --border-strong: #555b69;
-  --accent: #a6bfeb;
-  --accent-strong: #b6ccf0;
-  --accent-subtle: #2b374c;
-  --accent-foreground: #17181b;
-  --control-on: #426493;
-  --control-fill: var(--control-on);
-  --arc-gradient-from: #2f3b4e;
-  --arc-gradient-to: #34363e;
-  --arc-gradient-soft: linear-gradient(135deg, #29303a, #2c2d33);
-  --arc-gradient-line: linear-gradient(100deg, #6b81a2, #69728a);
-  --arc-gradient-ink: linear-gradient(100deg, #a6bfeb, #bcc3d0);
-  --permission-confirm-ink: #2b1d09;
-  --permission-confirm-fill: #e7b967;
+:root[data-theme="dark"][data-scheme="anna"], :root[data-theme="dark"] [data-swatch="anna"] {
+  --scheme-canvas: #1c1c1d;
+  --scheme-rail: #19191a;
+  --scheme-bubble: #303032;
+  --scheme-raised: #262628;
+  --scheme-ink: #f1f1f0;
+  --scheme-muted: #b3b3b2;
+  --scheme-line: #3b3b3e;
+  --scheme-accent: #a5c4ef;
+  --scheme-selection: #2a3647;
+}
+:root[data-scheme="paper"], :root [data-swatch="paper"] {
+  --scheme-canvas: #fcf9f3;
+  --scheme-rail: #f4efe6;
+  --scheme-bubble: #efe9de;
+  --scheme-raised: #fffdf9;
+  --scheme-ink: #302a24;
+  --scheme-muted: #6d6054;
+  --scheme-line: #e2dbd0;
+  --scheme-accent: #954426;
+  --scheme-selection: #f6e6dd;
+}
+:root[data-theme="dark"][data-scheme="paper"], :root[data-theme="dark"] [data-swatch="paper"] {
+  --scheme-canvas: #211f1c;
+  --scheme-rail: #1b1917;
+  --scheme-bubble: #38332d;
+  --scheme-raised: #2b2824;
+  --scheme-ink: #f5f0e9;
+  --scheme-muted: #c2b8ac;
+  --scheme-line: #433d35;
+  --scheme-accent: #f1af8d;
+  --scheme-selection: #483329;
+}
+:root[data-scheme="slate"], :root [data-swatch="slate"] {
+  --scheme-canvas: #f7f9fc;
+  --scheme-rail: #eef2f7;
+  --scheme-bubble: #e5ebf3;
+  --scheme-raised: #ffffff;
+  --scheme-ink: #1c2533;
+  --scheme-muted: #536177;
+  --scheme-line: #d8dfea;
+  --scheme-accent: #335e9a;
+  --scheme-selection: #dae7f9;
+}
+:root[data-theme="dark"][data-scheme="slate"], :root[data-theme="dark"] [data-swatch="slate"] {
+  --scheme-canvas: #191d24;
+  --scheme-rail: #141820;
+  --scheme-bubble: #2b3340;
+  --scheme-raised: #222833;
+  --scheme-ink: #e6edf8;
+  --scheme-muted: #acb9cc;
+  --scheme-line: #353f50;
+  --scheme-accent: #9abdf1;
+  --scheme-selection: #2c405b;
+}
+
+:root[data-scheme] {
+  --background: var(--scheme-canvas);
+  --workspace-rail: var(--scheme-rail);
+  --workspace-chrome: var(--scheme-canvas);
+  --workspace-inspector: var(--scheme-rail);
+  --conversation-canvas: var(--scheme-canvas);
+  --conversation-bubble: var(--scheme-bubble);
+  --surface: var(--scheme-canvas);
+  --surface-raised: var(--scheme-raised);
+  --surface-muted: var(--scheme-bubble);
+  --foreground: var(--scheme-ink);
+  --text-secondary: var(--scheme-muted);
+  --text-muted: var(--scheme-muted);
+  --border: var(--scheme-line);
+  --border-subtle: color-mix(in srgb, var(--border) 60%, var(--surface));
+  --border-strong: color-mix(in srgb, var(--foreground) 46%, var(--surface));
+  --accent: var(--scheme-accent);
+  --accent-strong: color-mix(in srgb, var(--accent) 84%, var(--foreground));
+  --accent-subtle: var(--scheme-selection);
+  --accent-foreground: light-dark(#fff, var(--surface));
+  --control-on: var(--accent);
+  --control-fill: var(--accent);
+  --control-track: color-mix(in srgb, var(--foreground) 22%, var(--surface));
+  --control-track-hover: color-mix(in srgb, var(--foreground) 30%, var(--surface));
+  --control-thumb-on: var(--accent-foreground);
+  --control-glyph: var(--accent-foreground);
+  --info: var(--accent);
+  --arc-gradient-from: var(--accent-subtle);
+  --arc-gradient-to: var(--surface-muted);
+  --arc-gradient-foreground: var(--foreground);
+  --arc-gradient-soft: linear-gradient(135deg, var(--surface-muted), var(--surface));
+  --arc-gradient-line: linear-gradient(100deg, var(--accent), var(--border-strong));
+  --arc-gradient-ink: linear-gradient(100deg, var(--accent), var(--foreground));
+  --permission-confirm-ink: light-dark(#fff, #2b1d09);
+  --permission-confirm-fill: light-dark(#855307, #e7b967);
+  --action-ink: var(--accent);
+  --action-wash: var(--accent-subtle);
+  --link-ink: var(--accent);
+  --message-fill: var(--conversation-bubble);
+}
+
+/* Bound custom inks so even a very light or dark picker value stays readable. */
+:root[data-palette]:not([data-palette="scheme"]) {
+  --accent: light-dark(color-mix(in srgb, var(--palette-action) 43%, black), color-mix(in srgb, var(--palette-action) 43%, white));
+  --accent-subtle: color-mix(in srgb, var(--palette-action) 15%, var(--surface));
+  --link-ink: light-dark(color-mix(in srgb, var(--palette-links) 43%, black), color-mix(in srgb, var(--palette-links) 43%, white));
+  --message-fill: color-mix(in srgb, var(--palette-messages) 14%, var(--surface));
 }

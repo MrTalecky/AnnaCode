@@ -146,12 +146,10 @@ export function ProjectFiles({ sessionId, project, workspace, selected, select }
 
 const shellColors: Record<'light' | 'dark', ITheme> = {
   light: {
-    background: '#f5f6fa', foreground: '#283143', cursor: '#4059a1', selectionBackground: '#cedafa',
     black: '#292d38', red: '#a63653', green: '#27704d', yellow: '#805517', blue: '#2555ac', magenta: '#803981', cyan: '#216e78', white: '#535a69',
     brightBlack: '#646b7a', brightRed: '#a63653', brightGreen: '#27704d', brightYellow: '#805517', brightBlue: '#2555ac', brightMagenta: '#803981', brightCyan: '#216e78', brightWhite: '#252a37',
   },
   dark: {
-    background: '#171a22', foreground: '#dce0ec', cursor: '#b5c5fe', selectionBackground: '#34466d',
     black: '#232939', red: '#ff8b9b', green: '#86cea5', yellow: '#eac081', blue: '#92b8ff', magenta: '#dfabfa', cyan: '#8fd2da', white: '#dce0ec',
     brightBlack: '#8c98ad', brightRed: '#ffadba', brightGreen: '#a6e4bc', brightYellow: '#f8db9c', brightBlue: '#b4ccff', brightMagenta: '#efc3ff', brightCyan: '#a6e6ec', brightWhite: '#f7f8ff',
   },
@@ -163,7 +161,17 @@ export function ProjectTerminal({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (!target.current) return;
     const fontSize = () => Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize) * 13 / 16);
-    const theme = () => shellColors[document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'];
+    const theme = (): ITheme => {
+      const root = document.documentElement;
+      const style = getComputedStyle(root);
+      // xterm needs literal colors for its canvas. Keep ANSI syntax colors independent.
+      const color = (token: string) => style.getPropertyValue(token).trim();
+      return {
+        ...shellColors[root.dataset.theme === 'dark' ? 'dark' : 'light'],
+        background: color('--scheme-canvas'), foreground: color('--scheme-ink'),
+        cursor: color('--scheme-accent'), selectionBackground: color('--scheme-selection'),
+      };
+    };
     const terminal = new Terminal({ cursorBlink: true, fontSize: fontSize(), lineHeight: 1.18,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', theme: theme(), scrollback: 2000 });
     const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(target.current); fit.fit();
@@ -185,7 +193,7 @@ export function ProjectTerminal({ sessionId }: { sessionId: string }) {
       terminal.options.theme = theme();
       if (target.current?.clientWidth) fit.fit();
     });
-    appearance.observe(document.documentElement, { attributes: true, attributeFilter: ['data-font-size', 'data-theme'] });
+    appearance.observe(document.documentElement, { attributes: true, attributeFilter: ['data-font-size', 'data-theme', 'data-scheme'] });
     const size = terminal.onResize(({cols,rows}) => { if (ready) void invoke('resize_console',{id,cols,rows}).catch(report); });
     const input = terminal.onData(data => { if (ready) void invoke('console_input',{id,data}).catch(report); });
     return () => { active=false; observer.disconnect(); appearance.disconnect(); input.dispose(); size.dispose(); terminal.dispose(); if (ready) void close(); };
