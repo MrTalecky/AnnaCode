@@ -162,7 +162,7 @@ try {
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
           if(command==='preview_artifact' && args.path==='offline-tally.webapp.html')
-            return {kind:'interactive_app',content:'<button>Count</button>'};
+            return {kind:'interactive_app',content:'<!-- annacode-web-source:'+btoa('export default function App() { return <button>Count</button> }')+' -->\n'+' '.repeat(120000)+'<button>Count</button>'};
           if(command==='interactive_artifact_surface') return {loading:false,error:null};
           if(command==='install_artifact_app') {
             window.fixtureInstallCalls = [...(window.fixtureInstallCalls ?? []), args];
@@ -574,9 +574,16 @@ try {
         };
         for (const theme of ['light','dark']) {
           await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+          await panel.getByRole('button',{name:'Full screen',exact:true}).click();
+          const exit = panel.getByRole('button',{name:'Exit full screen'});
+          await exit.locator('svg.lucide-x').waitFor();
+          assert.equal(await panel.getByRole('button',{name:'Close preview'}).count(),0);
+          await exit.click();
+          await page.getByRole('textbox',{name:'Task',exact:true}).click();
           await panel.getByRole('button',{name:'Source',exact:true}).click();
-          const source = panel.getByRole('region',{name:'HTML source'});
-          assert.equal(await source.textContent(),'<button>Count</button>');
+          const source = panel.getByRole('region',{name:'TSX source'});
+          assert.equal(await source.textContent(),'export default function App() { return <button>Count</button> }');
+          await source.locator('.hljs-keyword').first().waitFor();
           assert.equal(await source.locator('button').count(),0);
           await panel.getByRole('button',{name:'Preview',exact:true}).click();
           await source.waitFor({state:'hidden'});

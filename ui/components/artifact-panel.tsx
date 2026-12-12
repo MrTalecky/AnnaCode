@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { AppWindow, BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, Minimize2, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
+import { AppWindow, BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { copyText, exportArtifact, installArtifactApp, liveBrowserAvailable, openArtifact, openArtifactInEditor, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
 import { folderName } from '../sessions';
@@ -120,10 +120,21 @@ export function ArtifactCard({ file, onPreview, compact = false, gallery = false
   </div>;
 }
 
-function HtmlSource({ content }: { content: string }) {
-  // Avoid blocking the UI on bundled, minified applications.
-  const markup = useMemo(() => content.length <= 100_000 ? highlightDiffLine(content, 'artifact.html') : undefined, [content]);
-  return <div className="artifact-preview-body artifact-source" tabIndex={0} role="region" aria-label="HTML source">
+// The builder embeds the authored UTF-8 module before the standalone HTML.
+function unpackSource(bundle: string) {
+  const match = /^<!-- annacode-web-source:([A-Za-z0-9+/=]+) -->\r?\n/.exec(bundle);
+  if (!match) return;
+  try {
+    const bytes = Uint8Array.from(atob(match[1]), char => char.charCodeAt(0));
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ArtifactSource({ content, tsx }: { content: string; tsx: boolean }) {
+  const markup = useMemo(() => highlightDiffLine(content, tsx ? 'app.tsx' : 'artifact.html'), [content, tsx]);
+  return <div className="artifact-preview-body artifact-source" tabIndex={0} role="region" aria-label={tsx ? 'TSX source' : 'HTML source'}>
     <pre>{markup ? <code dangerouslySetInnerHTML={{ __html: markup }} /> : <code>{content}</code>}</pre>
   </div>;
 }
@@ -159,6 +170,9 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
     : extension === 'docx' ? [['pages', 'Pages'], ['word', 'Word']] : [];
 
   const html = preview?.kind === 'interactive_app' || (preview?.kind === 'text' && (preview.format === 'html' || preview.format === 'htm'));
+  const moduleSource = useMemo(() => preview?.kind === 'interactive_app' ? unpackSource(preview.content) : undefined, [preview]);
+  const showingModule = mode === 'source' && !!moduleSource;
+  const copyLabel = showingModule ? 'Copy TSX' : html ? 'Copy HTML' : 'Copy document';
   const editable = preview?.kind === 'editable_document' ? preview.document : undefined;
   const copyable = editable ? [`# ${editable.title}`, ...editable.sections.map(section => `## ${section.heading}\n\n${section.body}`)].join('\n\n')
     : preview?.kind === 'text' || preview?.kind === 'interactive_app' ? preview.content
@@ -195,7 +209,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
     if (!visible) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) return;
-      if (expanded) setExpanded(false);
+      if (expanded) { event.preventDefault(); setExpanded(false); }
       else onClose();
     };
     window.addEventListener('keydown', escape);
@@ -256,9 +270,9 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
           { value: 'source', label: 'Source', icon: <Code2 size={16} /> }]} />}
       {html && mode === 'preview' && <Button size="sm" variant="ghost" title="Reload preview" aria-label="Reload preview"
         onClick={reload}><RefreshCw size={15} /></Button>}
-      {copyable !== undefined && <Button size="sm" variant="secondary" title={html ? 'Copy HTML' : 'Copy document'}
-        aria-label={html ? 'Copy HTML' : 'Copy document'} onClick={() => action(async () => {
-          await copyText(copyable);
+      {copyable !== undefined && <Button size="sm" variant="secondary" title={copyLabel}
+        aria-label={copyLabel} onClick={() => action(async () => {
+          await copyText(showingModule ? moduleSource : copyable);
           setCopied(true);
         })}>{copied ? <BadgeCheck size={16} /> : <Copy size={16} />}<span>{copied ? 'Copied' : 'Copy'}</span></Button>}
       {html && <Button size="sm" className="artifact-export" title="Save a copy as HTML" aria-label="Export HTML"
@@ -286,9 +300,9 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
         </DropdownMenu.Content></DropdownMenu.Portal>
       </DropdownMenu.Root>
       <Button size="sm" variant="ghost" title={expanded ? 'Exit full screen' : 'Full screen'} aria-label={expanded ? 'Exit full screen' : 'Full screen'} onClick={() => setExpanded(!expanded)}>
-        {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+        {expanded ? <X key="exit" size={17} /> : <Maximize2 key="expand" size={16} />}
       </Button>
-      <Button size="sm" variant="ghost" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={17} /></Button>
+      {!expanded && <Button size="sm" variant="ghost" title="Close preview" aria-label="Close preview" onClick={onClose}><X size={17} /></Button>}
     </header>
     <Dialog open={installOpen} onOpenChange={open => { if (!installing) setInstallOpen(open); }}>
       <DialogContent title="Install as a Mac app?" description={`“${name}” gets its own window and icon in your Applications folder.`}
@@ -344,10 +358,10 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
       : html ? <>
         <div className="artifact-canvas" hidden={mode === 'source'}>
           {preview.kind === 'interactive_app'
-            ? <InteractiveArtifact key={loadedRevision} html={preview.content} visible={visible} />
+            ? <InteractiveArtifact key={loadedRevision} html={preview.content} visible={visible} expanded={expanded} source={mode === 'source'} />
             : <DesignPreview key={loadedRevision} file={file} html={preview.content} onRefine={onRefine} onHandoff={onHandoff} />}
         </div>
-        {mode === 'source' && <HtmlSource content={preview.content} />}
+        {mode === 'source' && <ArtifactSource content={moduleSource ?? preview.content} tsx={!!moduleSource} />}
       </> : preview.format === 'md' || preview.format === 'txt' ? <div className="artifact-preview-body document-preview">
         <article className="document-page" aria-label={name}>
           {preview.format === 'md' ? <MarkdownReply text={preview.content} /> : <p>{preview.content}</p>}
