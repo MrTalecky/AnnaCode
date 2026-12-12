@@ -1,9 +1,9 @@
 {
-  "version": "0.1.9",
+  "version": "0.1.10",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.9/AnnaCode.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRTy90MXVnendlK2tuVjNrQmhwR2p0ZzhrZ1dvNnNDRmI0QVVLS1hmSm9CRWNLcWNMY2lLT0hpYTE3MkZpTm5PQmloaVZSNXA4aGlYU2psY09vK1ZDeTJVdDNHMnVKdWc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDczNjYwCWZpbGU6QW5uYUNvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMS45CkUzUTZiNnNVcEpkSDd3STMvdlljS0FzS2gxa0xGK3dSN1pkUU9oNkJvd1NrOWVlMHZnWnlVNGpUK08rU01BSzdmTDN3bHE4Ti9BVGl6OXVaSVMrb0J3PT0K"
+      "url": "https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.10/AnnaCode.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRTy90MXVnendlK3JmbXpiVzh3RlNpL1BHYTgvUklIbzBUbExkTnZzRW5lc09NbXlKTno0UDZ0cEVtUkFVR25tREJWSndYcndDT3h2SGhLdzdIL2RhWFF2dHVNS2NIcGdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDc1Mzc5CWZpbGU6QW5uYUNvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4xMApaV0xTTFNSVHlKZWxWUlI3NGltcFpDSlNzQ05xL2x6Z0ZMcU0veGs2NVUyTDVDaFhwaGNqOWlnc2x2VTJEQzRGcUJZZE10SXJ3dmR2Uk1QWUpjUHNDUT09Cg=="
     }
   }
 }
