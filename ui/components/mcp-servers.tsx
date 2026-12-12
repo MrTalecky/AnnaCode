@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Cable, FileText, Network, Plus, Server, X } from 'lucide-react';
+import { Cable, ChevronDown, FileText, Network, Plus, Server, X } from 'lucide-react';
 import { addProjectReferences, getProjectContext, inspectConnectorTools, removeProjectReference, setConnectorToolEnabled,
   type LocalPlugin, type McpToolMetadata, type ProjectContext } from '../desktop';
 import { Button } from './arc/button/button';
@@ -73,14 +73,21 @@ export function McpServers({ plugins, project, focused, busy, onEnable, onToggle
         return weight > 0 && <span key={server.id} style={{ flexGrow: weight }} title={`${server.label || server.id} · about ${weight} tokens`}/>;
       })}
     </div>}
+    {!servers.length && <p>No connectors match this view.</p>}
     {servers.map(({ plugin, server }) => {
       const catalog = catalogs[server.id];
       const enabled = plugin.enabled && server.enabled;
       const title = server.label || server.id;
+      const status = !enabled ? 'Disabled' : loading[server.id] ? 'Inspecting…'
+        : errors[server.id] ? /authoriz|sign.in/i.test(errors[server.id]) ? 'Authorization required' : 'Inspection failed'
+        : catalog ? 'Inspected' : 'Ready to inspect';
       return <details className="mcp-server" key={server.id} open={focused === server.id || undefined}><summary>
-        {server.transport === 'stdio' ? <Server size={19}/> : <Cable size={19}/>}
-        <span><strong>{title}</strong><small>{server.transport === 'stdio' ? 'Local process' : 'Remote HTTP'} · {enabled ? errors[server.id] ? /authoriz|sign.in/i.test(errors[server.id]) ? 'Authorization required' : 'Inspection failed' : catalog ? 'Inspected' : 'Ready to inspect' : 'Disabled'}</small></span>
-        {catalog && <small>{catalog.tools.filter(t => !catalog.excluded.includes(t.name)).length} / {catalog.tools.length} tools</small>}
+        <span className="connector-icon" aria-hidden="true">{server.transport === 'stdio' ? <Server size={16}/> : <Cable size={16}/>}</span>
+        <span className="mcp-title"><strong>{title}</strong><small>{server.transport === 'stdio' ? 'Local process' : 'Remote HTTP'}
+          {catalog && ' · ' + catalog.tools.filter(t => !catalog.excluded.includes(t.name)).length + ' / ' + catalog.tools.length + ' tools'}
+        </small></span>
+        <span className="connector-status" data-state={!enabled ? 'off' : errors[server.id] ? 'error' : catalog ? 'ready' : 'idle'}>{status}</span>
+        <ChevronDown size={15} aria-hidden="true"/>
       </summary><div className="mcp-body">
         <header>{!plugin.enabled && <Button size="sm" variant="secondary" disabled={busy} onClick={() => onEnable(plugin)}>Enable package</Button>}<Switch aria-label={'Allow ' + title + ' connector'} checked={enabled} disabled={busy || !plugin.enabled}
           onCheckedChange={v => onToggle(plugin.folder, server.id, v)}/>

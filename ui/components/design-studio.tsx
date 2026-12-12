@@ -1,3 +1,4 @@
+import { DesignCover } from './design-cover';
 import { PanelDivider } from './panel-divider';
 import { DesignBoard, type Board } from './design-board';
 import { layoutFor, editRequest, editable, renderDesign, type Layout, type Rules } from './design-document';
@@ -219,6 +220,17 @@ function Choice({
     </Menu.Root>
   );
 }
+function DesignProject({ chat, open }: { chat: Chat; open: (id: string) => void }) {
+  const project = useMemo(() => read(chat.id, initial), [chat.id, chat.updatedAt]);
+  return (
+    <button className="ds-project" onClick={() => open(chat.id)}>
+      <DesignCover chat={chat} project={project} edits={pageEdits} />
+      <strong title={chat.title}>{chat.title}</strong>
+      <small>{project.kind}</small>
+    </button>
+  );
+}
+
 export function DesignHome({
   chats,
   projects,
@@ -362,18 +374,14 @@ export function DesignHome({
                   .filter((s) => matches(s.name))
                   .map((s) => (
                     <button key={s.name} onClick={() => edit(s)}>
-                      <Palette style={{ color: s.accent }} />
-                      {s.name}
-                      {s.published ? ' · Default' : ''}
+                      <span className="ds-cover ds-font-sample" aria-hidden="true" style={{ backgroundColor: s.accent, fontFamily: s.font }}>
+                        <span>Aa</span>
+                      </span>
+                      <strong>{s.name}</strong>
+                      <small>{s.accent}{s.published ? ' · Default' : ''}</small>
                     </button>
                   ))
-              : list.map((c) => (
-                  <button key={c.id} onClick={() => open(c.id)}>
-                    <Palette />
-                    <strong>{c.title}</strong>
-                    {read(c.id, initial).kind}
-                  </button>
-                ))}
+              : list.map((c) => <DesignProject key={c.id} chat={c} open={open} />)}
           </div>
         )}
       </section>

@@ -1,6 +1,6 @@
 import { SkillLibrary } from './skill-library';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Check, ChevronDown, ListFilter, MoreHorizontal, Plug, ArrowRight, BookOpen, Cable, CalendarDays, Database, Globe, Mail, MessageSquare, Palette, Search } from 'lucide-react';
+import { Check, ChevronDown, ListFilter, MoreHorizontal, Plug, ArrowRight, BookOpen, Cable, CalendarDays, Database, Globe, Mail, MessageSquare, Palette, Search, ScrollText, LayoutGrid } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { importPlugin, listPlugins, removePlugin, setConnectorEnabled, setPluginEnabled, type LocalPlugin } from '../desktop';
 import type { SelectedSkill } from '../sessions';
@@ -149,7 +149,11 @@ export function PluginCatalog({ customize, project, connector, disableSelection,
           onChange={event => { setSelectedServer(undefined); setQuery(event.currentTarget.value); }} />
       </div>
       <AnimatedChoices className="catalog-segments" label="Plugin type" value={kind}
-        choices={(customize ? (['Skills', 'Connectors', 'All'] as const) : kinds).map(item => ({ value: item, label: item }))} onChange={value => { if (value !== kind) { setSelectedServer(undefined); setCreate(0); setKind(value); setShowAll(false); } }} />
+        choices={(customize ? (['Skills', 'Connectors', 'All'] as const) : kinds).map(item => ({
+          value: item, label: item, icon: <span className="customize-destination">
+            {item === 'Skills' ? <ScrollText size={15}/> : item === 'Connectors' ? <Plug size={15}/> : <LayoutGrid size={15}/>}
+            {item}</span>
+        }))} onChange={value => { if (value !== kind) { setSelectedServer(undefined); setCreate(0); setKind(value); setShowAll(false); } }} />
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon" data-filtered={state !== 'all' || undefined}
           aria-label="Filter plugins by status" title={`Status · ${pluginStates[state]}`}><ListFilter size={16} aria-hidden="true" /></Button></DropdownMenu.Trigger>

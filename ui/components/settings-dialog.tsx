@@ -86,6 +86,7 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
 function AssistantPreferences({ preferences, onPreferences }: {
   preferences: WorkspacePreferences; onPreferences: (updates: Partial<WorkspacePreferences>) => void;
 }) {
+  const [scope, setScope] = useState<WritingScope>('workEmail');
   const file = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
@@ -116,7 +117,7 @@ function AssistantPreferences({ preferences, onPreferences }: {
     finally { setBusy(false); }
   }
 
-  return <div className="settings-fields">
+  return <div className="settings-fields assistant-preferences">
     <Textarea label="Instructions" description="Add preferences for the assistant to follow in regular chats and code sessions." maxLength={contextLimit}
       placeholder="For example, keep explanations brief and include verification steps." value={preferences.instructions}
       onChange={event => onPreferences({ instructions: event.currentTarget.value })} />
@@ -124,12 +125,14 @@ function AssistantPreferences({ preferences, onPreferences }: {
       placeholder="For example, use short paragraphs in work emails and sign off with my first name." value={preferences.writingProfile}
       onChange={event => onPreferences({ writingProfile: event.currentTarget.value })} />
     <h3>Writing preferences by type</h3>
-    {(Object.keys(writingScopes) as WritingScope[]).map(scope => <Textarea
+    <AnimatedChoices label="Writing type" value={scope} onChange={setScope}
+      choices={(Object.keys(writingScopes) as WritingScope[]).map(value => ({ value, label: writingScopes[value] }))} />
+    <Textarea placeholder="Add preferences for this type of writing…"
       key={scope} label={writingScopes[scope]} maxLength={writingPreferenceLimit}
       value={preferences.writingPreferences[scope] ?? ''}
       onChange={event => onPreferences({
         writingPreferences: { ...preferences.writingPreferences, [scope]: event.currentTarget.value },
-      })} />)}
+      })} />
     <h3>Memory</h3>
     <SettingRow title="Use workspace memory" description="Include matching workspace notes in regular conversations.">
       <Switch aria-label="Use workspace memory" checked={preferences.useMemory} onCheckedChange={useMemory => onPreferences({ useMemory })} />

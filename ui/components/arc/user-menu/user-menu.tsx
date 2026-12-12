@@ -26,7 +26,7 @@ const themes: { value: ThemePreference; label: string; icon: ReactNode }[] = [
   { value: "system", label: "System", icon: <Monitor size={14} strokeWidth={1.75} aria-hidden="true" /> },
 ];
 
-export interface UserMenuUser { name: string; email: string; plan?: string; avatarSrc?: string; avatarSrcSet?: string }
+export interface UserMenuUser { name: string; email?: string; plan?: string; avatarSrc?: string; avatarSrcSet?: string }
 export interface UserMenuItem { label: string; icon?: ReactNode; keys?: string[]; onSelect?: () => void }
 
 /**
@@ -359,11 +359,11 @@ export function UserMenu({ user, status: statusProp, defaultStatus = "available"
   const menuProps = { id: menuId, role: "menu", "aria-labelledby": triggerId, tabIndex: -1, onKeyDown };
 
   const content = <>
-    <motion.div className={styles.header} variants={row}>
-      <Face user={user} status={showStatus ? status : undefined} size="md" />
+    <motion.div className={styles.header} data-compact={!user.email} variants={row}>
+      {user.email && <Face user={user} status={showStatus ? status : undefined} size="md" />}
       <div className={styles.identity}>
         <div className={styles.nameRow}><span className={styles.name}>{user.name}</span>{user.plan && <span className={styles.plan}>{user.plan}</span>}</div>
-        <span className={styles.email} title={user.email}>{user.email}</span>
+        {user.email && <span className={styles.email} title={user.email}>{user.email}</span>}
       </div>
     </motion.div>
     <div ref={listRef} className={styles.list} onFocus={onListFocus} onPointerMove={onListPointerMove} onPointerLeave={onListPointerLeave}>
@@ -371,7 +371,7 @@ export function UserMenu({ user, status: statusProp, defaultStatus = "available"
         animate={highlight ? { y: highlight.top, height: highlight.height, opacity: 1 } : { opacity: 0 }}
         transition={{ default: glide, opacity: { duration: reduced ? 0 : motionTokens.duration.instant } }} />
       {items.length > 0 && <>
-        <div className={styles.separator} role="separator" />
+        {user.email && <div className={styles.separator} role="separator" />}
         {items.map(item => <motion.button key={item.label} type="button" role="menuitem" tabIndex={-1} className={styles.item} data-stop="item" data-label={item.label} variants={row}
           onPointerMove={onItemPointerMove} onClick={() => { close(true); item.onSelect?.(); }}>
           <span className={styles.icon} aria-hidden="true">{item.icon}</span>

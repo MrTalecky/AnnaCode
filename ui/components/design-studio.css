@@ -88,7 +88,7 @@
 .ds-home h1,
 .ds-context h2,
 .ds-files h2,
-.ds-home > section h2 {
+.ds-home > section > h2 {
   font:
     500 var(--text-2xl) Georgia,
     serif;
@@ -161,11 +161,12 @@
   padding: 15px;
   overflow-wrap: anywhere;
 }
-.ds-home header {
+.ds-home > section > header {
+  flex-wrap: wrap;
   justify-content: space-between;
   margin-bottom: 20px;
 }
-.ds-home header nav {
+.ds-home > section > header nav {
   border: 1px solid var(--border);
   padding: 2px;
   border-radius: 9px;
@@ -174,14 +175,14 @@
   max-width: 680px;
   margin: auto;
 }
-.ds-home label {
+.ds-home > aside label {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 .ds-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 16px;
 }
 .ds-cards button {
@@ -189,7 +190,8 @@
   flex-direction: column;
   align-items: stretch;
   text-align: left;
-  padding: 0 12px 16px;
+  padding: 0 12px 12px;
+  gap: 5px;
   justify-content: flex-start;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -197,7 +199,7 @@
 .ds-cards button:hover {
   border-color: var(--accent);
 }
-.ds-cards svg {
+.ds-cards button > svg {
   width: calc(100% + 24px);
   margin-inline: -12px;
   height: 112px;
@@ -205,6 +207,60 @@
   color: #384152;
   padding: 28px;
 }
+.ds-cards button > strong {
+  font-size: var(--text-base);
+  font-weight: 560;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.ds-cards button > small { color: var(--text-secondary); font-size: var(--text-xs); }
+.ds-cover {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: calc(100% + 24px);
+  aspect-ratio: 8 / 5;
+  margin: 0 -12px 7px;
+  overflow: hidden;
+  pointer-events: none;
+  isolation: isolate;
+  container-type: inline-size;
+  background: linear-gradient(140deg, #fff5, transparent);
+  border-bottom: 1px solid var(--border);
+}
+.ds-cover iframe {
+  position: absolute;
+  inset: 0;
+  transform-origin: top left;
+  border: none;
+  width: 1024px;
+  height: 640px;
+  background: white;
+}
+.ds-cover img, .ds-cover svg { position: absolute; width: 100%; height: 100%; background: #f7f7f8; color: #333; }
+.ds-cover-paper {
+  position: absolute;
+  inset: 12% 13% 0;
+  padding: 7%;
+  white-space: pre-wrap;
+  overflow: hidden;
+  background: white;
+  color: #292727;
+  font: 4cqw/1.5 Georgia, serif;
+  box-shadow: 0 4px 16px #0001;
+}
+.ds-cover-type {
+  position: absolute;
+  inset-inline: 9%;
+  font: 500 9cqw/1.07 Georgia, serif;
+  letter-spacing: -.035em;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ds-font-sample span { font-size: 30cqw; color: white; text-shadow: 0 2px 6px #0003; }
 .ds-work {
   --design-row: max(40px, var(--control-height-md));
   background: var(--surface);
@@ -805,6 +861,8 @@
   text-align: left;
 }
 .ds-system > header {
+  flex-wrap: wrap;
+  z-index: 1;
   position: sticky;
   top: 0;
   background: var(--surface);
@@ -819,19 +877,30 @@
 .ds-system > section {
   display: grid;
   min-width: 0;
-  gap: 18px;
-  padding: clamp(16px, 4cqw, 56px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: clamp(16px, 3cqw, 36px);
   max-width: 850px;
   margin: auto;
   overflow-wrap: anywhere;
 }
+.ds-home .ds-system { border: 1px solid var(--border); border-radius: 12px; }
+.ds-system :is(h2,h3) { margin: 0; }
+.ds-system textarea { resize: vertical; }
+.ds-system nav { flex-wrap: wrap; }
+.ds-system h3 { font-weight: 550; font-size: var(--text-base); padding-top: 16px; border-top: 1px solid var(--border); }
+.ds-system .ds-import { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ds-system .ds-import button { border-radius: 8px; }
+.ds-system .ds-review { width: fit-content; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 9px; background: var(--surface-muted); }
+.ds-system .ds-review button[aria-pressed='true'] { background: var(--surface); border-color: var(--border); }
+.ds-system input[hidden] { display: none; }
 .ds-system h2 {
   font:
-    500 clamp(var(--text-3xl), 3cqw, var(--text-5xl)) Georgia,
+    500 var(--text-2xl) Georgia,
     serif;
   margin: 0;
 }
-.ds-system :is(input:not([type='checkbox'], [type='color']), textarea) {
+.ds-system :is(input:not([type='checkbox'], [type='color'], [hidden]), textarea) {
   display: block;
   width: 100%;
   margin-top: 7px;
@@ -839,7 +908,16 @@
   background: var(--paper);
 }
 .ds-system label {
+  display: block;
+  min-width: 0;
+  font-size: var(--text-sm);
   line-height: 1.5;
+}
+.ds-system label:has(input[type='checkbox'], input[type='color']) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .ds-system input[type='color'] {
   vertical-align: middle;

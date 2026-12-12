@@ -1,3 +1,4 @@
+import { Select } from './arc/select/select';
 import { Gauge, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { listUsage, type UsageLimits, type UsageModel, type UsageSnapshot, type UsageTokens, type UsageTurn } from '../desktop';
@@ -204,7 +205,7 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
   const models = [...modelOptions.values()].sort((a, b) => a.name.localeCompare(b.name) || a.provider.localeCompare(b.provider));
   const totals = summarize([...modelTurns.values()].flat());
 
-  return <>
+  return <div className="usage-dashboard">
     <div className="usage-controls">
       <AnimatedChoices label="Usage period" choices={periods} value={period} onChange={setPeriod} />
       <Button type="button" size="sm" variant="secondary" disabled={loading} onClick={() => {
@@ -216,15 +217,13 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
     <p className="settings-intro" role="status">{loading ? 'Reading local usage…'
       : snapshot ? `Local snapshot · ${new Date(snapshot.loaded_at).toLocaleString()}` : 'Local usage is unavailable.'}</p>
     {error && <p className="activity-error" role="alert">{snapshot ? 'Refresh failed. Showing the previous snapshot. ' : 'Could not load usage. '}{error}</p>}
-    <div className="usage-controls">
-      <label>Session type <select value={mode} onChange={event => {
-        setMode(event.currentTarget.value);
-        setModel('');
-      }}><option value="all">Chat and Code</option><option value="chat">Chat</option><option value="code">Code</option></select></label>
-      <label>Model <select value={model} onChange={event => setModel(event.currentTarget.value)}>
-        <option value="">All models</option>
-        {models.map(item => <option key={item.key} value={item.key}>{item.name} · {item.provider}</option>)}
-      </select></label>
+    <div className="usage-filters">
+      <Select label="Session type" value={mode}
+        options={[{ value: 'all', label: 'Chat and Code' }, { value: 'chat', label: 'Chat' }, { value: 'code', label: 'Code' }]}
+        onValueChange={value => { setMode(value); setModel(''); }} />
+      <Select label="Model" value={model ? 'model-' + model : 'all'}
+        options={[{ value: 'all', label: 'All models' }, ...models.map(item => ({ value: 'model-' + item.key, label: item.name + ' · ' + item.provider }))]}
+        onValueChange={value => setModel(value === 'all' ? '' : value.slice(6))} />
     </div>
 
     {snapshot && days.size > 0 && <RequestActivity days={[...days.values()].sort((a, b) => +a.date - +b.date)} weekly={weekly} onWeekly={setWeekly} />}
@@ -264,5 +263,5 @@ export function UsageSettings({ chats }: { chats: Chat[] }) {
     </section>
     <ProviderLimits models={models.filter(item => !model || item.key === model)} limits={limits} responses={responses} />
     <p className="settings-intro">Refresh reads this device's records. Incognito, title generation and background memory updates are outside these totals.</p>
-  </>;
+  </div>;
 }

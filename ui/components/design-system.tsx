@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   BookOpen,
   Palette,
@@ -105,6 +105,8 @@ export function SystemEditor({
   files?: Artifact[];
   open?: () => void;
 }) {
+  const tokenFile = useRef<HTMLInputElement>(null);
+  const logoFile = useRef<HTMLInputElement>(null);
   const [index, show] = useState(0),
     [message, status] = useState('');
   const [title, Icon, key, hint] = sections[index];
@@ -224,9 +226,10 @@ export function SystemEditor({
         )}
         {index === 7 && (
           <>
-            <label>
-              Brand logo
-              <input
+            <div className="ds-import">
+              <button onClick={() => logoFile.current?.click()}><FileUp />{draft.logo ? 'Replace logo' : 'Upload logo'}</button>
+              <small>PNG, JPEG or WebP · up to 512 KiB</small>
+              <input hidden ref={logoFile} aria-label="Brand logo"
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 onChange={(e) => {
@@ -239,7 +242,7 @@ export function SystemEditor({
                   reader.readAsDataURL(f);
                 }}
               />
-            </label>
+            </div>
             {draft.logo && (
               <div className="ds-pair">
                 {['#121212', '#fff'].map((background) => (
@@ -257,7 +260,11 @@ export function SystemEditor({
         {index === 0 && (
           <>
             <h3>Import design tokens</h3>
-            <input
+            <div className="ds-import">
+              <button onClick={() => tokenFile.current?.click()}><FileUp />Choose file</button>
+              <small>CSS or JSON · up to 512 KiB</small>
+            </div>
+            <input hidden ref={tokenFile}
               aria-label="Import design tokens"
               type="file"
               accept=".css,.json"
@@ -312,7 +319,7 @@ export function SystemEditor({
             {draft.sources?.map((name) => (
               <small key={name}>{name}</small>
             ))}
-            <nav>
+            <nav className="ds-review" aria-label="Design review">
               {['Looks good', 'Needs work'].map((review) => (
                 <button key={review} aria-pressed={draft.review === review} onClick={() => patch({ review })}>
                   {review}

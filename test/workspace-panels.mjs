@@ -163,6 +163,10 @@ try {
           }
           if(command==='apply_optimization_pilot') { window.appliedOptimization = args; window.activePolicy=optimizationReport.gepa.candidate_policy; return; }
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
+          if(command==='list_usage') return {loaded_at:Date.now(),sessions:[{id:chatId,turns:[50,36,47,19,64,43,69].map((attempts,i)=>({
+            at:Date.now()-(6-i)*86400000,model:{key:'fixture',name:'Test model',provider:'Local'},attempts,completed:attempts,
+            input:{tokens:attempts*345,responses:attempts},output:{tokens:attempts*70,responses:attempts},rate_limits:null,
+          }))}]};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
           if(command==='preview_artifact' && window.rebuilt && args.path==='offline-tally.webapp.html')return {kind:'interactive_app',content:'<script>/* rebuilt */</script>'};
@@ -465,6 +469,110 @@ try {
         }};
       },{origin,chatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_SURFACES_QA) {
+        const snap = async name => {
+          if (!process.env.ANNACODE_QA_SCREENSHOTS) return;
+          await page.waitForTimeout(300);
+          await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-'+name+'.png'});
+        };
+        const click = (node,name) => node.getByRole('button',{name,exact:true}).click();
+        await click(page,'Chat mode');
+        const nav = page.getByRole('navigation',{name:'Chat navigation'});
+        await page.locator('.sidebar-account-trigger').click();
+        await snap('account');
+        await page.getByRole('menuitem',{name:/Settings/}).click();
+        const dialog = page.getByRole('dialog',{name:'Settings'});
+        await click(dialog,'Assistant');
+        await dialog.getByRole('textbox',{name:'Work emails'}).fill('Concise');
+        await click(dialog,'Personal emails');
+        await dialog.getByRole('textbox',{name:'Personal emails'}).fill('Friendly');
+        await click(dialog,'Work emails');
+        assert.equal(await dialog.getByRole('textbox',{name:'Work emails'}).inputValue(),'Concise');
+        await snap('assistant');
+        await click(dialog,'Usage');
+        await dialog.getByText('Local snapshot',{exact:false}).waitFor();
+        await snap('usage');
+        await dialog.getByRole('combobox',{name:'Model'}).click();
+        await page.getByRole('option',{name:/Test model/}).click();
+        await dialog.getByRole('combobox',{name:'Session type'}).click();
+        await page.getByRole('option',{name:'Chat',exact:true}).click();
+        await dialog.getByText('All models',{exact:true}).last().waitFor();
+        await click(dialog,'Close dialog');
+        await click(nav,'Search');
+        const search = page.getByRole('dialog',{name:'Search workspace'});
+        await snap('search');
+        await search.getByRole('combobox').press('ArrowRight');
+        assert.equal(await search.getByRole('button',{name:'Artifacts'}).getAttribute('aria-pressed'),'true');
+        await search.getByRole('combobox').press('Escape');
+        await search.waitFor({state:'hidden'});
+        await click(nav,'Search');
+        await click(search,'Close dialog');
+        await search.waitFor({state:'hidden'});
+        await click(nav,'Plugins');
+        const main = page.getByRole('main');
+        await click(main,'Connectors');
+        await main.locator('.mcp-server summary').first().click();
+        await click(main,'Connect and inspect tools');
+        await main.getByRole('switch',{name:'Allow tool lookup'}).waitFor();
+        await snap('connectors');
+        await click(main,'Add local plugin or skill');
+        await page.getByRole('menuitem',{name:'Create skill'}).click();
+        const skills = main.locator('.skill-library');
+        await skills.getByLabel('Name',{exact:true}).fill('notes-test');
+        assert.equal(await skills.locator('article').count(),0);
+        await snap('new-skill');
+        await skills.getByLabel('Description').fill('Summarize meeting notes');
+        await skills.getByLabel('Instructions').fill('# Notes\n\nSummarize the meeting and give each action an owner.');
+        await click(skills,'Save skill');
+        await click(skills,'Code');
+        await skills.locator('li').filter({hasText:'name: notes-test'}).waitFor();
+        await snap('skill');
+        const menu = main.getByRole('group',{name:'Plugin type'});
+        const skillsTab = await menu.getByRole('button',{name:'Skills'}).boundingBox();
+        const connectorTab = await menu.getByRole('button',{name:'Connectors'}).boundingBox();
+        assert.equal(skillsTab.x, connectorTab.x);
+        await click(main,'Plugin options');
+        await page.getByRole('menuitem',{name:'Refresh plugins'}).press('Escape');
+        await page.setViewportSize({width:980,height:700});
+        assert(await main.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await page.setViewportSize({width:1400,height:840});
+        await page.evaluate(() => {
+          const key = 'agent-harness/workbench/v1';
+          const state = JSON.parse(localStorage.getItem(key));
+          const source = state.chats.find(c=>c.mode==='chat');
+          const chart = {id:'flow',kind:'chat-card',card:{kind:'diagram',title:'Flow',direction:'right',
+            nodes:[{id:'one',label:'Request'},{id:'two',label:'Response'}],edges:[{from:'one',to:'two'}]}};
+          const designs = ['Field Notes','Request flow','A visual diary'].map((title,i) => ({
+            ...source,mode:'chat',design:true,title,id:'bcd'[i].repeat(32),
+            entries:i===0 ? [{id:'file',kind:'artifact',file:{project:'/tmp',path:'poster-1.html'}}] : i===1 ? [chart] : [],
+          }));
+          source.entries.push({id:'suggest',kind:'connector-suggestion',suggestion:{id:'fixture:docs',label:'Docs',operation:'read',purpose:'Read the project notes.'}});
+          sessionStorage.setItem('fixture/workbench-restore',JSON.stringify({...state,active:source.id,chats:[...state.chats,...designs]}));
+        });
+        await page.reload();
+        const suggestion = page.getByRole('article',{name:'Connector suggestion for Docs'});
+        await suggestion.waitFor();
+        await snap('suggestion');
+        await click(suggestion,'Review connector');
+        await main.locator('.mcp-server[open]').waitFor();
+        await click(nav,'Design');
+        await page.locator('.ds-cover iframe').contentFrame().getByText('Field Notes').waitFor();
+        assert.equal(await page.locator('.ds-cover iframe').getAttribute('sandbox'),'');
+        await page.locator('.ds-cover img').waitFor();
+        await snap('gallery');
+        await click(page,'Set up design system');
+        const system = page.locator('.ds-system');
+        await system.getByPlaceholder('Untitled design system').fill('Studio');
+        await snap('system');
+        const name = system.getByPlaceholder('Untitled design system');
+        assert(await name.evaluate(el=>el.offsetTop > el.parentElement.offsetTop));
+        await page.setViewportSize({width:980,height:700});
+        assert(await system.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await system.getByLabel('Import design tokens').setInputFiles({name:'tokens.css',mimeType:'text/css',buffer:Buffer.from(':root { --color-primary: #124578; }')});
+        await system.getByText('tokens.css',{exact:true}).waitFor();
+        console.log(engine+' workspace surfaces passed');
+        continue;
+      }
       if(process.env.ANNACODE_DESIGN_QA){
         page.setDefaultTimeout(5000);
         await page.setViewportSize({width:1400,height:840});

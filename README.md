@@ -6,11 +6,13 @@ AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** w
 
 ![AnnaCode code review with a Git diff and test results](docs/images/0.1.7/code-light.webp)
 
+**[New in 0.1.9](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.9)** · Find sessions with the keyboard, review skills and connector tools in Plugins, and recognize your design projects by their previews.
+
 ## See AnnaCode in action
 
-[Explore the gallery](https://annacode.dev/#workspace) · [Download all 32 PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.7/AnnaCode-0.1.7-screenshots.zip)
+[Explore the gallery](https://annacode.dev/#workspace) · [Download all 42 PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.9/AnnaCode-0.1.9-screenshots.zip)
 
-These 2880 × 1800 screenshots show AnnaCode 0.1.7 with sample projects and data. The app preview uses a test host for the interactive timer.
+These 2880 × 1800 screenshots show AnnaCode 0.1.7 and 0.1.9 with sample projects and data. The app preview uses a test host for the interactive timer.
 
 ### Code
 
@@ -30,7 +32,8 @@ These 2880 × 1800 screenshots show AnnaCode 0.1.7 with sample projects and data
 | Canvas | [Light](docs/images/0.1.7/canvas-light.webp) | [Dark](docs/images/0.1.7/canvas-dark.webp) |
 | Editor | [Light](docs/images/0.1.7/design-light.webp) | [Dark](docs/images/0.1.7/design-dark.webp) |
 | Sketch | [Light](docs/images/0.1.7/sketch-light.webp) | [Dark](docs/images/0.1.7/sketch-dark.webp) |
-| System | [Light](docs/images/0.1.7/system-light.webp) | [Dark](docs/images/0.1.7/system-dark.webp) |
+| Gallery | [Light](docs/images/0.1.9/gallery-light.webp) | [Dark](docs/images/0.1.9/gallery-dark.webp) |
+| System | [Light](docs/images/0.1.9/system-light.webp) | [Dark](docs/images/0.1.9/system-dark.webp) |
 
 ### Apps & chat
 
@@ -41,7 +44,18 @@ These 2880 × 1800 screenshots show AnnaCode 0.1.7 with sample projects and data
 | Apps | [Light](docs/images/0.1.7/apps-light.webp) | [Dark](docs/images/0.1.7/apps-dark.webp) |
 | Artifacts | [Light](docs/images/0.1.7/artifacts-light.webp) | [Dark](docs/images/0.1.7/artifacts-dark.webp) |
 | Answers | [Light](docs/images/0.1.7/answers-light.webp) | [Dark](docs/images/0.1.7/answers-dark.webp) |
-| Plugins | [Light](docs/images/0.1.7/plugins-light.webp) | [Dark](docs/images/0.1.7/plugins-dark.webp) |
+| Plugins | [Light](docs/images/0.1.9/plugins-light.webp) | [Dark](docs/images/0.1.9/plugins-dark.webp) |
+
+### Workspace setup
+
+![Meeting notes skill and its Markdown source](docs/images/0.1.9/skill-light.webp)
+
+| View | Light | Dark |
+| --- | --- | --- |
+| Search | [Light](docs/images/0.1.9/search-light.webp) | [Dark](docs/images/0.1.9/search-dark.webp) |
+| Skills | [Light](docs/images/0.1.9/skill-light.webp) | [Dark](docs/images/0.1.9/skill-dark.webp) |
+| Assistant | [Light](docs/images/0.1.9/assistant-light.webp) | [Dark](docs/images/0.1.9/assistant-dark.webp) |
+| Usage | [Light](docs/images/0.1.9/usage-light.webp) | [Dark](docs/images/0.1.9/usage-dark.webp) |
 
 ### Data
 
@@ -69,7 +83,7 @@ These 2880 × 1800 screenshots show AnnaCode 0.1.7 with sample projects and data
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.8) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.9) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 

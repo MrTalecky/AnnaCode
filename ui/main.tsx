@@ -2463,7 +2463,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       {privateError && <p className="activity-error incognito-error" role="alert">{privateError}</p>}
       {splitPickerPrimary && <SessionSplitPicker key={splitPickerPrimary.id} primary={splitPickerPrimary} chats={chats}
         activity={projectActivity} onSelect={openSplit} onClose={() => setSplitPickerFor(undefined)} />}
-      <WorkspaceSearch key={searchRevision} open={searchOpen && searchAvailable} chats={chats} projects={projects} activity={projectActivity}
+      <WorkspaceSearch key={'search:' + searchRevision} open={searchOpen && searchAvailable} chats={chats} projects={projects} activity={projectActivity}
         onClose={() => setSearchOpen(false)} onChat={target => select(target.id, target.mode)} onMessage={anchor => {
           const opened = openHistoryMessage(anchor);
           if (opened) searchMessage.current = anchor;
@@ -2481,7 +2481,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       {catalogProjectOpen && <ProjectDialog activity={projectActivity} projects={projects} current={null} create
         onClose={() => setCatalogProjectOpen(false)} onCreate={() => undefined}
         onProject={request => assignProject(newChat(chat, catalogProjectOpen === 'code' ? 'code' : chat.mode), request, true)} />}
-      <SettingsDialog key={settingsRevision} tab={panel === 'settings' && (view !== 'session' || !state.permission) ? settingsTab : null}
+      <SettingsDialog key={'settings:' + settingsRevision} tab={panel === 'settings' && (view !== 'session' || !state.permission) ? settingsTab : null}
         updates={updates} restartBusy={incognito || Object.values(live).some(session => session.running)}
         chat={configuredChat} chats={chats} busy={!!live[configuredChat.id]?.running} incognito={incognito} preferences={workspacePreferences} theme={theme} composer={composerPreferences}
         onTab={setSettingsTab} onClose={() => setPanel(null)} onTheme={changeAppearance} onPreferences={updateWorkspacePreferences}

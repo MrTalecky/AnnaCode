@@ -4,6 +4,34 @@ import { designSource } from './artifact-panel';
 export type Rules = Record<string, Record<string, string>>;
 export type Layout = ReturnType<typeof designSource> & { app?: string; storage: string };
 
+// Keep a small, memory-only set of already rendered apps. Opening the gallery
+// must never execute a project's JavaScript or launch a snapshot webview.
+const snapshots = new Map<string, string>();
+
+async function pageKey(file: Artifact, session: string, app?: string) {
+  const id = [session, file.project, file.path];
+  if (app) {
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(app));
+    id.push(Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, '0')).join(''));
+  }
+  return 'page:' + JSON.stringify(id);
+}
+
+export async function thumbnailHtml(file: Artifact, session: string, edits: (storage: string) => Rules) {
+  const data = await previewArtifact(file);
+  if (data.kind !== 'interactive_app' && data.kind !== 'text') return;
+  const app = data.kind === 'interactive_app' ? data.content : undefined;
+  const storage = await pageKey(file, session, app);
+  const snapshot = snapshots.get(storage);
+  const { body } = designSource(snapshot ?? data.content, !!app);
+  const template = document.createElement('template');
+  template.innerHTML = body;
+  template.content.querySelectorAll('style,title,noscript').forEach(el => el.remove());
+  if (!template.content.textContent?.trim() && !template.content.querySelector('img[src]')) return;
+  // A raw app shell doesn't necessarily have the same structure as its snapshot.
+  return renderDesign(body, app && !snapshot ? {} : edits(storage));
+}
+
 // Keep selectors scoped to a specific build. A rebuilt app may reuse a path
 // for an entirely different element at the same DOM position.
 export async function layoutFor(file: Artifact, session: string): Promise<Layout> {
@@ -12,12 +40,13 @@ export async function layoutFor(file: Artifact, session: string): Promise<Layout
     throw Error('This file cannot be edited on the canvas.');
   const app = data.kind === 'interactive_app' ? data.content : undefined;
   const html = app ? await designSnapshot(app) : data.content;
-  const id = [session, file.project, file.path];
-  if (app) {
-    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(app));
-    id.push(Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, '0')).join(''));
+  const storage = await pageKey(file, session, app);
+  if (app && html.length < 1_500_000) {
+    snapshots.delete(storage);
+    if (snapshots.size >= 8) snapshots.delete(snapshots.keys().next().value!);
+    snapshots.set(storage, html);
   }
-  return { ...designSource(html, !!app), app, storage: 'page:' + JSON.stringify(id) };
+  return { ...designSource(html, !!app), app, storage };
 }
 
 export function editable(el: Element) {

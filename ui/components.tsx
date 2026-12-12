@@ -7,7 +7,7 @@ import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, KeyRound, Keyboard, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, KeyRound, Keyboard, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
 import { Badge } from './components/arc/badge/badge';
 import { Button } from './components/arc/button/button';
 import { Alert } from './components/arc/alert/alert';
@@ -452,11 +452,11 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         </button>}
     </div>
     <footer className="sidebar-account">
-      <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', email: 'On this device', avatarSrc }} showName align="start"
+      <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', avatarSrc }} showName align="start"
         theme={theme} onThemeChange={onThemeChange}
         items={[
-          ...(updateNotice ? [{ label: updateNotice, onSelect: onUpdates }] : []),
-          { label: 'Settings', icon: <Settings2 size={16} aria-hidden="true" />, keys: ['⌘', ','], onSelect: onSettings },
+          ...(updateNotice ? [{ label: updateNotice, icon: <Download size={15} aria-hidden="true"/>, onSelect: onUpdates }] : []),
+          { label: 'Settings', icon: <Settings size={16} aria-hidden="true" />, keys: ['⌘', ','], onSelect: onSettings },
           { label: 'Keyboard shortcuts', icon: <Keyboard size={16} aria-hidden="true" />, keys: ['⌘', '/'], onSelect: onKeyboardShortcuts },
           { label: 'Models & API keys', icon: <KeyRound size={16} aria-hidden="true" />, onSelect: onModelSettings },
         ]} />
@@ -541,13 +541,13 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
     const { id, label, operation, purpose } = entry.suggestion;
     const verb = { search: 'Search', read: 'Read', write: 'Update' }[operation];
     return <article className="connector-suggestion" aria-label={`Connector suggestion for ${label}`}>
-      <Plug size={18} aria-hidden="true" />
+      <span className="connector-icon"><Plug size={17} aria-hidden="true" /></span>
       <div className="connector-suggestion-copy">
-        <strong>{label} is disabled</strong>
+        <div className="connector-heading"><strong>{label}</strong> <span className="connector-status" data-state="off">Disabled</span></div>
         <p>{purpose || `${verb} data in ${label} after enabling the connector.`}</p>
         <div className="connector-suggestion-actions">
-          <Button size="sm" variant="secondary" onClick={() => onReviewConnector?.(id)}>Review connector</Button>
-          <Button size="sm" variant="ghost" onClick={() => onDismissConnector?.(entry.id)}>Dismiss</Button>
+          {onReviewConnector && <Button size="sm" onClick={() => onReviewConnector(id)}>Review connector <ChevronRight size={13} aria-hidden="true"/></Button>}
+          {onDismissConnector && <Button size="sm" variant="ghost" onClick={() => onDismissConnector(entry.id)}>Dismiss</Button>}
         </div>
       </div>
     </article>;
