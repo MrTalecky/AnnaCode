@@ -3736,3 +3736,8 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .optimization-consent pre { max-height: 26vh; overflow: auto; white-space: pre-wrap; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); font: inherit; font-size: var(--text-sm); }
 .optimization-confirm-actions { flex-wrap: wrap; }
 @container (max-width: 280px) { .optimization-scores { grid-template-columns: 1fr; } }
+
+.code-worktree-indicator { min-width: 0; max-width: 100%; }
+.code-worktree-indicator > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-worktree-choice { display: inline-flex; align-items: center; gap: .4rem; font-size: var(--text-sm); color: var(--text-secondary); }
+.code-worktree-choice input { margin: 0; accent-color: var(--control-on); }

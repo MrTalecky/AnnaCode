@@ -89,7 +89,7 @@ pub use usage::{RateLimits, ResponseUsage};
 pub use web_search::{WebSearch, WebSearchMode};
 pub use project_processes::ProjectProcesses;
 pub use workspace::{DiffLineAnchor, DiffSource, Workspace, WorkspaceChange, WorktreeDiff};
-pub use worktree_reviews::{ReviewStore, WorktreeReview, create_session_worktree, remove_clean_session_worktree};
+pub use worktree_reviews::{ReviewStore, WorktreeReview, create_session_worktree, rollback_session_worktree};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

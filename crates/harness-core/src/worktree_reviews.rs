@@ -175,9 +175,18 @@ pub(super) fn git_base(project: &Path) -> Result<String, String> {
     Ok(head.trim().to_owned())
 }
 
-pub fn create_session_worktree(project: &Path, path: &Path) -> Result<(), String> {
+fn session_branch(path: &Path) -> Result<String, String> {
+    let session = path.file_name().and_then(|name| name.to_str()).ok_or("Missing session ID.")?;
+    Ok(format!("codex/session-{session}"))
+}
+
+pub fn create_session_worktree(project: &Path, path: &Path) -> Result<String, String> {
     let base = git_base(project)?;
-    add_detached_worktree(project, path, &base)
+    let branch = session_branch(path)?;
+    let mut add = git(project);
+    add.args(["worktree", "add", "-b", &branch, "--"]).arg(path).arg(&base);
+    output(add)?;
+    Ok(base)
 }
 
 fn add_detached_worktree(project: &Path, path: &Path, base: &str) -> Result<(), String> {
@@ -186,10 +195,15 @@ fn add_detached_worktree(project: &Path, path: &Path, base: &str) -> Result<(), 
     output(add).map(|_| ())
 }
 
-pub fn remove_clean_session_worktree(project: &Path, path: &Path) -> Result<(), String> {
+pub fn rollback_session_worktree(project: &Path, path: &Path, base: &str) -> Result<(), String> {
+    let reference = format!("refs/heads/{}", session_branch(path)?);
     let mut remove = git(project);
     remove.args(["worktree", "remove", "--"]).arg(path);
-    output(remove).map(|_| ())
+    output(remove)?;
+    let mut delete = git(project);
+    // Keep the branch if its tip advanced since creation.
+    delete.args(["update-ref", "-d", &reference, base]);
+    output(delete).map(|_| ())
 }
 
 pub(super) struct IsolatedWorktree {

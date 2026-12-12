@@ -303,7 +303,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const previewPanelOpen = previewOpen || devPreviewOpen || browserOpen;
   const changesOpen = (chat.mode === "code" || !previewPanelOpen) && !incognito && view === 'session' && !!chat.folder && changes?.chatId === chat.id;
   const restoreGit = changesOpen && changes?.panes.includes('git') && !changes.reviewId;
-  useEffect(() => { if (restoreGit && !state.diff && !state.diffError) void refreshDiff(chat.id); }, [restoreGit, chat.id]);
+  useEffect(() => {
+    if (restoreGit || (view === 'session' && chat.mode === 'code' && chat.folder)) void refreshDiff(chat.id);
+  }, [restoreGit, view, chat.id, chat.mode, chat.folder, chat.worktree]);
+  useEffect(() => {
+    if (splitChat?.folder) void refreshDiff(splitChat.id);
+  }, [splitId, splitChat?.folder, splitChat?.worktree]);
   const reviewChoices: ReviewChoice[] = changesOpen ? chat.entries.flatMap(entry => entry.kind === 'trace'
     ? entry.steps.flatMap(step => step.kind === 'subagent' && step.reviewId
       ? [{ id: step.reviewId, title: step.title }] : []) : []).reverse() : [];
@@ -1254,7 +1259,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     setMenuError('');
     try {
       const worktree = await createCodeWorktree(target.id);
-      updateChat(target.id, { worktree });
+      updateChat(target.id, { worktree, useWorktree: undefined });
       setDevPreviewChat(undefined);
       void refreshDiff(target.id);
     } catch (error) {
@@ -1321,7 +1326,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (creating.current.has(chat.id) || loadingCatalog || picking || (!text.trim() && (question || !files?.length)) || !chat.connection.model.trim()) return;
     const output = !incognito && !question && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) ? chat.output : undefined;
     const input = { id: id(), text, files, output, budget: question ? undefined : chat.budget };
-    if (!incognito && !question && !files?.length && !output && !input.budget && !chat.skill && !chat.design &&
+    if (!incognito && !question && !files?.length && !output && !input.budget && !chat.skill && !chat.design && !chat.useWorktree && !chat.worktree &&
       chat.folder && chat.id === projectActivity[chat.folder]?.rootChatId &&
       !text.trimStart().startsWith('/') && !activeTurns.current.has(chat.id) && !workspaceHasTurn(chat) &&
       !chat.queued?.length) {
@@ -1512,6 +1517,26 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const first = !incognito && !chat.renamed && !previousMessage;
     const connection = modelConnection(chat);
     activeTurns.current.set(chatId, input.id);
+    if (!incognito && chat.mode === 'code' && chat.useWorktree && !chat.worktree) {
+      setMenuError('');
+      creating.current.add(chatId);
+      updateLive(chatId, { status: 'Creating Git worktree…' });
+      try {
+        const worktree = await createCodeWorktree(chatId);
+        chat = { ...chat, worktree, useWorktree: undefined };
+        turnFolder = worktree;
+        updateChat(chatId, { worktree, useWorktree: undefined });
+        setDevPreviewChat(current => current === chatId ? undefined : current);
+      } catch (error) {
+        activeTurns.current.delete(chatId);
+        if (source === 'queue') updateChat(chatId, { queuePaused: true });
+        updateLive(chatId, { status: ready.status });
+        setMenuError('Could not create the Git worktree. ' + String(error));
+        return false;
+      } finally {
+        creating.current.delete(chatId);
+      }
+    }
     if (chatId === (privateChat?.id ?? active)) followLatest.current = true;
     if (chatId === visibleSplitSession.current) splitFollowLatest.current = true;
     const updatedAt = Date.now();
@@ -2348,6 +2373,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             onClick={() => chatMenuAction(chat.id, 'restore')}>Restore session</Button>
         </div> : <Composer transcript={sessionTranscript} key={chat.id} focusOnMount={primary && !splitChat} chat={chat} codeHome={codeHome} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
           connections={incognito ? [] : chats}
+          onWorktreeChange={chat.mode === 'code' && chat.folder && !chat.worktree && !chat.entries.length && !chat.connection.chatOnly
+            ? useWorktree => { setMenuError(''); updateChat(chat.id, { useWorktree }); } : undefined}
           onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer', undefined, chat.id)}
           sources={workspacePreferences} onSourcePreferences={updateWorkspacePreferences}
           onSourceSettings={(tab, trigger) => openSettings(tab, trigger, chat.id)} onManagePlugins={() => navigate('plugins')}

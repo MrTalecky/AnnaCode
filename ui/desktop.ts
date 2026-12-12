@@ -209,7 +209,7 @@ export type WebSearchAttempt = { provider: string; status: ToolStatus; detail: s
 export type ConnectorSuggestion = { id: string; label: string; operation: 'search' | 'read' | 'write'; purpose?: string };
 
 export type Permission = { id: number; title: string; details: string };
-export type WorktreeDiff = { workspace: string; base: string | null; status: string; patch: string };
+export type WorktreeDiff = { workspace: string; base: string | null; branch?: string | null; status: string; patch: string };
 export type DiffSource = { first_line: number; lines: string[] };
 export type WorktreeReview = { base: string; files: string[]; patch: string; applied_files: string[] };
 export type CloudProvider = 'openai' | 'anthropic';

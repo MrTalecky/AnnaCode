@@ -118,6 +118,7 @@ export type Chat = {
   skill?: SelectedSkill;
   folder: string | null;
   worktree?: string;
+  useWorktree?: boolean;
   diffComments?: DiffComment[];
   archived?: boolean;
   prompt: string;

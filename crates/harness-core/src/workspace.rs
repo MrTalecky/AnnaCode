@@ -27,6 +27,7 @@ pub struct Workspace {
 pub struct WorktreeDiff {
     pub workspace: PathBuf,
     pub base: Option<String>,
+    pub branch: Option<String>,
     pub status: String,
     pub patch: String,
 }
@@ -190,6 +191,10 @@ impl Workspace {
             .command("git", &["rev-parse", "--verify", "HEAD"], &cancel)
             .await?;
         let base = head.success.then(|| head.text.trim().to_owned());
+        let branch = self
+            .command("git", &["symbolic-ref", "--quiet", "--short", "HEAD"], &cancel)
+            .await?;
+        let branch = branch.success.then(|| branch.text.trim().to_owned());
         let mut args = vec!["--no-pager", "-c", "core.quotepath=false", "diff",
             "--no-ext-diff", "--no-textconv", "--no-color", "--relative", "--src-prefix=a/", "--dst-prefix=b/"];
         if let Some(base) = &base {
@@ -203,6 +208,7 @@ impl Workspace {
         Ok(WorktreeDiff {
             workspace: self.root.clone(),
             base,
+            branch,
             status: status.text,
             patch: diff.text,
         })

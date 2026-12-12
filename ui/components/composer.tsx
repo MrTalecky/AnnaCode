@@ -131,7 +131,7 @@ function ComposerActivity({ entries, live, transcript }: { entries: Chat['entrie
   </div>;
 }
 
-export function Composer({ transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
+export function Composer({ transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
   chat: Chat; live: LiveChat; transcript: RefObject<HTMLDivElement | null>; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -141,6 +141,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
   onSourceSettings: (tab: 'assistant' | 'models', trigger?: HTMLElement) => void;
   onManagePlugins: () => void;
   projectName?: string;
+  onWorktreeChange?: (checked: boolean) => void;
   codeHome?: boolean;
   focusOnMount?: boolean;
   onPlan: (mode: string) => void; onOutput: (output?: OutputChoice) => void; onClearSkill: () => void;
@@ -522,13 +523,25 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
         </Dialog>
       </div>;
 
+  const git = live.diff?.workspace === (chat.worktree ?? chat.folder) ? live.diff : undefined;
+  const branch = git?.branch || (git?.base && git.branch === null ? 'Detached · ' + git.base.slice(0, 8) : undefined);
+
   return <form data-chat-home={home || undefined} ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
     if (event.key === 'Escape' && waveform) { event.preventDefault(); voice.cancel(); editor.current?.focus(); }
   }}>
-    {codeHome && projectButton && <div className="code-composer-context" role="group" aria-label="Project context">
-      {projectButton}
-      {chat.worktree && <span className="code-worktree-indicator" title={chat.worktree}><GitBranch size={13} aria-hidden="true" />Worktree</span>}
-    </div>}
+    {((codeHome && projectButton) || (chat.mode === 'code' && (branch || chat.worktree || onWorktreeChange))) &&
+      <div className="code-composer-context" role="group" aria-label="Project context">
+        {codeHome && projectButton}
+        {branch && <span className="code-worktree-indicator" title={branch + '\n' + git?.workspace}>
+          <GitBranch size={13} aria-hidden="true" /><span>{branch}</span>
+        </span>}
+        {chat.worktree && <span className="code-worktree-indicator" title={chat.worktree}>Worktree</span>}
+        {onWorktreeChange && <label className="code-worktree-choice">
+          <input type="checkbox" checked={!!chat.useWorktree} disabled={disabled || live.running}
+            onChange={event => onWorktreeChange(event.target.checked)} />
+          Use Git worktree
+        </label>}
+      </div>}
     {!!chat.queued?.length && <section className="composer-queue" aria-label="Queued messages">
       <header className="composer-queue-heading">
         <span><Clock3 size={14} aria-hidden="true" />{chat.queued.length} queued</span>

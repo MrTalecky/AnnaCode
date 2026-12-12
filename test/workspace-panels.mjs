@@ -27,6 +27,7 @@ const server = createServer(async (req,res) => {
 });
 const origin = await new Promise(resolve => server.listen(0,'127.0.0.1',() => resolve('http://127.0.0.1:'+server.address().port)));
 const chatId = 'a'.repeat(32);
+const worktreeChatId = '7'.repeat(32);
 const optimizationReport = JSON.parse(await fs.readFile(root+'/evals/goal-retention/pilot-report.json'));
 try {
   for (const [engine, launch] of [
@@ -46,7 +47,7 @@ try {
           installPreviewPicker('fixture-preview-secret');
         }
       `});
-      await page.context().addInitScript(({origin,chatId,pdf,optimizationReport})=>{
+      await page.context().addInitScript(({origin,chatId,worktreeChatId,pdf,optimizationReport})=>{
         if (window!==window.top || location.origin!==origin) return;
         Object.defineProperty(navigator,'userAgent',{value:'Macintosh fixture'});
         window.isTauri = true;
@@ -162,7 +163,12 @@ try {
             });
           }
           if(command==='apply_optimization_pilot') { window.appliedOptimization = args; window.activePolicy=optimizationReport.gepa.candidate_policy; return; }
-          if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
+          if (command === 'session_catalog') {
+            const worktrees = {[chatId]:'/tmp/worktree'};
+            const branchCheckout = sessionStorage.getItem('fixture/branch-worktree');
+            if (branchCheckout) worktrees[worktreeChatId] = branchCheckout;
+            return {projects:[], deleted:[], questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'), worktrees};
+          }
           if(command==='list_usage') return {loaded_at:Date.now(),sessions:[{id:chatId,turns:[50,36,47,19,64,43,69].map((attempts,i)=>({
             at:Date.now()-(6-i)*86400000,model:{key:'fixture',name:'Test model',provider:'Local'},attempts,completed:attempts,
             input:{tokens:attempts*345,responses:attempts},output:{tokens:attempts*70,responses:attempts},rate_limits:null,
@@ -225,6 +231,24 @@ try {
           if(command==='check_dev_preview'){
             window.previewCheckedPath=args.path;
             return window.previewReport={url:origin+args.path,viewports:[]};
+          }
+          if (args?.sessionId === worktreeChatId) {
+            const worktree = sessionStorage.getItem('fixture/branch-worktree');
+            if (command === 'create_code_worktree') {
+              if (window.rejectWorktree) throw new Error('Git repository has no commits.');
+              sessionStorage.setItem('fixture/branch-worktree', '/tmp/branch-worktree');
+              return '/tmp/branch-worktree';
+            }
+            if (command === 'worktree_diff') return {workspace:worktree ?? '/tmp/example',base:'123abcd',
+              branch:worktree ? 'codex/session-'+worktreeChatId : 'main',status:'',patch:''};
+            if (command === 'run_turn') {
+              window.branchTurns = (window.branchTurns ?? 0) + 1;
+              if (!worktree) throw new Error('The task reached the runner before the worktree existed');
+              args.events.onmessage({type:'response_started'});
+              args.events.onmessage({type:'text',text:'Task ran in its worktree.'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused:false};
+            }
           }
           if(command==='worktree_diff')return {workspace:'/tmp/worktree', base:'123abcd',status:' M src/main.ts',patch:'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -8 +8,2 @@\n-const old = 1;\n+const value = 2;\n+return value;\n@@ -15,0 +17 @@\n+return;\n'};
           if(command==='live_browser_surface'){
@@ -467,8 +491,43 @@ try {
           if(command==='resize_console') { window.shellRows=args.rows; return; }
           throw Error('Unexpected '+command);
         }};
-      },{origin,chatId,pdf:previewPdf(),optimizationReport});
+      },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_WORKTREE_QA === '1') {
+        await page.evaluate(id => {
+          const key = 'agent-harness/workbench/v1';
+          const saved = JSON.parse(localStorage.getItem(key));
+          sessionStorage.setItem('fixture/workbench-restore', JSON.stringify({
+            ...saved, active:id,
+            chats:[{...saved.chats[0],id,title:'Branch fixture',worktree:undefined,entries:[],prompt:''}],
+          }));
+        },worktreeChatId);
+        await page.reload();
+        const composer = page.getByRole('form',{name:'Send a task'});
+        await composer.getByText('main',{exact:true}).waitFor();
+        const choice = composer.getByRole('checkbox',{name:'Use Git worktree'});
+        await choice.check();
+        await page.reload();
+        assert.equal(await choice.isChecked(),true);
+        const input = composer.locator('textarea').first();
+        await input.fill('Edit the cache in this worktree.');
+        await page.evaluate(() => { window.rejectWorktree = true; });
+        await input.press('Enter');
+        await page.getByRole('alert').filter({hasText:'Could not create the Git worktree'}).waitFor();
+        assert.equal(await input.inputValue(),'Edit the cache in this worktree.');
+        assert.equal(await page.evaluate(() => window.branchTurns),undefined);
+        await page.evaluate(() => { window.rejectWorktree = false; });
+        await input.press('Enter');
+        await page.getByText('Task ran in its worktree.',{exact:true}).waitFor();
+        const branch = composer.getByText('codex/session-'+worktreeChatId,{exact:true});
+        await branch.waitFor();
+        assert.equal(await page.evaluate(() => window.branchTurns),1);
+        await page.reload();
+        await branch.waitFor();
+        assert.equal(await choice.count(),0);
+        console.log(engine+' worktree checkbox, error recovery, launch order and branch persistence passed');
+        continue;
+      }
       if (process.env.ANNACODE_SURFACES_QA) {
         const snap = async name => {
           if (!process.env.ANNACODE_QA_SCREENSHOTS) return;

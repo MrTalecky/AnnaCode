@@ -829,15 +829,15 @@ impl AppState {
         if path.exists() {
             return Err("A worktree already exists at the session's checkout path.".into());
         }
-        harness_core::create_session_worktree(&project, &path)?;
+        let base = harness_core::create_session_worktree(&project, &path)?;
         session.approval.grants.lock().expect("approval grants").clear();
         session.worktree = Some(path.clone());
         if let Err(error) = self.save(&store) {
             store.sessions.get_mut(session_id).expect("existing session").worktree = None;
-            let rollback = harness_core::remove_clean_session_worktree(&project, &path);
+            let rollback = harness_core::rollback_session_worktree(&project, &path, &base);
             return Err(match rollback {
                 Ok(()) => error,
-                Err(cleanup) => format!("{error} The checkout was retained at {}. {cleanup}", path.display()),
+                Err(cleanup) => format!("{error} Could not roll back Git state for {}. {cleanup}", path.display()),
             });
         }
         Ok(path.display().to_string())
@@ -2241,6 +2241,13 @@ mod tests {
         let storage = directory.path().join("sessions.json");
         let state = AppState::load(storage.clone()).unwrap();
         let project = Workspace::open(&repo).unwrap();
+        let aborted = directory.path().join("aborted");
+        let base = harness_core::create_session_worktree(project.path(), &aborted).unwrap();
+        harness_core::rollback_session_worktree(project.path(), &aborted, &base).unwrap();
+        assert!(!aborted.exists());
+        // Retrying after a failed save can create the same branch again.
+        let base = harness_core::create_session_worktree(project.path(), &aborted).unwrap();
+        harness_core::rollback_session_worktree(project.path(), &aborted, &base).unwrap();
         let first = "a".repeat(32);
         let second = "b".repeat(32);
         for id in [&first, &second] {
@@ -2298,6 +2305,8 @@ mod tests {
         }
         let diff_one = Workspace::open(&one).unwrap().diff().await.unwrap();
         let diff_two = Workspace::open(&two).unwrap().diff().await.unwrap();
+        assert_eq!(diff_one.branch, Some(format!("codex/session-{first}")));
+        assert_eq!(diff_two.branch, Some(format!("codex/session-{second}")));
         assert!(diff_one.patch.contains("+session one") && !diff_one.patch.contains("+session two"));
         assert!(diff_two.patch.contains("+session two") && !diff_two.patch.contains("+session one"));
         let page = Path::new("preview.html");
