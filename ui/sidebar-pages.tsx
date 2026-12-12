@@ -182,7 +182,7 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
         </div>
         <Button size="sm" variant="ghost" className="catalog-icon" aria-label="Search artifacts" aria-expanded={searching}
           onClick={() => { setSearching(!searching); setQuery(''); }}><Search size={16} /></Button>
-        <Menu.Root>
+        <Menu.Root modal={false}>
           <Menu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label="Filter artifacts"
             data-filtered={scope || kind || sort !== 'recent' ? true : undefined}><ListFilter size={16} /></Button></Menu.Trigger>
           <Menu.Portal><Menu.Content className="chat-context sidebar-menu sidebar-filter-menu" align="end" sideOffset={6} collisionPadding={8}>
@@ -191,7 +191,7 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
               options={[['','All'],...projects.map(path => [path,folderName(path)] as const)]} />
             <SidebarFilterOptions label="Type" value={kind} onChange={setKind}
               options={[['','Any'],...artifactKinds.map(({title}) => [title,title] as const)]} />
-            <Menu.Separator className="chat-context-separator" />
+            <Menu.Separator className="chat-context-divider" />
             <Menu.Item className="chat-context-item" onSelect={() => setRefresh(count => count + 1)}><RefreshCw size={14} />Refresh artifacts</Menu.Item>
           </Menu.Content></Menu.Portal>
         </Menu.Root>

@@ -102,7 +102,7 @@ export function ArtifactCard({ file, onPreview, compact = false, gallery = false
         : [detail, extension.toUpperCase()].filter(Boolean).join(' · ')}</small></span>
       {compact && !gallery && <ChevronRight className="artifact-card-arrow" size={16} aria-hidden="true" />}
     </button>
-    {libraryRow ? <DropdownMenu.Root>
+    {libraryRow ? <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label={'Actions for ' + name}><Ellipsis size={16}/></Button></DropdownMenu.Trigger>
       <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" collisionPadding={8}>
         <DropdownMenu.Item className="chat-context-item" onSelect={() => {

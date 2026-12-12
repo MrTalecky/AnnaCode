@@ -1885,8 +1885,13 @@ try {
       await main.getByText('/tmp/missing-project: No such file or directory',{exact:true}).waitFor();
       for (const type of ['Images','Any']) {
         await main.getByRole('button',{name:'Filter artifacts'}).click();
-        await page.getByRole('menuitem',{name:/Type/}).click();
-        await page.getByRole('menuitemradio',{name:type,exact:true}).click();
+        await page.getByRole('menuitem',{name:/Type/}).hover();
+        const option=page.getByRole('menuitemradio',{name:type,exact:true});
+        await option.waitFor();
+        const box=await option.boundingBox();
+        // Traverse the submenu's pointer grace area instead of teleporting across it.
+        await page.mouse.move(box.x+box.width/2,box.y+box.height/2,{steps:12});
+        await option.click();
         if(type==='Images') await main.getByText('No matching artifacts').waitFor();
       }
       await main.getByRole('button',{name:'Show as list'}).click();
