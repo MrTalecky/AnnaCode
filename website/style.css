@@ -298,3 +298,21 @@ body[data-keyboard] * { transition: none; }
   .evidence-report { padding:1rem; }
   .evidence-report p { min-height:4.65em; }
 }
+
+.docs-topics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .55rem 1rem; padding: 1rem; margin-block: 1.5rem; border: 1px solid var(--stroke); border-radius: .65rem; }
+.docs-section { padding-bottom: 1.5rem; border-bottom: 1px solid var(--stroke); }
+.docs-section h2 { scroll-margin-top: 5rem; }
+.docs-example { padding: .8rem 1rem; margin-top: 1rem; background: var(--accent-tint); border-radius: .55rem; }
+.docs-example h3 { font-size: .88rem; font-weight: 650; }
+.docs-example p:last-child { margin-bottom: 0; }
+.docs-section figcaption { margin-top: .5rem; font-size: .875rem; }
+@media (max-width: 760px) {
+  .nav .nav-links { display: flex; margin-left: auto; }
+  .nav .nav-links a:not(.docs-link) { display: none; }
+  .nav .nav-links a[href="/download/"] { display: inline-flex; }
+  .nav .nav-links a.docs-link { display: inline-flex; }
+}
+
+@media (max-width: 360px) {
+  .nav .nav-links a[href="/download/"] { display: none; }
+}

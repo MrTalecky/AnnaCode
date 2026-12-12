@@ -1,7 +1,7 @@
 import { analyticsConfig } from './analytics-config.js';
 
 const preferenceKey = 'annacode/anonymous-statistics/v1';
-const pages = new Set(['/', '/download/', '/docs/local-models/', '/docs/parallel-sessions/', '/privacy/']);
+const pages = new Set(['/', '/download/', '/docs/', '/docs/local-models/', '/docs/parallel-sessions/', '/privacy/']);
 const hosts = new Set(['annacode.dev', 'annacode.onrender.com']);
 const idPattern = /^[0-9a-f]{32}$/;
 

@@ -1,3 +1,4 @@
+import { Documentation } from './documentation.jsx';
 import { desktopGuide, dmg, dmgName, dmgSha256, previewVersion, guideLinks, release, repository } from './site.js';
 
 function Install() {
@@ -82,6 +83,7 @@ function Privacy() {
 }
 
 export const guides = [
+  { path: guideLinks.docs, title: "AnnaCode documentation", description: "Get started with AnnaCode using step-by-step guides, example prompts and screenshots for Chat, Code, Design and plugins.", Content: Documentation },
   { path: '/privacy/', title: 'Privacy and anonymous statistics', description: 'What AnnaCode counts, what is excluded, and how to turn statistics off.', Content: Privacy },
   { path: guideLinks.download, title: 'Download AnnaCode for macOS', description: 'Install the Apple Silicon preview, verify the DMG, or build AnnaCode from source.', Content: Install },
   { path: guideLinks.models, title: 'Connect local and cloud models', description: 'Set up Ollama, LM Studio, OpenAI, Anthropic, or an OpenAI-compatible provider in AnnaCode.', Content: Models },
@@ -93,7 +95,7 @@ export function GuidePage({ guide: { title, Content } }) {
     <a className="skip" href="#main">Skip to content</a>
     <header className="top"><nav className="wrap nav" aria-label="Main navigation">
       <a className="brand" href="/"><img src="/images/annacode-mac.png" alt="" width="40" height="40" />AnnaCode</a>
-      <div className="nav-links"><a href="/#workspace">Workspace</a><a href={guideLinks.download}>Install</a></div>
+      <div className="nav-links"><a className="docs-link" href={guideLinks.docs}>Docs</a><a href="/#workspace">Workspace</a><a href={guideLinks.download}>Install</a></div>
       <a className="source-link" href={repository}>GitHub</a>
     </nav></header>
     <main id="main" className="wrap guide-content">
@@ -101,7 +103,7 @@ export function GuidePage({ guide: { title, Content } }) {
       <Content />
     </main>
     <footer className="wrap footer"><a className="brand" href="/"><img src="/images/annacode-mac.png" alt="" width="40" height="40" />AnnaCode</a><div>
-      <a href={guideLinks.models}>Model setup</a><a href={guideLinks.sessions}>Parallel sessions</a><a href="/llms.txt">For AI agents</a><a href="/privacy/">Privacy</a>
+      <a href={guideLinks.docs}>Documentation</a><a href={guideLinks.models}>Model setup</a><a href={guideLinks.sessions}>Parallel sessions</a><a href="/llms.txt">For AI agents</a><a href="/privacy/">Privacy</a>
     </div></footer>
   </>;
 }

@@ -9,6 +9,7 @@ export const dmg = `${repository}/releases/download/v${previewVersion}/${dmgName
 export const desktopGuide = repository + '/blob/main/docs/desktop-guide.md';
 
 export const guideLinks = {
+  docs: "/docs/",
   download: '/download/',
   models: '/docs/local-models/',
   sessions: '/docs/parallel-sessions/',

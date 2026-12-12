@@ -90,7 +90,7 @@ export function Landing() {
     <div className="landscape" aria-hidden="true"/>
     <header className="top"><nav className="wrap nav" aria-label="Main navigation">
       <Brand />
-      <div className="nav-links"><a href="#workspace">Workspace</a><a href="#features">Features</a><a href={guideLinks.download}>Install</a><a href="#faq">FAQ</a></div>
+      <div className="nav-links"><a href="#workspace">Workspace</a><a href="#features">Features</a><a href={guideLinks.download}>Install</a><a href="#faq">FAQ</a><a className="docs-link" href={guideLinks.docs}>Docs</a></div>
       <a className="source-link" href={repository}>GitHub <ArrowUpRight size={16} aria-hidden="true" /></a>
     </nav></header>
     <main id="main">
@@ -131,6 +131,6 @@ export function Landing() {
         <div className="hero-actions"><Download /><a href={repository + '#from-source'}>Build from source <ArrowUpRight size={16}/></a></div>
       </div></section>
     </main>
-    <footer className="wrap footer"><Brand /><div><a href={repository}>Source</a><a href={release}>Release notes</a><a href="/llms.txt">For AI agents</a><a href="/privacy/">Privacy</a><a href={repository + '/blob/main/LICENSE'}>MIT License</a></div></footer>
+    <footer className="wrap footer"><Brand /><div><a href={guideLinks.docs}>Documentation</a><a href={repository}>Source</a><a href={release}>Release notes</a><a href="/llms.txt">For AI agents</a><a href="/privacy/">Privacy</a><a href={repository + '/blob/main/LICENSE'}>MIT License</a></div></footer>
   </>;
 }
