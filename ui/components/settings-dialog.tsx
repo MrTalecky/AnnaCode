@@ -1,4 +1,4 @@
-import { Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
+import { ChevronRight, Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
@@ -60,8 +60,11 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
     <Select label={controls[field]} value={preferences[field]} options={[...preferenceChoices[field]]}
       onValueChange={value => onPreferences({ [field]: value })} />
   </SettingRow>;
-  return <><h3>General</h3>
+  return <><h2>General</h2>
     <SettingRow title="Theme"><AnimatedChoices choices={themes} value={theme} label="Theme" onChange={onTheme} /></SettingRow>
+    {(['fontSize', 'interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
+    <h3>Accessibility</h3>{(['motion', 'contrast'] as const).map(draw)}
+    <h3>Colors</h3>
     <SettingRow title="Color palette" description="Choose the colors for actions, links, and your messages.">
       <Select label="Color palette" value={preferences.palette}
         options={[...Object.entries(palettes).map(([value, { label }]) => ({ value, label })), { value: 'custom', label: 'Custom' }]}
@@ -77,8 +80,6 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
         <span>{paletteRoles[role]}</span>
       </label>)}
     </div>
-    {(['fontSize', 'interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
-    <h3>Accessibility</h3>{(['motion', 'contrast'] as const).map(draw)}
   </>;
 }
 
@@ -247,11 +248,24 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       break;
     case 'privacy':
       content = <>
-        <SettingRow title="Local history" description="Regular chats and drafts are stored on this device. Requests go to the model you select." />
+        <p className="settings-intro">Choose when AnnaCode can use past conversations and start a private chat.</p>
+        <details className="privacy-info" open>
+          <summary>What stays on this device<ChevronRight size={15} aria-hidden="true" /></summary>
+          <ul>
+            <li>Regular chats and drafts are saved on this device.</li>
+            <li>Incognito chats stay in memory until you close them.</li>
+          </ul>
+        </details>
+        <details className="privacy-info">
+          <summary>What goes to the model<ChevronRight size={15} aria-hidden="true" /></summary>
+          <p>AnnaCode sends your request and relevant context to the model you select. This also applies to incognito chats.</p>
+        </details>
+        <h3>Preferences</h3>
         <SettingRow title="Search and reference past chats" description="Let the assistant look up saved chats in this project, or chats without a project when you are outside one.">
           <Switch aria-label="Search and reference past chats" checked={preferences.referenceHistory}
             onCheckedChange={referenceHistory => onPreferences({ referenceHistory })} />
         </SettingRow>
+        <h3>Private conversations</h3>
         <SettingRow title="Incognito chat" description="Incognito keeps conversations in memory and clears them when you close the chat.">
           <Button type="button" size="sm" variant="secondary" disabled={incognito} onClick={onIncognito}><Ghost size={15} aria-hidden="true" />Open incognito</Button>
         </SettingRow>
@@ -295,11 +309,12 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       <div className="settings-layout">
         <aside className="settings-sidebar">
           <div className="catalog-search project-search"><Search size={16} aria-hidden="true" />
-            <Input type="search" label="Search settings" placeholder="Search settings…" value={query}
+            <Input type="search" label="Search settings" placeholder="Search" value={query}
               onChange={event => { setQuery(event.currentTarget.value); scroll.current?.scrollTo(0, 0); }} />
           </div>
           <LayoutGroup id={sectionId}><nav aria-label="Settings sections">
             {matches.map(({ id, label, icon: Icon }) => <button key={id} type="button" className="settings-nav-item"
+              data-divider={!query.trim() && (id === 'appearance' || id === 'plugins') || undefined}
               aria-current={selected?.id === id ? 'page' : undefined} aria-controls={sectionId} onClick={() => select(id)}>
               {selected?.id === id && <motion.span layoutId="selection" className="choice-highlight" transition={motionTokens.spring.morph} aria-hidden="true" />}
               <Icon size={16} aria-hidden="true" /><span className="settings-nav-label">{label}</span>
@@ -308,7 +323,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
         </aside>
         <div ref={scroll} className="settings-scroll" id={sectionId}>
           <section className="settings-panel workspace-content-in" key={selected?.id ?? 'empty'} aria-label={selected?.label ?? 'Search results'}>
-            <h2>{selected?.label ?? 'No settings found'}</h2>
+            {selected?.id !== 'appearance' && <h2>{selected?.label ?? 'No settings found'}</h2>}
             {content}
           </section>
         </div>

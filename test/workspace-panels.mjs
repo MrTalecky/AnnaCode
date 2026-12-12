@@ -413,6 +413,31 @@ try {
         }};
       },{origin,chatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_SETTINGS_QA === '1') {
+        await page.keyboard.press('Meta+,');
+        const dialog = page.getByRole('dialog',{name:'Settings'});
+        for (const theme of ['light','dark']) {
+          await page.setViewportSize({width:theme==='light'?1024:740,height:790});
+          await page.evaluate(t=>{document.documentElement.dataset.theme=t},theme);
+          await dialog.getByRole('button',{name:'Appearance',exact:true}).click();
+          const motion = dialog.getByRole('combobox',{name:'Motion',exact:true});
+          await motion.click();
+          await page.getByRole('option',{name:'Reduce motion'}).waitFor();
+          await page.waitForTimeout(300);
+          if(process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+theme+'-appearance.png'});
+          await page.keyboard.press('Escape');
+          await dialog.getByRole('button',{name:'Privacy',exact:true}).click();
+          const info = dialog.getByText('What goes to the model');
+          await info.focus();
+          await page.keyboard.press('Enter');
+          await dialog.getByText(/AnnaCode sends your request/).waitFor();
+          assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+          await page.waitForTimeout(300);
+          if(process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+theme+'-privacy.png'});
+        }
+        console.log(engine+': Appearance and Privacy passed');
+        continue;
+      }
       if (process.env.ANNACODE_SPLIT_QA === '1') {
         await page.evaluate(() => {
           const key = 'agent-harness/workbench/v1';

@@ -32,3 +32,9 @@
 @media (prefers-reduced-motion: reduce) { .trigger, .chevron, .item { transition: none; } .content { animation: select-fade var(--duration-instant) var(--ease-standard) both; } .content[data-state="closed"] { animation: select-fade-out var(--duration-instant) var(--ease-standard) both; } .indicator { animation: none; } }
 @keyframes select-fade { from { opacity: 0; } }
 @keyframes select-fade-out { to { opacity: 0; } }
+
+/* Settings uses compact value-only triggers. Reserve room for the check mark. */
+:global(body:has(.workspace-settings .setting-row [role="combobox"][data-state="open"])) .content {
+  width: max(210px, var(--radix-select-trigger-width));
+}
+:global(body:has(.workspace-settings)) .indicator { color: var(--action-ink); }
