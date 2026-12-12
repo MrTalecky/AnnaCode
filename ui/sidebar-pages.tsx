@@ -18,8 +18,8 @@ const titles = {
   plugins: 'Plugins', scheduled: 'Scheduled', customize: 'Customize',
 };
 
-export function SidebarPage({ view, projects, activity, projectError, chat, picking, artifactRevision, onOpenProject, onPickProject, onNewProject, onPinProject, onProjectAction, onRenameProject, onSettings, onExtensions, onUseSkill, onDeactivate, project, connector, onPreview, onStartDesign, onStartArtifact }: {
-  view: Exclude<View, 'session'>;
+export function SidebarPage({ view, projects, activity, projectError, chat, picking, artifactRevision, onOpenProject, onPickProject, onNewProject, onPinProject, onProjectAction, onRenameProject, onSettings, onExtensions, onUseSkill, onDeactivate, project, connector, onPreview, onStartArtifact }: {
+  view: Exclude<View, 'session' | 'design'>;
   projects: string[];
   activity: ProjectActivity;
   projectError: string;
@@ -29,7 +29,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
   project?: string;
   connector?: string;
   onPreview: (file: Artifact) => void;
-  onStartDesign: (project: string) => void;
+
   onStartArtifact: (output: OutputChoice, draft?: string) => void;
   onOpenProject: (project: string) => void;
   onPickProject: () => void;
@@ -53,10 +53,6 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
       break;
     case 'artifacts':
       content = <Artifacts key={project} revision={artifactRevision} project={project} projects={projects} onPreview={onPreview} onStart={onStartArtifact} busy={picking} />;
-      break;
-    case 'design':
-      content = <><DesignStart projects={projects} busy={picking} onStart={onStartDesign} onNew={onNewProject} />
-        <Artifacts revision={artifactRevision} design onPreview={onPreview} /></>;
       break;
     case 'plugins':
       content = <PluginCatalog project={chat.folder ?? undefined} key={connector} connector={connector} disableSelection={picking} onUseSkill={onUseSkill} onDeactivate={onDeactivate} />;
@@ -96,25 +92,6 @@ const artifactKinds = [
   { title: 'Documents', extensions: ['pdf', 'doc', 'docs', 'docx', 'odt', 'rtf', 'md', 'txt', 'pages', 'json'] },
   { title: 'Other files', extensions: [] },
 ];
-
-function DesignStart({ projects, busy, onStart, onNew }: {
-  projects: string[]; busy: boolean; onStart: (project: string) => void; onNew: () => void;
-}) {
-  const [picked, setPicked] = useState('');
-  const selected = projects.includes(picked) ? picked : projects[0];
-  return <form className="design-start" onSubmit={event => {
-    event.preventDefault();
-    if (selected && !busy) onStart(selected);
-  }}>
-    <div><h2>Start a prototype</h2><p className="subtle">Describe a page or interface and iterate on the result beside the chat.</p></div>
-    {selected ? <div className="project-hub-actions">
-      <select aria-label="Design project" value={selected} onChange={event => setPicked(event.currentTarget.value)}>
-        {projects.map(project => <option key={project} value={project}>{folderName(project)}</option>)}
-      </select>
-      <Button size="sm" type="submit" disabled={busy}><Palette size={16} />New design</Button>
-    </div> : <Button size="sm" type="button" disabled={busy} onClick={onNew}>New project</Button>}
-  </form>;
-}
 
 const artifactStarters = [
   { output: 'docs', title: 'Docs', Icon: File, draft: '' },

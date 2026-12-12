@@ -1,3 +1,4 @@
+import {DesignHome,Studio,initDesign,designBrief} from './components/design-studio';
 import { listProjectAttachments } from './desktop';
 import { budgetPrompt, readBudget } from './budget';
 import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
@@ -277,7 +278,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const splitId = splitChat?.id;
   const splitPickerPrimary = !incognito && view === 'session' && splitPickerFor === chat.id ? chat : undefined;
   const configuredChat = incognito ? chat : chats.find(item => item.id === settingsSession) ?? chat;
-  const savedPreview = !incognito && (view === 'session' || inProjectConversation) ? chat.artifactPreview : undefined;
+  const savedPreview = !chat.design && !incognito && (view === 'session' || inProjectConversation) ? chat.artifactPreview : undefined;
   const preview = (localPreview && (!localPreview.chatId || localPreview.chatId === chat.id) ? localPreview : undefined)
     ?? (savedPreview ? { file: savedPreview, revision: artifactPreviewKey(chat.id, savedPreview), focus: false } : undefined);
   const hasArtifactPreview = !incognito && !!preview;
@@ -816,8 +817,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     return true;
   }
 
-  async function createChat(mode: Mode = chat.mode, project?: string, draft = '', design = false, output?: OutputChoice, addIfMissing = false) {
-    if (!draft) {
+  async function createChat(mode: Mode = chat.mode, project?: string, draft = '', design = false, output?: OutputChoice, addIfMissing = false, studio?: {title:string;data:Parameters<typeof initDesign>[1]}) {
+    if (!draft && !studio) {
       const reusable = [chat, ...latestChats.current].find(item =>
         item.mode === mode && (item.folder === (project ?? null) || (!project && item.id === chat.id)) && !!item.design === design && item.output === output &&
         !item.archived && !item.entries.length && !item.prompt && !item.attachments?.length &&
@@ -826,7 +827,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         !live[item.id]?.running && !questions[item.id] && item.id !== privateId.current);
       if (reusable) { select(reusable.id, mode); return; }
     }
-    const next = { ...newChat(chat, mode), prompt: draft, design, output };
+    const next = { ...newChat(chat, mode), prompt: draft, design, output, ...(studio ? {title:studio.title, renamed:true} : {}) };
+    if (studio) initDesign(next.id,studio.data);
     if (project) creating.current.add(next.id);
     setChats(items => [next, ...items]);
     select(next.id, mode);
@@ -1904,7 +1906,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
               if (current?.file.project === project && current.file.path === event.path) {
                 return { ...current, updates: (current.updates ?? 0) + 1 };
               }
-              return !current && saved && artifactPreviewKey(chatId, saved) === key
+              return !chat.design && !current && saved && artifactPreviewKey(chatId, saved) === key
                 ? { file, chatId, revision: key, focus: false, updates: 1 } : current;
             });
           }
@@ -1914,7 +1916,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           if (incognito || visibleSession.current !== chatId) break;
           const file = { project: `chat:${chatId}`, path: event.path };
           setPreviewTab(undefined);
-          showChatArtifact(chatId, file, false);
+          if (chat.design && /\.html?$/i.test(file.path)) updateChat(chatId,{artifactPreview:file});
+          else showChatArtifact(chatId, file, false);
           break;
         }
         case 'chat_artifact_available':
@@ -1929,7 +1932,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           if (visibleSession.current === chatId && opensInArtifactPreview(file)) {
             if (chat.mode !== "code") setChanges(null);
             setPreviewTab(undefined);
-            showChatArtifact(chatId, file, false);
+            if (chat.design && /\.html?$/i.test(file.path)) updateChat(chatId,{artifactPreview:file});
+            else showChatArtifact(chatId, file, false);
           }
           break;
         }
@@ -1951,7 +1955,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           ? { ...item, ...registerInput(item) } : item), active);
       }
       const completion = await runTurn(chatId, connection,
-        { id: userEntry.id, prompt: wirePrompt, background, auto_workspace: chat.mode === 'code' && !incognito, continuation: source === 'continue', code_audit: chat.mode === 'code' && !incognito && preferences.codeAudit !== 'off', bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
+        { id: userEntry.id, prompt: chat.design && !incognito && !queuedQuestion ? wirePrompt + designBrief(chat.id) : wirePrompt, background, auto_workspace: chat.mode === 'code' && !incognito, continuation: source === 'continue', code_audit: chat.mode === 'code' && !incognito && preferences.codeAudit !== 'off', bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code',
           design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
           withheld_project_topics: incognito ? undefined : withheldTopicWords(prompt, preferences.suppressedTopics),
@@ -2408,7 +2412,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         onUpdates={() => openSettings('updates')} onKeyboardShortcuts={() => openSettings('shortcuts')}
         onModelSettings={() => openSettings('models')} />
       </>}
-      {!sessionVisible ? view === 'projects' && selectedProject ? (
+      {!sessionVisible ? view === 'design' ? <DesignHome chats={chats} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} project={selectedProject}
+        start={(title,folder,data)=>void createChat('chat',folder||undefined,'',true,undefined,false,{title,data})}
+        open={id=>select(id,'chat')}/> : view === 'projects' && selectedProject ? (
         <ProjectHub key={'project-route:' + selectedProject} displayName={projectActivity[selectedProject]?.name} project={selectedProject} chats={chats.filter(item => item.folder === selectedProject)}
           busy={picking || loadingCatalog} memoryRevision={artifactRevision} onBack={() => navigate('projects')}
           settingsRequest={projectSettingsRequest?.folder === selectedProject ? projectSettingsRequest : undefined}
@@ -2427,12 +2433,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           onOpenThread={thread => navigate('session', thread.id)}
 
           onNew={() => void createChat(chat.mode, selectedProject)}
-          onDesign={() => void createChat('chat', selectedProject, '', true)}
+          onDesign={() => navigate('design',chat.id,selectedProject)}
           onChat={item => select(item.id, item.mode)} onHistoryLink={openHistoryMessage} onFiles={() => navigate('artifacts', chat.id, selectedProject)} onScreenshot={previewFile} />
       ) : (
         <SidebarPage onProjectAction={manageProject} onRenameProject={renameProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
           project={selectedProject} connector={selectedConnector} onPreview={previewFile}
-          onStartDesign={folder => void createChat('chat', folder, '', true)}
+
           onStartArtifact={(output, draft) => void createChat('chat', selectedProject, draft, output === 'design', output)}
           onOpenProject={openProject} onPickProject={openFolderFromProjects}
           onNewProject={() => { setProjectError(''); setCatalogProjectOpen('hub'); }} onPinProject={pinProject} onSettings={() => openSettings('models')}
@@ -2441,7 +2447,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             navigate('session');
           }}
           onDeactivate={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))} />
-      ) : <SessionLayout primary={{ chat, project: chat.folder ? projectActivity[chat.folder]?.name || folderName(chat.folder) : undefined,
+      ) : chat.design && !incognito ? <Studio key={chat.id} chat={chat} back={()=>navigate('design')} change={patch=>updateChat(chat.id,patch)}
+        attach={()=>chatMenuAction(chat.id,'choose-project')} preview={file=>previewFile(file,false)}>{renderSession(chat,true)}</Studio> : <SessionLayout primary={{ chat, project: chat.folder ? projectActivity[chat.folder]?.name || folderName(chat.folder) : undefined,
           content: renderSession(chat, true) }}
         secondary={splitChat ? { chat: splitChat, project: splitChat.folder ? projectActivity[splitChat.folder]?.name || folderName(splitChat.folder) : undefined,
           content: renderSession(splitChat, false) } : undefined} onClose={closeSplit} />}

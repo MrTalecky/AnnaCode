@@ -238,7 +238,20 @@ try {
             if (args.path === '/tmp/neighbor-repo') window.workspaceSwitch = args;
             return args.path;
           }
+          if(command==='save_visual_artifact' && args.title==='Design revision'){
+            window.designCopy=args.content;return {project:'chat:'+args.sessionId,path:'revision.html'};
+          }
+          if(command==='preview_artifact' && args.path==='revision.html')return {kind:'text',format:'html',content:window.designCopy};
+          if(command==='preview_artifact' && args.path==='studio.html') return {kind:'text',format:'html',content:'<h1>Studio fixture</h1>'};
           if(command==='run_turn') {
+            if(args.request.prompt.startsWith('Design test brief')){
+              window.studioRequest=args.request;
+              args.events.onmessage({type:'response_started'});
+              args.events.onmessage({type:'chat_artifact_available',path:'studio.html'});
+              args.events.onmessage({type:'text',text:'Design ready.'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused:false};
+            }
             if (args.request.prompt === 'Create install fixture') {
               args.events.onmessage({type:'response_started'});
               args.events.onmessage({type:'chat_artifact_available',path:'offline-tally.webapp.html'});
@@ -415,6 +428,54 @@ try {
         }};
       },{origin,chatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if(process.env.ANNACODE_DESIGN_QA){
+        page.setDefaultTimeout(5000);
+        await page.setViewportSize({width:1400,height:840});
+        const click=name=>page.getByRole('button',{name,exact:true}).click();
+        await click('Chat mode');
+        await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Design'}).click();
+        await page.getByPlaceholder('Project name').fill('Test studio');
+        const snap=async label=>{if(process.env.ANNACODE_QA_SCREENSHOTS)await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+label+'.png'})};
+        await snap('home');
+        await click('Create');
+        await click('Start with a sketch');
+        const rect=await page.getByLabel('Sketch canvas').boundingBox();
+        await page.mouse.move(rect.x+100,rect.y+180);await page.mouse.down();
+        await page.mouse.move(rect.x+360,rect.y+260,{steps:10});await page.mouse.up();
+        await snap('sketch');
+        await click('Save sketch');
+        await page.getByRole('textbox',{name:'Task',exact:true}).fill('Design test brief');
+        await click('Send');
+        await page.frameLocator('iframe[title="Design canvas"]').getByText('Studio fixture').waitFor();
+        assert.match(await page.evaluate(()=>window.studioRequest.prompt),/Pen/);
+        await click('Edit');
+        await page.waitForFunction(()=>document.querySelector('.ds-frame iframe')?.contentDocument?.querySelector('#ds-selection')?.textContent.includes('outline'));
+        await page.locator('.ds-hit').click({position:{x:50,y:38}});
+        await page.waitForFunction(()=>document.querySelector('.ds-frame iframe')?.contentDocument?.querySelector('#ds-selection')?.textContent.includes('nth-child'));
+        await page.getByLabel('font-size',{exact:true}).fill('42px');
+        await page.waitForTimeout(300);
+        await snap('edit');
+        assert.equal(await page.frameLocator('iframe[title="Design canvas"]').locator('h1').evaluate(el=>getComputedStyle(el).fontSize),'42px');
+        await click('Save copy');
+        await page.getByText('revision.html ×').waitFor();
+        assert.match(await page.evaluate(()=>window.designCopy),/42px/);
+        await click('Present');await click('Exit');
+        await click('Back to designs');
+        await page.locator('.ds-cards button').filter({hasText:'Test studio'}).click();
+        await page.locator('.ds-work > section > header').getByRole('button',{name:'Sketch',exact:true}).click();
+        await page.locator('.ds-sketch polyline').waitFor();
+        await page.waitForTimeout(500);
+        await page.reload();
+        await page.locator('.ds-work').waitFor();
+        await page.setViewportSize({width:740,height:790});
+        await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+        await page.locator('.ds-work > section > header').getByRole('button',{name:'Sketch',exact:true}).click();
+        await page.locator('.ds-sketch polyline').waitFor();
+        assert(await page.locator('.ds-work').evaluate(el=>el.scrollWidth<=el.clientWidth));
+        await snap('narrow');
+        console.log(engine+' Design passed');
+        continue;
+      }
       if (process.env.ANNACODE_SETTINGS_QA === '1') {
         await page.keyboard.press('Meta+,');
         const dialog = page.getByRole('dialog',{name:'Settings'});

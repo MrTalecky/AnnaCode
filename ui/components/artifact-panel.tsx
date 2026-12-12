@@ -407,7 +407,7 @@ function MediaPreview({ mediaType, data, name }: { mediaType: string; data: stri
 type Tweak = { name: string; label: string; values: string[]; initial: string };
 const cssToken = /^(?:#[\da-fA-F]{3,8}|[a-zA-Z][\w-]{0,30}|-?\d{1,5}(?:\.\d{1,3})?(?:px|rem|em|%|vw|vh)?)$/;
 
-function designSource(html: string) {
+export function designSource(html: string) {
   const inert = document.createElement('template');
   inert.innerHTML = html;
   const meta = inert.content.querySelector('meta[name="agent-harness-tweaks"]');
