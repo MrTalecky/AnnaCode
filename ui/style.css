@@ -3163,28 +3163,27 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 
 .anna-thinking {
   display: inline-block;
-  position: relative;
-  inline-size: 15px;
-  block-size: 15px;
-  flex: 0 0 15px;
+  flex: 0 0 19px;
+  inline-size: 19px;
+  block-size: 19px;
+  margin: -2px;
+  overflow: hidden;
 }
-.anna-thinking::before,
-.anna-thinking::after {
+/* Eight supplied poses, six samples per transition, including the loop. */
+.anna-thinking::before {
   content: "";
-  position: absolute;
-  inset: -2px;
-  background: url('./assets/anna-thinking.png') 0 0 / 600% 200% no-repeat;
+  display: block;
+  width: 4800%;
+  height: 100%;
+  background: url('./assets/anna-thinking.png') 0 0 / 100% 100% no-repeat;
 }
-.anna-thinking::after {
-  background-position: 100% 0;
-  animation: anna-thinking-pulse 1.65s ease-in-out infinite alternate;
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) .anna-thinking::before {
+    animation: anna-thinking-cycle 1.8s steps(48, end) infinite;
+  }
 }
-@keyframes anna-thinking-pulse {
-  from { opacity: 0; transform: scale(.96); }
-  to { opacity: 1; transform: scale(1.13); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .anna-thinking::after { animation: none; opacity: 0; }
+@keyframes anna-thinking-cycle {
+  to { transform: translateX(-100%); }
 }
 
 .optimization-panel { container-type: inline-size; }
@@ -3575,3 +3574,67 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
   [data-catalog="customize"] .catalog-segments .choice-label { justify-items: start; }
   [data-catalog="customize"] .catalog-segments .choice-highlight { background: var(--surface-muted); border: none; }
 }
+
+/* Code transcript — use the same inset and quiet outline for each result. */
+.session[data-session-mode="code"] :is(.skill-proposal, .turn-changes, .artifact-card[data-compact]) {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  line-height: 1.5;
+}
+.session[data-session-mode="code"] .artifact-card[data-compact][data-selected] { border-color: var(--accent); }
+.session[data-session-mode="code"] .artifact-card[data-compact]:hover { background: var(--surface-muted); }
+.session[data-session-mode="code"] .artifact-card[data-compact] .artifact-emblem {
+  color: var(--accent-strong);
+  background: var(--surface-raised);
+  width: 36px;
+  height: 42px;
+}
+.session[data-session-mode="code"] .artifact-card .catalog-copy { min-width: 0; overflow-wrap: anywhere; }
+.session[data-session-mode="code"] .artifact-card .catalog-copy small { color: var(--text-secondary); font-size: var(--text-sm); }
+
+.message.agent.chat-card.skill-proposal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  padding: 12px 14px;
+  font-size: var(--text-sm);
+}
+.skill-proposal > :is(header, p) { grid-column: 1 / -1; margin: 0; }
+.skill-proposal header h3 { margin: 0; font-size: 14px; font-weight: 550; }
+.skill-proposal > p:not([role]) { color: var(--text-secondary); overflow-wrap: anywhere; }
+.skill-proposal > details { margin: 0; min-width: 0; }
+.skill-proposal > details[open] { grid-column: 1 / -1; }
+.skill-proposal summary { display: flex; align-items: center; min-height: 31px; gap: 5px; cursor: pointer; color: var(--text-secondary); }
+.skill-proposal summary::-webkit-details-marker { display: none; }
+.skill-proposal summary:hover { color: var(--foreground); }
+.skill-proposal details[open] summary svg { transform: rotate(90deg); }
+.skill-proposal details pre { padding: 12px; margin: 4px 0; border-radius: 7px; background: var(--surface-muted); }
+.skill-proposal button.skill-save {
+  grid-column: 2;
+  min-height: 31px;
+  height: auto;
+  padding: 5px 12px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  border-radius: 8px;
+}
+.turn-changes .turn-changes-header { padding: 8px 14px; }
+.turn-changes .turn-changes-mark { width: 20px; color: var(--accent-strong); }
+.turn-changes .turn-changes-header > strong { font-weight: 550; }
+.turn-changes :is(.turn-changes-header, .turn-changes-files) button {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--foreground);
+  border-radius: 7px;
+  min-height: 30px;
+  cursor: pointer;
+}
+.turn-changes .turn-changes-header button { color: var(--text-secondary); padding: 4px 9px; font-weight: 500; }
+.turn-changes :is(.turn-changes-header, .turn-changes-files) button:enabled:hover { background: var(--surface-muted); }
+.turn-changes .turn-changes-files { margin: 0 6px; padding: 4px 0; }
+.turn-changes .turn-changes-path { display: flex; align-items: baseline; overflow-wrap: anywhere; white-space: normal; text-align: start; }
+.turn-changes-path > span { flex: 0 1 auto; max-width: 48%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.turn-changes-files li button { height: auto; padding-block: 6px; }

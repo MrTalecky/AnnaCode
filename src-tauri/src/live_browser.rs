@@ -58,6 +58,20 @@ pub(crate) async fn interactive_artifact_surface(
     }
 }
 
+#[tauri::command]
+pub(crate) async fn design_snapshot(window: WebviewWindow, html: String) -> Result<String, String> {
+    if html.len() > harness_core::MAX_WEB_ARTIFACT_BYTES {
+        return Err("The app is too large to render.".into());
+    }
+    #[cfg(target_os = "macos")]
+    return native::snapshot(&window, html).await;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Err("Interactive editing requires macOS.".into())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum BrowserAction {
@@ -477,6 +491,60 @@ mod native {
             NSPoint::new(bounds.origin.x + x, bounds.origin.y + y),
             NSSize::new(width, height),
         ))
+    }
+
+    // Keep offscreen rendering separate from both the app and the visible Play surface.
+    // Only inert, size-limited markup crosses the boundary. The editor sanitizes it again.
+    thread_local! {
+        static RENDERS: RefCell<HashMap<u64, Tab>> = RefCell::new(HashMap::new());
+    }
+
+    pub(super) async fn snapshot(window: &WebviewWindow, html: String) -> Result<String, String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tauri::Manager;
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let app = window.app_handle().clone();
+        on_main(window, true, move |parent, _| {
+            let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(1280., 900.));
+            let tab = Tab::new(parent, frame, Some(app));
+            tab.view.setHidden(true);
+            tab.load_artifact(&html);
+            RENDERS.with(|tabs| tabs.borrow_mut().insert(id, tab));
+            Ok(())
+        }).await?;
+        let result = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(180)).await;
+                let (send, receive) = tokio::sync::oneshot::channel();
+                on_main(window, true, move |_, _| RENDERS.with(|tabs| {
+                    let tabs = tabs.borrow();
+                    let tab = tabs.get(&id).ok_or("The render was closed.")?;
+                    let send = RefCell::new(Some(send));
+                    let done = block2::RcBlock::new(move |object: *mut objc2::runtime::AnyObject, error: *mut NSError| {
+                        let Some(tx) = send.take() else { return };
+                        let value = unsafe { object.as_ref() }.and_then(|o| o.downcast_ref::<NSString>());
+                        let result = match value {
+                            Some(s) if s.length() <= 2_000_000 => Ok(s.to_string()),
+                            Some(_) => Err("Rendered document is too large.".to_owned()),
+                            None if error.is_null() => Ok(String::new()),
+                            None => Err("Could not read the app layout.".to_owned()),
+                        };
+                        let _ = tx.send(result);
+                    });
+                    let script = NSString::from_str(include_str!("design_snapshot.js"));
+                    unsafe { tab.view.evaluateJavaScript_completionHandler(&script, Some(&done)) };
+                    Ok(())
+                })).await?;
+                let markup = receive.await.map_err(|_| "Render cancelled.")??;
+                if !markup.is_empty() { return Ok::<_, String>(markup); }
+            }
+        }).await;
+        on_main(window, true, move |_, _| {
+            RENDERS.with(|tabs| tabs.borrow_mut().remove(&id));
+            Ok(())
+        }).await?;
+        result.map_err(|_| "No editable layout appeared. Try Play or ask for an HTML version.")?
     }
 
     pub(super) async fn on_main<T: Send + 'static>(

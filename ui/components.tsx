@@ -512,7 +512,8 @@ function HistorySourceDetails({ source }: { source?: HistorySource }) {
   </div>;
 }
 
-export function ActivityEntry({ code, sessionId, entry, pending = false, status, streaming = false, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, onProjectLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
+export function ActivityEntry({ design, code, sessionId, entry, pending = false, status, streaming = false, onReview, onPreview, onScenarioSaved, replyActions, onSideQuestion, onRepeat, onHistoryLink, onProjectLink, historySource, artifactCards, onReviewConnector, onDismissConnector, onVisualFollowUp, onSaveVisual, onQuizProgress, onSaveSkill }: {
+  design?: boolean;
   code?: boolean;
   sessionId?: string;
   entry: Entry; pending?: boolean; status?: string; streaming?: boolean; onReview?: (id: string) => void;
@@ -529,6 +530,7 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
   onQuizProgress?: (value: QuizProgress) => void;
   onSaveVisual?: (title: string, html: string) => Promise<Artifact>;
 }) {
+  const [expanded,expand]=useState(false);
   if (entry.kind === 'code-audit') return <CodeAuditCard entry={entry} />;
   if (entry.kind === 'trace') return <ThoughtTrace code={code} trace={entry} status={status} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
   if (entry.kind === 'thought') return <ThoughtLine duration={entry.duration} />;
@@ -616,7 +618,10 @@ export function ActivityEntry({ code, sessionId, entry, pending = false, status,
           {entry.extension && <ChatContextChip kind={entry.extension.kind ?? 'skill'} name={entry.extension.name} />}
           {entry.output && <ChatContextChip kind={entry.output} />}
         </div>}
-        {entry.text && <MarkdownReply text={entry.text} user onProjectLink={onProjectLink} />}
+        {entry.text && (design && (entry.text.length>480 || entry.text.split('\n').length>8) ?
+          <><div className="ds-brief" data-expanded={expanded}><MarkdownReply text={entry.text} user onProjectLink={onProjectLink}/></div>
+          <button className="ds-expand" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Show less':'Show more'}</button></>
+          : <MarkdownReply text={entry.text} user onProjectLink={onProjectLink} />)}
       </div>
       {(hasTime || entry.text.trim()) && <div className="reply-actions message-actions" role="group" aria-label="Message actions">
         {hasTime && <time dateTime={messageTime.toISOString()} title={messageTime.toLocaleString()}>

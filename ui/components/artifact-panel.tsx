@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { AppWindow, BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
+import { AppWindow, BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileArchive, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { copyText, exportArtifact, installArtifactApp, liveBrowserAvailable, openArtifact, openArtifactInEditor, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
 import { folderName } from '../sessions';
@@ -23,6 +23,7 @@ function artifactLabel(file: Artifact) {
   if (extension === 'docs') return { name: name.replace(/\.docs$/i, ''), extension: '', detail: 'Editable document', Icon: FileText };
   if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) return { name, extension, detail: 'Image', Icon: ImageIcon };
   if (['htm', 'html'].includes(extension)) return { name, extension, detail: 'Web prototype', Icon: Braces };
+  if (['zip', 'gz', 'tgz', 'tar', '7z', 'rar', 'xz'].includes(extension)) return { name, extension, detail: 'Archive', Icon: FileArchive };
   if (['md', 'doc', 'docx', 'pdf', 'txt'].includes(extension)) return { name, extension, detail: 'Document', Icon: FileText };
   if (['csv', 'xlsx', 'xls', 'ods'].includes(extension)) return { name, extension, detail: 'Spreadsheet', Icon: Table2 };
   return { name, extension, detail: 'File', Icon: File };
@@ -407,7 +408,7 @@ function MediaPreview({ mediaType, data, name }: { mediaType: string; data: stri
 type Tweak = { name: string; label: string; values: string[]; initial: string };
 const cssToken = /^(?:#[\da-fA-F]{3,8}|[a-zA-Z][\w-]{0,30}|-?\d{1,5}(?:\.\d{1,3})?(?:px|rem|em|%|vw|vh)?)$/;
 
-export function designSource(html: string) {
+export function designSource(html: string, snapshot = false) {
   const inert = document.createElement('template');
   inert.innerHTML = html;
   const meta = inert.content.querySelector('meta[name="agent-harness-tweaks"]');
@@ -426,9 +427,9 @@ export function designSource(html: string) {
   }
 
   const generatedImages = new Set<HTMLImageElement>();
-  if (inert.content.querySelector('meta[name="agent-harness-inline-visual"]')) {
-    const shapes = new Set(['svg', 'title', 'g', 'rect', 'text', 'circle', 'polyline', 'polygon', 'line']);
-    const geometry = new Set(['xmlns', 'width', 'height', 'viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
+  if (snapshot || inert.content.querySelector('meta[name="agent-harness-inline-visual"]')) {
+    const shapes = new Set(['path','ellipse','svg', 'title', 'g', 'rect', 'text', 'circle', 'polyline', 'polygon', 'line']);
+    const geometry = new Set(['d','color','transform','xmlns', 'width', 'height', 'viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
       'points', 'r', 'rx', 'cx', 'cy', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'opacity', 'font-size', 'font-family', 'font-weight', 'text-anchor']);
     for (const graphic of inert.content.querySelectorAll('svg')) {
       for (const element of [graphic, ...graphic.querySelectorAll('*')]) {
@@ -439,7 +440,10 @@ export function designSource(html: string) {
       }
       const img = document.createElement('img');
       img.alt = graphic.querySelector('title')?.textContent ?? '';
-      img.style.cssText = 'display:block;width:100%;height:auto';
+      if(snapshot){
+        img.style.width = graphic.getAttribute('width') || '1em';
+        img.style.height = graphic.getAttribute('height') || '1em';
+      } else img.style.cssText = 'display:block;width:100%;height:auto';
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(graphic));
       generatedImages.add(img);
       graphic.replaceWith(img);

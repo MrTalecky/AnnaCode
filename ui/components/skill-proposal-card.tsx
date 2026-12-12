@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react';
 import { SkillGlyph } from './skill-glyph';
 import { useId, useState } from 'react';
 import { skillMarkdown, type SkillProposal } from '../chat-cards';
@@ -22,9 +23,9 @@ export function SkillProposalView({ draft, saved, onSave }: {
     <header><h3 id={title}><SkillGlyph size={17} />{draft.name}</h3><CopyAction label="Copy SKILL.md" getText={() => skillMarkdown(draft)}/></header>
     <p>{draft.description}</p>
     {draft.source_id && <p>Based on <code>{draft.source_id}</code></p>}
-    <details><summary>Review SKILL.md</summary><pre>{skillMarkdown(draft)}</pre></details>
+    <details><summary><ChevronRight size={14} aria-hidden="true"/>Review SKILL.md</summary><pre>{skillMarkdown(draft)}</pre></details>
     {saved ? <p role="status">Saved to personal skills</p> : onSave &&
-      <Button type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : draft.target ? 'Save updated skill' : 'Save skill'}</Button>}
+      <Button className="skill-save" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : draft.target ? 'Save updated skill' : 'Save skill'}</Button>}
     {error && <p role="alert">{error}</p>}
   </article>;
 }

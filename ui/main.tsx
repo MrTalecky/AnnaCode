@@ -1,4 +1,4 @@
-import {DesignHome,Studio,initDesign,designBrief} from './components/design-studio';
+import {DesignCard,DesignHome,Studio,initDesign,designBrief,designTranscript} from './components/design-studio';
 import { listProjectAttachments } from './desktop';
 import { budgetPrompt, readBudget } from './budget';
 import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
@@ -1084,14 +1084,15 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       throw new Error('Wait for the current operation to finish before deleting this conversation.');
     }
     await deleteSession(removed);
-    const remaining = chats.filter(item => item.id !== removed);
+    const remaining = latestChats.current.filter(item => item.id !== removed);
     if (active === removed) {
-      let next = remaining.find(item => item.mode === actionChat.mode && !item.archived);
+      let next = (actionChat.design && remaining.find(item => item.design && !item.archived)) || remaining.find(item => item.mode === actionChat.mode && !item.archived);
       if (!next) {
         next = newChat(actionChat);
         remaining.unshift(next);
       }
-      select(next.id, next.mode);
+      if (actionChat.design && !next.design) navigate('design', next.id);
+      else select(next.id, next.mode);
     }
     setChats(remaining);
     setLive(items => {
@@ -1957,7 +1958,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       const completion = await runTurn(chatId, connection,
         { id: userEntry.id, prompt: chat.design && !incognito && !queuedQuestion ? wirePrompt + designBrief(chat.id) : wirePrompt, background, auto_workspace: chat.mode === 'code' && !incognito, continuation: source === 'continue', code_audit: chat.mode === 'code' && !incognito && preferences.codeAudit !== 'off', bypass_permissions: !!chat.bypassPermissions, plan: !incognito && chat.mode === 'code' && !!chat.plan && !chat.connection.chatOnly,
           preview: !incognito && chat.mode === 'code',
-          design: !incognito && !input.output && !!chat.design, output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
+          design: !incognito && !!chat.design && (!input.output || input.output === 'design'), output: queuedQuestion ? undefined : input.output, personal_context: incognito ? undefined : personalContext(preferences, prompt),
           withheld_project_topics: incognito ? undefined : withheldTopicWords(prompt, preferences.suppressedTopics),
           web_search_mode: incognito ? undefined : workspacePreferences.webSearchMode,
           history_reference_off: !incognito && !referenceHistory.current,
@@ -2181,6 +2182,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const showStarterPrompts = empty && !incognito && chat.mode === 'chat' && !chat.design;
     const greeting = incognito ? 'You’re incognito' : chat.design ? 'What are we designing?' : showStarterPrompts && !chat.folder ? 'What should we try today?' : greetings[chat.greeting];
     const sessionTranscript = primary ? transcript : splitTranscript;
+    const transcriptDesign = designTranscript(chat);
     const replies = completedReplies(chat.entries);
     const artifactCards = artifactCardsByTurn(chat.entries);
     return <section className="session" data-empty={empty || undefined} data-code-home={codeHome || undefined} data-session-mode={chat.mode}>
@@ -2201,7 +2203,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             {!empty ? (
               <div className="activity-lane tab-reveal" key={chat.id}>
                 {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
-                <TurnEntries live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={chat.entries}
+                <TurnEntries live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
                   onSwitchWorkspace={chat.mode === 'code' && !incognito && !chat.archived && !state.running && !picking && !question
                     ? async (folder, draft) => {
                       if (folder === (chat.worktree ?? chat.folder)) return;
@@ -2242,9 +2244,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                     {savedVisual === entry.id && !reduceMotion && <Suspense fallback={null}><div className="artifact-save-motion" inert aria-hidden="true">
                       <SavedFolder intro draggable={false} size={.4} variant="solid" items={[{ title: entry.file.path.split('/').at(-1) }]} />
                     </div></Suspense>}
-                    <ArtifactCard compact file={entry.file} onPreview={file => previewFile(file, primary)}
-                      selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} />
-                  </div> : <ActivityEntry code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} streaming={state.streamingReply === entry.id} pending={!chat.archived && entry.id === question?.id}
+                    {chat.design && !incognito && /\.html?$/i.test(entry.file.path) ? <DesignCard file={entry.file} count={entry.turnId ? transcriptDesign.counts.get(entry.turnId) : undefined}/> : <ArtifactCard compact file={entry.file} onPreview={file => previewFile(file, primary)}
+                      selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} />}
+                  </div> : <ActivityEntry design={chat.design} code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} streaming={state.streamingReply === entry.id} pending={!chat.archived && entry.id === question?.id}
                   onSideQuestion={primary && canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
                     const text = entry.kind === 'chat-card' ? cardMarkdown(entry.card, entry.caption) : entry.text;
                     const anchor = { id: entry.id, role: entry.kind === 'user' ? 'You' : 'Agent', text: Array.from(text).slice(0, 800).join('') };
@@ -2447,7 +2449,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             navigate('session');
           }}
           onDeactivate={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))} />
-      ) : chat.design && !incognito ? <Studio key={chat.id} chat={chat} back={()=>navigate('design')} change={patch=>updateChat(chat.id,patch)}
+      ) : chat.design && !incognito ? <Studio key={'design:'+chat.id} chat={chat} back={()=>navigate('design')} change={patch=>updateChat(chat.id,patch)}
         attach={()=>chatMenuAction(chat.id,'choose-project')} preview={file=>previewFile(file,false)}>{renderSession(chat,true)}</Studio> : <SessionLayout primary={{ chat, project: chat.folder ? projectActivity[chat.folder]?.name || folderName(chat.folder) : undefined,
           content: renderSession(chat, true) }}
         secondary={splitChat ? { chat: splitChat, project: splitChat.folder ? projectActivity[splitChat.folder]?.name || folderName(splitChat.folder) : undefined,
@@ -2515,12 +2517,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         onSelect={openChanges} onClose={() => animatePanels(closeChanges)} onRefresh={() => void refreshDiff(chat.id)} />}
       </div>}
       {chatAction && actionChat && (chatAction.action === 'new-group'
-        ? <GroupDialog key={actionChat.id} groups={groups} onClose={() => setChatAction(null)} onCreate={name => {
+        ? <GroupDialog key={'group:'+actionChat.id} groups={groups} onClose={() => setChatAction(null)} onCreate={name => {
           updateChat(actionChat.id, { group: name });
           setChatAction(null);
         }} />
         : chatAction.action === 'delete'
-        ? <ChatActionDialog key={actionChat.id} chat={actionChat}
+        ? <ChatActionDialog key={'delete:'+actionChat.id} chat={actionChat}
           onClose={() => setChatAction(null)} onConfirm={confirmChatAction} />
         : <ProjectDialog activity={projectActivity} key={`${actionChat.id}:${chatAction.action}`} projects={projects} current={actionChat.folder} create={chatAction.action === 'create-project'}
           onClose={() => setChatAction(null)} onCreate={() => setChatAction({ id: actionChat.id, action: 'create-project' })}

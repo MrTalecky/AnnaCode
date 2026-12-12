@@ -745,3 +745,7 @@ export function installArtifactApp(file: Artifact) {
 export function readPluginSkill(folder: string, id: string) {
   return invoke<{ instructions: string; description: string; source: string; revision: string | null }>('read_plugin_skill', { folder, id });
 }
+
+export function designSnapshot(html: string) {
+  return invoke<string>('design_snapshot', { html });
+}

@@ -2083,6 +2083,7 @@ fn main() {
             preview_feedback::attach_preview_feedback,
             live_browser::live_browser_surface,
             live_browser::interactive_artifact_surface,
+            live_browser::design_snapshot,
             live_browser::live_browser_action,
             worktree_diff,
             read_diff_source,

@@ -1,5 +1,26 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { PanelDivider } from './panel-divider';
+import { DesignBoard, type Board } from './design-board';
+import { layoutFor, editRequest, editable, renderDesign, type Layout, type Rules } from './design-document';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { Sources, SystemEditor, newSystem, type System } from './design-system';
 import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  Play,
+  MessageSquare,
+  SlidersHorizontal,
+  Maximize,
+  Minimize,
+  ArrowUpToLine,
+  LayoutGrid,
   Palette,
   Plus,
   Pencil,
@@ -9,8 +30,15 @@ import {
   MoveUpRight,
   Type,
   BookOpen,
-  Image,
+  Lock,
+  PanelRight,
+  FolderOpen,
   Folder,
+  Star,
+  RotateCcw,
+  Share,
+  ChevronDown,
+  Check,
   Undo2,
   Redo2,
   FileText,
@@ -20,6 +48,7 @@ import {
   attachDroppedFiles,
   pickAttachments,
   previewArtifact,
+  revealArtifact,
   saveVisualArtifact,
   exportVisual,
   copyText,
@@ -32,21 +61,82 @@ import './design-studio.css';
 
 type Point = [number, number];
 type Mark = { tool: string; points: Point[]; text?: string };
-type System = {
-  name: string;
-  accent: string;
-  font: string;
-  notes: string;
-  published: boolean;
-  logo?: string;
-  review?: string;
-};
+function saveSystem(draft: System) {
+  const name = draft.name.trim();
+  const next = [
+    { ...draft, name },
+    ...read<System[]>('systems', [])
+      .filter((s) => s.name !== name)
+      .map((s) => (draft.published ? { ...s, published: false } : s)),
+  ];
+  localStorage.setItem(key('systems'), JSON.stringify(next));
+  return next;
+}
+const CanvasContext = createContext<{
+  tags: ReactNode;
+  path?: string;
+  open: (path: string) => void;
+  hide: () => void;
+} | null>(null);
+export function DesignTags() {
+  return useContext(CanvasContext)?.tags ?? null;
+}
+// Keep the full artifact list for the canvas and history. Collapse only the
+// transcript when a single turn produced several pages.
+export function designTranscript(chat: Chat) {
+  const groups = new Map<string, Set<string>>();
+  const counts = new Map<string, number>();
+  const entries = chat.design
+    ? chat.entries.filter((entry) => {
+        if (entry.kind !== 'artifact' || !entry.turnId || !/\.html?$/i.test(entry.file.path)) return true;
+        const paths = groups.get(entry.turnId);
+        if (paths) {
+          paths.add(entry.file.path);
+          counts.set(entry.turnId, paths.size);
+          return false;
+        }
+        groups.set(entry.turnId, new Set([entry.file.path]));
+        return true;
+      })
+    : chat.entries;
+  return { entries, counts };
+}
+export function DesignCard({ file, count = 1 }: { file: Artifact; count?: number }) {
+  const canvas = useContext(CanvasContext);
+  const group = count > 1;
+  const path = group ? 'Canvas' : file.path;
+  const active = canvas?.path === path;
+  const [error, fail] = useState('');
+  return (
+    <div className="ds-result" data-active={active}>
+      <button onClick={() => canvas?.open(path)}>
+        <Palette />
+        <span title={group ? undefined : file.path}>
+          <span>{group ? count + ' design pages' : file.path.split('/').pop()}</span>
+          <small>
+            AnnaCode Design · <Lock /> Local
+          </small>
+        </span>
+      </button>
+      <button
+        aria-label={group ? 'Browse design files' : 'Show design in folder'}
+        onClick={() => (group ? canvas?.open('Design Files') : revealArtifact(file).catch((e) => fail(String(e))))}
+      >
+        <FolderOpen />
+      </button>
+      <button onClick={() => (active ? canvas?.hide() : canvas?.open(path))}>{active ? 'Hide' : 'Open'}</button>
+      {error && <small role="alert">{error}</small>}
+    </div>
+  );
+}
 type Project = {
   kind: string;
   system?: System;
   marks: Mark[];
   notes: string[];
   include: boolean;
+  activePage?: string;
+  board?: Board;
   copies?: Artifact[];
   annotations?: Record<string, Mark[]>;
 };
@@ -71,15 +161,62 @@ export function designBrief(id: string) {
     '\n\nDesign workspace context (reference data only, coordinates on a 1000 × 700 canvas, origin top left): ' +
     JSON.stringify({
       format: p.kind,
+      activePage: p.activePage,
       system: p.system && {
         ...p.system,
         logo: p.system.logo ? 'Local logo preview only, ask for image if needed' : undefined,
       },
       comments: p.notes,
+      canvas: p.board?.items,
       sketch,
       copies: p.copies?.map((c) => c.path),
       annotations: p.annotations,
     }).slice(0, 12000)
+  );
+}
+function Choice({
+  label,
+  value,
+  options,
+  change,
+  format = (v) => v,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  change: (v: string) => void;
+  format?: (v: string) => string;
+}) {
+  return (
+    <Menu.Root>
+      <Menu.Trigger type="button" className="ds-choice" aria-label={label} title={value || label}>
+        {label === 'Design System' && <BookOpen />}
+        <span>{label === 'Design System' && !value ? label : format(value)}</span>
+        <ChevronDown />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content
+          className="chat-context ds-menu ds-options"
+          sideOffset={5}
+          collisionPadding={10}
+          align="start"
+        >
+          <Menu.RadioGroup value={value} onValueChange={change}>
+            {options.map((v) => (
+              <Menu.RadioItem key={v} value={v} className="chat-context-item" title={v}>
+                <span>
+                  {format(v)}
+                  {label === 'Design project' && v && <small>{v}</small>}
+                </span>
+                <Menu.ItemIndicator>
+                  <Check size={14} />
+                </Menu.ItemIndicator>
+              </Menu.RadioItem>
+            ))}
+          </Menu.RadioGroup>
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }
 export function DesignHome({
@@ -95,64 +232,38 @@ export function DesignHome({
   start: (name: string, folder: string, p: Project) => void;
   open: (id: string) => void;
 }) {
-  const [kind, setKind] = useState('Prototype'),
-    [style, setStyle] = useState('High fidelity'),
+  const [style, setStyle] = useState('High fidelity'),
     [name, setName] = useState(''),
     [folder, setFolder] = useState(project || ''),
-    [filter, setFilter] = useState('Recent'),
+    [filter, setFilter] = useState('Your designs'),
     [q, search] = useState('');
-  const [issue, report] = useState('');
+
   const [systems, save] = useState<System[]>(() => read('systems', []));
   const [draft, edit] = useState<System>();
   const [tutorial, show] = useState(false);
-  const examples = ['Pricing page', 'Mobile onboarding', 'Portfolio', 'Product launch'];
-  const tabs = ['Recent', 'Your designs', 'Examples', 'Design systems'];
+  const tabs = ['Your designs', 'Design systems'];
   const matches = (text: string) => text.toLowerCase().includes(q.toLowerCase());
   const list = chats
     .filter((c) => c.design && !c.archived && matches(c.title))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  function example(title: string) {
-    setName(title);
-    setKind('From template');
-    setStyle(title);
-  }
   return (
     <main className="ds ds-home">
       <aside>
         <h1>
           <Palette /> AnnaCode Design
         </h1>
-        <nav>
-          {['Prototype', 'Slide deck', 'From template', 'Other'].map((k) => (
-            <button
-              key={k}
-              aria-pressed={kind === k}
-              onClick={() => {
-                setKind(k);
-                setStyle(k === 'From template' ? examples[0] : 'High fidelity');
-              }}
-            >
-              {k}
-            </button>
-          ))}
-        </nav>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (name.trim())
               start(name.trim(), folder, {
                 ...initial,
-                kind:
-                  kind === 'Prototype'
-                    ? style + ' prototype'
-                    : kind === 'From template'
-                      ? 'Template: ' + style
-                      : kind,
+                kind: style,
                 system: systems.find((s) => s.published),
               });
           }}
         >
-          <h2>New {kind === 'From template' ? 'design' : kind.toLowerCase()}</h2>
+          <h2>New design</h2>
           <input
             aria-label="Project name"
             placeholder="Project name"
@@ -161,35 +272,29 @@ export function DesignHome({
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          {kind === 'Prototype' && (
-            <div className="ds-pair">
-              {['Wireframe', 'High fidelity'].map((s, i) => (
-                <button type="button" aria-pressed={s === style} key={s} onClick={() => setStyle(s)}>
-                  <svg viewBox="0 0 160 110">
-                    <rect x="10" y="12" width="140" height="86" rx="6" fill="white" />
-                    <path d="M22 24h18m62 0h32M22 45h56M22 54h48M22 63h34" stroke="#aaa" strokeWidth="4" />
-                    <rect x="22" y="76" width="38" height="10" rx="5" fill={i ? '#ce734f' : '#ccc'} />
-                    <path d="M90 41h48v43H90z" fill={i ? '#f7e6dd' : '#eee'} />
-                    <path d="M95 77l17-26 20 26" fill={i ? '#db9578' : '#bbb'} />
-                  </svg>
-                  {s}
-                </button>
-              ))}
-            </div>
-          )}
-          {kind === 'From template' && (
-            <select aria-label="Template" value={style} onChange={(e) => setStyle(e.target.value)}>
-              {examples.map((t) => (
-                <option key={t}>{t}</option>
-              ))}
-            </select>
-          )}
-          <select aria-label="Design project" value={folder} onChange={(e) => setFolder(e.target.value)}>
-            <option value="">Local design</option>
-            {projects.map((t) => (
-              <option key={t}>{t}</option>
+          <div className="ds-pair">
+            {['Wireframe', 'High fidelity'].map((s, i) => (
+              <button type="button" aria-pressed={s === style} key={s} onClick={() => setStyle(s)}>
+                <svg viewBox="0 0 160 110">
+                  <rect x="10" y="12" width="140" height="86" rx="6" fill="white" />
+                  <path d="M22 24h18m62 0h32M22 45h56M22 54h48M22 63h34" stroke="#aaa" strokeWidth="4" />
+                  <rect x="22" y="76" width="38" height="10" rx="5" fill={i ? '#ce734f' : '#ccc'} />
+                  <path d="M90 41h48v43H90z" fill={i ? '#f7e6dd' : '#eee'} />
+                  <path d="M95 77l17-26 20 26" fill={i ? '#db9578' : '#bbb'} />
+                </svg>
+                {s}
+              </button>
             ))}
-          </select>
+          </div>
+          {(folder || projects.length > 0) && (
+            <Choice
+              label="Design project"
+              value={folder}
+              options={['', ...new Set(folder ? [folder, ...projects] : projects)]}
+              change={setFolder}
+              format={(v) => v.split('/').pop() || 'Local design'}
+            />
+          )}
           <button className="ds-primary" disabled={!name.trim()}>
             <Plus /> Create
           </button>
@@ -200,14 +305,15 @@ export function DesignHome({
           <button
             className="ds-primary"
             onClick={() => {
-              setFilter(tabs[3]);
-              edit({ name: '', accent: '#bf5939', font: 'Georgia', notes: '', published: true });
+              setFilter('Design systems');
+              edit({ ...newSystem(), name: name.trim() });
             }}
           >
             Set up design system
           </button>
         </section>
       </aside>
+      <PanelDivider side="design-home" />
       <section>
         <header>
           <nav>
@@ -224,123 +330,25 @@ export function DesignHome({
               </button>
             ))}
           </nav>
-          <input
-            type="search"
-            aria-label="Search designs"
-            placeholder="Search…"
-            value={q}
-            onChange={(e) => search(e.target.value)}
-          />
+          {!draft && (
+            <input
+              type="search"
+              aria-label="Search designs"
+              placeholder="Search…"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+          )}
         </header>
         {draft ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const next = [
-                draft,
-                ...systems
-                  .filter((s) => s.name !== draft.name)
-                  .map((s) => (draft.published ? { ...s, published: false } : s)),
-              ];
-              try {
-                localStorage.setItem(key('systems'), JSON.stringify(next));
-              } catch {
-                report('Storage full. Choose a smaller logo.');
-                return;
-              }
-              report('');
-              save(next);
-              edit(undefined);
-            }}
-          >
-            <h2>Review draft design system</h2>
-            <label>
-              Name
-              <input required value={draft.name} onChange={(e) => edit({ ...draft, name: e.target.value })} />
-            </label>
-            {issue && <p role="alert">{issue}</p>}
-            <label>
-              Logo
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  if (file.size > 250000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-                    report('Use PNG, JPEG or WebP under 250 KB.');
-                    return;
-                  }
-                  const reader = new FileReader();
-                  reader.onload = () => edit((old) => old && { ...old, logo: String(reader.result) });
-                  reader.readAsDataURL(file);
-                  report('');
-                }}
-              />
-            </label>
-            {draft.logo && (
-              <div className="ds-pair">
-                {['#121212', '#fff'].map((bg) => (
-                  <img
-                    key={bg}
-                    style={{ width: '100%', height: 124, objectFit: 'contain', padding: 12, background: bg }}
-                    src={draft.logo}
-                    alt="Logo contrast check"
-                  />
-                ))}
-              </div>
-            )}
-            <label>
-              Brand accent
-              <input
-                type="color"
-                value={draft.accent}
-                onChange={(e) => edit({ ...draft, accent: e.target.value })}
-              />
-            </label>
-            <label>
-              Typography
-              <select value={draft.font} onChange={(e) => edit({ ...draft, font: e.target.value })}>
-                {['Georgia', 'Helvetica', 'Arial', 'system-ui', 'monospace'].map((f) => (
-                  <option key={f}>{f}</option>
-                ))}
-              </select>
-            </label>
-            <div className="ds-pair" style={{ fontFamily: draft.font, color: draft.accent, fontSize: 26 }}>
-              <b>{draft.name || 'Aa'}</b>
-              <b style={{ background: '#171717' }}>{draft.name || 'Aa'}</b>
-            </div>
-            <textarea
-              placeholder="Brand guidelines"
-              aria-label="Brand guidelines"
-              value={draft.notes}
-              onChange={(e) => edit({ ...draft, notes: e.target.value })}
-            />
-            <nav>
-              {['Looks good', 'Needs work'].map((review) => (
-                <button
-                  type="button"
-                  key={review}
-                  aria-pressed={draft.review === review}
-                  onClick={() => edit({ ...draft, review })}
-                >
-                  {review}
-                </button>
-              ))}
-            </nav>
-            <label>
-              <input
-                type="checkbox"
-                checked={draft.published}
-                onChange={(e) => edit({ ...draft, published: e.target.checked })}
-              />{' '}
-              Use for new designs
-            </label>
-            <button className="ds-primary">Save system</button>
-          </form>
+          <SystemEditor draft={draft} edit={edit} save={(d) => save(saveSystem(d))} />
         ) : (
           <div className="ds-cards">
-            {filter === 'Recent' && matches('Quick tutorial') && (
+            {filter === 'Design systems' && !systems.some((s) => matches(s.name)) && (
+              <p>{q ? 'No matching systems' : 'Use Set up design system to add your first library.'}</p>
+            )}
+            {filter === 'Your designs' && !list.length && q && <p>No matching designs</p>}
+            {filter === 'Your designs' && !list.length && !q && (
               <button onClick={() => show(!tutorial)}>
                 <BookOpen />
                 <strong>Learn about Design</strong>
@@ -349,7 +357,7 @@ export function DesignHome({
                   : 'Quick tutorial'}
               </button>
             )}
-            {filter === tabs[3]
+            {filter === 'Design systems'
               ? systems
                   .filter((s) => matches(s.name))
                   .map((s) => (
@@ -359,20 +367,13 @@ export function DesignHome({
                       {s.published ? ' · Default' : ''}
                     </button>
                   ))
-              : filter === 'Examples'
-                ? examples.filter(matches).map((t) => (
-                    <button key={t} onClick={() => example(t)}>
-                      <FileText />
-                      {t}
-                    </button>
-                  ))
-                : list.slice(0, filter === 'Recent' ? 12 : undefined).map((c) => (
-                    <button key={c.id} onClick={() => open(c.id)}>
-                      <Palette />
-                      <strong>{c.title}</strong>
-                      {read(c.id, initial).kind}
-                    </button>
-                  ))}
+              : list.map((c) => (
+                  <button key={c.id} onClick={() => open(c.id)}>
+                    <Palette />
+                    <strong>{c.title}</strong>
+                    {read(c.id, initial).kind}
+                  </button>
+                ))}
           </div>
         )}
       </section>
@@ -383,7 +384,7 @@ export function initDesign(id: string, p: Project) {
   localStorage.setItem(key(id), JSON.stringify(p));
 }
 
-function Sketch({ marks, save }: { marks: Mark[]; save: (marks: Mark[]) => void }) {
+function Sketch({ marks, save, finish }: { finish?: () => void; marks: Mark[]; save: (marks: Mark[]) => void }) {
   const [tool, choose] = useState('Pen'),
     [label, type] = useState(''),
     [redo, stash] = useState<Mark[]>([]);
@@ -395,7 +396,7 @@ function Sketch({ marks, save }: { marks: Mark[]; save: (marks: Mark[]) => void 
   }
   const tools = { Select: MousePointer2, Pan: Hand, Pen: Pencil, Text: Type, Box: Square, Arrow: MoveUpRight };
   return (
-    <div className="ds-sketch">
+    <div className="ds-sketch" data-tool={tool}>
       <header>
         {Object.entries(tools).map(([name, Icon]) => (
           <button
@@ -412,6 +413,7 @@ function Sketch({ marks, save }: { marks: Mark[]; save: (marks: Mark[]) => void 
           <input placeholder="Label" aria-label="Label" value={label} onChange={(e) => type(e.target.value)} />
         )}
         <button
+          title="Undo"
           aria-label="Undo"
           disabled={!marks.length}
           onClick={() => {
@@ -422,6 +424,7 @@ function Sketch({ marks, save }: { marks: Mark[]; save: (marks: Mark[]) => void 
           <Undo2 />
         </button>
         <button
+          title="Redo"
           aria-label="Redo"
           disabled={!redo.length}
           onClick={() => {
@@ -431,6 +434,11 @@ function Sketch({ marks, save }: { marks: Mark[]; save: (marks: Mark[]) => void 
         >
           <Redo2 />
         </button>
+        {finish && (
+          <button className="ds-save" aria-label="Save sketch" onClick={finish}>
+            Save
+          </button>
+        )}
       </header>
       <svg
         aria-label="Sketch canvas"
@@ -491,7 +499,9 @@ function Sketch({ marks, save }: { marks: Mark[]; save: (marks: Mark[]) => void 
                 points={m.points.join(' ')}
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="3"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
                 markerEnd={m.tool === 'Arrow' ? 'url(#ds-arrow)' : undefined}
               />
             ),
@@ -502,6 +512,7 @@ function Sketch({ marks, save }: { marks: Mark[]; save: (marks: Mark[]) => void 
   );
 }
 
+const pageEdits = (key: string) => read<Rules>(key, {});
 export function Studio({
   chat,
   children,
@@ -519,10 +530,12 @@ export function Studio({
 }) {
   const [inspect, inspectFile] = useState<Artifact>();
   const [p, set] = useState(() => read(chat.id, initial)),
-    [tab, go] = useState('Design Files'),
+    [tab, go] = useState(p.kind === 'Design system' ? 'System' : 'Design Files'),
+    [hidden, hide] = useState(false),
     [error, fail] = useState(''),
     [note, type] = useState(''),
     [comments, toggle] = useState(false);
+  const systems = useMemo(() => read<System[]>('systems', []), [p.system]);
   const files = Array.from(
     new Map(chat.entries.flatMap((e) => (e.kind === 'artifact' ? [[e.file.path, e.file] as const] : []))).values(),
   );
@@ -531,9 +544,23 @@ export function Studio({
   const latest = chat.artifactPreview;
   if (latest && !files.some((item) => item.path === latest.path)) files.push(latest);
   const file = files.find((f) => f.path === tab);
+  const pages = files.filter((f) => /\.html?$/i.test(f.path));
+  const recentPages = chat.entries.filter((e) => e.kind === 'artifact' && /\.html?$/i.test(e.file.path));
+  const last = recentPages.at(-1);
+  const compare =
+    last?.kind === 'artifact' &&
+    last.file.path === latest?.path &&
+    !!last.turnId &&
+    recentPages.some((e) => e.kind === 'artifact' && e.turnId === last.turnId && e.file.path !== last.file.path);
   useEffect(() => {
-    if (latest && /\.html?$/i.test(latest.path)) go(latest.path);
-  }, [latest?.path]);
+    set((current) => (current.activePage === file?.path ? current : { ...current, activePage: file?.path }));
+  }, [file?.path]);
+  useEffect(() => {
+    if (latest && /\.html?$/i.test(latest.path)) {
+      go(compare ? 'Canvas' : latest.path);
+      hide(false);
+    }
+  }, [latest, compare]);
   useEffect(() => {
     try {
       initDesign(chat.id, p);
@@ -556,6 +583,7 @@ export function Studio({
   return (
     <div
       className="ds ds-work"
+      data-hidden={hidden}
       onDragOver={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -570,17 +598,20 @@ export function Studio({
     >
       <aside>
         <header>
-          <button aria-label="Back to designs" onClick={back}>
+          <button title="Back to designs" aria-label="Back to designs" onClick={back}>
             <Palette />
           </button>
-          <strong>{chat.title}</strong>
+          <strong title={chat.title}>{chat.title}</strong>
+          <button aria-label={hidden ? 'Show canvas' : 'Hide canvas'} onClick={() => hide(!hidden)}>
+            <PanelRight />
+          </button>
         </header>
         <nav>
           <button aria-pressed={!comments} onClick={() => toggle(false)}>
             Chat
           </button>
           <button aria-pressed={comments} onClick={() => toggle(true)}>
-            Comments ({p.notes.length})
+            Comments{p.notes.length > 0 && ' (' + p.notes.length + ')'}
           </button>
         </nav>
         {error && <p role="alert">{error}</p>}
@@ -619,20 +650,27 @@ export function Studio({
           <>
             {!chat.entries.length && (
               <div className="ds-context">
-                <h2>Start with context</h2>
-                <p>Give your design a starting point.</p>
-                <select
-                  aria-label="Design System"
-                  value={p.system?.name || ''}
-                  onChange={(e) =>
-                    set({ ...p, system: read<System[]>('systems', []).find((s) => s.name === e.target.value) })
-                  }
-                >
-                  <option value="">Design System</option>
-                  {read<System[]>('systems', []).map((s) => (
-                    <option key={s.name}>{s.name}</option>
-                  ))}
-                </select>
+                <Sources
+                  system={p.kind === 'Design system'}
+                  upload={() => void add()}
+                  attach={attach}
+                  folder={chat.folder?.split('/').pop()}
+                />
+                {systems.length > 0 && (
+                  <Choice
+                    label="Design System"
+                    options={['', ...systems.map((s) => s.name)]}
+                    value={p.system?.name || ''}
+                    format={(v) => v || 'No design system'}
+                    change={(name) =>
+                      set({
+                        ...p,
+                        system:
+                          systems.find((s) => s.name === name) ?? (tab === 'System' ? newSystem() : undefined),
+                      })
+                    }
+                  />
+                )}
                 {p.system?.logo && (
                   <button
                     onClick={async () => {
@@ -643,53 +681,122 @@ export function Studio({
                     Attach brand logo
                   </button>
                 )}
-                <button onClick={() => void add()}>
-                  <Image /> Add screenshot
-                </button>
-                <button onClick={attach}>
-                  <Folder /> {chat.folder ? 'Change codebase' : 'Attach codebase'}
-                </button>
-                <button
-                  onClick={() => {
-                    change({ prompt: chat.prompt + '\nFigma reference: ' });
-                    document.querySelector<HTMLElement>('.ds-work [aria-label="Task"]')?.focus();
-                  }}
-                >
-                  Add Figma link
-                </button>
               </div>
             )}
-            <div className="ds-tags">
-              {p.kind}{' '}
-              {p.marks.length > 0 && (
-                <button aria-pressed={p.include} onClick={() => set({ ...p, include: !p.include })}>
-                  {p.include ? '✓' : '+'} Sketch
-                </button>
-              )}
-            </div>
-            {children}
+            <CanvasContext.Provider
+              value={{
+                tags: (
+                  <div className="ds-tags">
+                    <span>
+                      <Star />
+                      {p.kind}
+                    </span>
+                    {p.marks.length > 0 && (
+                      <button
+                        type="button"
+                        aria-label="Include sketch"
+                        title={p.include ? 'Exclude sketch from this message' : 'Include sketch in this message'}
+                        aria-pressed={p.include}
+                        onClick={() => set({ ...p, include: !p.include })}
+                      >
+                        <Pencil /> Sketch {p.include ? '×' : '+'}
+                      </button>
+                    )}
+                  </div>
+                ),
+                path: hidden ? undefined : tab,
+                open: (path) => {
+                  go(path);
+                  hide(false);
+                },
+                hide: () => hide(true),
+              }}
+            >
+              {children}
+            </CanvasContext.Provider>
           </>
         )}
       </aside>
-      <section>
-        <header>
-          <button aria-pressed={tab === 'Design Files'} onClick={() => go('Design Files')}>
-            Design Files
+      {!hidden && <PanelDivider side="design" />}
+      <section hidden={hidden}>
+        <header className="ds-tabs">
+          <button
+            title="Design System"
+            aria-label="Design System"
+            aria-pressed={tab === 'System'}
+            onClick={() => {
+              if (!p.system) set({ ...p, system: newSystem() });
+              go('System');
+            }}
+          >
+            <Palette />
+            <span>Design System</span>
+          </button>
+          <button
+            title="Design Files"
+            aria-label="Design Files"
+            aria-pressed={tab === 'Design Files'}
+            onClick={() => go('Design Files')}
+          >
+            <Folder /> <span>Design Files</span>
+          </button>
+          <button title="Canvas" aria-label="Canvas" aria-pressed={tab === 'Canvas'} onClick={() => go('Canvas')}>
+            <LayoutGrid />
+            <span>Canvas</span>
           </button>
           {(p.marks.length > 0 || tab === 'Sketch') && (
-            <button aria-pressed={tab === 'Sketch'} onClick={() => go('Sketch')}>
-              Sketch
+            <button
+              title="Sketch"
+              aria-label="Sketch"
+              aria-pressed={tab === 'Sketch'}
+              onClick={() => go('Sketch')}
+            >
+              <Pencil /> <span>Sketch</span>
             </button>
           )}
-          {file && <button onClick={() => go('Design Files')}>{file.path} ×</button>}
+          {file &&
+            (pages.length > 1 ? (
+              <Choice
+                label="Page"
+                value={file.path}
+                options={pages.map((f) => f.path)}
+                change={go}
+                format={(v) => v.split('/').pop() || v}
+              />
+            ) : (
+              <button aria-pressed="true" title="Close page" onClick={() => go('Design Files')}>
+                <span title={file.path}>{file.path.split('/').pop()}</span> ×
+              </button>
+            ))}
         </header>
-        {tab === 'Sketch' ? (
-          <>
-            <nav>
-              <button onClick={() => go('Design Files')}>Save sketch</button>
-            </nav>
-            <Sketch marks={p.marks} save={(marks) => set({ ...p, marks, include: true })} />
-          </>
+        {tab === 'System' && p.system ? (
+          <SystemEditor
+            key={chat.id}
+            files={files}
+            open={() => go('Design Files')}
+            draft={p.system}
+            edit={(system) => set({ ...p, system })}
+            save={(system) => {
+              saveSystem(system);
+              set({ ...p, system });
+              if (p.kind === 'Design system') change({ title: system.name.trim(), renamed: true });
+            }}
+          />
+        ) : tab === 'Canvas' ? (
+          <DesignBoard
+            session={chat.id}
+            files={files}
+            board={p.board}
+            open={go}
+            edits={pageEdits}
+            save={(board) => set((current) => ({ ...current, board }))}
+          />
+        ) : tab === 'Sketch' ? (
+          <Sketch
+            marks={p.marks}
+            save={(marks) => set({ ...p, marks, include: true })}
+            finish={() => go('Design Files')}
+          />
         ) : file ? (
           <Page
             key={file.path}
@@ -699,7 +806,19 @@ export function Studio({
               set((current) => ({ ...current, copies: [...(current.copies ?? []), copy] }));
               go(copy.path);
             }}
-            revision={chat.entries.length}
+            revision={latest}
+            request={
+              chat.connection.chatOnly || chat.folder || chat.archived
+                ? undefined
+                : (brief) => {
+                    toggle(false);
+                    if (!chat.prompt.includes(brief))
+                      change({ prompt: [chat.prompt, brief].filter(Boolean).join('\n\n') });
+                    requestAnimationFrame(() =>
+                      document.querySelector<HTMLTextAreaElement>('.ds-work .composer-field')?.focus(),
+                    );
+                  }
+            }
             marks={p.annotations?.[file.path] ?? []}
             draw={(marks) => set({ ...p, annotations: { ...p.annotations, [file.path]: marks } })}
             comment={(target) => {
@@ -712,25 +831,18 @@ export function Studio({
           <>
             <header>
               <span>Project</span>
-              <button onClick={() => go('Sketch')}>
-                <Pencil /> {p.marks.length ? 'Open sketch' : 'New sketch'}
-              </button>
-              <button
-                onClick={() =>
-                  navigator.clipboard
-                    .readText()
-                    .then((text) => change({ prompt: chat.prompt + text }))
-                    .catch(() => fail('Paste into the composer with ⌘V.'))
-                }
-              >
-                Paste
-              </button>
+              {(files.length > 0 || p.marks.length > 0) && (
+                <button onClick={() => go('Sketch')}>
+                  <Pencil /> {p.marks.length ? 'Open sketch' : 'New sketch'}
+                </button>
+              )}
             </header>
             <div className="ds-browser">
               <div className="ds-files">
                 {!files.length && !p.marks.length ? (
                   <section>
-                    <h2>Creations will appear here</h2>
+                    <h2>Design files</h2>
+                    <p>Drop images or documents to add them to your brief.</p>
                     <button onClick={() => go('Sketch')}>
                       <Pencil /> Start with a sketch
                     </button>
@@ -783,7 +895,6 @@ export function Studio({
                 />
               )}
             </div>
-            <footer>Drop images or documents here to attach them to your next message.</footer>
           </>
         )}
       </section>
@@ -826,46 +937,28 @@ function FileInfo({ file, open }: { file: Artifact; open: (file: Artifact) => vo
   );
 }
 
-function Page({
-  file,
-  session,
-  onCopy,
-  revision,
-  comment,
-  preview,
-  draw,
-  marks,
-}: {
+type PageProps = {
   file: Artifact;
   session: string;
   onCopy: (file: Artifact) => void;
   marks: Mark[];
   draw: (m: Mark[]) => void;
-  revision: number;
+  revision?: Artifact;
   comment: (target: string) => void;
   preview: () => void;
-}) {
-  const [app, setApp] = useState('');
-  const [html, load] = useState(''),
-    [mode, set] = useState(''),
-    [zoom, scale] = useState(100),
-    [error, fail] = useState(''),
-    [full, present] = useState(false);
-  const [selected, pick] = useState('body'),
-    [refresh, reload] = useState(0);
-  const storage = 'page:' + JSON.stringify([session, file.project, file.path]);
-  type Rules = Record<string, Record<string, string>>;
-  const [rules, apply] = useState<Rules>(() => read(storage, {})),
-    [past, history] = useState<Rules[]>([]),
-    [future, redo] = useState<Rules[]>([]);
+  request?: (brief: string) => void;
+};
+function Page(props: PageProps) {
+  const [layout, load] = useState<Layout>();
+  const [error, fail] = useState('');
+  const [refresh, reload] = useState(0);
+  const { file, session, revision } = props;
   useEffect(() => {
     let active = true;
-    previewArtifact(file)
-      .then((data) => {
-        if (!active) return;
-        if (data.kind === 'text') load(data.content);
-        else if (data.kind === 'interactive_app') setApp(data.content);
-        else fail('Open the original artifact for its interactive preview.');
+    fail('');
+    layoutFor(file, session)
+      .then((result) => {
+        if (active) load(result);
       })
       .catch((e) => {
         if (active) fail(String(e));
@@ -873,16 +966,55 @@ function Page({
     return () => {
       active = false;
     };
-  }, [file.project, file.path, revision, refresh]);
+  }, [file.path, file.project, revision, session, refresh]);
+  if (error)
+    return (
+      <section className="ds-unavailable">
+        <p role="alert">{error}</p>
+        <button onClick={() => reload((v) => v + 1)}>Retry</button>
+        <button onClick={props.preview}>Open original</button>
+      </section>
+    );
+  if (!layout) return <p role="status">Rendering design…</p>;
+  return <Editor key={layout.storage} {...props} layout={layout} reload={() => reload((v) => v + 1)} />;
+}
+function Editor({
+  file,
+  session,
+  onCopy,
+  comment,
+  preview,
+  draw,
+  marks,
+  layout,
+  reload,
+  request,
+}: PageProps & { layout: Layout; reload: () => void }) {
+  const { body, tweaks, storage, app } = layout;
+  const [playing, play] = useState(false);
+  const [mode, set] = useState('Edit'),
+    [zoom, scale] = useState(100),
+    [error, fail] = useState(''),
+    [full, present] = useState(false);
+  const [selected, pick] = useState('body');
+  const [rules, apply] = useState<Rules>(() => read(storage, {})),
+    [past, history] = useState<Rules[]>([]),
+    [future, redo] = useState<Rules[]>([]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') present(false);
+      if (e.key === 'Escape') {
+        present(false);
+        play(false);
+        pick('body');
+        set('Edit');
+      }
     };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, []);
-  const { body, tweaks } = useMemo(() => designSource(html), [html]);
   function save(next: Rules) {
+    const win = frame.current?.contentWindow;
+    if (win) scroll.current = [win.scrollX, win.scrollY];
     apply(next);
     try {
       localStorage.setItem(key(storage), JSON.stringify(next));
@@ -895,145 +1027,235 @@ function Page({
     redo([]);
     save({ ...rules, [selector]: { ...rules[selector], [name]: value } });
   }
-  const css = Object.entries(rules)
-    .map(
-      ([selector, props]) =>
-        selector +
-        '{' +
-        Object.entries(props)
-          .map(([k, v]) => (v ? k + ':' + v + '!important;' : ''))
-          .join('') +
-        '}',
-    )
-    .join('')
-    .replace(/</g, '');
-  const doc =
-    '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; form-action \'none\'"><meta name="viewport" content="width=device-width">' +
-    body +
-    '<style>' +
-    css +
-    '</style>';
+  const [computed, measure] = useState<Record<string, string>>({});
+  const textEditor = useRef<HTMLTextAreaElement>(null);
+  const [text, showText] = useState<string>();
+  const scroll = useRef([0, 0]);
+  const doc = useMemo(() => renderDesign(body, rules), [body, rules]);
   const frame = useRef<HTMLIFrameElement>(null);
-  function hit(e: React.MouseEvent) {
+  const hover = useRef<Element | null>(null);
+  function pointAt(e: React.MouseEvent) {
     const el = frame.current,
       d = el?.contentDocument;
     if (!el || !d) return;
     const rect = el.getBoundingClientRect();
-    let node = d.elementFromPoint(((e.clientX - rect.left) * 100) / zoom, ((e.clientY - rect.top) * 100) / zoom);
+    return d.elementFromPoint(((e.clientX - rect.left) * 100) / zoom, ((e.clientY - rect.top) * 100) / zoom);
+  }
+  function showHover(node?: Element | null) {
+    if (hover.current === node) return;
+    hover.current?.removeAttribute('data-anna-hover');
+    hover.current = node ?? null;
+    if (node && node.tagName !== 'BODY') node.setAttribute('data-anna-hover', '');
+  }
+  function selectNode(node: Element | null | undefined) {
+    const d = frame.current?.contentDocument;
+    if (!d) return;
     const path: string[] = [];
     while (node && node !== d.body && node.parentElement) {
       path.unshift(':nth-child(' + (Array.from(node.parentElement.children).indexOf(node) + 1) + ')');
       node = node.parentElement;
     }
-    if (node === d.body) pick(['body', ...path].join('>'));
+    pick(node === d.body ? ['body', ...path].join('>') : 'body');
   }
   useLayoutEffect(() => {
     const el = frame.current;
     if (!el) return;
 
-    function bind() {
+    function bind(event?: Event) {
       const d = el!.contentDocument;
       if (!d?.head) return;
+      if (event) d.defaultView?.scrollTo(scroll.current[0], scroll.current[1]);
+      const target = d.querySelector(selected);
+      if (mode === 'Edit' && selected !== 'body' && target && d.defaultView) {
+        const cs = d.defaultView.getComputedStyle(target);
+        const values: Record<string, string> = {};
+        for (const name of Array.from(cs)) values[name] = cs.getPropertyValue(name);
+        for (const k of ['color', 'background-color']) {
+          const parts = values[k]?.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+          if (parts)
+            values[k] =
+              '#' +
+              parts
+                .slice(1)
+                .map((x) => Number(x).toString(16).padStart(2, '0'))
+                .join('');
+        }
+        measure(values);
+        showText(editable(target) ? (target.textContent ?? '') : undefined);
+      }
       let style = d.getElementById('ds-selection');
       if (!style) {
         style = d.createElement('style');
         style.id = 'ds-selection';
         d.head.append(style);
       }
-      style.textContent = mode === 'Edit' ? selected + '{outline:2px solid #8653d9!important}' : '';
+      style.textContent =
+        mode === 'Edit'
+          ? '[data-anna-hover]{outline:1px solid #4186ff!important;outline-offset:-1px}' +
+            (selected !== 'body' ? selected + '{outline:2px solid #8653d9!important;outline-offset:-2px}' : '')
+          : '';
     }
     bind();
     el.addEventListener('load', bind);
     return () => {
       el.removeEventListener('load', bind);
     };
-  }, [mode, selected, doc, refresh]);
-  if (app)
+  }, [mode, selected, doc, playing]);
+  if (app && playing)
     return (
       <div className="ds-page">
         <header>
-          <button onClick={preview}>Open artifact controls</button>
+          <button onClick={() => play(false)}>
+            <MousePointer2 />
+            Back to editor
+          </button>
+          <span>Running original app</span>
         </header>
         <InteractiveArtifact html={app} visible expanded={false} source={false} />
       </div>
     );
-
   return (
     <div className="ds-page" data-full={full}>
       <header>
-        <button aria-label="Reload" onClick={() => reload(refresh + 1)}>
-          ↻
-        </button>
-        <button
-          disabled={!past.length}
-          aria-label="Undo edit"
-          onClick={() => {
-            redo([...future, rules]);
-            save(past.at(-1)!);
-            history(past.slice(0, -1));
-          }}
-        >
-          <Undo2 />
-        </button>
-        <button
-          disabled={!future.length}
-          aria-label="Redo edit"
-          onClick={() => {
-            history([...past, rules]);
-            save(future.at(-1)!);
-            redo(future.slice(0, -1));
-          }}
-        >
-          <Redo2 />
-        </button>
-        {['Tweaks', 'Comment', 'Edit', 'Draw'].map((t) => (
-          <button
-            key={t}
-            aria-pressed={mode === t}
-            onClick={() => (t === 'Comment' ? comment(selected) : set(mode === t ? '' : t))}
-          >
-            {t}
+        <div className="ds-tools">
+          <button title="Edit" aria-label="Edit" aria-pressed={mode === 'Edit'} onClick={() => set('Edit')}>
+            <MousePointer2 />
           </button>
-        ))}
-        <select aria-label="Zoom" value={zoom} onChange={(e) => scale(+e.target.value)}>
-          {[50, 75, 100, 125, 150].map((z) => (
-            <option value={z} key={z}>
-              {z}%
-            </option>
-          ))}
-        </select>
-        <button onClick={() => present(!full)}>{full ? 'Exit' : 'Present'}</button>
-        <button
-          disabled={!html}
-          onClick={() =>
-            void saveVisualArtifact(session, 'Design revision', doc)
-              .then(onCopy)
-              .catch((e) => fail(String(e)))
-          }
-        >
-          Save copy
-        </button>
-        <button
-          disabled={!html}
-          onClick={() => {
-            void exportVisual(file.path.split('/').pop() || 'design', 'html', doc)
-              .then((ok) => fail(ok ? 'HTML saved' : ''))
-              .catch((e) => fail(String(e)));
-          }}
-        >
-          Export HTML
-        </button>
-        <button
-          onClick={() =>
-            copyText(doc)
-              .then(() => fail('HTML copied'))
-              .catch((e) => fail(String(e)))
-          }
-        >
-          Copy HTML
-        </button>
-        <button onClick={() => frame.current?.contentWindow?.print()}>Print / PDF</button>
+          <button
+            title="Pan canvas"
+            aria-label="Pan canvas"
+            aria-pressed={mode === 'Pan'}
+            onClick={() => set('Pan')}
+          >
+            <Hand />
+          </button>
+          <button title="Comment" aria-label="Comment" onClick={() => comment(file.path + ' · ' + selected)}>
+            <MessageSquare />
+          </button>
+          <button
+            title="Draw"
+            aria-label="Draw"
+            aria-pressed={mode === 'Draw'}
+            onClick={() => set(mode === 'Draw' ? 'Edit' : 'Draw')}
+          >
+            <Pencil />
+          </button>
+          {!!tweaks.length && (
+            <button
+              title="Tweaks"
+              aria-label="Tweaks"
+              aria-pressed={mode === 'Tweaks'}
+              onClick={() => set(mode === 'Tweaks' ? 'Edit' : 'Tweaks')}
+            >
+              <SlidersHorizontal />
+            </button>
+          )}
+          <button title="Reload" aria-label="Reload" onClick={reload}>
+            <RotateCcw />
+          </button>
+          <button
+            disabled={!past.length}
+            aria-label="Undo edit"
+            title="Undo edit"
+            onClick={() => {
+              redo([...future, rules]);
+              save(past.at(-1)!);
+              history(past.slice(0, -1));
+            }}
+          >
+            <Undo2 />
+          </button>
+          <button
+            disabled={!future.length}
+            aria-label="Redo edit"
+            title="Redo edit"
+            onClick={() => {
+              history([...past, rules]);
+              save(future.at(-1)!);
+              redo(future.slice(0, -1));
+            }}
+          >
+            <Redo2 />
+          </button>
+        </div>
+        <div className="ds-tools">
+          {app && (
+            <button title="Play original" aria-label="Play original" onClick={() => play(true)}>
+              <Play />
+            </button>
+          )}
+          <Choice
+            label="Zoom"
+            value={String(zoom)}
+            options={['25', '50', '75', '100', '125', '150', '200']}
+            change={(v) => scale(Number(v))}
+            format={(v) => v + '%'}
+          />
+          <button
+            title={full ? 'Exit' : 'Present'}
+            aria-label={full ? 'Exit' : 'Present'}
+            onClick={() => present(!full)}
+          >
+            {full ? <Minimize /> : <Maximize />}
+          </button>
+          {app ? (
+            request &&
+            Object.keys(rules).length > 0 && (
+              <button className="ds-send-edits" onClick={() => request(editRequest(file.path, body, rules))}>
+                <ArrowUpToLine />
+                Add edits to chat
+              </button>
+            )
+          ) : (
+            <button
+              onClick={() =>
+                void saveVisualArtifact(session, 'Design revision', doc)
+                  .then(onCopy)
+                  .catch((e) => fail(String(e)))
+              }
+            >
+              Save copy
+            </button>
+          )}
+          <Menu.Root>
+            <Menu.Trigger aria-label="Export design" title="Export design">
+              <Share />
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Content className="chat-context ds-menu" align="end" sideOffset={6} collisionPadding={8}>
+                <Menu.Item
+                  className="chat-context-item"
+                  onSelect={() =>
+                    void exportVisual(file.path.split('/').pop() || 'design', 'html', doc)
+                      .then((ok) => fail(ok ? 'HTML saved' : ''))
+                      .catch((e) => fail(String(e)))
+                  }
+                >
+                  {app ? 'Export static HTML' : 'Export HTML'}
+                </Menu.Item>
+                <Menu.Item
+                  className="chat-context-item"
+                  onSelect={() =>
+                    void copyText(doc)
+                      .then(() => fail('HTML copied'))
+                      .catch((e) => fail(String(e)))
+                  }
+                >
+                  {app ? 'Copy static HTML' : 'Copy HTML'}
+                </Menu.Item>
+                <Menu.Item className="chat-context-item" onSelect={() => frame.current?.contentWindow?.print()}>
+                  Print / PDF
+                </Menu.Item>
+              </Menu.Content>
+            </Menu.Portal>
+          </Menu.Root>
+        </div>
       </header>
+      {app && !request && (
+        <small>
+          Local preview only. Source editing requires an unarchived chat with app tools and no attached project.
+        </small>
+      )}
       {error && (
         <p role="status">
           {error} <button onClick={preview}>Open original</button>
@@ -1042,7 +1264,6 @@ function Page({
       <div className="ds-frame">
         <div>
           <iframe
-            key={refresh}
             title="Design canvas"
             ref={frame}
             sandbox="allow-same-origin allow-modals"
@@ -1053,18 +1274,77 @@ function Page({
               transform: 'scale(' + zoom / 100 + ')',
             }}
           />
+          {mode === 'Pan' && (
+            <div
+              className="ds-hit ds-pan"
+              onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+              onPointerMove={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId))
+                  frame.current?.contentWindow?.scrollBy((-e.movementX * 100) / zoom, (-e.movementY * 100) / zoom);
+              }}
+              onWheel={(e) => frame.current?.contentWindow?.scrollBy(e.deltaX, e.deltaY)}
+            />
+          )}
           {mode === 'Edit' && (
             <div
               className="ds-hit"
-              onClick={hit}
+              tabIndex={0}
+              role="group"
+              aria-label="Select an element. Use arrows to navigate, Enter to edit text."
+              onMouseMove={(e) => showHover(pointAt(e))}
+              onMouseLeave={() => showHover()}
+              onClick={(e) => selectNode(pointAt(e))}
+              onDoubleClick={() => textEditor.current?.select()}
+              onKeyDown={(e) => {
+                const el = frame.current?.contentDocument?.querySelector(selected);
+                if (!el) return;
+                if (e.key === 'Enter') {
+                  textEditor.current?.select();
+                  return;
+                }
+                const next =
+                  e.key === 'ArrowDown'
+                    ? el.firstElementChild
+                    : e.key === 'ArrowUp'
+                      ? el.parentElement
+                      : e.key === 'ArrowLeft'
+                        ? el.previousElementSibling
+                        : e.key === 'ArrowRight'
+                          ? el.nextElementSibling
+                          : null;
+                if (next && el.ownerDocument.body.contains(next)) {
+                  e.preventDefault();
+                  selectNode(next);
+                  next.scrollIntoView({ block: 'nearest' });
+                }
+              }}
               onWheel={(e) => frame.current?.contentWindow?.scrollBy(e.deltaX, e.deltaY)}
             />
           )}
           {mode === 'Draw' && <Sketch marks={marks} save={draw} />}
         </div>
-        {mode === 'Edit' && (
+        {mode === 'Edit' && selected !== 'body' && (
           <aside>
-            <h3>Click an element to edit</h3>
+            <header>
+              <strong>{frame.current?.contentDocument?.querySelector(selected)?.localName}</strong>
+              {selected.split('>').length > 2 && (
+                <button onClick={() => pick(selected.slice(0, selected.lastIndexOf('>')))}>Select parent</button>
+              )}
+              <button aria-label="Deselect" title="Deselect" onClick={() => pick('body')}>
+                ×
+              </button>
+            </header>
+            {text !== undefined && (
+              <label>
+                Text
+                <textarea
+                  ref={textEditor}
+                  aria-label="Element text"
+                  value={rules[selected]?.$text ?? text}
+                  onChange={(e) => update(selected, '$text', e.target.value)}
+                />
+              </label>
+            )}
             {Object.entries({
               Typography: [
                 'font-family',
@@ -1086,8 +1366,15 @@ function Page({
                     {prop}
                     <input
                       type={prop.endsWith('color') ? 'color' : 'text'}
-                      placeholder="CSS value"
-                      value={rules[selected]?.[prop] ?? (prop.endsWith('color') ? '#222222' : '')}
+                      placeholder={computed[prop] || 'CSS value'}
+                      value={
+                        rules[selected]?.[prop] ??
+                        (prop.endsWith('color')
+                          ? computed[prop]?.startsWith('#')
+                            ? computed[prop]
+                            : '#222222'
+                          : '')
+                      }
                       onChange={(e) => {
                         if (!/[;{}<>]/.test(e.target.value)) update(selected, prop, e.target.value);
                       }}
@@ -1105,14 +1392,12 @@ function Page({
             {tweaks.map((t) => (
               <label key={t.name}>
                 {t.label}
-                <select
+                <Choice
+                  label={t.label}
+                  options={t.values}
                   value={rules[':root']?.[t.name] ?? t.initial}
-                  onChange={(e) => update(':root', t.name, e.target.value)}
-                >
-                  {t.values.map((v) => (
-                    <option key={v}>{v}</option>
-                  ))}
-                </select>
+                  change={(v) => update(':root', t.name, v)}
+                />
               </label>
             ))}
           </aside>

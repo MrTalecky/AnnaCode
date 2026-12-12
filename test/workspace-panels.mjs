@@ -161,6 +161,7 @@ try {
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
+          if(command==='preview_artifact' && window.rebuilt && args.path==='offline-tally.webapp.html')return {kind:'interactive_app',content:'<script>/* rebuilt */</script>'};
           if(command==='preview_artifact' && args.path==='offline-tally.webapp.html')
             return {kind:'interactive_app',content:'<!-- annacode-web-source:'+btoa('export default function App() { return <button>Count</button> }')+' -->\n'+' '.repeat(120000)+'<button>Count</button>'};
           if(command==='interactive_artifact_surface') return {loading:false,error:null};
@@ -238,12 +239,44 @@ try {
             if (args.path === '/tmp/neighbor-repo') window.workspaceSwitch = args;
             return args.path;
           }
+          if(command==='delete_session') {window.removedChat=true;return;}
+          if(command==='preview_artifact' && args.path.startsWith('poster-')){
+            const i=Number(args.path[7])-1;
+            const [paper,ink,accent]=[['#efe8d7','#182c26','#cd5032'],['#c9daf8','#182d54','#355ecb'],['#1b201d','#e4f2dc','#efbc5a'],['#eed1d9','#582844','#af2a68'],['#304d40','#e6e1ca','#91b890'],['#f5d875','#251f1b','#a04b29']][i];
+            return {kind:'text',format:'html',content:`<style>
+              body{background:${paper};color:${ink};font:20px system-ui;margin:6%;overflow:hidden}
+              header,footer{display:flex;justify-content:space-between;font:600 26px monospace;letter-spacing:3px}
+              h1{font:${i%2?'700 165px/1 system-ui':'italic 170px/1 Georgia'};letter-spacing:-.06em;margin:4% 0}
+              section{display:flex;align-items:center;justify-content:center;height:470px;border-block:2px solid;margin-bottom:4%}
+              i{width:205px;height:340px;transform:rotate(${i*25-30}deg);border-radius:${[50,10,100,35,0,50][i]}%;background:${accent};border:3px solid ${paper}}
+              </style><header>FORM / 0${i+1}<span>STUDIES IN COLOR</span></header>
+              <h1>Field Notes</h1><section>${'<i></i>'.repeat(5)}</section>
+              <footer>DESIGN STUDIO<span>2026</span></footer>`};
+          }
+          if(command==='design_snapshot' && window.rebuilt)return '<main><h1>Rebuilt heading</h1></main>';
+          if(command==='design_snapshot')return '<style>h1{color:navy}</style><main><h1>Rendered app</h1></main><script>window.injected=true</script>';
+          if(command==='pick_attachments' && window.studioUpload) return [{id:'studio-brand',name:'brand.css'}];
           if(command==='save_visual_artifact' && args.title==='Design revision'){
             window.designCopy=args.content;return {project:'chat:'+args.sessionId,path:'revision.html'};
           }
           if(command==='preview_artifact' && args.path==='revision.html')return {kind:'text',format:'html',content:window.designCopy};
           if(command==='preview_artifact' && args.path==='studio.html') return {kind:'text',format:'html',content:'<h1>Studio fixture</h1>'};
           if(command==='run_turn') {
+            if(args.request.prompt.startsWith('Explore six poster directions')){
+              args.events.onmessage({type:'response_started'});
+              for(let i=1;i<=6;i++)args.events.onmessage({type:'chat_artifact_available',path:'poster-'+i+'.html'});
+              args.events.onmessage({type:'text',text:'Six directions are ready to compare.'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused:false};
+            }
+            if(args.request.prompt.startsWith('Update the interactive app')){
+              window.rebuilt=args.request;
+              args.events.onmessage({type:'response_started'});
+              args.events.onmessage({type:'web_artifact_updated',path:'offline-tally.webapp.html'});
+              args.events.onmessage({type:'text',text:'Rebuilt.'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null,prepared:false,paused:false};
+            }
             if(args.request.prompt.startsWith('Design test brief')){
               window.studioRequest=args.request;
               args.events.onmessage({type:'response_started'});
@@ -252,7 +285,7 @@ try {
               args.events.onmessage({type:'turn_finished'});
               return {status:'saved',question:null,prepared:false,paused:false};
             }
-            if (args.request.prompt === 'Create install fixture') {
+            if (args.request.prompt.startsWith('Create install fixture')) {
               args.events.onmessage({type:'response_started'});
               args.events.onmessage({type:'chat_artifact_available',path:'offline-tally.webapp.html'});
               args.events.onmessage({type:'text',text:'Interactive app ready.'});
@@ -436,43 +469,236 @@ try {
         await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Design'}).click();
         await page.getByPlaceholder('Project name').fill('Test studio');
         const snap=async label=>{if(process.env.ANNACODE_QA_SCREENSHOTS)await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+label+'.png'})};
+        const resizing = async (label, reset) => {
+          const handle = page.getByRole('separator', {name:label});
+          const pane = page.locator('.ds > aside');
+          const start = await pane.boundingBox();
+          const grip = await handle.boundingBox();
+          const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+          assert(Math.abs(start.x + start.width - x) < 1, 'divider follows design pane');
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + 75, y, {steps:5});
+          assert(Math.abs((await pane.boundingBox()).width - start.width - 75) < 1);
+          await page.mouse.move(x + 40, y, {steps:3});
+          await page.mouse.up();
+          await handle.press('ArrowLeft');
+          const resized = (await pane.boundingBox()).width;
+          assert(Math.abs(resized - start.width - 24) < 1);
+          if (reset) {
+            await handle.dblclick();
+            assert(Math.abs((await pane.boundingBox()).width - start.width) < 1);
+          }
+          return resized;
+        };
+        await resizing('Design dashboard width', true);
+        await page.getByPlaceholder('Project name').focus();
         await snap('home');
+        await click('Design project');
+        await page.getByRole('menuitemradio',{name:'Local design'}).waitFor();
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('.ds-home select').count(),0);
         await click('Create');
+        assert.equal(await page.locator('.ds-work select,.ds-source-panel').count(),0);
+        assert.equal(await page.getByText(/Use GitHub|Build from connectors|Add Figma link|^Paste$/).count(),0);
+        await page.getByPlaceholder('Describe what you want to create…',{exact:true}).waitFor();
+        const chatWidth = await resizing('Design chat width', false);
+        const checkDesignRows = async () => {
+          const bottoms = await page.locator('.ds-work').evaluate(el =>
+            ['aside > header', 'section > header:first-child', 'aside > nav', 'section > header:nth-child(2)']
+              .map(selector => el.querySelector(':scope > ' + selector).getBoundingClientRect().bottom));
+          assert.equal(bottoms[0], bottoms[1], 'title and tab row end on one baseline');
+          assert.equal(bottoms[2], bottoms[3], 'chat and project rules meet');
+        };
+        await checkDesignRows();
+        const divider = page.getByRole('separator',{name:'Design chat width'});
+        await divider.press('Home');
+        await checkDesignRows();
+        assert.equal((await page.locator('.ds-work > aside').boundingBox()).width,300);
+        assert(await page.locator('.ds-work .composer-actions').evaluate(el=>el.scrollWidth<=el.clientWidth));
+        await divider.press('End');
+        await checkDesignRows();
+        assert((await page.locator('.ds-work > section').boundingBox()).width>=400);
+        await page.setViewportSize({width:1060,height:740});
+        await checkDesignRows();
+        assert((await page.locator('.ds-work > section').boundingBox()).width>=400);
+        await page.setViewportSize({width:1400,height:840});
+        await divider.dblclick();
+        await resizing('Design chat width', false);
+        await page.getByRole('textbox',{name:'Task',exact:true}).focus();
+        await snap('start');
+        await page.evaluate(()=>window.studioUpload=true);
+        await page.getByRole('button',{name:/Upload brand files/}).click();
+        await page.getByText('brand.css',{exact:true}).first().waitFor();
         await click('Start with a sketch');
         const rect=await page.getByLabel('Sketch canvas').boundingBox();
-        await page.mouse.move(rect.x+100,rect.y+180);await page.mouse.down();
-        await page.mouse.move(rect.x+360,rect.y+260,{steps:10});await page.mouse.up();
+        const stroke = async (x,y,x2,y2) => {
+          await page.mouse.move(rect.x+x,rect.y+y);
+          await page.mouse.down();
+          await page.mouse.move(rect.x+x2,rect.y+y2,{steps:5});
+          await page.mouse.up();
+        };
+        await stroke(170,170,215,170);
+        await click('Undo');
+        assert.equal(await page.locator('.ds-sketch polyline').count(),0);
+        await click('Redo');
+        await page.locator('.ds-sketch polyline').first().waitFor({state:'attached'});
+        await click('Box');
+        await stroke(145,145,555,585);
+        await stroke(170,202,323,314);
+        await stroke(350,272,415,297);
+        for (const x of [170,295,420]) await stroke(x,370,x+110,490);
+        await click('Pen');
+        await stroke(145,345,555,345);
+        await stroke(350,220,524,220);
+        await stroke(350,240,488,240);
+        await stroke(170,520,490,520);
+        await stroke(170,540,435,540);
+        await click('Arrow');
+        await stroke(566,245,611,225);
+        await stroke(566,405,611,385);
+        await click('Text');
+        const labelInput = page.locator('.ds-sketch input');
+        await labelInput.fill('Hero');
+        await page.getByLabel('Sketch canvas').click({position:{x:622,y:230}});
+        await labelInput.fill('Pricing');
+        await page.getByLabel('Sketch canvas').click({position:{x:622,y:390}});
+        await click('Pen');
+        assert.equal(await page.locator('.ds-sketch text').count(),2);
         await snap('sketch');
         await click('Save sketch');
+        await checkDesignRows();
         await page.getByRole('textbox',{name:'Task',exact:true}).fill('Design test brief');
         await click('Send');
         await page.frameLocator('iframe[title="Design canvas"]').getByText('Studio fixture').waitFor();
         assert.match(await page.evaluate(()=>window.studioRequest.prompt),/Pen/);
-        await click('Edit');
-        await page.waitForFunction(()=>document.querySelector('.ds-frame iframe')?.contentDocument?.querySelector('#ds-selection')?.textContent.includes('outline'));
+        assert.deepEqual(await page.evaluate(()=>window.studioRequest.attachment_ids),['studio-brand']);
+        assert.equal(await page.getByRole('button',{name:'Edit',exact:true}).getAttribute('aria-pressed'),'true');
         await page.locator('.ds-hit').click({position:{x:50,y:38}});
         await page.waitForFunction(()=>document.querySelector('.ds-frame iframe')?.contentDocument?.querySelector('#ds-selection')?.textContent.includes('nth-child'));
         await page.getByLabel('font-size',{exact:true}).fill('42px');
         await page.waitForTimeout(300);
         await snap('edit');
         assert.equal(await page.frameLocator('iframe[title="Design canvas"]').locator('h1').evaluate(el=>getComputedStyle(el).fontSize),'42px');
+        await page.getByLabel('Element text').fill('Edited & <strong>');
+        await page.frameLocator('iframe[title="Design canvas"]').getByText('Edited & <strong>').waitFor();
+        await click('Undo edit');
+        await page.frameLocator('iframe[title="Design canvas"]').getByText('Studio fixture').waitFor();
+        await click('Redo edit');
         await click('Save copy');
-        await page.getByText('revision.html ×').waitFor();
+        await page.getByRole('button',{name:'Page',exact:true}).getByText('revision.html').waitFor();
         assert.match(await page.evaluate(()=>window.designCopy),/42px/);
+        assert.match(await page.evaluate(()=>window.designCopy),/Edited &amp; &lt;strong&gt;/);
         await click('Present');await click('Exit');
+        await click('Canvas');
+        await page.locator('.ds-artboard iframe').first().waitFor();
+        const board=await page.getByLabel('Design board').boundingBox();
+        const first=page.locator('.ds-artboard').first();
+        const pos=await first.boundingBox();
+        await page.mouse.move(pos.x+20,pos.y+30);await page.mouse.down();
+        await page.mouse.move(pos.x+48,pos.y+52,{steps:5});await page.mouse.up();
+        assert(Math.abs((await first.boundingBox()).x-pos.x-28)<2);
+        await click('Undo layout');
+        assert(Math.abs((await first.boundingBox()).x-pos.x)<2);
+        await click('Redo layout');
+        await click('Frame');
+        await page.mouse.move(board.x+45,board.y+board.height-160);await page.mouse.down();
+        await page.mouse.move(board.x+270,board.y+board.height-25,{steps:6});await page.mouse.up();
+        await page.getByLabel('Frame name').fill('Checkout');
+        await click('Fit canvas');
+        await snap('canvas');
+        await click('Design Files');await click('Canvas');
+        await page.getByRole('button',{name:'Checkout'}).waitFor();
+        await page.locator('.ds-artboard button').first().click();
+        await page.locator('.ds-hit').waitFor();
+        await click('Page');
+        await page.getByRole('menuitemradio',{name:'revision.html'}).click();
+        await page.frameLocator('iframe[title="Design canvas"]').getByText('Edited & <strong>').waitFor();
+
+        await page.locator('.ds-result button').first().click();
+        await page.locator('.ds-result').getByText('Hide').click();
+        assert.equal(await page.locator('.ds-work>section').isVisible(),false);
+        await page.locator('.ds-result').getByText('Open').click();
         await click('Back to designs');
         await page.locator('.ds-cards button').filter({hasText:'Test studio'}).click();
+        assert.equal((await page.locator('.ds-work > aside').boundingBox()).width, chatWidth);
         await page.locator('.ds-work > section > header').getByRole('button',{name:'Sketch',exact:true}).click();
-        await page.locator('.ds-sketch polyline').waitFor();
+        await page.locator('.ds-sketch polyline').first().waitFor({state:'attached'});
         await page.waitForTimeout(500);
         await page.reload();
         await page.locator('.ds-work').waitFor();
         await page.setViewportSize({width:740,height:790});
         await page.evaluate(()=>document.documentElement.dataset.theme='dark');
         await page.locator('.ds-work > section > header').getByRole('button',{name:'Sketch',exact:true}).click();
-        await page.locator('.ds-sketch polyline').waitFor();
+        await page.locator('.ds-sketch polyline').first().waitFor({state:'attached'});
         assert(await page.locator('.ds-work').evaluate(el=>el.scrollWidth<=el.clientWidth));
+        assert.equal(await page.locator('.ds > .panel-divider').isVisible(), false);
+        assert.equal(await page.locator('.ds-sketch text').count(),2);
         await snap('narrow');
+        await page.setViewportSize({width:1400,height:840});
+        await click('Back to designs');
+        await page.getByPlaceholder('Project name').fill('Second design');
+        await click('Create');
+        await page.getByRole('textbox',{name:'Task',exact:true}).fill('Create install fixture');
+        await click('Send');
+        const appFrame=page.frameLocator('iframe[title="Design canvas"]');
+        await appFrame.getByText('Rendered app').waitFor();
+        assert.equal(await appFrame.locator('script').count(),0);
+        await page.locator('.ds-hit').click({position:{x:50,y:38}});
+        await page.getByLabel('Element text').fill('New heading');
+        await click('Add edits to chat');
+        const draft=await page.getByPlaceholder('Reply',{exact:true}).inputValue();
+        assert.match(draft,/offline-tally/);
+        assert.match(draft,/Rendered app.*New heading/);
+        await snap('app');
+        await click('Play original');await click('Back to editor');
+        await appFrame.getByText('New heading').waitFor();
+        await click('Send');
+        await appFrame.getByText('Rebuilt heading').waitFor();
+        assert.equal(await page.evaluate(()=>window.rebuilt.design),true);
+        assert.equal(await page.getByText('Add edits to chat').count(),0);
+        await page.locator('.chat-row[data-current] .chat-more').click();
+        await page.getByRole('menuitem',{name:'Delete',exact:true}).click();
+        await page.getByRole('dialog').getByRole('button',{name:'Delete',exact:true}).click();
+        await page.locator('.ds-work > aside > header').getByText('Test studio').waitFor();
+        assert.equal(await page.locator('.ds-work').count(),1);
+        assert.equal(await page.locator('.composer-field').count(),1);
+        assert.equal(await page.getByText('Interactive app ready.').count(),0);
+        await click('Back to designs');
+        await click('Set up design system');
+        await page.getByPlaceholder('Untitled design system').fill('Studio brand');
+        await page.getByLabel('Import design tokens').setInputFiles({name:'tokens.css',mimeType:'text/css',buffer:Buffer.from(':root{--accent:#663399;--spacing:8px;--radius:5px}')});
+        await click('Apply matching fields');
+        await page.getByRole('button',{name:/Overview.*of 8/}).click();
+        await snap('system');
+        await page.getByRole('menuitem',{name:'Colors'}).click();
+        assert.match(await page.getByLabel('Colors guidelines').inputValue(),/#663399/);
+        await click('Save system');
+        await page.getByText('Saved to Design systems').waitFor();
+        await page.reload();
+        await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Design'}).click();
+        await click('Design systems');
+        await page.locator('.ds-cards button').filter({hasText:'Studio brand'}).click();
+        await page.getByRole('button',{name:/Overview.*of 8/}).click();
+        await page.getByRole('menuitem',{name:'Spacing'}).click();
+        assert.match(await page.getByLabel('Spacing guidelines').inputValue(),/8px/);
+        await page.getByPlaceholder('Project name').fill('Field Notes');
+        await click('Create');
+        await page.getByRole('textbox',{name:'Task',exact:true}).fill('Explore six poster directions');
+        await click('Send');
+        await page.locator('.ds-artboard iframe').nth(5).waitFor();
+        await page.frameLocator('iframe[title="Preview poster-6.html"]').getByText('Field Notes').waitFor();
+        await click('Fit canvas');
+        await page.locator('.ds-result').getByText('6 design pages').waitFor();
+        assert.equal(await page.locator('.ds-result').count(),1);
+        await snap('directions');
+        await page.getByRole('button',{name:'poster-3.html',exact:true}).last().click();
+        await page.frameLocator('iframe[title="Design canvas"]').getByText('Field Notes').waitFor();
+        await page.locator('.ds-hit').focus();
+        await page.keyboard.press('ArrowDown');
+        await page.locator('.ds-frame aside').waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('.ds-frame aside').waitFor({state:'hidden'});
         console.log(engine+' Design passed');
         continue;
       }

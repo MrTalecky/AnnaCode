@@ -87,7 +87,7 @@ export function ComposerModelMenu({ home, chat, connections, busy, onSelect, onS
       <Menu.Trigger ref={trigger} type="button" className="composer-config-button model-button"
         aria-label={`Model: ${name}`} title={name}
         onClick={event => { if (event.detail === 0) setOpen(value => !value); }}>
-        <span className="composer-config-name">{home ? name.split(" · ").at(-1) : name}</span>{home && effort && <span className="subtle">{effortLabel(effort)}</span>}<ChevronDown size={13} aria-hidden="true" />
+        <span className="composer-config-name">{home || chat.design ? name.split(" · ").at(-1) : name}</span>{(home || chat.design) && effort && <span className="subtle">{effortLabel(effort)}</span>}<ChevronDown size={13} aria-hidden="true" />
       </Menu.Trigger>
       <Menu.Portal><Menu.Content className="chat-context composer-model-menu" aria-label="Models" data-home={home || undefined} side={home ? "bottom" : "top"} align="end" sideOffset={7} collisionPadding={8}
         onCloseAutoFocus={event => {
