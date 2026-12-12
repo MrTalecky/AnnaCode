@@ -24,7 +24,7 @@ try {
         body = 'export const analyticsConfig = ' + JSON.stringify(mode === 'unconfigured' ? {} : { endpoint: collector, publicKey: 'public-test-key' });
         contentType = 'text/javascript';
       } else {
-        body = '<footer><a href="/privacy/">Privacy</a></footer><a target="_blank" id="download" href="https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.6/AnnaCode_0.1.6_arm64-local.dmg">Download</a><script type="module" src="/analytics.js"></script>';
+        body = '<footer><a href="/privacy/">Privacy</a></footer><a target="_blank" id="download" href="https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.7/AnnaCode_0.1.7_arm64-local.dmg">Download</a><script type="module" src="/analytics.js"></script>';
         contentType = 'text/html';
       }
       await route.fulfill({ contentType, body });

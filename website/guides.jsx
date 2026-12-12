@@ -1,4 +1,4 @@
-import { desktopGuide, dmg, dmgName, guideLinks, release, repository } from './site.js';
+import { desktopGuide, dmg, dmgName, dmgSha256, previewVersion, guideLinks, release, repository } from './site.js';
 
 function Install() {
   return <>
@@ -11,6 +11,8 @@ function Install() {
       <li>The preview is signed for development and has yet to be notarized by Apple. If macOS blocks launch and you trust the verified download, follow the <a href="https://support.apple.com/en-us/102445">first-launch instructions from Apple</a>.</li>
     </ol>
     <pre><code>{`shasum -a 256 -c ${dmgName}.sha256`}</code></pre>
+    <p>SHA-256 for AnnaCode {previewVersion}</p>
+    <code className="checksum">{dmgSha256}</code>
     <h2>Update an existing installation</h2>
     <p>If you have 0.1.2 or earlier, quit AnnaCode and install this DMG once. Starting with 0.1.3, open Settings → Updates to install future releases and restart AnnaCode.</p>
     <h2>Build from source</h2>
@@ -48,7 +50,7 @@ function ParallelSessions() {
       <li>Review the proposed changes in the Git panel. For exploration before edits, enable <strong>Plan</strong> to work with read-only tools.</li>
     </ol>
     <figure>
-      <img src="/images/split-preview.webp" alt="Two AnnaCode Code sessions side by side, each with its own conversation and composer" width="1440" height="900" decoding="async" />
+      <img src="/images/v017-split-light-preview.webp" alt="Two AnnaCode Code sessions side by side, each with its own conversation and composer" width="1440" height="900" decoding="async" />
     </figure>
     <h2>Preview and check the result</h2>
     <p>Ask the agent to start the project's development server on loopback. Review the launch command in the approval, then use <strong>Live Preview</strong> to check desktop and mobile layouts. You can send a selected page element and screenshot back to an image-capable model.</p>

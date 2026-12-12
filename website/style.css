@@ -51,7 +51,15 @@ svg { flex: 0 0 auto; vertical-align: middle; }
 .download-note { display: flex; flex-wrap: wrap; gap: .15rem .65rem; margin-top: .68rem; color: var(--secondary); font-size: .8rem; line-height: 1.55; }
 .download-note a { text-decoration: underline; text-decoration-color: #adbacb; text-underline-offset: .21em; }
 
-.workbench-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: .5rem; margin-bottom: .83rem; }
+.workspace-groups { display: flex; align-items: center; gap: clamp(.6rem, 1.65vw, 1.6rem); }
+.workspace-groups button { padding: .7rem 0; background: none; border: 0; border-bottom: 2px solid transparent; font-size: .91rem; font-weight: 520; color: var(--secondary); cursor: pointer; white-space: nowrap; }
+.workspace-groups button:hover { color: var(--accent); }
+.workspace-groups button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.gallery-note { font-size: .79rem; color: var(--secondary); line-height: 1.55; }
+.gallery-note a { color: var(--accent); }
+.gallery-note a:hover { text-decoration: underline; }
+.checksum { overflow-wrap: anywhere; }
+.workbench-toolbar { display: grid; grid-template-columns: auto auto auto; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .83rem; }
 .workspace-tabs { grid-column: 2; display: flex; align-items: center; gap: .16rem; padding: .18rem; border: 1px solid var(--stroke); border-radius: .73rem; background: #edf0f4; }
 .workspace-tabs button, .theme-toggle { display: flex; justify-content: center; align-items: center; gap: .4rem; min-height: 2.55rem; padding: .36rem .7rem; border: 1px solid transparent; border-radius: .53rem; background: transparent; white-space: nowrap; color: var(--secondary); cursor: pointer; font-size: .84rem; transition: color 140ms ease, background-color 140ms ease; }
 .workspace-tabs button:hover, .theme-toggle:hover { color: var(--accent); background: var(--accent-tint); }
@@ -94,6 +102,21 @@ figcaption a:hover { text-decoration: underline; text-underline-offset: .18em; }
   .hero h1 { max-width: 22ch; text-wrap: initial; }
   .capabilities, .faq { grid-template-columns: 1fr; gap: 1.3rem; }
 }
+@media (max-width: 980px) {
+  .workbench-toolbar { grid-template-columns: minmax(0, 1fr) auto; gap: .55rem; margin-bottom: .55rem; }
+  .workspace-tabs { grid-row: 2; grid-column: 1 / -1; width: 100%; }
+  .workspace-tabs button { flex: 1; }
+  .workbench-controls { grid-column: 2; }
+}
+@media (max-width: 560px) {
+  .workspace-groups { justify-content: space-between; gap: .25rem; }
+  .workspace-groups button { font-size: .8rem; }
+  .workspace-tabs button { padding-inline: .3rem; }
+}
+@media (max-width: 380px) {
+  .workspace-groups button { font-size: .73rem; }
+  .theme-toggle { font-size: 0 !important; gap: 0 !important; width: 2.5rem; }
+}
 @media (max-width: 500px) {
   .nav { gap: .5rem; min-height: 3.65rem; }
   .brand { font-size: 1.01rem; gap: .22rem; }
@@ -105,9 +128,7 @@ figcaption a:hover { text-decoration: underline; text-underline-offset: .18em; }
   .hero { padding-block: 2.3rem 2rem; }
   .hero-actions { gap: .45rem; }
   .download-button, .explore-link { font-size: .81rem; padding-inline: .62rem; }
-  .workbench-toolbar { grid-template-columns: minmax(0, 1fr) auto; gap: .28rem; margin-bottom: .5rem; }
-  .workspace-tabs { grid-column: 1; justify-self: start; gap: 0; padding: .1rem; }
-  .workbench-controls { grid-column: 2; }
+  .workspace-tabs { gap: 0; padding: .1rem; }
   .workspace-tabs button, .theme-toggle { font-size: .72rem; gap: .23rem; min-height: 2.75rem; padding-inline: .34rem; }
   .workspace-tabs button svg { display: none; }
   .theme-toggle svg { width: .86rem; }
@@ -140,13 +161,6 @@ figcaption a:hover { text-decoration: underline; text-underline-offset: .18em; }
 .guide-content .download-button { margin-block: .5rem; }
 .guide-content figure { margin-top: 1.4rem; }
 .guide-content img { display: block; max-width: 100%; height: auto; border: 1px solid var(--stroke); border-radius: .55rem; }
-
-/* Keep all workspace views accessible on narrow screens. */
-@media (max-width: 760px) {
-  .workbench-toolbar { grid-template-columns: minmax(0, 1fr) max-content; }
-  .workspace-tabs { width: 100%; overflow-x: auto; min-width: 0; justify-self: stretch; }
-  .workspace-tabs button { flex: 0 0 auto; }
-}
 
 .analytics-toggle { color: var(--secondary); background: transparent; border: 0; padding: .5rem; font: inherit; font-size: .8rem; cursor: pointer; }
 .analytics-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
