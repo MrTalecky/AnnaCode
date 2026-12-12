@@ -12,7 +12,7 @@ const sections = [
     caption: 'A Git diff beside the conversation and test results.',
     steps: ['Open a Code session and attach a local project. Choose a model that supports tool calling. Use Plan mode to review an approach before making edits.', 'Review requested approvals in the conversation. Open the file tree and Git diff to inspect the patch, then review the commands and results in the activity trace.'],
     prompt: 'Find why the cache can stay stale after a refresh. Propose a plan, make the smallest fix after approval, and run the relevant tests.',
-    link: [desktopGuide + '#task-check', 'Read about Blastcheck and task verification'],
+    link: ['/docs/blastcheck/', 'Verify Code tasks with Blastcheck'],
   },
   {
     id: 'parallel', title: 'Parallel sessions and live preview', image: 'split',

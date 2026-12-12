@@ -7,6 +7,7 @@ AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoint
 ## Product and guides
 
 - [AnnaCode](https://annacode.dev/): Product overview and workspace screenshots.
+- [Verify Code tasks with Blastcheck](https://annacode.dev/docs/blastcheck/): Declare allowed files, require exact checks, and read the local evidence in an AnnaCode Task check report.
 - [AnnaCode documentation](https://annacode.dev/docs/): Get started with AnnaCode using step-by-step guides, example prompts and screenshots for Chat, Code, Design and plugins.
 - [Privacy and anonymous statistics](https://annacode.dev/privacy/): What AnnaCode counts, what is excluded, and how to turn statistics off.
 - [Download AnnaCode for macOS](https://annacode.dev/download/): Install the Apple Silicon preview, verify the DMG, or build AnnaCode from source.

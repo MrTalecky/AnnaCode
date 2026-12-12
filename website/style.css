@@ -316,3 +316,6 @@ body[data-keyboard] * { transition: none; }
 @media (max-width: 360px) {
   .nav .nav-links a[href="/download/"] { display: none; }
 }
+
+.docs-results dt { margin-top: .9rem; font-weight: 650; }
+.docs-results dd { margin: .15rem 0 0; }

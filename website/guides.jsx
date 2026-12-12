@@ -1,3 +1,4 @@
+import { Blastcheck } from './blastcheck.jsx';
 import { Documentation } from './documentation.jsx';
 import { desktopGuide, dmg, dmgName, dmgSha256, previewVersion, guideLinks, release, repository } from './site.js';
 
@@ -83,6 +84,7 @@ function Privacy() {
 }
 
 export const guides = [
+  { path: "/docs/blastcheck/", title: "Verify Code tasks with Blastcheck", description: "Declare allowed files, require exact checks, and read the local evidence in an AnnaCode Task check report.", Content: Blastcheck },
   { path: guideLinks.docs, title: "AnnaCode documentation", description: "Get started with AnnaCode using step-by-step guides, example prompts and screenshots for Chat, Code, Design and plugins.", Content: Documentation },
   { path: '/privacy/', title: 'Privacy and anonymous statistics', description: 'What AnnaCode counts, what is excluded, and how to turn statistics off.', Content: Privacy },
   { path: guideLinks.download, title: 'Download AnnaCode for macOS', description: 'Install the Apple Silicon preview, verify the DMG, or build AnnaCode from source.', Content: Install },

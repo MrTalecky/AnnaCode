@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { ArrowUpRight, CircleCheck, CircleHelp, FileSearch, TriangleAlert } from 'lucide-react';
-import { desktopGuide } from './site.js';
 
 const samples = [
   ['Verified', 'Only allowed files changed. The checks passed.', 'src/search.ts', 'Passed after the last edit', 'Allowed files matched', 'pass'],
@@ -20,7 +19,7 @@ export function TaskCheck() {
       <span className="evidence-kicker"><FileSearch size={16}/> Code · Blastcheck</span>
       <h2 id="evidence-title">Did the tests run after the last edit?</h2>
       <p>Set a file boundary and name the checks you expect. AnnaCode compares local changes with the recorded steps. Open a file or draft a follow-up right from the result.</p>
-      <a href={desktopGuide + '#task-check'}>How task checks work <ArrowUpRight size={16}/></a>
+      <a href="/docs/blastcheck/">How task checks work <ArrowUpRight size={16}/></a>
     </div>
     <div className="evidence-play">
       <div role="group" aria-label="Task check examples">{samples.map(([name], i) =>
