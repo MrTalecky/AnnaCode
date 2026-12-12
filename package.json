@@ -1,6 +1,6 @@
 {
   "name": "annacode",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "desktop": "tauri build --debug --bundles app",
-    "test:panels": "npm run build && node test/workspace-panels.mjs",
+    "test:panels": "npm run build && node test/task-check.mjs && node test/workspace-panels.mjs",
     "desktop:dmg:local": "sh scripts/package-local-macos.sh"
   },
   "dependencies": {

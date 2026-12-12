@@ -57,6 +57,8 @@ These 2880 × 1800 screenshots show AnnaCode 0.1.7 with sample projects and data
 ## What you can do
 
 - **Run coding agents in parallel.** Open independent sessions side by side or delegate tasks to read-only Explorers and Editors. Isolate edits in Git worktrees, inspect diffs, and approve changes. Use Plan mode to explore before editing.
+- **Check the evidence with [Blastcheck](https://github.com/blastcheck/blastcheck).** Declare which files may change and which commands must pass. Open a finding in Code or draft a follow-up when verification is incomplete. [Try the interactive example](https://annacode.dev/#task-check).
+- **Test a chat instruction with GEPA + HALO.** The optional [Experiments panel](docs/desktop-guide.md#gepa-and-halo) compares CI decisions on synthetic cases. Review the data and paid OpenRouter limits before running. Apply a passing suggestion to one chat or restore the default.
 - **Call an independent review agent.** Ask the built-in reviewer to compare the proposed result with the original task and flag missing criteria or unrelated changes. It uses available evidence such as diffs and test results.
 - **Design on a canvas.** Sketch a page, compare directions, select elements and refine typography. Send changes for an interactive prototype back to chat so the model can update its source.
 - **Open artifacts beside chat.** Review a brief, try an interactive HTML app or inspect the source with the original request still in view.
@@ -67,11 +69,11 @@ These 2880 × 1800 screenshots show AnnaCode 0.1.7 with sample projects and data
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.7) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.8) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 
-You need Git, [Xcode Command Line Tools](https://v2.tauri.app/start/prerequisites/#macos), Rust with Cargo, Node.js 22.12 or newer, and CMake. If you use Homebrew, install the build tools with `brew install node@22 rust cmake` and put `$(brew --prefix node@22)/bin` on your `PATH`.
+You need Git, [Xcode Command Line Tools](https://v2.tauri.app/start/prerequisites/#macos), Rust with Cargo, Node.js 22.12 or newer, CMake and uv. If you use Homebrew, install the build tools with `brew install node@22 rust cmake uv` and put `$(brew --prefix node@22)/bin` on your `PATH`.
 
 ```sh
 git clone https://github.com/MrTalecky/AnnaCode.git

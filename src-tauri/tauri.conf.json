@@ -1,8 +1,8 @@
 {
   "productName": "AnnaCode",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "identifier": "com.mrtalecky.agentharness",
-  "build": { "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
+  "build": { "beforeBuildCommand": "npm run build && sh scripts/bundle-optimization.sh", "frontendDist": "../dist" },
   "app": {
     "windows": [{
       "title": "AnnaCode",
@@ -24,5 +24,5 @@
       "requireSignedVersion": true
     }
   },
-  "bundle": { "active": true, "resources": ["resources/voice/*", "../ui/vendor/blastcheck/LICENSE", "../ui/vendor/blastcheck/SOURCE.md", "../crates/harness-core/prompts/frontend-design/LICENSE.txt", "../crates/harness-core/prompts/frontend-design/SOURCE.md", "../scripts/web-artifact.sh", "../scripts/validate-web-artifact.cjs", "../scripts/vendor/web-artifacts-builder/**/*"], "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
+  "bundle": { "active": true, "resources": ["resources/voice/*", "resources/optimization/*", "../ui/vendor/blastcheck/LICENSE", "../ui/vendor/blastcheck/SOURCE.md", "../crates/harness-core/prompts/frontend-design/LICENSE.txt", "../crates/harness-core/prompts/frontend-design/SOURCE.md", "../scripts/web-artifact.sh", "../scripts/validate-web-artifact.cjs", "../scripts/vendor/web-artifacts-builder/**/*"], "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"], "macOS": { "entitlements": "Entitlements.plist", "minimumSystemVersion": "11.0" } }
 }
