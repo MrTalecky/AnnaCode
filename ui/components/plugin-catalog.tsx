@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Check, ChevronDown, ListFilter, MoreHorizontal, Plug, Plus, Search } from 'lucide-react';
+import { Check, ChevronDown, ListFilter, MoreHorizontal, Plug, ArrowRight, BookOpen, Cable, CalendarDays, Database, Globe, Mail, MessageSquare, Palette, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { importPlugin, listPlugins, removePlugin, setConnectorEnabled, setPluginEnabled, type LocalPlugin } from '../desktop';
 import type { SelectedSkill } from '../sessions';
@@ -39,9 +39,11 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
   const [showAll, setShowAll] = useState(false);
   const [kind, setKind] = useState<typeof kinds[number]>(connector ? 'Connectors' : 'All');
   const [state, setState] = useState<PluginState>('all');
+  const [selectedServer, setSelectedServer] = useState(connector);
+  const [allServers, setAllServers] = useState(false);
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
-  const focused = plugins?.find(plugin => plugin.servers.some(server => server.id === connector));
+  const focused = plugins?.find(plugin => plugin.servers.some(server => server.id === selectedServer));
 
   useEffect(() => {
     let current = true;
@@ -72,6 +74,10 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
     void change(async () => {
       const plugin = await importPlugin();
       if (!plugin) return;
+      setKind('All');
+      setQuery('');
+      setState('all');
+      setShowAll(true);
       setPlugins(items => [...(items ?? []).filter(item => item.folder !== plugin.folder), plugin]);
       if (legacy.some(item => item.folder === plugin.folder)) forgetLegacy(plugin.folder);
     });
@@ -103,24 +109,44 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
   }
 
   const pendingImport = legacy.filter(item => !plugins?.some(plugin => plugin.folder === item.folder));
+  const serverMatches = (server: LocalPlugin['servers'][number]) =>
+    [server.id, server.label, server.profile?.kind, ...(server.profile?.operations ?? []), ...(server.profile?.aliases ?? [])]
+      .some(text => text?.toLocaleLowerCase().includes(term));
   const matches = plugins?.filter(plugin => {
     if (kind === 'Connectors' && !plugin.servers.length) return false;
     if (kind === 'Skills' && !plugin.skills.length) return false;
     if (state !== 'all' && plugin.enabled !== (state === 'enabled')) return false;
-    if (!term) return true;
+    if (!term || plugin.servers.some(serverMatches)) return true;
     return [plugin.name, plugin.displayName, plugin.description, plugin.folder,
-      ...plugin.servers.flatMap(server => [server.id, server.profile?.kind, ...(server.profile?.operations ?? []), ...(server.profile?.aliases ?? [])]),
       ...plugin.skills.flatMap(skill => [skill.name, skill.description])]
       .some(text => text?.toLocaleLowerCase().includes(term));
   }).sort((a, b) => Number(b === focused) - Number(a === focused));
 
+  const connections = (matches ?? []).flatMap(plugin => plugin.servers
+    .filter(server => !term || serverMatches(server))
+    .map(server => ({plugin, server})));
+  const connectorPlugins = kind === 'Connectors' && term ? matches?.map(plugin => {
+    const servers = plugin.servers.filter(serverMatches);
+    return servers.length ? { ...plugin, servers } : plugin;
+  }) : matches;
+  const overview = kind === 'All' && !term && state === 'all' && !!connections.length;
   return <>
+    <div className="catalog-heading"><h1>Plugins</h1>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label="Plugin options"><MoreHorizontal size={17}/></Button></DropdownMenu.Trigger>
+        <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end">
+          <DropdownMenu.Item className="chat-context-item" disabled={busy} onSelect={() => void change(async () => setPlugins(await listPlugins()))}>Refresh plugins</DropdownMenu.Item>
+        </DropdownMenu.Content></DropdownMenu.Portal>
+      </DropdownMenu.Root>
+    </div>
     <div className="plugin-controls">
       <div className="catalog-search project-search">
         <Search size={16} aria-hidden="true" />
-        <Input type="search" label="Search plugins and skills" placeholder="Search plugins and skills" value={query}
-          onChange={event => setQuery(event.currentTarget.value)} />
+        <Input type="search" label="Search plugins and skills" placeholder="Search" value={query}
+          onChange={event => { setSelectedServer(undefined); setQuery(event.currentTarget.value); }} />
       </div>
+      <AnimatedChoices className="catalog-segments" label="Plugin type" value={kind}
+        choices={kinds.map(item => ({ value: item, label: item }))} onChange={value => { if (value !== kind) { setSelectedServer(undefined); setKind(value); setShowAll(false); } }} />
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon" data-filtered={state !== 'all' || undefined}
           aria-label="Filter plugins by status" title={`Status · ${pluginStates[state]}`}><ListFilter size={16} aria-hidden="true" /></Button></DropdownMenu.Trigger>
@@ -132,27 +158,57 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
           </DropdownMenu.RadioGroup>
         </DropdownMenu.Content></DropdownMenu.Portal>
       </DropdownMenu.Root>
-      <Button type="button" size="sm" onClick={add} aria-label="Add local plugin or skill" disabled={busy || (!plugins && !error)}>
-        <Plus size={15} aria-hidden="true" />{kind === 'Connectors' ? 'Add server from package' : 'Add'}
-      </Button>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild><Button type="button" size="sm" aria-label="Add local plugin or skill" disabled={busy || (!plugins && !error)}>
+          Add <ChevronDown size={14} aria-hidden="true"/>
+        </Button></DropdownMenu.Trigger>
+        <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" sideOffset={5}>
+          <DropdownMenu.Item className="chat-context-item" onSelect={add}>Import plugin or skill folder</DropdownMenu.Item>
+        </DropdownMenu.Content></DropdownMenu.Portal>
+      </DropdownMenu.Root>
     </div>
-      <AnimatedChoices className="catalog-segments" label="Plugin type" value={kind}
-        choices={kinds.map(item => ({ value: item, label: item }))} onChange={value => { if (value !== kind) { setKind(value); setShowAll(false); } }} />
     {error && <p className="activity-error" role="alert">{error}</p>}
-    {plugins && kind === 'Connectors' ? <McpServers plugins={matches ?? []} project={project} focused={connector} busy={busy || disableSelection} onToggle={toggleConnector} onEnable={plugin => toggle(plugin, true)}/> : plugins ? <section className="catalog-group plugin-group tab-reveal" key={kind}>
+    {plugins && kind === 'Connectors' ? <McpServers plugins={connectorPlugins ?? []} project={project} focused={selectedServer} busy={busy || disableSelection} onToggle={toggleConnector} onEnable={plugin => toggle(plugin, true)}/> : plugins ? <section className="catalog-group plugin-group tab-reveal" key={kind}>
       <div className="plugin-heading"><h2>Your plugins</h2>
-        {matches && matches.length > 4 && !term && <Button type="button" size="sm" variant="ghost" onClick={() => setShowAll(value => !value)}>
-          {showAll ? 'Show fewer' : `Show all (${matches.length})`}
+        {matches && (overview || matches.length > 4) && !term && <Button type="button" size="sm" variant="ghost" onClick={() => setShowAll(value => !value)}>
+          {showAll ? 'Show fewer' : 'Show all'} <ArrowRight size={15} aria-hidden="true"/>
         </Button>}
       </div>
-      {matches?.length ? <ul className="catalog plugin-list">
+      {overview && !showAll && matches ? <p className="plugin-included">Included: {matches.slice(0,3).map(plugin => plugin.displayName || plugin.name).join(', ')}{matches.length > 3 && ' and ' + (matches.length - 3) + ' more'}</p> : matches?.length ? <ul className="catalog plugin-list">
         {(showAll || term ? matches : matches.slice(0, 4)).map(plugin => <PluginRow key={plugin.folder} plugin={plugin} focused={plugin === focused} busy={busy} kind={kind} disableSelection={disableSelection}
           onToggle={() => toggle(plugin, !plugin.enabled)} onToggleConnector={(id, enabled) => toggleConnector(plugin.folder, id, enabled)} onRemove={() => remove(plugin.folder)} onUseSkill={onUseSkill} />)}
       </ul> : <EmptyState className="page-empty" icon={<Plug size={23} />} title={plugins.length ? 'No matching plugins' : 'No plugins or skills installed'}
         description={plugins.length ? 'Try another search or filter.' : 'Add a local plugin folder or a folder with SKILL.md.'} />}
     </section> : !error && <p className="subtle" role="status">Loading plugins…</p>}
-    {!!pendingImport.length && <section className="catalog-group legacy-plugins">
-      <h2>Previously imported</h2>
+    {kind === 'All' && connections.length > 0 && <section className="plugin-group catalog-group">
+      <div className="plugin-heading"><h2>Connectors</h2>
+        {connections.length > 12 && <Button size="sm" variant="ghost" onClick={() => setAllServers(value => !value)}>
+          {allServers ? 'Show fewer' : 'Show all'} <ArrowRight size={15} aria-hidden="true"/>
+        </Button>}
+      </div>
+      <ul className="catalog plugin-list">
+        {connections.slice(0, allServers || term ? undefined : 12).map(({plugin, server}) => {
+          const label = server.label || server.id.split(':').pop() || server.id;
+          const Icon = connectorIcon(label);
+          const description = server.profile?.operations.join(', ').replaceAll('_', ' ') || plugin.description || 'Manage tools and permissions';
+          return <li key={plugin.folder + ':' + server.id} className="plugin-card">
+            <button type="button" className="plugin-summary" onClick={() => {
+              setSelectedServer(server.id);
+              setKind('Connectors');
+              setQuery(label);
+            }}>
+              <Icon size={23} aria-hidden="true"/>
+              <span className="catalog-copy"><strong>{label}</strong>
+                <small title={description}>{description}</small>
+                <small>Connector · {plugin.displayName || plugin.name}{(!plugin.enabled || server.enabled === false) && ' · Disabled'}</small>
+              </span>
+            </button>
+          </li>;
+        })}
+      </ul>
+    </section>}
+    {!!pendingImport.length && <details className="catalog-group legacy-plugins">
+      <summary>Previously imported ({pendingImport.length})</summary>
       <p className="subtle">Import these folders again to enable their tools and skills.</p>
       <ul className="catalog">
         {pendingImport.map(item => <li key={item.folder} className="catalog-row">
@@ -161,8 +217,19 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
             disabled={busy} onClick={() => void change(async () => forgetLegacy(item.folder))}>Remove</Button>
         </li>)}
       </ul>
-    </section>}
+    </details>}
   </>;
+}
+
+function connectorIcon(label: string) {
+  if (/mail/i.test(label)) return Mail;
+  if (/calendar/i.test(label)) return CalendarDays;
+  if (/design|figma|canva/i.test(label)) return Palette;
+  if (/sql|database|supabase/i.test(label)) return Database;
+  if (/slack|chat|telegram/i.test(label)) return MessageSquare;
+  if (/web|browser|search/i.test(label)) return Globe;
+  if (/doc|notion|memory/i.test(label)) return BookOpen;
+  return Cable;
 }
 
 function PluginRow({ plugin, focused, busy, kind, disableSelection, onToggle, onToggleConnector, onRemove, onUseSkill }: {
@@ -188,11 +255,12 @@ function PluginRow({ plugin, focused, busy, kind, disableSelection, onToggle, on
   return <li className="plugin-card" data-expanded={expanded || undefined}>
     <div className="catalog-row">
       <button className="plugin-summary" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <span className="catalog-emblem"><Plug size={18} aria-hidden="true" /></span>
-        <span className="catalog-copy"><strong>{name}</strong><small>{capabilities}</small></span>
+        {skills.length ? <BookOpen size={22} aria-hidden="true"/> : <Plug size={22} aria-hidden="true"/>}
+        <span className="catalog-copy"><strong title={name}>{name}</strong><small>{plugin.description || skills[0]?.description || capabilities}</small>
+          <small>{plugin.description || skills[0]?.description ? capabilities : 'Local plugin'} · {plugin.enabled ? 'Enabled' : 'Disabled'}</small></span>
         <ChevronDown size={14} aria-hidden="true" className="plugin-chevron" />
       </button>
-      <span className="plugin-status" data-enabled={plugin.enabled || undefined}>{plugin.enabled ? 'Enabled' : 'Disabled'}</span>
+
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon"
           aria-label={`Actions for plugin ${name}`} disabled={busy}><MoreHorizontal size={17} aria-hidden="true" /></Button></DropdownMenu.Trigger>

@@ -79,7 +79,7 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
   }
   return <main className="section">
     <div className="section-content tab-reveal" data-catalog={['projects', 'artifacts', 'plugins'].includes(view) ? view : undefined}>
-      {view !== 'projects' && <h1>{titles[view]}</h1>}
+      {view !== 'projects' && view !== 'plugins' && <h1>{titles[view]}</h1>}
       {content}
     </div>
   </main>;

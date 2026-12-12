@@ -1911,6 +1911,12 @@ try {
 
       await nav.getByRole('button',{name:'Plugins',exact:true}).click();
       await main.getByRole('heading',{name:'Your plugins'}).waitFor();
+      await main.getByRole('button',{name:'Show all',exact:true}).click();
+      await main.getByRole('button',{name:'Actions for plugin Docs fixture'}).waitFor();
+      await main.getByRole('button',{name:'Show fewer'}).click();
+      await main.getByRole('button',{name:/Docs Manage tools/}).click();
+      await main.locator('details.mcp-server[open]').getByText('Docs',{exact:true}).first().waitFor();
+      await main.getByRole('group',{name:'Plugin type'}).getByRole('button',{name:'All',exact:true}).click();
       await main.getByRole('searchbox',{name:'Search plugins and skills'}).fill('missing-plugin');
       await main.getByText('No matching plugins').waitFor();
 

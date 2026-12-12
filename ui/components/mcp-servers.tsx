@@ -42,7 +42,8 @@ export function McpServers({ plugins, project, focused, busy, onEnable, onToggle
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({});
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const servers = plugins.flatMap(plugin => plugin.servers.map(server => ({ plugin, server })));
+  const servers = plugins.flatMap(plugin => plugin.servers.map(server => ({ plugin, server })))
+    .sort((a, b) => Number(b.server.id === focused) - Number(a.server.id === focused));
   const totals = servers.flatMap(({ plugin, server }) => plugin.enabled && server.enabled && catalogs[server.id]
     ? catalogs[server.id].tools.filter(t => !catalogs[server.id].excluded.includes(t.name)) : []);
   async function change(plugin: LocalPlugin, server: ServerInfo, tool?: string, enabled = true) {
