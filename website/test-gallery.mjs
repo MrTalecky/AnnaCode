@@ -84,6 +84,14 @@ for (const engine of [chromium, webkit]) {
       assert.equal(await viewer.locator('.shot').getAttribute('src'), filename.replace('-preview', '-retina'));
       await button('Close viewer').click();
     }
+    for (const width of [1440,390,320]) {
+      await page.setViewportSize({width,height:820});
+      for (const name of ['Verified','Outside scope','CI missing','Edited later']) {
+        await button(name).click();
+        assert.equal(await page.locator('.evidence-report small').innerText(), name);
+        assert.ok(await page.locator('#task-check').evaluate(node => node.scrollWidth <= node.clientWidth+1));
+      }
+    }
     assert.deepEqual(errors, []);
     console.log(engine.name(), 'tour, keyboard, reduced motion and details passed');
   } finally { await browser.close(); }

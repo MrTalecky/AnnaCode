@@ -13,6 +13,7 @@ function Install() {
     <pre><code>{`shasum -a 256 -c ${dmgName}.sha256`}</code></pre>
     <p>SHA-256 for AnnaCode {previewVersion}</p>
     <code className="checksum">{dmgSha256}</code>
+    <p>Python, GEPA and HALO are bundled in this preview. Running a paid experiment is optional. <a href={desktopGuide + '#gepa-and-halo'}>Review the limits</a> before you start.</p>
     <h2>Update an existing installation</h2>
     <p>If you have 0.1.2 or earlier, quit AnnaCode and install this DMG once. Starting with 0.1.3, open Settings → Updates to install future releases and restart AnnaCode.</p>
     <h2>Build from source</h2>
@@ -67,6 +68,9 @@ function Privacy() {
     <h2>App statistics</h2>
     <p>A build with statistics enabled sends a random installation ID, a random event ID, the app version and whether the app already had local data. First activation is recorded once. Subsequent launches let us count active installations by day. Turn this off in Settings → Privacy → Anonymous app statistics.</p>
     <p>These are installation counts. A download does not prove installation, and an installation does not identify a person. Reinstalling after deleting local data creates a new ID.</p>
+    <h2>Task checks and optional experiments</h2>
+    <p>Blastcheck compares file changes and recorded checks locally. In Settings → Experiments, you can separately authorize a paid GEPA and HALO run through OpenRouter. The default input is synthetic. You can also preview and include up to 40 event categories from one Code chat, in order. This excludes chat text, paths, commands and tool output.</p>
+    <p>Experiment reports and logs are stored on your Mac separately from chat history. Deleting a chat clears its instruction override and leaves experiment reports in place. <a href={desktopGuide + '#gepa-and-halo'}>Read about experiment data and limits</a>.</p>
     <h2>Website statistics</h2>
     <p>We count page views and clicks on the Mac DMG download link using a random browser ID stored in local storage. We record only the named site page. We exclude query strings, referrers, browser fingerprints and cross-site tracking. Use the statistics button in the footer to turn this off. Do Not Track and Global Privacy Control are respected.</p>
     <h2>Data and infrastructure</h2>

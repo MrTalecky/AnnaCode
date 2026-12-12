@@ -1,3 +1,4 @@
+import { TaskCheck } from './task-check.jsx';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { ArrowDownToLine, ArrowUpRight, Braces, ChevronDown, CirclePlay, Play,
   FolderOpen, GitBranch, Layers3, Palette, AppWindow, Monitor } from 'lucide-react';
@@ -18,6 +19,7 @@ const features = [
 const faq = [
   ['Which Macs can run the preview?', 'The downloadable preview is for Apple Silicon. The installation guide covers first launch and the source build.', guideLinks.download, 'Installation guide'],
   ['Can I use a local model?', 'Yes. Use Ollama, LM Studio, or a local OpenAI-compatible server. Code needs a model and endpoint that support tool calls.', guideLinks.models, 'Local model setup'],
+  ['What are GEPA and HALO?', 'An optional experiment in Settings. HALO reviews traces for evidence gaps. GEPA tests a proposed instruction on nine synthetic CI scenarios. You can preview anonymous events from one chat before including them. Runs use paid OpenRouter requests and require confirmation. Applying an instruction to your chat is a separate decision.', desktopGuide + '#gepa-and-halo', 'See limits and data use'],
   ['Is AnnaCode free?', 'Yes. AnnaCode is free and open source under the MIT license. Local models run on your hardware, and cloud API providers may charge for usage.'],
 ];
 
@@ -109,6 +111,7 @@ export function Landing() {
           }}/>
         )}</div>
       </section>
+      <TaskCheck />
       <section className="wrap capabilities" aria-labelledby="product-heading">
         <h2 id="product-heading">Inside AnnaCode</h2>
         <div className="capability-list">{features.map(({ icon: Icon, title, text, link, label }) =>

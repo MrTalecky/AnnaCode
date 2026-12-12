@@ -50,7 +50,7 @@ await writeFile(file('landing/llms.txt'), `# AnnaCode
 
 > AnnaCode is a free, MIT-licensed macOS app for a Claude Code-style workflow with compatible local and cloud models. Cloud providers may charge for API usage.
 
-AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoints, Ollama and LM Studio. Code mode needs tool calling. The workspace includes side-by-side sessions, Git worktrees, Plan mode, diffs and approvals, Live Preview, shared project context and memory, skills, supported Claude Code-style plugins, and MCP. On request, a built-in independent reviewer checks the result against the original task and available evidence. Design supports sketching, a free canvas and visual HTML editing. Chats support interactive apps, diagrams, charts, OHLC candles and dashboards with shared filters.
+AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoints, Ollama and LM Studio. Code mode needs tool calling. The workspace includes side-by-side sessions, Git worktrees, Plan mode, diffs and approvals, Live Preview, shared project context and memory, skills, supported Claude Code-style plugins, and MCP. Blastcheck compares declared file scope and current check results locally. GEPA and HALO are optional paid experiments via OpenRouter with a per-run confirmation and a separate per-chat approval. On request, a built-in independent reviewer checks the result against the original task and available evidence. Design supports sketching, a free canvas and visual HTML editing. Chats support interactive apps, diagrams, charts, OHLC candles and dashboards with shared filters.
 
 ## Product and guides
 
