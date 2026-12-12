@@ -3487,6 +3487,12 @@ mod tests {
     use super::*;
     use std::{collections::VecDeque, sync::Mutex};
 
+    // These scripts expect one response per task step. Leave room for the full
+    // tool catalog so context summarization does not consume a scripted reply.
+    fn scripted_code_context() -> Extensions {
+        Extensions { context_window: Some(64_000), ..Extensions::default() }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn code_turn_discovers_and_runs_a_project_command_with_live_output() {
@@ -3517,7 +3523,7 @@ mod tests {
         let turn = run_session(
             &provider, Some(&workspace), &[],
             TurnInput { id: "project-command".into(), prompt: "Run the fixture project check and report its result.".into(), plan: false },
-            &host, CancellationToken::new(), Extensions::default(),
+            &host, CancellationToken::new(), scripted_code_context(),
         ).await.unwrap();
         assert!(turn.messages.iter().any(|message| matches!(message, Message::Tool { id, result }
             if id == "check_project_commands" && result.contains(r#""available":true"#) && result.contains(r#""available":false"#))));
@@ -4396,7 +4402,7 @@ mod tests {
             },
             &host,
             CancellationToken::new(),
-            Extensions::default(),
+            scripted_code_context(),
         )
         .await
         .unwrap();
@@ -4518,7 +4524,7 @@ mod tests {
             &provider, Some(&workspace), &old_history,
             TurnInput { id: "recheck".into(), prompt: "Check the repository after switching.".into(), plan: false },
             &ReviewTrace::default(), CancellationToken::new(),
-            Extensions { workspace_history_start: old_history.len(), ..Extensions::default() },
+            Extensions { workspace_history_start: old_history.len(), ..scripted_code_context() },
         ).await.unwrap();
         let requests = provider.requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
@@ -5587,7 +5593,7 @@ exit 7
             let host = ApprovalCounter::default();
             run_session(
                 &provider, Some(&workspace), &[], TurnInput { id: "mode".into(), prompt: "Check note.txt and consider an edit.".into(), plan },
-                &host, CancellationToken::new(), Extensions::default(),
+                &host, CancellationToken::new(), scripted_code_context(),
             ).await.unwrap();
             let requests = provider.requests.lock().unwrap();
             assert!(requests[0].1.contains(&"read_file"));
@@ -7295,7 +7301,7 @@ exit 7
             CancellationToken::new(),
             Extensions {
                 steering: Some(receiver),
-                ..Extensions::default()
+                ..scripted_code_context()
             },
         )
         .await
@@ -7527,7 +7533,7 @@ exit 7
                 CancellationToken::new(),
                 Extensions {
                     worktree_reviews: Some(store),
-                    ..Extensions::default()
+                    ..scripted_code_context()
                 },
             ),
         )
@@ -7786,7 +7792,7 @@ exit 7
         let host = ExplorerHost::default();
         tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            run(
+            run_with_extensions(
                 &provider,
                 Some(&workspace),
                 &[],
@@ -7797,6 +7803,7 @@ exit 7
                 },
                 &host,
                 CancellationToken::new(),
+                scripted_code_context(),
             ),
         )
         .await
@@ -7944,7 +7951,7 @@ exit 7
                 ..Reply::default()
             },
         ]);
-        let result = run(
+        let result = run_with_extensions(
             &provider,
             Some(&workspace),
             &[],
@@ -7955,6 +7962,7 @@ exit 7
             },
             &ReadOnlyHost,
             CancellationToken::new(),
+            scripted_code_context(),
         )
         .await
         .unwrap();
@@ -7971,7 +7979,7 @@ exit 7
             "Давай JSON"
         );
 
-        let complete = run(
+        let complete = run_with_extensions(
             &provider,
             Some(&workspace),
             &restored,
@@ -7982,6 +7990,7 @@ exit 7
             },
             &ReadOnlyHost,
             CancellationToken::new(),
+            scripted_code_context(),
         )
         .await
         .unwrap();
@@ -8067,7 +8076,7 @@ exit 7
                 ..Reply::default()
             },
         ]);
-        let history = run(
+        let history = run_with_extensions(
             &provider,
             Some(&workspace),
             &[],
@@ -8078,6 +8087,7 @@ exit 7
             },
             &ReadOnlyHost,
             CancellationToken::new(),
+            scripted_code_context(),
         )
         .await
         .unwrap();

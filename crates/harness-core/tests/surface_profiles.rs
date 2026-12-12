@@ -1172,7 +1172,7 @@ async fn independent_review_repairs_new_criteria_and_stops_without_new_evidence(
             },
             &trace,
             CancellationToken::new(),
-            Extensions::default(),
+            Extensions { context_window: Some(64_000), ..Default::default() },
         ).await.unwrap();
 
         assert!(provider.0.lock().unwrap().is_empty(), "{name}");
@@ -1555,7 +1555,7 @@ async fn runtime_observations_track_failed_tools_and_unknown_usage() {
     let trace = Trace::default();
     let turn = run_session(&Agent(Mutex::new(0)), Some(&workspace), &[], TurnInput {
         id: "runtime".into(), prompt: "Read missing.txt.".into(), plan: false,
-    }, &trace, CancellationToken::new(), Extensions::default()).await.unwrap();
+    }, &trace, CancellationToken::new(), Extensions { context_window: Some(64_000), ..Default::default() }).await.unwrap();
     assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("unavailable")));
 }
 
@@ -1672,6 +1672,7 @@ async fn background_recovery_resumes_with_the_saved_budget_and_read_result() {
             CancellationToken::new(),
             Extensions {
                 background: true,
+                context_window: Some(64_000),
                 artifact_workspace: Some(harness_core::Workspace::open(drafts.path()).unwrap()),
                 recovery_directory: Some(journal.path().into()),
                 ..Default::default()
