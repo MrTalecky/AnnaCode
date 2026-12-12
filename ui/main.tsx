@@ -44,7 +44,7 @@ import { Composer, readComposerPreferences, storeComposerPreferences } from './c
 import { SidebarPage } from './sidebar-pages';
 import { Button } from './components/arc/button/button';
 import { EmptyState } from './components/arc/empty-state/empty-state';
-import { planProjectThreads, actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, importProjectReferences, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveProjectContext, saveSkillProposal, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type AgentEvent, type Artifact, type LiveBrowserStatus, type OutputChoice } from './desktop';
+import { planProjectThreads, actOnBrowser, cancelTurn, closeIncognito, createCodeWorktree, createProjectSession, decide, deleteSession, exportConversation, generateTitle, importProjectReferences, liveBrowserAvailable, sessionCatalog, openIncognito, openProjectSession, openWorkspace, respondChatHistory, revealProject, runTurn, saveProjectContext, saveSkillProposal, saveVisualArtifact, setCodeSessionArchived, steerTurn, worktreeDiff, type AgentDecision, type DecisionAnswer, type AgentEvent, type Artifact, type LiveBrowserStatus, type OutputChoice } from './desktop';
 import { reviewMessage, type DiffComment } from './diff-review';
 import { findHistorySource, pickHistory, type HistoryAnchor, type HistorySource } from './chat-history';
 import { artifactCardsByTurn, conversationMarkdown, mentionsLinks } from './transcript';
@@ -1391,11 +1391,15 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     return () => window.clearInterval(timer);
   });
 
-  function answerQuestion(chat: Chat, questionId: string, choice: number | 'skip') {
+  function answerQuestion(chat: Chat, questionId: string, choice: DecisionAnswer) {
     const question = questions[chat.id];
     if (question?.id !== questionId) return;
     if (choice === 'skip') {
       if (question.can_skip) void submitTurn(chat, { id: id(), text: 'Use a reversible default.' }, 'skip');
+      return;
+    }
+    if (typeof choice === 'object') {
+      if (choice.text.trim()) void submitTurn(chat, { id: id(), text: choice.text.trim() }, 'decision');
       return;
     }
     const option = question.options[choice];

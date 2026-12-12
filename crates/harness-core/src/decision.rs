@@ -37,6 +37,8 @@ pub struct Question {
     suggested_reply: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     can_skip: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    followups: Vec<Question>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -65,20 +67,20 @@ impl Question {
         else {
             return Err("Supply a prompt, two to four options with label and detail, and a zero-based recommendation.".into());
         };
-        question.prompt = question.prompt.trim().into();
-        for option in &mut question.options {
-            option.label = option.label.trim().into();
-            option.detail = option.detail.trim().into();
+        question.validate()?;
+        if question.followups.len() > 3 {
+            return Err("Ask at most four questions together.".into());
         }
-        if !fits(&question.prompt, 400)
-            || !(2..=4).contains(&question.options.len())
-            || question.recommendation >= question.options.len()
-            || question
-                .options
-                .iter()
-                .any(|option| !fits(&option.label, 80) || !fits(&option.detail, 280))
-        {
-            return Err("Use a short prompt, two to four concise options, and a recommendation within that list.".into());
+        if !question.followups.is_empty() {
+            question.can_skip = false;
+        }
+        for item in &mut question.followups {
+            if !item.followups.is_empty() {
+                return Err("Keep follow-up questions in one flat list.".into());
+            }
+            item.validate()?;
+            item.can_skip = false;
+            item.suggested_reply = None;
         }
         let grounded = preference_quote
             .as_deref()
@@ -97,6 +99,25 @@ impl Question {
         Ok(question)
     }
 
+    fn validate(&mut self) -> Result<(), String> {
+        self.prompt = self.prompt.trim().into();
+        for option in &mut self.options {
+            option.label = option.label.trim().into();
+            option.detail = option.detail.trim().into();
+        }
+        if !fits(&self.prompt, 400)
+            || !(2..=4).contains(&self.options.len())
+            || self.recommendation >= self.options.len()
+            || self
+                .options
+                .iter()
+                .any(|option| !fits(&option.label, 80) || !fits(&option.detail, 280))
+        {
+            return Err("Use a short prompt, two to four concise options, and a recommendation within that list.".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn as_message(&self, preface: &str) -> String {
         let mut lines = vec![self.prompt.clone()];
         for (index, option) in self.options.iter().enumerate() {
@@ -111,6 +132,9 @@ impl Question {
                 option.label,
                 option.detail
             ));
+        }
+        for item in &self.followups {
+            lines.push(item.as_message(""));
         }
         let question = lines.join("\n");
         if preface.trim().is_empty() {
@@ -146,10 +170,7 @@ pub(crate) fn user_reserves_choice(prompt: &str) -> bool {
 }
 
 pub(crate) fn tool_spec() -> ToolSpec {
-    ToolSpec {
-        name: ASK_USER,
-        description: "Pause for a user-reserved or costly choice, a missing source for a deliverable, or an unavailable requested destination. Ask in the user's language and offer actionable options. Ground any suggested reply in their words.",
-        schema: json!({
+    let mut schema = json!({
             "type": "object",
             "properties": {
                 "question_text": { "type": "string", "minLength": 1, "maxLength": 400, "description": "One self-contained question ending with a question mark. Put any background in the preceding message and aim for one short sentence." },
@@ -171,6 +192,35 @@ pub(crate) fn tool_spec() -> ToolSpec {
             },
             "required": ["question_text", "options", "recommendation"],
             "additionalProperties": false
-        }),
+        });
+    let props = &schema["properties"];
+    let item = json!({
+        "type":"object", "additionalProperties":false,
+        "properties":{"question_text":props["question_text"],"options":props["options"],"recommendation":props["recommendation"]},
+        "required":["question_text","options","recommendation"]
+    });
+    schema["properties"]["followups"] = json!({
+        "type":"array", "maxItems":3, "items":item,
+        "description":"Optional additional independent questions to ask in the same turn. Every question in a batch requires an answer."
+    });
+    ToolSpec {
+        name: ASK_USER,
+        description: "Pause for a user-reserved or costly choice, a missing source for a deliverable, or an unavailable requested destination. Ask in the user's language and offer actionable options. Ground any suggested reply in their words.",
+        schema,
     }
+}
+
+#[test]
+fn batched_questions_preserve_context_and_require_answers() {
+    let item = json!({"question_text":"Which format?", "recommendation":0,
+        "options":[{"label":"A","detail":"First"},{"label":"B","detail":"Second"}]});
+    let mut batch = item.clone();
+    batch["can_skip"] = json!(true);
+    batch["followups"] = json!([item]);
+    batch["followups"][0]["question_text"] = json!("Which language?");
+    let q = Question::parse(&batch.to_string(), &[]).unwrap();
+    assert!(!q.can_skip);
+    assert!(q.as_message("").contains("Which language?"));
+    batch["followups"][0]["options"] = json!([]);
+    assert!(Question::parse(&batch.to_string(), &[]).is_err());
 }

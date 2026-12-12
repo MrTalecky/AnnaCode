@@ -1641,27 +1641,22 @@ try {
       });
       await page.reload();
       const decision=page.getByRole('region',{name:'Which test environment should we use?'});
-      const sendChoice=decision.getByRole('button',{name:'Send choice'});
-      const recommended=decision.getByRole('radio',{name:'Separate worktree Recommended'});
-      const serverOption=decision.getByRole('radio',{name:'Shared test server'});
-      await recommended.waitFor();
-      assert.equal(await recommended.getAttribute('aria-checked'),'false');
-      assert.equal(await sendChoice.isDisabled(),true);
-      await decision.getByText('The team must authorize access before tests start.').waitFor();
-      await recommended.click();
-      await recommended.press('ArrowDown');
-      assert.equal(await serverOption.getAttribute('aria-checked'),'true');
-      await decision.getByText('The team must authorize access before tests start.').waitFor();
-      assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
-      await serverOption.press('3');
-      assert.equal(await decision.getByRole('radio',{name:'Plan only'}).getAttribute('aria-checked'),'true');
-      await decision.getByRole('button',{name:'Reply later'}).click();
-      await serverOption.waitFor({state:'hidden'});
+      const firstChoice=decision.getByRole('button',{name:'Separate worktree',exact:true});
+      await firstChoice.waitFor();
+      assert.equal(await decision.getByText('Recommended').count(),0);
+      assert.equal(await decision.getByRole('button',{name:'Skip'}).count(),0);
+      await firstChoice.press('ArrowDown');
+      assert.equal(await decision.getByRole('button',{name:'Shared test server'}).evaluate(el=>el===document.activeElement),true);
+      const custom=decision.getByRole('textbox',{name:'Something else'});
+      await custom.fill('123');
+      await custom.press('Escape');
+      await firstChoice.waitFor({state:'hidden'});
+      await page.getByRole('textbox',{name:'Task'}).waitFor();
       await decision.getByRole('button',{name:'Show options'}).click();
-      await decision.getByText('Record next steps without running tests.').waitFor();
-      await decision.getByRole('button',{name:'Write my own answer'}).click();
-      assert.equal(await page.getByRole('textbox',{name:'Task'}).evaluate(el=>el===document.activeElement),true);
-      await sendChoice.click();
+      assert.equal(await custom.inputValue(),'123');
+      await custom.fill('');
+      assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
+      await firstChoice.press('3');
       await page.getByText('Choice received.').waitFor();
       await decision.waitFor({state:'hidden'});
       await page.evaluate(()=>window.finishDecision());
@@ -1669,6 +1664,29 @@ try {
       const previousQuestion = page.getByLabel('Previous agent question');
       await previousQuestion.waitFor();
       assert.equal(await previousQuestion.getAttribute('open'),null);
+      await page.evaluate(()=>{
+        const state=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+        const options=[{label:'First',detail:'First option'},{label:'Second',detail:'Second option'}];
+        sessionStorage.setItem('fixture/questions',JSON.stringify({[state.active]:{
+          id:'decision-fixture',prompt:'Which format?',recommendation:0,options,
+          followups:[{prompt:'Which language?',recommendation:0,options}]
+        }}));
+      });
+      await page.reload();
+      const batch=page.locator('.composer-decision');
+      await batch.getByRole('textbox').fill('Unfinished');
+      await batch.getByRole('button',{name:'Next question'}).click();
+      await batch.getByRole('button',{name:'Second',exact:true}).click();
+      await batch.getByText('1 of 2').waitFor();
+      assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
+      assert.equal(await batch.getByRole('textbox').inputValue(),'Unfinished');
+      await batch.getByRole('textbox').fill('Markdown');
+      await batch.getByRole('textbox').press('Enter');
+      await page.getByText('Choice received.').last().waitFor();
+      await page.waitForFunction(()=>window.sentDecision);
+      assert.equal(await page.evaluate(()=>window.sentDecision.prompt),'1. Markdown\n2. Second');
+      await page.evaluate(()=>window.finishDecision());
+      await batch.waitFor({state:'hidden'});
       await page.addInitScript(() => {
         if (window !== window.top || sessionStorage.getItem('sidebar-fixture-ready')) return;
         sessionStorage.setItem('sidebar-fixture-ready', 'true');

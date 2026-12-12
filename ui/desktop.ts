@@ -218,7 +218,9 @@ export type ContextWindow = { tokens: number; source: 'manual' | 'reported' };
 export type Connection = { baseUrl: string; model: string; chatOnly?: boolean; contextWindow?: ContextWindow; profileId?: string; profileName?: string; reasoningEffort?: string };
 export type ProviderConnection = Omit<Connection, 'contextWindow' | 'profileName'> & { provider: CloudProvider | null; contextTokens?: number; catalog: 'ollama' | 'lmstudio' | 'custom' | null };
 export type ModelProbe = { streaming: boolean; tools: boolean; detail: string; context_tokens: number | null };
+export type DecisionAnswer = number | 'skip' | { text: string };
 export type AgentDecision = {
+  followups?: Pick<AgentDecision, 'prompt' | 'options' | 'recommendation'>[];
   id: string;
   prompt: string;
   options: { label: string; detail: string }[];

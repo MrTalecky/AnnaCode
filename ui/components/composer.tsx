@@ -6,7 +6,7 @@ import { Activity, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { AttachmentTile } from './attachment-tile';
 import { ChatContextChip } from './chat-context-chip';
-import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
+import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type DecisionAnswer, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
 import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
 import { Button } from './arc/button/button';
@@ -148,7 +148,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
   onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string) => void;
   onBudget: (budget?: ModelBudget) => void; onBudgetResume?: (text: string, budget: ModelBudget) => Promise<boolean>;
-  onAnswer: (questionId: string, choice: number | 'skip') => void;
+  onAnswer: (questionId: string, choice: DecisionAnswer) => void;
   onSendNow: () => void; onQueued: (input: QueuedMessage, edit: boolean) => void; onStop: () => void; onModelSettings: (trigger?: HTMLElement) => void;
 }) {
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -485,7 +485,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
     </section>}
     {storageError && <p className="persistence-error" role="status">Could not save your chats on this device.</p>}
     {question && <DecisionPanel key={question.id} question={question} disabled={blocked || live.running || waveform}
-      sending={live.running} onWrite={() => editor.current?.focus()} onChoose={choice => onAnswer(question.id, choice)} />}
+      sending={live.running} onChoose={choice => onAnswer(question.id, choice)} />}
     {pause && latestTrace?.kind === 'trace' && !live.running && !question && <BudgetPauseCard key={latestTrace.id} conditions={conditions ?? (latestTrace.budget ? { requests: latestTrace.budget.limit } : { seconds: 600 })} pause={pause} russian={russianBudget}
       disabled={blocked || waveform || !chat.connection.model.trim()}
       onResume={onBudgetResume && (budget => onBudgetResume(russianBudget

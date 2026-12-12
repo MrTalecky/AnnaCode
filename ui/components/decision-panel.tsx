@@ -1,74 +1,114 @@
-import { Radio } from '@base-ui/react/radio';
-import { RadioGroup } from '@base-ui/react/radio-group';
-import { ArrowRight, ChevronDown, Pencil } from 'lucide-react';
-import { useId, useState, type KeyboardEvent } from 'react';
-import type { AgentDecision } from '../desktop';
-import { Badge } from './arc/badge/badge';
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react';
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import type { AgentDecision, DecisionAnswer } from '../desktop';
 import { Button } from './arc/button/button';
 
-export function DecisionPanel({ question, disabled, sending, onChoose, onWrite }: {
+export function DecisionPanel({ question, disabled, sending, onChoose }: {
   question: AgentDecision; disabled: boolean; sending: boolean;
-  onChoose: (choice: number | 'skip') => void; onWrite: () => void;
+  onChoose: (choice: DecisionAnswer) => void;
 }) {
+  const pages = [question, ...(question.followups ?? [])];
   const [expanded, setExpanded] = useState(true);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [page, setPage] = useState(0);
+  const [answers, setAnswers] = useState<Record<number, number | string>>({});
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
   const heading = useId();
-  const choices = useId();
+  const panel = useRef<HTMLElement>(null);
+  const current = pages[page];
+  const answer = answers[page];
+  const draft = drafts[page] ?? '';
+  const ru = /[а-яё]/i.test(current.prompt);
+  const later = ru ? 'Ответить позже' : 'Reply later';
+  const reopen = ru ? 'Показать варианты' : 'Show options';
+  const other = ru ? 'Свой вариант' : 'Something else';
+  const multiple = pages.length > 1;
 
-  function chooseByNumber(event: KeyboardEvent<HTMLElement>) {
-    if (!expanded || disabled || event.repeat || event.nativeEvent.isComposing || event.altKey || event.shiftKey) return;
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && selected !== null) {
-      event.preventDefault();
-      onChoose(selected);
-      return;
-    }
-    if (event.ctrlKey || event.metaKey) return;
-    const option = Number(event.key) - 1;
-    if (!/^[1-4]$/.test(event.key) || option >= question.options.length) return;
-    event.preventDefault();
-    setSelected(option);
+  function move(index: number) {
+    setPage(index);
+    panel.current?.focus();
+    if (panel.current) panel.current.scrollTop = 0;
   }
 
-  return <section className="composer-decision" aria-labelledby={heading} data-message-id={question.id} tabIndex={-1} onKeyDown={chooseByNumber}>
-    <header className="composer-decision-heading">
-      <h2 id={heading}>{question.prompt}</h2>
-      <Button type="button" size="sm" variant="ghost" aria-label={expanded ? 'Reply later' : 'Show options'} title={expanded ? 'Reply later' : 'Show options'}
-        aria-expanded={expanded} aria-controls={choices}
-        onClick={() => setExpanded(current => !current)}>
-        <span className="composer-decision-toggle-label">{expanded ? 'Reply later' : 'Show options'}</span><ChevronDown size={14} aria-hidden="true" />
-      </Button>
+  function respond(value: number | string) {
+    if (disabled || (typeof value === 'string' && !value.trim())) return;
+    if (!multiple) return onChoose(typeof value === 'number' ? value : { text: value });
+    const updated = { ...answers, [page]: value };
+    setAnswers(updated);
+    if (typeof value === 'number') setDrafts({ ...drafts, [page]: '' });
+    const missing = pages.findIndex((_, i) => !String(updated[i] ?? '').trim());
+    if (missing !== -1) return move(missing);
+    onChoose({ text: pages.map((item, i) => {
+      const result = updated[i];
+      return (i + 1) + '. ' + (typeof result === 'number' ? item.options[result].label : result.trim());
+    }).join('\n') });
+  }
+
+  function keys(event: KeyboardEvent<HTMLElement>) {
+    if (!expanded || disabled || event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setExpanded(false);
+      panel.current?.querySelector<HTMLButtonElement>('.decision-close')?.focus();
+      return;
+    }
+    if (event.target instanceof HTMLInputElement || event.shiftKey) return;
+    const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.decision-row'));
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const index = rows.indexOf(event.target as HTMLButtonElement);
+      const next = event.key === 'ArrowDown' ? index + 1 : index <= 0 ? rows.length - 1 : index - 1;
+      rows[next % rows.length]?.focus();
+    } else if (/^[1-4]$/.test(event.key) && !event.repeat) {
+      event.preventDefault();
+      rows[Number(event.key) - 1]?.click();
+    }
+  }
+
+  return <section ref={panel} className="composer-decision" aria-labelledby={heading} data-message-id={question.id}
+    data-expanded={expanded} aria-busy={sending} tabIndex={0} onKeyDown={keys}>
+    <header>
+      <h2 id={heading} aria-live="polite">{current.prompt}</h2>
+      {expanded && multiple && <div className="decision-pages">
+        <button type="button" disabled={!page || disabled} aria-label={ru ? 'Назад' : 'Previous question'} onClick={() => move(page - 1)}><ChevronLeft size={14}/></button>
+        <span>{page + 1} {ru ? 'из' : 'of'} {pages.length}</span>
+        <button type="button" disabled={page === pages.length - 1 || disabled} aria-label={ru ? 'Далее' : 'Next question'} onClick={() => move(page + 1)}><ChevronRight size={14}/></button>
+      </div>}
+      <button type="button" className="decision-close" aria-label={expanded ? later : reopen} title={expanded ? later : reopen}
+        aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? <X size={17}/> : <ChevronDown size={17}/>}
+      </button>
     </header>
-    <div id={choices} hidden={!expanded}>
-      <RadioGroup className="composer-decision-options" aria-labelledby={heading} disabled={disabled}
-        value={selected} onValueChange={setSelected}>
-        {question.options.map((option, index) => {
-          const label = `${choices}-option-${index}`;
-          const recommended = index === question.recommendation;
-          return <Radio.Root key={index} value={index} className="composer-decision-option"
-            aria-labelledby={recommended ? `${label} ${label}-badge` : label}
-            aria-describedby={option.detail ? `${label}-detail` : undefined} aria-keyshortcuts={String(index + 1)}>
-            <span className="composer-decision-label">
-              <span id={label}>{option.label}</span>
-              {recommended && <Badge id={`${label}-badge`} size="sm">Recommended</Badge>}
-              {option.detail && <span className="composer-decision-detail" id={`${label}-detail`}>{option.detail}</span>}
-            </span>
-            <kbd aria-hidden="true">{index + 1}</kbd>
-            <span className="composer-decision-radio" aria-hidden="true"><Radio.Indicator /></span>
-          </Radio.Root>;
-        })}
-      </RadioGroup>
-      <footer className="composer-decision-actions">
-        <Button type="button" size="sm" variant="ghost" onClick={onWrite} disabled={disabled}>
-          <Pencil size={14} aria-hidden="true" />Write my own answer
-        </Button>
-        {question.can_skip && <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onChoose('skip')}>
-          Use a default
-        </Button>}
-        <Button className="composer-decision-send" type="button" size="sm" loading={sending}
-          disabled={disabled || selected === null} onClick={() => { if (selected !== null) onChoose(selected); }}>
-          {sending ? 'Sending…' : 'Send choice'}<ArrowRight size={14} aria-hidden="true" />
-        </Button>
+    {expanded && <>
+      {current.options.map((option, index) => <button key={page + '-' + index} type="button" className="decision-row"
+        aria-keyshortcuts={String(index + 1)} disabled={disabled} data-selected={answer === index || undefined}
+        title={option.detail} aria-describedby={option.detail ? heading + '-' + index : undefined} onClick={() => respond(index)}>
+        <kbd aria-hidden="true">{index + 1}</kbd>
+        <span>{option.label}</span>
+        <ArrowRight size={16} aria-hidden="true"/>
+        {option.detail && <span hidden id={heading + '-' + index}>{option.detail}</span>}
+      </button>)}
+      <footer>
+        <label><span><Pencil size={14} aria-hidden="true"/></span>
+          <input aria-label={other} placeholder={other} disabled={disabled} value={draft}
+            onChange={event => {
+              setDrafts({ ...drafts, [page]: event.currentTarget.value });
+              const updated = { ...answers };
+              delete updated[page];
+              setAnswers(updated);
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                if (!event.nativeEvent.isComposing && !event.repeat) respond(draft);
+              }
+            }}/>
+        </label>
+        {draft.trim() ? <Button type="button" size="sm" disabled={disabled} onClick={() => respond(draft)}>
+          {multiple && pages.some((_, i) => i !== page && answers[i] === undefined) ? (ru ? 'Далее' : 'Continue') : (ru ? 'Отправить' : 'Send')} <ArrowRight size={14}/>
+        </Button> : !multiple && question.can_skip && <Button type="button" size="sm" variant="secondary" disabled={disabled}
+          title={ru ? 'Использовать обратимый вариант по умолчанию' : 'Use a reversible default'}
+          onClick={() => onChoose('skip')}>{ru ? 'Пропустить' : 'Skip'}</Button>}
       </footer>
-    </div>
+    </>}
   </section>;
 }
