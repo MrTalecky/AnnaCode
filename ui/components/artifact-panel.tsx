@@ -1,6 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { AppWindow, BadgeCheck, Braces, ChevronRight, Code2, Copy, Download, Ellipsis, ExternalLink, Eye, File, FileText, FolderOpen, Image as ImageIcon, Maximize2, MessageSquare, Minimize2, RefreshCw, SlidersHorizontal, Table2, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { copyText, exportArtifact, installArtifactApp, liveBrowserAvailable, openArtifact, openArtifactInEditor, previewArtifact, revealArtifact, type Artifact, type ArtifactPreview } from '../desktop';
 import { folderName } from '../sessions';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
@@ -8,6 +8,7 @@ import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 import { MarkdownReply } from './markdown-reply';
 import { EditableDocumentView } from './editable-document';
+import { highlightDiffLine } from './highlighted-code';
 import { InteractiveArtifact } from './interactive-artifact';
 import { ArtifactPdfPreview } from './project-preview';
 
@@ -119,6 +120,14 @@ export function ArtifactCard({ file, onPreview, compact = false, gallery = false
   </div>;
 }
 
+function HtmlSource({ content }: { content: string }) {
+  // Avoid blocking the UI on bundled, minified applications.
+  const markup = useMemo(() => content.length <= 100_000 ? highlightDiffLine(content, 'artifact.html') : undefined, [content]);
+  return <div className="artifact-preview-body artifact-source" tabIndex={0} role="region" aria-label="HTML source">
+    <pre>{markup ? <code dangerouslySetInnerHTML={{ __html: markup }} /> : <code>{content}</code>}</pre>
+  </div>;
+}
+
 export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onClose, onRefine, onHandoff }: {
   file: Artifact;
   updates?: number;
@@ -149,10 +158,10 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
     : extension === 'pptx' ? [['keynote', 'Keynote'], ['powerpoint', 'PowerPoint']]
     : extension === 'docx' ? [['pages', 'Pages'], ['word', 'Word']] : [];
 
-  const html = preview?.kind === 'text' && (preview.format === 'html' || preview.format === 'htm');
+  const html = preview?.kind === 'interactive_app' || (preview?.kind === 'text' && (preview.format === 'html' || preview.format === 'htm'));
   const editable = preview?.kind === 'editable_document' ? preview.document : undefined;
   const copyable = editable ? [`# ${editable.title}`, ...editable.sections.map(section => `## ${section.heading}\n\n${section.body}`)].join('\n\n')
-    : preview?.kind === 'text' ? preview.content
+    : preview?.kind === 'text' || preview?.kind === 'interactive_app' ? preview.content
     : preview?.kind === 'pdf' ? preview.text || undefined
     : preview?.kind === 'document' ? preview.paragraphs.map(paragraph => paragraph.text).join('\n\n') : undefined;
 
@@ -240,16 +249,20 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
   const saveLabel = editable ? 'Download Markdown' : 'Save a copy';
 
   return <aside ref={panel} hidden={!visible} tabIndex={-1} aria-label="Artifact preview" className="changes-panel artifact-panel tab-reveal" data-expanded={expanded || undefined}>
-    <header className="changes-heading artifact-heading">
+    <header className="changes-heading artifact-heading" data-web={html || undefined}>
       <div className="artifact-heading-title"><h2 title={path}>{editable?.title ?? name}</h2><small>{detail}{extension && ` · ${extension.toUpperCase()}`}</small></div>
       {html && <AnimatedChoices label="HTML view" value={mode} onChange={setMode}
         choices={[{ value: 'preview', label: 'Preview', icon: <Eye size={16} /> },
           { value: 'source', label: 'Source', icon: <Code2 size={16} /> }]} />}
+      {html && mode === 'preview' && <Button size="sm" variant="ghost" title="Reload preview" aria-label="Reload preview"
+        onClick={reload}><RefreshCw size={15} /></Button>}
       {copyable !== undefined && <Button size="sm" variant="secondary" title={html ? 'Copy HTML' : 'Copy document'}
         aria-label={html ? 'Copy HTML' : 'Copy document'} onClick={() => action(async () => {
           await copyText(copyable);
           setCopied(true);
         })}>{copied ? <BadgeCheck size={16} /> : <Copy size={16} />}<span>{copied ? 'Copied' : 'Copy'}</span></Button>}
+      {html && <Button size="sm" className="artifact-export" title="Save a copy as HTML" aria-label="Export HTML"
+        disabled={saveState === 'saving'} onClick={() => void saveCopy()}><Download size={15} /><span>Export</span></Button>}
       {copied && <span className="artifact-announcement" role="status">Copied to clipboard</span>}
       {preview?.kind === 'interactive_app' && <Button size="sm" variant="ghost" title="Refine in chat"
         aria-label="Refine in chat" onClick={() => onRefine(file)}><MessageSquare size={16} /></Button>}
@@ -316,7 +329,6 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
     {!preview ? null
       : preview.kind === 'unavailable' ? <p className="subtle preview-message">{preview.message}</p>
       : preview.kind === 'table' ? <TablePreview key={loadedRevision} {...preview} />
-      : preview.kind === 'interactive_app' ? <InteractiveArtifact key={loadedRevision} html={preview.content} visible={visible} />
       : preview.kind === 'pdf' ? <ArtifactPdfPreview data={preview.data} />
       : preview.kind === 'media' ? <MediaPreview mediaType={preview.media_type} data={preview.data} name={name} />
       : preview.kind === 'editable_document' ? <EditableDocumentView file={file} document={preview.document} readOnly={preview.read_only}
@@ -331,11 +343,11 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
       </div>
       : html ? <>
         <div className="artifact-canvas" hidden={mode === 'source'}>
-          <DesignPreview key={loadedRevision} file={file} html={preview.content} onRefine={onRefine} onHandoff={onHandoff} />
+          {preview.kind === 'interactive_app'
+            ? <InteractiveArtifact key={loadedRevision} html={preview.content} visible={visible} />
+            : <DesignPreview key={loadedRevision} file={file} html={preview.content} onRefine={onRefine} onHandoff={onHandoff} />}
         </div>
-        {mode === 'source' && <div className="artifact-preview-body artifact-source" tabIndex={0} role="region" aria-label="HTML source">
-          <pre><code>{preview.content}</code></pre>
-        </div>}
+        {mode === 'source' && <HtmlSource content={preview.content} />}
       </> : preview.format === 'md' || preview.format === 'txt' ? <div className="artifact-preview-body document-preview">
         <article className="document-page" aria-label={name}>
           {preview.format === 'md' ? <MarkdownReply text={preview.content} /> : <p>{preview.content}</p>}

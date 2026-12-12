@@ -549,6 +549,12 @@ try {
         };
         for (const theme of ['light','dark']) {
           await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+          await panel.getByRole('button',{name:'Source',exact:true}).click();
+          const source = panel.getByRole('region',{name:'HTML source'});
+          assert.equal(await source.textContent(),'<button>Count</button>');
+          assert.equal(await source.locator('button').count(),0);
+          await panel.getByRole('button',{name:'Preview',exact:true}).click();
+          await source.waitFor({state:'hidden'});
           const dialog = await install();
           await dialog.getByText(/runs offline/).waitFor();
           assert.equal(await dialog.getByRole('button',{name:'Cancel'}).evaluate(el => el === document.activeElement),true);
