@@ -1058,6 +1058,7 @@ impl AppState {
     }
 
     fn clear_session_files(&self, session_id: &str) -> Result<(), String> {
+        optimization_pilot::clear_policy(self, session_id)?;
         self.project_processes.forget_session(session_id)?;
         if let Some(reviews) = self.reviews(session_id) {
             reviews.clear()?;
@@ -2030,6 +2031,8 @@ fn main() {
             create_project,
             create_code_worktree,
             session_catalog,
+            optimization_pilot::optimization_status,
+            optimization_pilot::revert_optimization,
             optimization_pilot::optimization_pilot_report,
             optimization_pilot::run_optimization_pilot,
             optimization_pilot::apply_optimization_pilot,

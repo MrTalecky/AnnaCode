@@ -3638,3 +3638,22 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .turn-changes .turn-changes-path { display: flex; align-items: baseline; overflow-wrap: anywhere; white-space: normal; text-align: start; }
 .turn-changes-path > span { flex: 0 1 auto; max-width: 48%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .turn-changes-files li button { height: auto; padding-block: 6px; }
+
+.optimization-card { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.optimization-scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.optimization-scores > div { display: grid; gap: 5px; }
+.optimization-scores span, .optimization-info, .optimization-consent p { font-size: var(--text-sm); color: var(--text-secondary); }
+.optimization-scores strong { font-weight: 550; font-size: 15px; }
+.optimization-scores > div > div { display: flex; gap: 3px; }
+.optimization-scores i { flex: 1; background: var(--border); height: 5px; border-radius: 4px; }
+.optimization-scores i[data-ok=true] { background: var(--text-secondary); }
+.optimization-scores > div:last-child i[data-ok=true] { background: var(--accent); }
+.optimization-active { border-radius: var(--radius-control); padding: var(--space-3); background: color-mix(in oklab, var(--accent) 6%, transparent); }
+.optimization-active p { white-space: pre-wrap; font-size: var(--text-sm); max-height: 10rem; overflow: auto; }
+.optimization-history { background: transparent; color: inherit; border: 0; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; flex-wrap: wrap; width: 100%; padding: 9px; font-size: var(--text-sm); }
+.optimization-history:hover, .optimization-history[aria-pressed=true] { background: color-mix(in oklab, var(--accent) 10%, transparent); }
+.optimization-consent { min-width: 0; overflow-wrap: anywhere; }
+.optimization-consent label { display: flex; gap: 8px; align-items: center; cursor: pointer; min-height: 32px; }
+.optimization-consent pre { max-height: 26vh; overflow: auto; white-space: pre-wrap; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-control); font: inherit; font-size: var(--text-sm); }
+.optimization-confirm-actions { flex-wrap: wrap; }
+@container (max-width: 280px) { .optimization-scores { grid-template-columns: 1fr; } }

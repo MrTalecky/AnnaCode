@@ -30,7 +30,7 @@ done
 
 [ "$(uname -s)" = Darwin ] || fail 'The desktop installer requires macOS.'
 xcode-select -p >/dev/null 2>&1 || fail 'Install Xcode Command Line Tools with xcode-select --install.'
-for tool in git node npm rustc cargo cmake; do
+for tool in git node npm rustc cargo cmake uv; do
   command -v "$tool" >/dev/null 2>&1 || fail "Missing $tool. See the macOS prerequisites in README.md."
 done
 node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 12) ? 0 : 1)' \

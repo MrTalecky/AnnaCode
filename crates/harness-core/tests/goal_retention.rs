@@ -20,7 +20,11 @@ impl Host for Trace {
 #[ignore = "requires an authorized OpenRouter evaluation profile"]
 async fn luna_goal_retention_baseline() {
     let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap_or_else(|_| "openai/gpt-6-luna".into());
-    let provider = OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+    let endpoint = std::env::var("ANNACODE_EVAL_PORT").ok()
+        .and_then(|port| port.parse::<u16>().ok())
+        .map(|port| format!("http://127.0.0.1:{port}/v1"))
+        .unwrap_or_else(|| "https://openrouter.ai/api/v1".to_string());
+    let provider = OpenAiProvider::new(&endpoint, &model)
         .unwrap()
         .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
         .unwrap();

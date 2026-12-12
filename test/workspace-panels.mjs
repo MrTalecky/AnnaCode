@@ -149,7 +149,11 @@ try {
           if(command==='background_updates')return window.fixtureScheduledJob ? [window.fixtureScheduledJob] : [];
           if(command==='ack_background') { window.fixtureScheduledJob = undefined; return {}; }
           if(command==='optimization_pilot_report') return window.latestOptimization ?? optimizationReport;
+          if(command==='optimization_status') return { available:true, active:window.activePolicy,
+            history: window.latestOptimization ? [window.latestOptimization, {...optimizationReport,run_id:'run-older'}] : [] };
+          if(command==='revert_optimization') {window.activePolicy=undefined;window.reverted=args;return;}
           if(command==='run_optimization_pilot') {
+            window.runApproval=args;
             return new Promise(resolve => {
               window.finishOptimization = () => resolve(window.latestOptimization = {
                 ...optimizationReport, run_id:'run-fixture',
@@ -157,7 +161,7 @@ try {
               });
             });
           }
-          if(command==='apply_optimization_pilot') { window.appliedOptimization = args; return; }
+          if(command==='apply_optimization_pilot') { window.appliedOptimization = args; window.activePolicy=optimizationReport.gepa.candidate_policy; return; }
           if(command==='session_catalog')return {projects:[],deleted:[],questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'),worktrees:{[chatId]:'/tmp/worktree'}};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
@@ -940,13 +944,24 @@ try {
       await optimization.getByText(optimizationReport.gepa.seed_policy, {exact:true}).waitFor();
       await optimization.getByText(optimizationReport.gepa.candidate_policy, {exact:true}).waitFor();
       await optimization.getByRole('button', {name:'Repeat test on Luna'}).click();
+      const paid = page.getByRole('dialog',{name:'Run a paid experiment?'});
+      await paid.getByText(/96 requests/).waitFor();
+      assert.equal(await page.evaluate(()=>window.runApproval), undefined);
+      await paid.getByRole('button',{name:'Cancel'}).click();
+      await optimization.getByRole('button', {name:'Repeat test on Luna'}).click();
+      await paid.getByRole('button',{name:'Start paid run'}).click();
       await optimization.getByRole('button', {name:'Running on Luna…'}).waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.runApproval),{confirmed:true,events:[]});
       assert.equal(await page.evaluate(() => window.appliedOptimization), undefined);
       await page.evaluate(() => window.finishOptimization());
       await optimization.getByText('Latest run', {exact:false}).waitFor();
       await optimization.getByText('HALO analysis', {exact:true}).click();
       await optimization.getByText('Fresh synthetic trace analysis', {exact:true}).waitFor();
       const reviewOptimization = optimization.getByRole('button', {name:'Review and apply to this chat'});
+      await optimization.getByText('Run history').click();
+      await optimization.getByRole('button',{name:/run-older/}).click();
+      assert.equal(await reviewOptimization.count(),0);
+      await optimization.getByRole('button',{name:/run-fixture/}).click();
       await reviewOptimization.click();
       const applyDialog = page.getByRole('dialog', {name:'Apply this instruction?'});
       await applyDialog.getByRole('button', {name:'Cancel', exact:true}).click();
@@ -955,6 +970,9 @@ try {
       await applyDialog.getByRole('button', {name:'Apply to this Code chat'}).click();
       await optimization.getByText('Applied to this Code chat.', {exact:true}).waitFor();
       assert.deepEqual(await page.evaluate(() => window.appliedOptimization), {sessionId:chatId,runId:'run-fixture'});
+      await optimization.getByRole('button',{name:'Use default instruction'}).click();
+      await reviewOptimization.waitFor();
+      assert.equal(await page.evaluate(()=>window.reverted.reset),true);
       await settings.getByRole('button', {name:'Close dialog'}).click();
       await optimization.waitFor({state:'hidden'});
       await page.evaluate(value => sessionStorage.setItem('fixture/workbench-restore', value),savedWorkbench);
@@ -2359,19 +2377,21 @@ try {
       const audit=alpha.getByRole('region',{name:'Task check result'});
       await audit.waitFor();
       assert.equal(await audit.getAttribute('data-tone'), 'issue');
-      await audit.getByText('Check failed', {exact:true}).waitFor();
+      await audit.getByText('Есть ошибки', {exact:true}).waitFor();
       await audit.getByText('Есть изменения за пределами разрешённых файлов.', {exact:true}).waitFor();
-      await audit.getByText('Task check',{exact:true}).click();
-      await audit.getByText('Outside scope · outside.txt',{exact:true}).waitFor();
-      await audit.getByText('Ran successfully · npm test',{exact:true}).waitFor();
-      await audit.getByText('Passed · City search shows weather',{exact:true}).waitFor();
-      assert.equal(await audit.getByText('Failed · City search shows weather',{exact:true}).count(),0);
+      await audit.getByText('Проверка задачи',{exact:true}).click();
+      await audit.getByText('Вне области · outside.txt',{exact:true}).waitFor();
+      await audit.getByText('Успешно · npm test',{exact:true}).waitFor();
+      await audit.getByText('Пройдено · City search shows weather',{exact:true}).waitFor();
+      assert.equal(await audit.getByText('Ошибка · City search shows weather',{exact:true}).count(),0);
       const artifactAudit = beta.getByRole('region',{name:'Task check result'});
-      await artifactAudit.getByText('Artifact checks passed',{exact:true}).waitFor();
-      await artifactAudit.getByText('Artifact verification passed.',{exact:true}).waitFor();
-      assert.equal(await artifactAudit.getAttribute('data-tone'), 'confirmed');
-      await audit.getByRole('button',{name:'Turn off',exact:true}).click();
-      assert.equal(await audit.getByRole('button',{name:'Keep checks on'}).count(),0);
+      await artifactAudit.getByText('Partially verified',{exact:true}).waitFor();
+      await artifactAudit.getByText('Some checks passed. The rest are unverified.',{exact:true}).waitFor();
+      assert.equal(await artifactAudit.getAttribute('data-tone'), 'neutral');
+      await audit.getByRole('button',{name:'Подготовить запрос на проверку'}).click();
+      await audit.getByText('Добавлено в черновик').waitFor();
+      await audit.getByRole('button',{name:'Отключить',exact:true}).click();
+      assert.equal(await audit.getByRole('button',{name:'Оставить включёнными'}).count(),0);
       assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('agent-harness/workspace-preferences/v1')).codeAudit),'off');
 
 

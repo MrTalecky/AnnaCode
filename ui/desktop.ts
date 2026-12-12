@@ -715,7 +715,8 @@ export type OptimizationReport = {
   schema_version: number;
   model: string;
   run_id?: string | null;
-  halo: { synthetic_traces: number; confirmed_issues?: number | null; cost_usd?: string | null; analysis?: string | null };
+  completed_at?: number; requests?: number; cost_usd?: number | null;
+  halo: { chat_events?: number; synthetic_traces: number; confirmed_issues?: number | null; cost_usd?: string | null; analysis?: string | null };
   gepa: {
     seed_policy: string;
     candidate_policy: string;
@@ -727,8 +728,15 @@ export function loadOptimizationPilot() {
   return invoke<OptimizationReport>('optimization_pilot_report');
 }
 
-export function runOptimizationPilot() {
-  return invoke<OptimizationReport>('run_optimization_pilot');
+export type PilotStatus = { available: boolean; active?: string; previous?: string; history: OptimizationReport[] };
+export function optimizationStatus(sessionId: string) {
+  return invoke<PilotStatus>('optimization_status', {sessionId});
+}
+export function revertOptimization(sessionId: string, expected: string, reset: boolean) {
+  return invoke<void>('revert_optimization', {sessionId, expected, reset});
+}
+export function runOptimizationPilot(events: string[]) {
+  return invoke<OptimizationReport>('run_optimization_pilot', { confirmed: true, events });
 }
 
 export function applyOptimizationPilot(sessionId: string, runId: string) {

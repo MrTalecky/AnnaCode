@@ -217,7 +217,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       break;
     case 'assistant':
       content = <><AssistantPreferences preferences={preferences} onPreferences={onPreferences} />
-        <SettingRow title="Check completed Code tasks" description="Review local file changes and recorded verification commands after a task.">
+        <SettingRow title="Check completed Code tasks" description="Blastcheck compares local file changes with your scope and checks recorded test results.">
           <Switch aria-label="Check completed Code tasks" checked={preferences.codeAudit !== 'off'}
             onCheckedChange={enabled => onPreferences({ codeAudit: enabled ? 'on' : 'off' })} />
         </SettingRow>
@@ -282,7 +282,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
           <Switch aria-label="Session insights" checked={preferences.sessionInsights !== false}
             onCheckedChange={sessionInsights => onPreferences({ sessionInsights })} />
         </SettingRow>
-        {tab && !incognito && <OptimizationPanel key={chat.id} sessionId={chat.id}
+        {tab && !incognito && <OptimizationPanel entries={chat.entries} key={chat.id} sessionId={chat.id}
           canApply={chat.mode === 'code' && !!chat.folder && !chat.archived} />}
       </>;
       break;

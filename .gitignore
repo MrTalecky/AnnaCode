@@ -6,3 +6,4 @@
 .env.*
 
 /dist/
+/src-tauri/resources/optimization/runtime.tar.gz
