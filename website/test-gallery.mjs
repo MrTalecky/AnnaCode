@@ -1,3 +1,4 @@
+import { scenarios } from './scenes.js';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 
@@ -35,7 +36,7 @@ for (const engine of [chromium, webkit]) {
           }
         }
       }
-      assert.equal(paths.size, 32);
+      assert.equal(paths.size, scenarios.length * 2);
       await page.locator('.screen').click();
       await viewer.waitFor();
       await decode(viewer.locator('.shot'));

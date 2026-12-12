@@ -175,6 +175,7 @@ details[open] summary svg { transform: rotate(180deg); }
   .capability-list { gap: 2rem; }
   .showcase > .tool:nth-child(2) { right: calc(100% + .6rem); }
   .showcase > .tool:last-child { left: calc(100% + .6rem); }
+  .categories button { padding-inline: .72rem; }
 }
 @media (max-width: 760px) {
   :root { --screen: 92vw; }
@@ -186,7 +187,8 @@ details[open] summary svg { transform: rotate(180deg); }
   .hero { padding: 2.55rem 0; }
   .hero p { max-width: 30rem; font-size: 1rem; }
   .gallery-toolbar { margin-bottom: .8rem; }
-  .categories button { padding: 0 .66rem; font-size: .83rem; }
+  .categories button { padding: 0 .57rem; font-size: .83rem; }
+  .categories svg { display: none; }
   .showcase { padding: .28rem; border-radius: 1rem; }
   .screen { border-radius: .76rem; }
   .showcase > .tool { display: none; }
@@ -212,8 +214,8 @@ details[open] summary svg { transform: rotate(180deg); }
   .release-note { font-size: .75rem; }
   .gallery-toolbar { gap: .4rem; }
   .categories { flex: 1; justify-content: space-between; padding: .16rem; }
-  .categories button { font-size: clamp(.72rem, 3.26vw, .88rem); padding-inline: 1.7vw; gap: 0; }
-  .categories svg, .utilities .tool:last-child, .scene-nav span svg { display: none; }
+  .categories button { font-size: clamp(.72rem, 3.05vw, .88rem); padding-inline: 1.12vw; gap: 0; }
+  .utilities .tool:last-child, .scene-nav span svg { display: none; }
   .utilities { padding: .16rem; }
   .scene-nav { gap: .65rem; }
   .scene-nav span { text-shadow: 0 0 10px white; font-size: .76rem; }
@@ -231,7 +233,8 @@ details[open] summary svg { transform: rotate(180deg); }
 }
 @media (max-width: 360px) {
   .tour, .download-button { padding-inline: .71rem; font-size: .8rem; }
-  .categories button { padding-inline: 1.35vw; }
+  .categories button { padding-inline: .85vw; }
+  .scene-nav span { font-size: .69rem; }
   .nav-links { display: none; }
 }
 @media (max-height: 500px) and (orientation: landscape) {

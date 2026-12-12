@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUpRight, Braces, ChevronLeft, ChevronRight, Moon, Sun,
-  Maximize2, Palette, AppWindow, ChartLine, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react';
+  Maximize2, Settings2, Palette, AppWindow, ChartLine, Pause, Play, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { scenarios } from './scenes.js';
-import { repository } from './site.js';
+import { repository, galleryVersion } from './site.js';
 
 const groups = [
-  ['Code', Braces], ['Design', Palette], ['Apps & chat', AppWindow], ['Visuals', ChartLine],
+  ['Code', Braces], ['Design', Palette], ['Apps & chat', AppWindow], ['Visuals', ChartLine], ['Setup', Settings2],
 ];
 const count = scenarios.length;
 const indexOf = id => scenarios.findIndex(item => item.id === id);
-const image = (view, dark) => '/images/v017-' + view.id + (dark ? '-dark' : '-light');
+const image = (view, dark) => '/images/' + (view.version || 'v017') + '-' + view.id + (dark ? '-dark' : '-light');
 const number = n => String(n).padStart(2, '0');
 
 // Keep the previous frame visible while the next screenshot loads.
@@ -242,8 +242,8 @@ export function Workspace({ current, choose, mode, openViewer, closeViewer, dark
       <span aria-live="polite">{view.caption}</span>
       <a href={image(view, dark) + '-retina.png'}>Full size <ArrowUpRight size={14}/></a>
     </div>
-    <a className="all-shots" href={repository + '/releases/download/v0.1.7/AnnaCode-0.1.7-screenshots.zip'}>
-      <ArrowDownToLine size={15}/> All 32 screenshots <span>PNG · 2880 × 1800</span>
+    <a className="all-shots" href={repository + '/releases/download/v' + galleryVersion + '/AnnaCode-' + galleryVersion + '-screenshots.zip'}>
+      <ArrowDownToLine size={15}/> All {count * 2} screenshots <span>PNG · 2880 × 1800</span>
     </a>
     {mode && <Viewer current={current} choose={choose} dark={dark} theme={theme} close={closeViewer} autoplay={mode === 'tour'}/>}
   </section>;

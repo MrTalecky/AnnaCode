@@ -1,7 +1,8 @@
 export const site = 'https://annacode.dev';
 export const repository = 'https://github.com/MrTalecky/AnnaCode';
-export const previewVersion = '0.1.8';
-export const dmgSha256 = '46ecd49a483f089ebfac070ee483f87b132e484d44c941db921fd66a2963401f';
+export const galleryVersion = '0.1.9';
+export const previewVersion = '0.1.9';
+export const dmgSha256 = 'd64e6b6eb28dce0ea7c64f988823f4347c1fa38c1da025b9f5ac06ce6951dd59';
 export const dmgName = `AnnaCode_${previewVersion}_arm64-local.dmg`;
 export const release = `${repository}/releases/tag/v${previewVersion}`;
 export const dmg = `${repository}/releases/download/v${previewVersion}/${dmgName}`;
