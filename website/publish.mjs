@@ -1,6 +1,6 @@
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { guidePages, render } from '../.website-ssr/server.js';
-import { desktopGuide, release, repository, site } from './site.js';
+import { desktopGuide, previewVersion, release, repository, site } from './site.js';
 
 const root = new URL('../', import.meta.url);
 const file = path => new URL(path, root);
@@ -40,8 +40,24 @@ const docsPages = await Promise.all((await readdir(file('website/docs/src/conten
     const title = source.match(/^title: (.+)$/m)?.[1];
     if (!title) throw new Error('Missing documentation title in ' + name);
     const slug = name.slice(0, -3);
-    return { title, path: slug === 'index' ? '/docs/' : '/docs/' + slug + '/' };
+    const path = slug === 'index' ? '/docs/' : '/docs/' + slug + '/';
+    const markdown = source.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
+      .replace(/\]\(\/(?!\/)/g, '](' + site + '/');
+    return { title, path, markdown };
   }));
+for (const { title, path, markdown } of docsPages) {
+  const pageFile = file('landing' + path + 'index.html');
+  const html = await readFile(pageFile, 'utf8');
+  const metadata = `<link rel="alternate" type="text/markdown" href="${path}index.md"><link rel="describedby" href="/llms.txt">`;
+  await writeFile(pageFile, html.replace('</head>', metadata + '</head>'));
+  await writeFile(file('landing' + path + 'index.md'), `# ${title}\n\n${markdown}\n`);
+}
+
+const fullDocs = docsPages.map(({ title, path, markdown }) =>
+  `# ${title}\n\nPublished guide: ${site}${path}\n\n${markdown}`
+).join('\n\n---\n\n');
+await writeFile(file('landing/llms-full.txt'), fullDocs + '\n');
+
 const sitemapEntries = ['/', ...[...guidePages, ...docsPages].map(guide => guide.path)].map(path => `  <url><loc>${site}${path}</loc></url>`).join('\n');
 await writeFile(file('landing/sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -53,6 +69,7 @@ await writeFile(file('landing/robots.txt'), `User-agent: *
 Allow: /
 
 Sitemap: ${site}/sitemap.xml
+# Agent documentation: ${site}/llms.txt
 `);
 
 const guideIndex = guidePages.map(({ title, path, description }) => `- [${title}](${site}${path}): ${description}`).join('\n');
@@ -60,13 +77,16 @@ await writeFile(file('landing/llms.txt'), `# AnnaCode
 
 > AnnaCode is a free, MIT-licensed macOS app for a Claude Code-style workflow with compatible local and cloud models. Cloud providers may charge for API usage.
 
-AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoints, Ollama and LM Studio. Code mode needs tool calling. The workspace includes side-by-side sessions, Git worktrees, Plan mode, diffs and approvals, Live Preview, shared project context and memory, skills, supported Claude Code-style plugins, and MCP. Blastcheck compares declared file scope and current check results locally. GEPA and HALO are optional paid experiments via OpenRouter with a per-run confirmation and a separate per-chat approval. On request, a built-in independent reviewer checks the result against the original task and available evidence. Design supports sketching, a free canvas and visual HTML editing. Chats support interactive apps, diagrams, charts, OHLC candles and dashboards with shared filters.
+The guides describe the published Apple Silicon preview ${previewVersion}. Some models and endpoints support text only. Code requires tool calling, image attachments require a vision-capable model, and MCP tools depend on locally configured connectors and permissions.
+
+For a specific task, open the relevant Markdown guide below. Use the complete text bundle when several sections are needed. Check the release notes before describing functionality from a newer source checkout.
 
 ## Product and guides
 
 - [AnnaCode](${site}/): Product overview and workspace screenshots.
 ${guideIndex}
-${docsPages.map(({ title, path }) => `- [${title}](${site}${path})`).join('\n')}
+- [Complete documentation as text](${site}/llms-full.txt): All published guides in one file.
+${docsPages.map(({ title, path }) => `- [${title}](${site}${path}index.md)`).join('\n')}
 - [Desktop guide](${desktopGuide}): Projects, skills, MCP, browser, artifacts, and approval behavior.
 
 ## Source and releases

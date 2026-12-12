@@ -2,27 +2,30 @@
 
 > AnnaCode is a free, MIT-licensed macOS app for a Claude Code-style workflow with compatible local and cloud models. Cloud providers may charge for API usage.
 
-AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoints, Ollama and LM Studio. Code mode needs tool calling. The workspace includes side-by-side sessions, Git worktrees, Plan mode, diffs and approvals, Live Preview, shared project context and memory, skills, supported Claude Code-style plugins, and MCP. Blastcheck compares declared file scope and current check results locally. GEPA and HALO are optional paid experiments via OpenRouter with a per-run confirmation and a separate per-chat approval. On request, a built-in independent reviewer checks the result against the original task and available evidence. Design supports sketching, a free canvas and visual HTML editing. Chats support interactive apps, diagrams, charts, OHLC candles and dashboards with shared filters.
+The guides describe the published Apple Silicon preview 0.1.10. Some models and endpoints support text only. Code requires tool calling, image attachments require a vision-capable model, and MCP tools depend on locally configured connectors and permissions.
+
+For a specific task, open the relevant Markdown guide below. Use the complete text bundle when several sections are needed. Check the release notes before describing functionality from a newer source checkout.
 
 ## Product and guides
 
 - [AnnaCode](https://annacode.dev/): Product overview and workspace screenshots.
 - [Privacy and anonymous statistics](https://annacode.dev/privacy/): What AnnaCode counts, what is excluded, and how to turn statistics off.
 - [Download AnnaCode for macOS](https://annacode.dev/download/): Install the Apple Silicon preview, verify the DMG, or build AnnaCode from source.
-- [Verify Code tasks with Blastcheck](https://annacode.dev/docs/blastcheck/)
-- [Chat, files and context](https://annacode.dev/docs/chat/)
-- [Code, permissions and review](https://annacode.dev/docs/code/)
-- [MCP connectors and permissions](https://annacode.dev/docs/connectors/)
-- [Design, sketches and canvas](https://annacode.dev/docs/design/)
-- [GEPA and HALO experiments](https://annacode.dev/docs/experiments/)
-- [AnnaCode documentation](https://annacode.dev/docs/)
-- [Live Preview and browser scenarios](https://annacode.dev/docs/live-preview/)
-- [Connect models](https://annacode.dev/docs/local-models/)
-- [Parallel sessions and worktrees](https://annacode.dev/docs/parallel-sessions/)
-- [Skills, plugins and local agents](https://annacode.dev/docs/plugins/)
-- [Projects and workspace navigation](https://annacode.dev/docs/projects/)
-- [Appearance, usage and updates](https://annacode.dev/docs/settings/)
-- [Artifacts, apps and visualizations](https://annacode.dev/docs/visuals/)
+- [Complete documentation as text](https://annacode.dev/llms-full.txt): All published guides in one file.
+- [Verify Code tasks with Blastcheck](https://annacode.dev/docs/blastcheck/index.md)
+- [Chat, files and context](https://annacode.dev/docs/chat/index.md)
+- [Code, permissions and review](https://annacode.dev/docs/code/index.md)
+- [MCP connectors and permissions](https://annacode.dev/docs/connectors/index.md)
+- [Design, sketches and canvas](https://annacode.dev/docs/design/index.md)
+- [GEPA and HALO experiments](https://annacode.dev/docs/experiments/index.md)
+- [AnnaCode documentation](https://annacode.dev/docs/index.md)
+- [Live Preview and browser scenarios](https://annacode.dev/docs/live-preview/index.md)
+- [Connect models](https://annacode.dev/docs/local-models/index.md)
+- [Parallel sessions and worktrees](https://annacode.dev/docs/parallel-sessions/index.md)
+- [Skills, plugins and local agents](https://annacode.dev/docs/plugins/index.md)
+- [Projects and workspace navigation](https://annacode.dev/docs/projects/index.md)
+- [Appearance, usage and updates](https://annacode.dev/docs/settings/index.md)
+- [Artifacts, apps and visualizations](https://annacode.dev/docs/visuals/index.md)
 - [Desktop guide](https://github.com/MrTalecky/AnnaCode/blob/main/docs/desktop-guide.md): Projects, skills, MCP, browser, artifacts, and approval behavior.
 
 ## Source and releases

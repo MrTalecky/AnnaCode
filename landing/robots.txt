@@ -2,3 +2,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://annacode.dev/sitemap.xml
+# Agent documentation: https://annacode.dev/llms.txt

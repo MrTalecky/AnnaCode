@@ -7,3 +7,5 @@ For the gallery smoke test, serve the build with `python3 -m http.server 8218 --
 ## Documentation
 
 Edit the Markdown pages under `website/docs/src/content/docs/` and organize them in `website/docs/astro.config.mjs`. Astro Starlight builds the pages and Pagefind index under `/docs/`. Reuse gallery screenshots via root-relative `/images/` URLs. The docs describe the published preview. Label behavior from newer source explicitly.
+
+The site build also publishes `/llms.txt`, `/llms-full.txt` and an `index.md` companion for each Starlight page. The Markdown sources are shared with the HTML guides.
