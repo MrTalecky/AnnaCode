@@ -163,8 +163,6 @@ export function TurnEntries({ code, entries, insights, onSearchFile, render, onP
     const liveUpdate = running && interim && liveTurnPhase(livePhase, trace, interim).label === interim ? newestUpdate : undefined;
     const activities = turn.filter(entry => ['thought', 'trace', 'tool'].includes(entry.kind)
       || (trace && updates.has(entry) && (!running || entry === liveUpdate)));
-    const reviewed = trace?.outcome === 'complete' && trace.steps.some(step => step.kind === 'subagent' && step.verification?.verdict);
-    if (reviewed) activities.push(...turn.filter(entry => entry.kind === 'code-audit'));
     const folded = new Set(activities);
     const steps = activities.flatMap(entry => entry.kind === 'trace' ? entry.steps : []);
     const prompt = turn[0]?.kind === 'user' ? turn[0].text : '';

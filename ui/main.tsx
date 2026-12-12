@@ -2239,6 +2239,11 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                     setPreviewTab({ chatId: chat.id, id: entry.id, focus: true });
                   }} />
                   : entry.kind === 'code-audit' ? <CodeAuditCard key={entry.id} entry={entry}
+                    onFile={chat.folder && !incognito ? path => openProjectLink(chat, path) : undefined}
+                    onDraft={chat.archived || incognito ? undefined : text => {
+                      updateChat(chat.id, current => ({ prompt: [current.prompt.trimEnd(), text].filter(Boolean).join('\n\n') }));
+                      focusSessionInput(chat.id);
+                    }}
                     onChoice={entry.id === firstAudit?.id ? codeAudit => updateWorkspacePreferences({ codeAudit }) : undefined} />
                   : entry.kind === 'artifact' ? <div key={entry.id}>
                     {savedVisual === entry.id && !reduceMotion && <Suspense fallback={null}><div className="artifact-save-motion" inert aria-hidden="true">
