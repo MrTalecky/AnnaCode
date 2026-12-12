@@ -1,0 +1,24 @@
+:root {
+  --sl-color-accent-low: #202f43;
+  --sl-color-accent: #789ccc;
+  --sl-color-accent-high: #c4daf4;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #e8eef5;
+  --sl-color-accent: #345b8b;
+  --sl-color-accent-high: #253e5d;
+  --sl-color-white: #232529;
+  --sl-color-gray-7: #f5f5f3;
+  --sl-color-black: #fbfbfa;
+}
+
+.sl-markdown-content img {
+  border-radius: .6rem;
+  border: 1px solid var(--sl-color-gray-5);
+}
+
+.sl-markdown-content :focus-visible {
+  outline: 2px solid var(--sl-color-text-accent);
+  outline-offset: 3px;
+}

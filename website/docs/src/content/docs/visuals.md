@@ -1,0 +1,25 @@
+---
+title: Artifacts, apps and visualizations
+---
+
+Ask in chat for a document, an interactive HTML app, a chart, a diagram or a dashboard. Open the result beside the conversation and inspect it before sharing or applying changes.
+
+| Artifact | Example prompt |
+| --- | --- |
+| Flow diagram | Draw cache hit, miss, retry and offline fallback paths for a map tile request. |
+| Dashboard | From this CSV, show weekly rides and district totals. Use one district filter for both charts. |
+| Interactive HTML app | Build a studio timer with start, pause and reset controls. |
+| Chart | Compare weekly rides on routes A and B. Label the axes and include the units. |
+
+Use the visual's own controls to select nodes, filter rows or inspect points. For a data task, include the source file and specify the desired units and grouping.
+
+
+[![Flow diagram with node connections](/images/v0110/anna-diagram-dark-preview.webp)](/images/v0110/anna-diagram-dark-retina.png)
+
+[![Interactive studio timer](/images/v0110/anna-apps-light-preview.webp)](/images/v0110/anna-apps-light-retina.png)
+
+## Word documents
+
+Ask for an editable document to open a Docs draft next to the chat. The outline appears first, and the pane updates as the agent saves each section. The final save reopens the file and verifies that the saved sections match. Open **Edit document** to change the title, headings or section text in Markdown, then save. **Download Markdown** exports a portable copy.
+
+Ask for a `.docx` to create a Word document with native titles, headings and paragraphs. Attach a DOCX and request a specific text change to save a revised copy with the document formatting. The result appears in the chat and opens in the right pane. The trace shows the chosen delivery format and the file write.

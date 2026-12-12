@@ -8,3 +8,6 @@
 /dist/
 /.website-build/
 /.website-ssr/
+/website/docs/node_modules/
+/website/docs/.astro/
+/website/docs/dist/

@@ -1,5 +1,3 @@
-import { Blastcheck } from './blastcheck.jsx';
-import { Documentation } from './documentation.jsx';
 import { desktopGuide, dmg, dmgName, dmgSha256, previewVersion, guideLinks, release, repository } from './site.js';
 
 function Install() {
@@ -26,45 +24,6 @@ function Install() {
   </>;
 }
 
-function Models() {
-  return <>
-    <p>AnnaCode runs the same coding workflow with models from Anthropic, OpenAI and providers offering an OpenAI-compatible Chat Completions API. Ollama and LM Studio can serve models on your Mac.</p>
-    <h2>Connect a local model</h2>
-    <ol>
-      <li>Start Ollama or turn on the local server in LM Studio. Make a model with tool calling available if you want to use Code mode.</li>
-      <li>Open <strong>Model settings</strong> in AnnaCode and choose your provider. The default Ollama base URL is <code>http://127.0.0.1:11434/v1</code>. LM Studio defaults to <code>http://127.0.0.1:1234/v1</code>. Use the address shown by your server if it differs.</li>
-      <li>Enter the model ID shown by your server, then select <strong>Test connection</strong>. AnnaCode checks streamed text and tool calling separately. Use Chat only with a text-only model or endpoint.</li>
-    </ol>
-    <h2>Connect a cloud model or gateway</h2>
-    <p>Use the OpenAI or Anthropic preset for their native APIs. For a gateway such as OpenRouter, choose the OpenAI-compatible option and enter the provider's HTTPS base URL, model ID and API key if required. The selected model and provider must both support the features you use.</p>
-    <h2>Where your data goes</h2>
-    <p>AnnaCode saves chats and workspace state on your Mac and stores saved API keys in macOS Keychain. Model requests include your prompt and relevant project context and go to the endpoint you select. Connected tools may use their own services.</p>
-    <p><a href={desktopGuide + '#model-connections'}>Read the full model connection guide</a></p>
-  </>;
-}
-
-function ParallelSessions() {
-  return <>
-    <p>Run two Code sessions with separate conversations and composers. Keep independent agents' edits isolated in Git worktrees and review their diffs before combining changes.</p>
-    <h2>Open two sessions side by side</h2>
-    <ol>
-      <li>Open a Code session and attach a project folder.</li>
-      <li>Choose <strong>Workspace panels → Split-screen…</strong> and select a second Code session. It can belong to a different project.</li>
-      <li>Give each session an independent task. When both agents will edit the same Git repository, create a worktree for each session from the toolbar before sending the first request.</li>
-      <li>Review the proposed changes in the Git panel. For exploration before edits, enable <strong>Plan</strong> to work with read-only tools.</li>
-    </ol>
-    <figure>
-      <img src="/images/v0110/anna-split-light-preview.webp" alt="Two AnnaCode Code sessions side by side, each with its own conversation and composer" width="1440" height="900" decoding="async" />
-    </figure>
-    <h2>Preview and check the result</h2>
-    <p>Ask the agent to start the project's development server on loopback. Review the launch command in the approval, then use <strong>Live Preview</strong> to check desktop and mobile layouts. You can send a selected page element and screenshot back to an image-capable model.</p>
-    <p><a href={desktopGuide + '#live-preview-in-code'}>Read the full Live Preview guide</a></p>
-    <h2>Coordinate work inside a project</h2>
-    <p>The current source can split a request into threads for independent deliverables and schedule recurring tasks from the project chat. Scheduled work runs while AnnaCode is open.</p>
-    <p><a href={desktopGuide + '#sidebar'}>Read the project workspace guide</a></p>
-  </>;
-}
-
 function Privacy() {
   return <>
     <p>AnnaCode measures app activations, app starts, website visits and download clicks to understand product use.</p>
@@ -84,12 +43,8 @@ function Privacy() {
 }
 
 export const guides = [
-  { path: "/docs/blastcheck/", title: "Verify Code tasks with Blastcheck", description: "Declare allowed files, require exact checks, and read the local evidence in an AnnaCode Task check report.", Content: Blastcheck },
-  { path: guideLinks.docs, title: "AnnaCode documentation", description: "Get started with AnnaCode using step-by-step guides, example prompts and screenshots for Chat, Code, Design and plugins.", Content: Documentation },
   { path: '/privacy/', title: 'Privacy and anonymous statistics', description: 'What AnnaCode counts, what is excluded, and how to turn statistics off.', Content: Privacy },
   { path: guideLinks.download, title: 'Download AnnaCode for macOS', description: 'Install the Apple Silicon preview, verify the DMG, or build AnnaCode from source.', Content: Install },
-  { path: guideLinks.models, title: 'Connect local and cloud models', description: 'Set up Ollama, LM Studio, OpenAI, Anthropic, or an OpenAI-compatible provider in AnnaCode.', Content: Models },
-  { path: guideLinks.sessions, title: 'Run AI coding sessions in parallel', description: 'Open two AnnaCode sessions side by side, isolate edits with Git worktrees, and verify changes in Live Preview.', Content: ParallelSessions },
 ];
 
 export function GuidePage({ guide: { title, Content } }) {

@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "desktop": "tauri build --debug --bundles app",
-    "build:site": "vite build --config website/vite.config.js && vite build --config website/vite.config.js --ssr server.jsx && node website/publish.mjs"
+    "build:site": "vite build --config website/vite.config.js && vite build --config website/vite.config.js --ssr server.jsx && npm --prefix website/docs run build && node website/publish.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",

@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { guidePages, render } from '../.website-ssr/server.js';
 import { desktopGuide, release, repository, site } from './site.js';
 
@@ -32,7 +32,17 @@ for (const { path, title, description, html } of guidePages) {
   await writeFile(new URL('index.html', output), page);
 }
 
-const sitemapEntries = ['/', ...guidePages.map(guide => guide.path)].map(path => `  <url><loc>${site}${path}</loc></url>`).join('\n');
+// Starlight is mounted at /docs/ alongside the marketing pages.
+await cp(file('website/docs/dist/'), file('landing/docs/'), { recursive: true });
+const docsPages = await Promise.all((await readdir(file('website/docs/src/content/docs/')))
+  .filter(name => name.endsWith('.md')).map(async name => {
+    const source = await readFile(file('website/docs/src/content/docs/' + name), 'utf8');
+    const title = source.match(/^title: (.+)$/m)?.[1];
+    if (!title) throw new Error('Missing documentation title in ' + name);
+    const slug = name.slice(0, -3);
+    return { title, path: slug === 'index' ? '/docs/' : '/docs/' + slug + '/' };
+  }));
+const sitemapEntries = ['/', ...[...guidePages, ...docsPages].map(guide => guide.path)].map(path => `  <url><loc>${site}${path}</loc></url>`).join('\n');
 await writeFile(file('landing/sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${sitemapEntries}
@@ -56,6 +66,7 @@ AnnaCode supports Anthropic, OpenAI, OpenAI-compatible Chat Completions endpoint
 
 - [AnnaCode](${site}/): Product overview and workspace screenshots.
 ${guideIndex}
+${docsPages.map(({ title, path }) => `- [${title}](${site}${path})`).join('\n')}
 - [Desktop guide](${desktopGuide}): Projects, skills, MCP, browser, artifacts, and approval behavior.
 
 ## Source and releases

@@ -1,0 +1,31 @@
+---
+title: Code, permissions and review
+---
+
+Attach a local repository in Code and select a model that supports tools. For a first task, try:
+
+```text
+Inspect why the search page can show a stale result. Propose a plan first.
+After I approve, make the smallest fix and run the relevant tests.
+```
+
+Open the file tree to inspect sources and use **Changes** to review the working diff. The chat trace records tool activity and command outcomes. Use [Blastcheck](/docs/blastcheck/) to add a file boundary and required checks.
+
+
+[![A split diff for a working change](/images/v0110/anna-code-light-preview.webp)](/images/v0110/anna-code-light-retina.png)
+
+## Plan and decisions
+
+Choose **Bypass permissions** under the composer to approve enabled foreground tools automatically in that conversation. On macOS, a request to open a local folder can use Finder directly. System permissions and connector availability still apply.
+
+A `/background` turn can continue after the app quits. If the worker dies after saving a draft, its replacement verifies the file before continuing. A completed answer or pending question appears once in the originating chat. Automatic recovery stops when the last operation could have produced an unverified external effect.
+
+Turn on **Plan** in a Code session to explore a task with read-only tools. With a project attached, the agent can inspect files. Turn Plan off when you want it to implement changes under the normal approval rules.
+
+A tool-capable model can pause a project task or a Plan turn to ask a question. The question and its options survive a restart. When the model can cite a preference from your messages, the composer can show a suggested reply. Press Tab or **Use suggestion** to insert an editable draft. The agent continues with the message you send. Resolve the question at the original model endpoint before switching endpoints in that session.
+
+## Model budgets
+
+Put `/budget 8` on the first line of a task to allow up to eight model requests. Put the task on the next line. Use `/budget 8 120s` to also set a 120-second window for starting model requests. Supported values are 1–96 requests and 1–86400 seconds.
+
+The budget covers the main agent, subagents, independent review and context summaries within the same turn. When time runs out, requests and tool work already underway can finish. At a budget pause, conversation history retains the task and recorded tool results. Continue with a new message and add a new budget if needed.

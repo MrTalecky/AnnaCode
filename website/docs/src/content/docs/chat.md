@@ -1,0 +1,36 @@
+---
+title: Chat, files and context
+---
+
+Use Cmd+N or Ctrl+N to start a new conversation in the current mode. An empty chat keeps the greeting, project buttons and composer together. Type `/` in the empty composer to pick an editable prompt template. The composer grows with the draft. Stop is available beside the send button while the model is working.
+
+The transcript shows model reasoning, tool actions, and context compaction in separate expandable rows. **Thinking…** starts when the provider sends reasoning and rotates through short labels on longer phases. The response shows **Preparing response…** while waiting for the provider. During an action, the row shows what is running. Completed actions are grouped into summaries such as **Read files, edited files, ran checks**. Expand a row to see its timing, calls, and results. Reasoning text depends on what the selected provider exposes. [OpenAI reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses) · [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)
+
+While the agent is working, send a message to queue it for the next turn. **Send now** passes the first queued message to the active agent. It interrupts model streaming or waits for the current tool action to finish, then applies the follow-up with the completed tool results in context. Outstanding tools from the previous request are skipped. The queue stays available if you stop a response or reopen a conversation. A question from the agent pauses automatic delivery until you answer. Edit and remove messages from the queue above the composer.
+
+Start a tool-enabled turn with `/background <task>` to let AnnaCode work while you are away. Queued turns that start in an inactive chat also use this mode. The agent states its working assumption, can read project files and saves drafts in the chat’s artifacts. Before a consequential action it asks for your decision in the original chat. You can reopen the question, keep the draft or authorize the next step. On macOS a separate worker continues after you quit the app. Reopen the original chat to see its result or answer its question. If the worker itself stops unexpectedly, the chat shows the interruption.
+
+
+Finished answers include **Copy response** and **Repeat request**. Repeat sends the associated prompt and its attachments again using the current conversation and model. GFM tables use lightweight row separators, preserve numeric alignment and highlight rows whose cells are all bold. **Copy table** puts tab-separated values on the clipboard.
+
+Use **+ → Attach files…** in Chat or Code to add up to four files to a message, with or without a project. UTF-8 files include source code, Markdown, CSV and JSON. PNG, JPEG and WebP need a vision-capable model. PDF needs a supported OpenAI or Anthropic model. Text files can be up to 128 KiB and images and PDFs up to 4 MiB each. Draft chips let you remove a file before sending. The app keeps the attachment copy in the local conversation until you delete the conversation. The first successful turn can get a short, descriptive title from the selected model. A title you choose from the chat menu takes priority.
+
+Use the ghost button in a new chat or Cmd+Shift+I / Ctrl+Shift+I to open Incognito. It keeps the conversation and draft in memory until you close it and leaves them out of history and search. Incognito supports text and local dictation in a separate chat without project tools, skills or MCP. Requests still go to the selected model and follow its provider's data policy.
+
+## Context in long conversations
+
+AnnaCode compacts older conversation context automatically when the estimated request exceeds 75% of the model's configured context window. Set the limit in **Models & API keys**, or apply an available limit reported by the model server. The fallback estimate is 8,192 tokens.
+
+The selected model summarizes the earlier goal, decisions, tool findings and unfinished work in a separate request. The active user request and recent conversation stay available alongside the handoff. Expand **Context compacted** in the turn trace to see the summary, the number of messages covered in that step and the estimated token counts. The original conversation still opens in full. If the summary request fails, the agent continues with its previous context. Incognito keeps both the conversation and the handoff in memory.
+
+## Public web search
+
+Public web search is available on a fresh install with a tool-capable model. Automatic search uses Exa MCP and can send the public query to Tavily once if Exa hits a limit, times out, or has a temporary error. Both use their free keyless access. A configured web-search MCP takes precedence in Automatic mode. In **Settings → Models & API keys → Web search**, choose Exa or Brave Search to pin a provider, or Off to disable public search. Brave uses an API key saved in macOS Keychain. Opening a known public page and checking current weather remain available with search off. Expand response activity to see each attempt, matching pages, and opened sources. [Exa MCP](https://exa.ai/mcp) · [Tavily keyless access](https://docs.tavily.com/documentation/keyless)
+
+## Voice dictation
+
+Click the microphone beside Send to dictate directly into the message field. The first click downloads the 190 MB speech model if needed, and macOS requests microphone permission before recording. Words appear as the local Whisper model recognizes them. Click the microphone again to keep the draft, or press Escape to discard the dictation. Sending during dictation waits for the final words. Each recording lasts up to two minutes and stays in memory during processing. [Whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models)
+
+Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
+
+[![A structured answer with a table](/images/v0110/anna-answers-light-preview.webp)](/images/v0110/anna-answers-light-retina.png)
