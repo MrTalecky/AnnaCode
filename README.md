@@ -4,26 +4,62 @@ AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** w
 
 [Download for Mac](https://annacode.dev/download/) · [Model setup](https://annacode.dev/docs/local-models/) · [Parallel sessions](https://annacode.dev/docs/parallel-sessions/) · [Build from source](#from-source)
 
-![AnnaCode Code session with Git diff and test results](docs/images/0.1.6/code-light.webp)
+![AnnaCode code review with a Git diff and test results](docs/images/0.1.7/code-light.webp)
 
 ## See AnnaCode in action
 
-Each screenshot shows the AnnaCode UI with example projects and sample data.
+[Explore the gallery](https://annacode.dev/#workspace) · [Download all 32 PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.7/AnnaCode-0.1.7-screenshots.zip)
 
-| Workflow | Light | Dark |
+These 2880 × 1800 screenshots show AnnaCode 0.1.7 with sample projects and data. The app preview uses a test host for the interactive timer.
+
+### Code
+
+| View | Light | Dark |
 | --- | --- | --- |
-| Code and Git diffs | [Screenshot](docs/images/0.1.6/code-light.webp) | [Screenshot](docs/images/0.1.6/code-dark.webp) |
-| Side-by-side Code sessions | [Screenshot](docs/images/0.1.6/split-light.webp) | [Screenshot](docs/images/0.1.6/split-dark.webp) |
-| Technical answers | [Screenshot](docs/images/0.1.6/chat-light.webp) | [Screenshot](docs/images/0.1.6/chat-dark.webp) |
-| Interactive diagrams | [Screenshot](docs/images/0.1.6/diagram-light.webp) | [Screenshot](docs/images/0.1.6/diagram-dark.webp) |
-| Line charts | [Screenshot](docs/images/0.1.6/chart-light.webp) | [Screenshot](docs/images/0.1.6/chart-dark.webp) |
-| OHLC candlesticks | [Screenshot](docs/images/0.1.6/candles-light.webp) | [Screenshot](docs/images/0.1.6/candles-dark.webp) |
-| Dashboards with shared filters | [Screenshot](docs/images/0.1.6/dashboard-light.webp) | [Screenshot](docs/images/0.1.6/dashboard-dark.webp) |
+| Git diff | [Light](docs/images/0.1.7/code-light.webp) | [Dark](docs/images/0.1.7/code-dark.webp) |
+| Files | [Light](docs/images/0.1.7/tree-light.webp) | [Dark](docs/images/0.1.7/tree-dark.webp) |
+| Panels | [Light](docs/images/0.1.7/panels-light.webp) | [Dark](docs/images/0.1.7/panels-dark.webp) |
+| Split | [Light](docs/images/0.1.7/split-light.webp) | [Dark](docs/images/0.1.7/split-dark.webp) |
+
+### Design
+
+![Six exhibition poster concepts arranged on the Design canvas](docs/images/0.1.7/canvas-dark.webp)
+
+| View | Light | Dark |
+| --- | --- | --- |
+| Canvas | [Light](docs/images/0.1.7/canvas-light.webp) | [Dark](docs/images/0.1.7/canvas-dark.webp) |
+| Editor | [Light](docs/images/0.1.7/design-light.webp) | [Dark](docs/images/0.1.7/design-dark.webp) |
+| Sketch | [Light](docs/images/0.1.7/sketch-light.webp) | [Dark](docs/images/0.1.7/sketch-dark.webp) |
+| System | [Light](docs/images/0.1.7/system-light.webp) | [Dark](docs/images/0.1.7/system-dark.webp) |
+
+### Apps & chat
+
+![Studio timer with a circular countdown next to its chat](docs/images/0.1.7/apps-light.webp)
+
+| View | Light | Dark |
+| --- | --- | --- |
+| Apps | [Light](docs/images/0.1.7/apps-light.webp) | [Dark](docs/images/0.1.7/apps-dark.webp) |
+| Artifacts | [Light](docs/images/0.1.7/artifacts-light.webp) | [Dark](docs/images/0.1.7/artifacts-dark.webp) |
+| Answers | [Light](docs/images/0.1.7/answers-light.webp) | [Dark](docs/images/0.1.7/answers-dark.webp) |
+| Plugins | [Light](docs/images/0.1.7/plugins-light.webp) | [Dark](docs/images/0.1.7/plugins-dark.webp) |
+
+### Data
+
+![Map tile flow diagram with the cache node selected and its connections listed](docs/images/0.1.7/diagram-dark.webp)
+
+| View | Light | Dark |
+| --- | --- | --- |
+| Diagrams | [Light](docs/images/0.1.7/diagram-light.webp) | [Dark](docs/images/0.1.7/diagram-dark.webp) |
+| Dashboard | [Light](docs/images/0.1.7/dashboard-light.webp) | [Dark](docs/images/0.1.7/dashboard-dark.webp) |
+| Charts | [Light](docs/images/0.1.7/chart-light.webp) | [Dark](docs/images/0.1.7/chart-dark.webp) |
+| OHLC | [Light](docs/images/0.1.7/candles-light.webp) | [Dark](docs/images/0.1.7/candles-dark.webp) |
 
 ## What you can do
 
 - **Run coding agents in parallel.** Open independent sessions side by side or delegate tasks to read-only Explorers and Editors. Isolate edits in Git worktrees, inspect diffs, and approve changes. Use Plan mode to explore before editing.
 - **Call an independent review agent.** Ask the built-in reviewer to compare the proposed result with the original task and flag missing criteria or unrelated changes. It uses available evidence such as diffs and test results.
+- **Design on a canvas.** Sketch a page, compare directions, select elements and refine typography. Send changes for an interactive prototype back to chat so the model can update its source.
+- **Open artifacts beside chat.** Review a brief, try an interactive HTML app or inspect the source with the original request still in view.
 - **Explore data in chat.** Create interactive diagrams, line charts, OHLC candlesticks, and dashboards with shared filters.
 - **Build and verify in the browser.** Preview a local site alongside the chat, check mobile and desktop layouts, and send a selected page element to an image-capable model. Save and rerun browser scenarios in your project.
 - **Keep work together in Projects.** Share instructions, reference files and memory across chats. Open documents, code and HTML artifacts next to the conversation. The current source also supports model-coordinated threads and recurring tasks that run while the app is open.
@@ -31,7 +67,7 @@ Each screenshot shows the AnnaCode UI with example projects and sample data.
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.6) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.7) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 
