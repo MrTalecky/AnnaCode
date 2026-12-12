@@ -4,7 +4,7 @@ function Install() {
   return <>
     <p>Download the AnnaCode macOS preview for Apple Silicon, or build the open-source desktop app from GitHub.</p>
     <a className="download-button" href={dmg}>Download for Mac</a>
-    <p>New in {previewVersion} · Browse project previews in Design, search across chats and manage skills and connectors in Plugins. <a href="/#workspace">Explore the updated screens</a>.</p>
+    <p>New in {previewVersion} · Open Settings → Appearance to try Anna, warm Paper or cool Slate. Each works in light and dark mode and follows the same colors across chats, files and Design. <a href="/#workspace">Explore the updated screens</a>.</p>
     <h2>Install the Apple Silicon preview</h2>
     <ol>
       <li>Download the DMG and its SHA-256 checksum from the <a href={release}>preview release</a>. Save both in the same folder and verify the download there.</li>
@@ -52,7 +52,7 @@ function ParallelSessions() {
       <li>Review the proposed changes in the Git panel. For exploration before edits, enable <strong>Plan</strong> to work with read-only tools.</li>
     </ol>
     <figure>
-      <img src="/images/v017-split-light-preview.webp" alt="Two AnnaCode Code sessions side by side, each with its own conversation and composer" width="1440" height="900" decoding="async" />
+      <img src="/images/v0110/anna-split-light-preview.webp" alt="Two AnnaCode Code sessions side by side, each with its own conversation and composer" width="1440" height="900" decoding="async" />
     </figure>
     <h2>Preview and check the result</h2>
     <p>Ask the agent to start the project's development server on loopback. Review the launch command in the approval, then use <strong>Live Preview</strong> to check desktop and mobile layouts. You can send a selected page element and screenshot back to an image-capable model.</p>

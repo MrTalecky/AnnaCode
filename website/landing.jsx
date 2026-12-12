@@ -42,7 +42,7 @@ const highlights = [
   ['Visuals', 'From data to diagrams', 'Follow a request through a system or compare trends in a dashboard.', ['diagram', 'dashboard', 'chart']],
 ];
 
-function Highlight({ story: [name, title, copy, ids], inspect }) {
+function Highlight({ scheme, story: [name, title, copy, ids], inspect }) {
   const [id, select] = useState(ids[0]);
   const view = scenarios.find(scene => scene.id === id);
   return <article className={'story ' + ids[0]}>
@@ -54,7 +54,7 @@ function Highlight({ story: [name, title, copy, ids], inspect }) {
       </button>)}
     </div>
     <button className={'detail crop-' + id} aria-label={'Inspect ' + view.label} onClick={event => inspect(id, event)}>
-      <Frame view={view} dark={name === 'Code'} lazy />
+      <Frame scheme={scheme} view={view} dark={name === 'Code'} lazy />
       <span><ArrowUpRight size={17} aria-hidden="true"/></span>
     </button>
   </article>;
@@ -62,6 +62,7 @@ function Highlight({ story: [name, title, copy, ids], inspect }) {
 
 export function Landing() {
   const [current, setCurrent] = useState(scenarios.findIndex(scene => scene.id === 'canvas'));
+  const [scheme, setScheme] = useState('Anna');
   const [dark, setDark] = useState(false);
   const [mode, setMode] = useState(null);
   const opener = useRef(null);
@@ -101,11 +102,11 @@ export function Landing() {
         </div>
         <div className="release-note"><a href={release}>v{previewVersion}</a> <span>·</span> Apple Silicon preview <span>·</span> <a href={guideLinks.download}>Install guide</a></div>
       </section>
-      <Workspace current={current} choose={choose} mode={mode} openViewer={openViewer} closeViewer={closeViewer} dark={dark} setDark={setDark} />
+      <Workspace scheme={scheme} setScheme={setScheme} current={current} choose={choose} mode={mode} openViewer={openViewer} closeViewer={closeViewer} dark={dark} setDark={setDark} />
       <section id="features" className="wrap highlights" aria-labelledby="features-title">
         <h2 id="features-title">A closer look.</h2>
         <div className="stories">{highlights.map(story =>
-          <Highlight key={story[0]} story={story} inspect={(id, event) => {
+          <Highlight scheme={scheme} key={story[0]} story={story} inspect={(id, event) => {
             setDark(story[0] === 'Code');
             choose(scenarios.findIndex(item => item.id === id)); openViewer(event, 'inspect');
           }}/>

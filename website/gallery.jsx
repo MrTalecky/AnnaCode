@@ -9,12 +9,13 @@ const groups = [
 ];
 const count = scenarios.length;
 const indexOf = id => scenarios.findIndex(item => item.id === id);
-const image = (view, dark) => '/images/' + (view.version || 'v017') + '-' + view.id + (dark ? '-dark' : '-light');
+const schemes = ['Anna', 'Paper', 'Slate'];
+const image = (view, dark, scheme) => '/images/v0110/' + scheme.toLowerCase() + '-' + view.id + (dark ? '-dark' : '-light');
 const number = n => String(n).padStart(2, '0');
 
 // Keep the previous frame visible while the next screenshot loads.
-export function Frame({ view, dark, large = false, lazy = false }) {
-  const path = image(view, dark);
+export function Frame({ view, dark, scheme, large = false, lazy = false }) {
+  const path = image(view, dark, scheme);
   const [last, setLast] = useState(null);
   const ref = useRef(null);
   useEffect(() => {
@@ -37,7 +38,7 @@ export function Frame({ view, dark, large = false, lazy = false }) {
   }, [path, last]);
   return <>
     {last && <img className="underlay" src={last} alt="" draggable="false" />}
-    <img key={path} ref={ref} className="shot" alt={view.alt} draggable="false"
+    <img key={path} ref={ref} className="shot" alt={view.alt + ' · ' + scheme + (dark ? ' dark' : ' light')} draggable="false"
       width="1440" height="900" loading={lazy ? 'lazy' : 'eager'} fetchPriority={lazy ? 'auto' : 'high'}
       src={path + (large ? '-retina.webp' : '-preview.webp')}
       srcSet={large || lazy ? undefined : path + '-mobile.webp 720w, ' + path + '-preview.webp 1440w, ' + path + '-retina.webp 2880w'}
@@ -103,7 +104,7 @@ function usePan(scroller) {
   };
 }
 
-function Viewer({ current, dark, theme, choose, close, autoplay }) {
+function Viewer({ current, dark, theme, scheme, switcher, choose, close, autoplay }) {
   const dialog = useRef(null);
   const scroller = useRef(null);
   const pan = usePan(scroller);
@@ -164,20 +165,21 @@ function Viewer({ current, dark, theme, choose, close, autoplay }) {
     }}>
     <div className="viewer-bar">
       <strong>{view.group} <span>/</span> {view.label}</strong>
+      {switcher}
       <Action icon={playing ? Pause : Play} label={playing ? 'Pause tour' : 'Play tour'} onClick={() => {
         if (!playing && current === count - 1) choose(0);
         setZoom(false); play(!playing);
       }}/>
       {theme}
       <Action icon={zoom ? ZoomOut : ZoomIn} label={zoom ? 'Fit screenshot' : 'Zoom in'} onClick={magnify} />
-      <a className="tool" href={image(view, dark) + '-retina.png'} aria-label="Download PNG" title="Download PNG" download><ArrowDownToLine size={18}/></a>
+      <a className="tool" href={image(view, dark, scheme) + '-retina.png'} aria-label="Download PNG" title="Download PNG" download><ArrowDownToLine size={18}/></a>
       <Action icon={X} label="Close viewer" onClick={close}/>
     </div>
     <div className="viewer-stage">
       <div ref={scroller} className={'viewport' + (zoom ? ' magnified' : '')}>
         <button className="large-shot" aria-label={zoom ? 'Return to fit' : 'Enlarge screenshot'}
           {...(zoom ? pan : swipe)} onClick={magnify}>
-          <Frame view={view} dark={dark} large />
+          <Frame view={view} dark={dark} scheme={scheme} large />
         </button>
       </div>
     </div>
@@ -189,17 +191,21 @@ function Viewer({ current, dark, theme, choose, close, autoplay }) {
     <div className="filmstrip">
       {scenarios.map((item, index) => <button key={item.id} aria-current={index === current} onClick={() => move(index)}
         aria-label={item.group + ' · ' + item.label} title={item.label}>
-        <img src={image(item, dark) + '-mobile.webp'} alt="" />
+        <img src={image(item, dark, scheme) + '-mobile.webp'} alt="" />
       </button>)}
     </div>
   </dialog>;
 }
 
-export function Workspace({ current, choose, mode, openViewer, closeViewer, dark, setDark }) {
+export function Workspace({ current, choose, mode, openViewer, closeViewer, dark, setDark, scheme, setScheme }) {
   const view = scenarios[current];
   const views = scenarios.filter(scene => scene.group === view.group);
   const step = delta => choose(current + delta);
   const swipe = useSwipe(step);
+  const switcher = <div role="group" aria-label="Color scheme" className="scheme-switch">
+    {schemes.map(name => <button key={name} data-scheme={name} aria-pressed={scheme === name}
+      onClick={() => setScheme(name)}><span aria-hidden="true"/>{name}</button>)}
+  </div>;
   const theme = <Action label={dark ? 'Show light theme' : 'Show dark theme'} icon={dark ? Sun : Moon} onClick={() => setDark(!dark)}/>;
   return <section id="workspace" className="workspace" aria-label="Explore the workspace" onKeyDown={event => {
     if (mode || event.altKey || event.metaKey || event.ctrlKey) return;
@@ -220,6 +226,7 @@ export function Workspace({ current, choose, mode, openViewer, closeViewer, dark
           <Icon size={17} aria-hidden="true"/>{group}
         </button>)}
       </div>
+      {switcher}
       <div className="utilities">
         {theme}
         <Action label="Expand screenshot" icon={Maximize2} onClick={event => openViewer(event, 'inspect')} />
@@ -227,24 +234,24 @@ export function Workspace({ current, choose, mode, openViewer, closeViewer, dark
     </div>
     <div className="showcase">
       <button className="screen" {...swipe} aria-label={'Open ' + view.label + ' in viewer'} onClick={event => openViewer(event, 'inspect')}>
-        <Frame view={view} dark={dark} />
+        <Frame view={view} dark={dark} scheme={scheme} />
       </button>
       <Action label="Previous view" icon={ChevronLeft} onClick={() => step(-1)} />
       <Action label="Next view" icon={ChevronRight} onClick={() => step(1)} />
     </div>
     <div className="scene-nav" role="group" aria-label={view.group + ' screens'}>
       {views.map(item => <button key={item.id} onClick={() => choose(indexOf(item.id))} aria-pressed={item === view}>
-        <img src={image(item, dark) + '-mobile.webp'} loading="lazy" alt="" />
+        <img src={image(item, dark, scheme) + '-mobile.webp'} loading="lazy" alt="" />
         <span><item.icon size={16} aria-hidden="true" />{item.label}</span>
       </button>)}
     </div>
     <div className="scene-info">
       <span aria-live="polite">{view.caption}</span>
-      <a href={image(view, dark) + '-retina.png'}>Full size <ArrowUpRight size={14}/></a>
+      <a href={image(view, dark, scheme) + '-retina.png'}>Full size <ArrowUpRight size={14}/></a>
     </div>
     <a className="all-shots" href={repository + '/releases/download/v' + galleryVersion + '/AnnaCode-' + galleryVersion + '-screenshots.zip'}>
-      <ArrowDownToLine size={15}/> All {count * 2} screenshots <span>PNG · 2880 × 1800</span>
+      <ArrowDownToLine size={15}/> All {count * 2 * schemes.length} screenshots <span>PNG · 2880 × 1800</span>
     </a>
-    {mode && <Viewer current={current} choose={choose} dark={dark} theme={theme} close={closeViewer} autoplay={mode === 'tour'}/>}
+    {mode && <Viewer current={current} scheme={scheme} switcher={switcher} choose={choose} dark={dark} theme={theme} close={closeViewer} autoplay={mode === 'tour'}/>}
   </section>;
 }

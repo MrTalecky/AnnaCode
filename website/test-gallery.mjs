@@ -21,6 +21,12 @@ for (const engine of [chromium, webkit]) {
       await page.setViewportSize({ width, height: 890 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       if (width !== 1440 && width !== 390) continue;
+      for (const scheme of ['Paper','Slate','Anna']) {
+        await page.locator('.gallery-toolbar .scheme-switch').getByRole('button',{name:scheme}).click();
+        await decode(shot);
+        assert.ok((await shot.getAttribute('src')).includes('/' + scheme.toLowerCase() + '-'));
+        assert.ok((await page.locator('.scene-info a').getAttribute('href')).includes('/' + scheme.toLowerCase() + '-'));
+      }
       const paths = new Set();
       for (const group of await page.locator('.categories button').all()) {
         await group.click();
