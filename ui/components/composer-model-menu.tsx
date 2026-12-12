@@ -21,8 +21,8 @@ function modelDetail({ preset, connection }: ModelSelection) {
   return providerNames[preset];
 }
 
-export function ComposerModelMenu({ chat, connections, busy, onSelect, onSettings }: {
-  chat: Chat; connections: readonly ModelSelection[]; busy: boolean;
+export function ComposerModelMenu({ home, chat, connections, busy, onSelect, onSettings }: {
+  home?: boolean; chat: Chat; connections: readonly ModelSelection[]; busy: boolean;
   onSelect: (model: ModelSelection) => void; onSettings: (trigger?: HTMLElement) => void;
 }) {
   const current = modelKey(chat);
@@ -73,7 +73,7 @@ export function ComposerModelMenu({ chat, connections, busy, onSelect, onSetting
       key !== otherKey && (other.connection.profileName || other.connection.model) === title);
     return <Menu.RadioItem key={key} value={key} disabled={busy}
       className="chat-context-item composer-model-option" textValue={title}>
-      <span>{title}{duplicate && <small>{modelDetail(model)}</small>}</span>
+      <span>{title}{(home || duplicate) && <small>{modelDetail(model)}</small>}</span>
       <Menu.ItemIndicator><Check size={15} aria-hidden="true" /></Menu.ItemIndicator>
     </Menu.RadioItem>;
   };
@@ -87,9 +87,9 @@ export function ComposerModelMenu({ chat, connections, busy, onSelect, onSetting
       <Menu.Trigger ref={trigger} type="button" className="composer-config-button model-button"
         aria-label={`Model: ${name}`} title={name}
         onClick={event => { if (event.detail === 0) setOpen(value => !value); }}>
-        <span className="composer-config-name">{name}</span><ChevronDown size={13} aria-hidden="true" />
+        <span className="composer-config-name">{home ? name.split(" · ").at(-1) : name}</span>{home && effort && <span className="subtle">{effortLabel(effort)}</span>}<ChevronDown size={13} aria-hidden="true" />
       </Menu.Trigger>
-      <Menu.Portal><Menu.Content className="chat-context composer-model-menu" aria-label="Models" side="top" align="end" sideOffset={7} collisionPadding={8}
+      <Menu.Portal><Menu.Content className="chat-context composer-model-menu" aria-label="Models" data-home={home || undefined} side={home ? "bottom" : "top"} align="end" sideOffset={7} collisionPadding={8}
         onCloseAutoFocus={event => {
           if (!openingSettings.current) return;
           openingSettings.current = false;

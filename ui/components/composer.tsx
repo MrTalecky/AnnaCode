@@ -186,7 +186,8 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
 
   const [pauseOpen, setPauseOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const showSkills = showStarterPrompts && !chat.connection.chatOnly;
+  const home = showStarterPrompts && !chat.folder && !question;
+  const showSkills = showStarterPrompts && !home && !chat.connection.chatOnly;
   const loadPlugins = !incognito && (showSkills || actionsOpen);
   const skills = plugins?.filter(plugin => plugin.enabled)
     .flatMap(plugin => plugin.skills.map(skill => ({ id: skill.id, name: skill.name, folder: plugin.folder }))) ?? [];
@@ -449,7 +450,70 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
     <ChevronDown size={13} aria-hidden="true" />
   </button>;
 
-  return <form ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
+  const outputOptions = <DropdownMenu.RadioGroup value={chat.output ?? 'auto'} onValueChange={value => onOutput(value === 'auto' ? undefined : value as OutputChoice)}>
+              {([['auto', 'Auto', 'Choose from the request'],
+                ['docs', 'Docs', 'Editable document'],
+                ['design', 'Design', 'HTML prototype'],
+                ['artifact', 'Artifact', 'Let the agent choose a saved format']] as const).map(([value, title, detail]) =>
+                <DropdownMenu.RadioItem key={value} value={value} className="chat-context-item">
+                  <span>{title}</span><small className="subtle">{detail}</small>
+                  <DropdownMenu.ItemIndicator asChild><Check size={14} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+                </DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>;
+  const modelControls = <div className="composer-config-model">
+        <ComposerModelMenu home={home} chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
+          onSelect={onModel} onSettings={onModelSettings} />
+        {!incognito && !chat.connection.chatOnly && <DropdownMenu.Root open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen}>
+          <DropdownMenu.Trigger asChild><Button ref={permissionTrigger} className="composer-permission" data-risk={chat.bypassPermissions || undefined} type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
+            aria-label={`Permission mode: ${chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}`} disabled={disabled || live.running}
+            onClick={event => { if (event.detail === 0) setPermissionMenuOpen(value => !value); }}>
+            {chat.plan ? <ListTodo size={15} aria-hidden="true" /> : <Shield size={15} aria-hidden="true" />}
+            {(chat.plan || chat.bypassPermissions) && <span>{chat.plan ? 'Plan' : 'Bypass'}</span>}<ChevronDown size={11} aria-hidden="true" />
+          </Button></DropdownMenu.Trigger>
+          <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="end" sideOffset={8}>
+            <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : chat.bypassPermissions ? 'bypass' : 'manual'} onValueChange={mode => {
+              if (mode === 'bypass') {
+                const bounds = permissionTrigger.current?.getBoundingClientRect();
+                if (bounds) setBypassAnchor({ x: bounds.left + bounds.width / 2, y: bounds.top });
+              } else onPlan(mode);
+            }}>
+              <DropdownMenu.RadioItem value="manual" className="chat-context-item permission-mode-option">
+                <span><strong>Manual</strong><small>Ask before edits and commands</small></span>
+                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+              <DropdownMenu.RadioItem value="bypass" className="chat-context-item permission-mode-option" data-danger>
+                <span><strong>Bypass permissions</strong><small>Approve enabled tools automatically in this chat</small></span>
+                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+              {chat.mode === 'code' && <DropdownMenu.RadioItem value="plan" className="chat-context-item permission-mode-option">
+                <span><strong>Plan</strong><small>Inspect files and propose a plan</small></span>
+                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>}
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Content></DropdownMenu.Portal>
+        </DropdownMenu.Root>}
+        <Dialog open={!!bypassAnchor} onOpenChange={open => { if (!open) setBypassAnchor(undefined); }}>
+          <DialogContent className="permission-confirmation" title="Enable bypass permissions?"
+            description="Edits and commands will run without approval."
+            style={bypassAnchor ? { '--approval-x': `${bypassAnchor.x}px`, '--approval-y': `${bypassAnchor.y}px` } as React.CSSProperties : undefined}
+            onOpenAutoFocus={event => {
+              event.preventDefault();
+              cancelBypass.current?.focus();
+            }}
+            onCloseAutoFocus={event => {
+              event.preventDefault();
+              permissionTrigger.current?.focus();
+            }}>
+            <div className="dialog-actions">
+              <Button ref={cancelBypass} type="button" variant="secondary" onClick={() => setBypassAnchor(undefined)}>Cancel</Button>
+              <Button type="button" disabled={disabled || live.running || chat.connection.chatOnly}
+                onClick={() => { onPlan('bypass'); setBypassAnchor(undefined); }}>Enable bypass</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>;
+
+  return <form data-chat-home={home || undefined} ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
     if (event.key === 'Escape' && waveform) { event.preventDefault(); voice.cancel(); editor.current?.focus(); }
   }}>
     {codeHome && projectButton && <div className="code-composer-context" role="group" aria-label="Project context">
@@ -548,7 +612,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
         <Textarea ref={editor} className={`composer-field ${voice.preview ? styles.masked : ''}`} label="Task" value={display}
           aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
           aria-activedescendant={mention && !choosingFiles && activeFile >= 0 ? `${projectFilesId}-${activeFile}` : templates.length ? `${templatesId}-${activeTemplate}` : undefined} data-suggested={suggestion ? '' : undefined} readOnly={capturing}
-          placeholder={waveform ? 'Your words appear here…' : suggestion ?? (question ? 'Reply to the agent…' : chat.mode === 'code' ? 'Ask about your code or describe a change…' : 'Ask anything…')}
+          placeholder={waveform ? 'Your words appear here…' : suggestion ?? (question ? 'Reply to the agent…' : chat.mode === 'code' ? 'Ask about your code or describe a change…' : home ? 'How can I help today?' : 'Ask anything…')}
           autoFocus={focusOnMount && chat.entries.length === 0} rows={1}
           onScroll={event => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop; }}
           onFocus={event => setCaret(event.currentTarget.selectionStart)}
@@ -596,7 +660,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
           <DropdownMenu.Root open={actionsOpen} onOpenChange={setActionsOpen}>
             <DropdownMenu.Trigger asChild><Button ref={actionTrigger} type="button" variant="ghost" size="sm" className="composer-add"
               aria-label="Composer actions" title="Composer actions"><Plus size={18} aria-hidden="true" /></Button></DropdownMenu.Trigger>
-            <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="start" sideOffset={8}
+            <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" data-home={home || undefined} side={home ? "bottom" : "top"} align="start" sideOffset={8} collisionPadding={8}
               onCloseAutoFocus={event => {
                 if (!leavingMenu.current) return;
                 leavingMenu.current = false;
@@ -606,10 +670,33 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
                 onSelect={() => void addAttachments(() => pickAttachments(chat.id, remaining, documents))}>
                 <Paperclip size={15} aria-hidden="true" />Attach files…
               </DropdownMenu.Item>
+              {home ? <>
+                <DropdownMenu.Sub>
+                  <DropdownMenu.SubTrigger className="chat-context-item chat-sub-trigger">
+                    <FolderOpen size={15} />Add to project<ChevronRight size={14} />
+                  </DropdownMenu.SubTrigger>
+                  <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu" collisionPadding={8}>
+                    <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles}
+                      onSelect={() => onProject?.('choose-project')}>Choose project</DropdownMenu.Item>
+                    <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles}
+                      onSelect={() => onProject?.('create-project')}>New project…</DropdownMenu.Item>
+                  </DropdownMenu.SubContent></DropdownMenu.Portal>
+                </DropdownMenu.Sub>
+                <DropdownMenu.Separator className="chat-context-divider" />
+                {!chat.connection.chatOnly && <DropdownMenu.Sub>
+                  <DropdownMenu.SubTrigger disabled={disabled || choosingFiles} className="chat-context-item chat-sub-trigger">
+                    <Sparkles size={15} />Output format<ChevronRight size={14} />
+                  </DropdownMenu.SubTrigger>
+                  <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu" collisionPadding={8}>
+                    {outputOptions}
+                  </DropdownMenu.SubContent></DropdownMenu.Portal>
+                </DropdownMenu.Sub>}
+              </> : <>
               <DropdownMenu.Separator className="chat-context-divider" />
               <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles} onSelect={() => onProject?.('create-project')}>
                 <FolderPlus size={15} aria-hidden="true" />New project…
               </DropdownMenu.Item>
+              </>}
               {!chat.connection.chatOnly && !!skills.length && <DropdownMenu.Sub>
                 <DropdownMenu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={disabled || live.running}>
                   <SkillGlyph /><span>Skills</span><ChevronRight size={14} aria-hidden="true" />
@@ -648,6 +735,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
 
         </div>
         <div className="composer-right">
+          {home && modelControls}
           {voice.phase === 'listening' && <Button type="button" variant="ghost" size="sm"
             aria-label="Discard dictation" title="Discard dictation (Esc)" onClick={() => { voice.cancel(); editor.current?.focus(); }}>
             <X size={15} aria-hidden="true" />
@@ -660,18 +748,18 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
             }}>
             {voice.phase === 'listening' ? <Square size={14} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
           </Button>
-          <Button type={live.running ? 'button' : 'submit'} className="send" size="sm"
+          {(!home || live.running || capturing || chat.prompt.trim() || files.length > 0) && <Button type={live.running ? 'button' : 'submit'} className="send" size="sm"
             aria-label={live.running ? 'Stop' : 'Send'}
             title={live.running ? 'Stop response and pause queue' : preferences.enterSends ? 'Send (Enter)' : 'Send (⌘ / Ctrl + Enter)'}
             onClick={live.running ? onStop : undefined}
             disabled={live.running ? live.status === 'Stopping' : blocked || (!capturing && (waveform || (!chat.prompt.trim() && (!!question || !files.length))))}>
             <SendGlyph busy={live.running} />
-          </Button>
+          </Button>}
         </div>
       </div>
     </div>
-    <div className="composer-config" role="group" aria-label="Session setup">
-      {!codeHome && projectButton}
+    {(!home || chat.output) && <div className="composer-config" role="group" aria-label="Session setup">
+      {!home && !codeHome && projectButton}
       {!incognito && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) && !question &&
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><button type="button" className="composer-config-button"
@@ -681,75 +769,19 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
             <ChevronDown size={13} aria-hidden="true" />
           </button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="start" sideOffset={6} collisionPadding={8}>
-            <DropdownMenu.RadioGroup value={chat.output ?? 'auto'} onValueChange={value => onOutput(value === 'auto' ? undefined : value as OutputChoice)}>
-              {([['auto', 'Auto', 'Choose from the request'],
-                ['docs', 'Docs', 'Editable document'],
-                ['design', 'Design', 'HTML prototype'],
-                ['artifact', 'Artifact', 'Let the agent choose a saved format']] as const).map(([value, title, detail]) =>
-                <DropdownMenu.RadioItem key={value} value={value} className="chat-context-item">
-                  <span>{title}</span><small className="subtle">{detail}</small>
-                  <DropdownMenu.ItemIndicator asChild><Check size={14} aria-hidden="true" /></DropdownMenu.ItemIndicator>
-                </DropdownMenu.RadioItem>)}
-            </DropdownMenu.RadioGroup>
+            {outputOptions}
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}
-      <div className="composer-config-model">
-        <ComposerModelMenu chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
-          onSelect={onModel} onSettings={onModelSettings} />
-        {!incognito && !chat.connection.chatOnly && <DropdownMenu.Root open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen}>
-          <DropdownMenu.Trigger asChild><Button ref={permissionTrigger} className="composer-permission" data-risk={chat.bypassPermissions || undefined} type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
-            aria-label={`Permission mode: ${chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}`} disabled={disabled || live.running}
-            onClick={event => { if (event.detail === 0) setPermissionMenuOpen(value => !value); }}>
-            {chat.plan ? <ListTodo size={15} aria-hidden="true" /> : <Shield size={15} aria-hidden="true" />}
-            {(chat.plan || chat.bypassPermissions) && <span>{chat.plan ? 'Plan' : 'Bypass'}</span>}<ChevronDown size={11} aria-hidden="true" />
-          </Button></DropdownMenu.Trigger>
-          <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="end" sideOffset={8}>
-            <DropdownMenu.RadioGroup value={chat.plan ? 'plan' : chat.bypassPermissions ? 'bypass' : 'manual'} onValueChange={mode => {
-              if (mode === 'bypass') {
-                const bounds = permissionTrigger.current?.getBoundingClientRect();
-                if (bounds) setBypassAnchor({ x: bounds.left + bounds.width / 2, y: bounds.top });
-              } else onPlan(mode);
-            }}>
-              <DropdownMenu.RadioItem value="manual" className="chat-context-item permission-mode-option">
-                <span><strong>Manual</strong><small>Ask before edits and commands</small></span>
-                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
-              </DropdownMenu.RadioItem>
-              <DropdownMenu.RadioItem value="bypass" className="chat-context-item permission-mode-option" data-danger>
-                <span><strong>Bypass permissions</strong><small>Approve enabled tools automatically in this chat</small></span>
-                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
-              </DropdownMenu.RadioItem>
-              {chat.mode === 'code' && <DropdownMenu.RadioItem value="plan" className="chat-context-item permission-mode-option">
-                <span><strong>Plan</strong><small>Inspect files and propose a plan</small></span>
-                <DropdownMenu.ItemIndicator><Check size={15} aria-hidden="true" /></DropdownMenu.ItemIndicator>
-              </DropdownMenu.RadioItem>}
-            </DropdownMenu.RadioGroup>
-          </DropdownMenu.Content></DropdownMenu.Portal>
-        </DropdownMenu.Root>}
-        <Dialog open={!!bypassAnchor} onOpenChange={open => { if (!open) setBypassAnchor(undefined); }}>
-          <DialogContent className="permission-confirmation" title="Enable bypass permissions?"
-            description="Edits and commands will run without approval."
-            style={bypassAnchor ? { '--approval-x': `${bypassAnchor.x}px`, '--approval-y': `${bypassAnchor.y}px` } as React.CSSProperties : undefined}
-            onOpenAutoFocus={event => {
-              event.preventDefault();
-              cancelBypass.current?.focus();
-            }}
-            onCloseAutoFocus={event => {
-              event.preventDefault();
-              permissionTrigger.current?.focus();
-            }}>
-            <div className="dialog-actions">
-              <Button ref={cancelBypass} type="button" variant="secondary" onClick={() => setBypassAnchor(undefined)}>Cancel</Button>
-              <Button type="button" disabled={disabled || live.running || chat.connection.chatOnly}
-                onClick={() => { onPlan('bypass'); setBypassAnchor(undefined); }}>Enable bypass</Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      </div>
-    </div>
+      {!home && modelControls}
+    </div>}
     {showStarterPrompts && !starter && !display && !files.length && !waveform && !chat.skill && !live.running &&
       <div className="composer-starters" role="group" aria-label="Start with a prompt or skill">
         {starters.map(choice => <Button key={choice.title} type="button" size="sm" variant="ghost"
           disabled={disabled} onClick={() => showStarter(choice)}><choice.Icon size={15} aria-hidden="true" />{choice.title}</Button>)}
+        {home && <Button type="button" size="sm" variant="ghost" disabled={disabled}
+          onClick={() => showStarter(starters[Math.floor(Math.random() * starters.length)])}>
+          <Sparkles size={15} aria-hidden="true" />Anna’s choice
+        </Button>}
         {showSkills && skills.slice(0, 2).map(skill => <Button key={`${skill.folder}:${skill.id}`} type="button" size="sm" variant="ghost"
           title={`Use skill: ${skill.name}`} disabled={disabled} onClick={() => { onUseSkill(skill, ''); editor.current?.focus(); }}>
           <Sparkles size={15} aria-hidden="true" />{skill.name}
