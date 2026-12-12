@@ -2120,6 +2120,7 @@ fn main() {
             extensions::import_plugin,
             source_icon,
             extensions::list_plugins,
+            extensions::read_plugin_skill,
             extensions::save_skill_proposal,
             extensions::set_plugin_enabled,
             extensions::set_connector_enabled,

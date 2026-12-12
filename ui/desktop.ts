@@ -741,3 +741,7 @@ export function installArtifactApp(file: Artifact) {
     path: file.path,
   });
 }
+
+export function readPluginSkill(folder: string, id: string) {
+  return invoke<{ instructions: string; description: string; source: string; revision: string | null }>('read_plugin_skill', { folder, id });
+}

@@ -121,6 +121,7 @@ struct ServerView {
 }
 
 struct Package {
+    sources: std::collections::HashMap<String, String>,
     personal_revision: Option<String>,
     view: PluginView,
     skills: Vec<Skill>,
@@ -148,6 +149,23 @@ const MANIFEST: &str = ".claude-plugin/plugin.json";
 const MAX_FILE: u64 = 256 * 1024;
 const MAX_SKILL: u64 = 48 * 1024;
 const MAX_PACKAGES: usize = 32;
+
+#[tauri::command]
+pub async fn read_plugin_skill(state: State<'_, AppState>, folder: String, id: String) -> Result<Value, String> {
+    let entry = state.store.lock().expect("session state").plugins.iter()
+        .find(|entry| entry.root.display().to_string() == folder)
+        .cloned().ok_or("Plugin no longer installed.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let package = inspect(&entry)?;
+        let skill = package.skills.iter().find(|skill| skill.id == id).ok_or("Skill not found.")?;
+        Ok(serde_json::json!({
+            "instructions": skill.instructions,
+            "source": package.sources.get(&id).ok_or("Missing SKILL.md")?,
+            "description": skill.description,
+            "revision": package.personal_revision
+        }))
+    }).await.map_err(|error| error.to_string())?
+}
 
 #[tauri::command]
 pub fn save_skill_proposal(state: State<'_, AppState>, draft: harness_core::SkillProposal) -> Result<(), String> {
@@ -433,6 +451,7 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
     }
     let mut view = empty_view(entry);
     let mut skills = Vec::new();
+    let mut sources = std::collections::HashMap::new();
     let mut local_agents = Vec::new();
     let mut servers = Vec::new();
     let mut personal_revision = None;
@@ -463,11 +482,12 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
         files.dedup();
         for path in files.iter().take(32) {
             match load_skill(root, path, &identity) {
-                Ok((metadata, skill))
+                Ok((metadata, skill, source))
                     if !skills
                         .iter()
                         .any(|existing: &Skill| existing.id == skill.id) =>
                 {
+                    sources.insert(skill.id.clone(), source);
                     view.skills.push(metadata);
                     skills.push(skill);
                 }
@@ -525,6 +545,7 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
             skill.description = view.description.clone().unwrap_or_default();
             metadata.description = skill.description.clone();
         }
+        sources.insert(skill.id.clone(), text);
         view.skills.push(metadata);
         skills.push(skill);
     }
@@ -533,6 +554,7 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
         server.enabled = !entry.disabled_servers.contains(&server.id);
     }
     Ok(Package {
+        sources,
         personal_revision,
         view,
         skills,
@@ -733,10 +755,11 @@ fn parse_skill(text: &str) -> Result<(SkillMeta, String), String> {
     Ok((meta, body))
 }
 
-fn load_skill(root: &Path, path: &Path, identity: &str) -> Result<(SkillView, Skill), String> {
+fn load_skill(root: &Path, path: &Path, identity: &str) -> Result<(SkillView, Skill, String), String> {
     let text = read_optional(root, path, MAX_SKILL)?.ok_or("Skill file not found.")?;
     let (meta, instructions) = parse_skill(&text)?;
-    Ok(make_skill(meta, instructions, identity))
+    let (metadata, skill) = make_skill(meta, instructions, identity);
+    Ok((metadata, skill, text))
 }
 
 fn make_skill(meta: SkillMeta, instructions: String, identity: &str) -> (SkillView, Skill) {

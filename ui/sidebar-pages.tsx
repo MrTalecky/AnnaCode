@@ -66,7 +66,8 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
         description="Automatic runs are coming to Code." />;
       break;
     case 'customize':
-      content = <><div className="catalog-row settings-row">
+      content = <><PluginCatalog customize project={chat.folder ?? undefined} disableSelection={picking} onUseSkill={onUseSkill} onDeactivate={onDeactivate}/>
+      <div className="catalog-row settings-row">
         <Braces size={19} aria-hidden="true" />
         <span className="catalog-copy"><strong>Model connection</strong><small>{chat.connection.model || 'Choose a model'}</small></span>
         <Button size="sm" variant="secondary" onClick={onSettings}>Model settings</Button>
@@ -78,8 +79,8 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
       break;
   }
   return <main className="section">
-    <div className="section-content tab-reveal" data-catalog={['projects', 'artifacts', 'plugins'].includes(view) ? view : undefined}>
-      {view !== 'projects' && view !== 'plugins' && <h1>{titles[view]}</h1>}
+    <div className="section-content tab-reveal" data-catalog={view}>
+      {view !== 'projects' && view !== 'plugins' && view !== 'customize' && <h1>{titles[view]}</h1>}
       {content}
     </div>
   </main>;
@@ -223,7 +224,7 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
     </div>}
     {result?.library ? (
       files.length ? !grid ? <ProjectFileList rows={files.map(file => ({
-        id: JSON.stringify([file.project, file.path]), content: <ArtifactCard file={file} onPreview={onPreview} libraryRow={!design} showSource />
+        id: JSON.stringify([file.project, file.path]), content: <ArtifactCard file={file} onPreview={onPreview} libraryRow showSource />
       }))} /> : <ul className={design ? "catalog" : "catalog artifact-library"} data-grid={grid || undefined}>
         {files.map(file => <li key={JSON.stringify([file.project, file.path])}>
           <ArtifactCard file={file} onPreview={onPreview} compact={grid} gallery={grid} showSource />

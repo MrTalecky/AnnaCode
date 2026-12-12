@@ -1,7 +1,7 @@
 import { ChevronRight, Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
+import { listPlugins, type LocalPlugin, exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
 import type { Chat } from '../sessions';
 import { contextLimit, paletteRoles, palettes, preferenceChoices, writingProfileLimit, type PaletteRole, type WorkspacePreferences } from '../workspace-preferences';
 import { writingPreferenceLimit, writingScopes, type WritingScope } from '../writing-preferences';
@@ -272,9 +272,9 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       </>;
       break;
     case 'plugins':
-      content = <SettingRow title="Manage plugins" description="Import local packages and manage skills or MCP connectors.">
+      content = <><PluginSummary/><SettingRow title="Manage plugins" description="Import local packages and manage skills or MCP connectors.">
         <Button type="button" size="sm" variant="secondary" disabled={incognito} onClick={onPlugins}>Open Plugins</Button>
-      </SettingRow>;
+      </SettingRow></>;
       break;
     case 'experiments':
       content = <>
@@ -330,4 +330,22 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       </div>
     </DialogContent>
   </Dialog>;
+}
+
+
+function PluginSummary() {
+  const [items, setItems] = useState<LocalPlugin[]>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    listPlugins().then(data => { if (active) setItems(data); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, []);
+  if (!items) return <p role="status">{failed ? 'Could not load plugins.' : 'Loading plugins…'}</p>;
+  if (!items.length) return <p className="subtle">No plugins installed yet.</p>;
+  return <SettingRow title={items.filter(item => item.enabled).length + ' of ' + items.length + ' plugins enabled'}
+    description={items.map(item => item.displayName || item.name).join(', ')}>
+    <span>{items.flatMap(item => item.skills).length} skills · {items.flatMap(item => item.servers).length} connectors</span>
+  </SettingRow>;
 }

@@ -197,7 +197,8 @@ try {
             localStorage.setItem(key,JSON.stringify(context));
             return context;
           }
-          if(command==='list_plugins')return [{folder:'/tmp/plugin',name:'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
+          if(command==='read_plugin_skill')return {...window.personal,source:'---\nname: notes-test\n---\n# Notes',revision:'abc'};
+          if(command==='list_plugins')return [...(window.personal ? [{folder:'/tmp/notes-test',enabled:true,name:'notes-test',skills:[{...window.personal,id:'personal:notes-test'}],agents:[],servers:[],issues:[]}] : []),{folder:'/tmp/plugin',name:'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
           if(command==='inspect_connector_tools')return [{name:'lookup',description:'Search docs.',schemaBytes:312}];
           if(command==='set_connector_tool_enabled'){localStorage.setItem('fixture/disabled',JSON.stringify(args.enabled?[]:[args.name]));return;}
           if(command==='source_icon')return null;
@@ -222,6 +223,7 @@ try {
             return null;
           }
           if(command==='save_skill_proposal'){
+            if(args.draft.name==='notes-test' && !args.draft.target) window.personal=args.draft;
             (window.skillSaves??=[]).push(args.draft);
             if(args.draft.target) throw new Error('This skill has changed.');
             return;
@@ -435,7 +437,11 @@ try {
           await page.waitForTimeout(300);
           if(process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+theme+'-privacy.png'});
         }
-        console.log(engine+': Appearance and Privacy passed');
+        await dialog.getByRole('button',{name:'Plugins',exact:true}).click();
+        await dialog.getByText('Docs fixture',{exact:true}).waitFor();
+        await dialog.getByRole('button',{name:'Open Plugins'}).click();
+        await page.getByRole('heading',{name:'Your plugins'}).waitFor();
+        console.log(engine+': Appearance, Privacy and Plugins passed');
         continue;
       }
       if (process.env.ANNACODE_SPLIT_QA === '1') {
@@ -1975,6 +1981,19 @@ try {
       await main.getByRole('group',{name:'Plugin type'}).getByRole('button',{name:'All',exact:true}).click();
       await main.getByRole('searchbox',{name:'Search plugins and skills'}).fill('missing-plugin');
       await main.getByText('No matching plugins').waitFor();
+      await main.getByRole('button',{name:'Add local plugin or skill'}).click();
+      await page.getByRole('menuitem',{name:'Create skill'}).click();
+      const skills=main.locator('.skill-library');
+      await skills.getByLabel('Name',{exact:true}).fill('notes-test');
+      await skills.getByLabel('Description').fill('Summarize meeting notes');
+      await skills.getByLabel('Instructions').fill('# Notes');
+      await skills.getByRole('heading',{name:'Notes',exact:true}).waitFor();
+      await skills.getByRole('button',{name:'Save skill'}).click();
+      await skills.getByRole('button',{name:'Edit',exact:true}).waitFor();
+      await skills.getByRole('button',{name:'Code',exact:true}).click();
+      await skills.locator('li').filter({hasText:'name: notes-test'}).waitFor();
+      await skills.getByRole('button',{name:'Preview',exact:true}).click();
+      await skills.getByRole('heading',{name:'Notes',exact:true}).waitFor();
 
       await page.evaluate(()=>{
         const fixture=(letter,title,project)=>({id:letter.repeat(32),mode:'code',title,folder:'/tmp/'+project,

@@ -1,3 +1,4 @@
+import { SkillLibrary } from './skill-library';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Check, ChevronDown, ListFilter, MoreHorizontal, Plug, ArrowRight, BookOpen, Cable, CalendarDays, Database, Globe, Mail, MessageSquare, Palette, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -27,7 +28,8 @@ function restoreLegacyPlugins(): LegacyPlugin[] {
   }
 }
 
-export function PluginCatalog({ project, connector, disableSelection, onUseSkill, onDeactivate }: {
+export function PluginCatalog({ customize, project, connector, disableSelection, onUseSkill, onDeactivate }: {
+  customize?: boolean;
   project?: string;
   connector?: string;
   disableSelection: boolean; onUseSkill: (skill: SelectedSkill) => void; onDeactivate: (folder: string) => void;
@@ -37,10 +39,11 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const [kind, setKind] = useState<typeof kinds[number]>(connector ? 'Connectors' : 'All');
+  const [kind, setKind] = useState<typeof kinds[number]>(connector ? 'Connectors' : customize ? 'Skills' : 'All');
   const [state, setState] = useState<PluginState>('all');
   const [selectedServer, setSelectedServer] = useState(connector);
   const [allServers, setAllServers] = useState(false);
+  const [create, setCreate] = useState(0);
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
   const focused = plugins?.find(plugin => plugin.servers.some(server => server.id === selectedServer));
@@ -74,7 +77,7 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
     void change(async () => {
       const plugin = await importPlugin();
       if (!plugin) return;
-      setKind('All');
+      setCreate(0); setKind('All');
       setQuery('');
       setState('all');
       setShowAll(true);
@@ -131,7 +134,7 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
   }) : matches;
   const overview = kind === 'All' && !term && state === 'all' && !!connections.length;
   return <>
-    <div className="catalog-heading"><h1>Plugins</h1>
+    <div className="catalog-heading"><h1>{customize ? 'Customize' : 'Plugins'}</h1>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label="Plugin options"><MoreHorizontal size={17}/></Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end">
@@ -146,7 +149,7 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
           onChange={event => { setSelectedServer(undefined); setQuery(event.currentTarget.value); }} />
       </div>
       <AnimatedChoices className="catalog-segments" label="Plugin type" value={kind}
-        choices={kinds.map(item => ({ value: item, label: item }))} onChange={value => { if (value !== kind) { setSelectedServer(undefined); setKind(value); setShowAll(false); } }} />
+        choices={(customize ? (['Skills', 'Connectors', 'All'] as const) : kinds).map(item => ({ value: item, label: item }))} onChange={value => { if (value !== kind) { setSelectedServer(undefined); setCreate(0); setKind(value); setShowAll(false); } }} />
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon" data-filtered={state !== 'all' || undefined}
           aria-label="Filter plugins by status" title={`Status · ${pluginStates[state]}`}><ListFilter size={16} aria-hidden="true" /></Button></DropdownMenu.Trigger>
@@ -163,12 +166,17 @@ export function PluginCatalog({ project, connector, disableSelection, onUseSkill
           Add <ChevronDown size={14} aria-hidden="true"/>
         </Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end" sideOffset={5}>
+          <DropdownMenu.Item className="chat-context-item" disabled={disableSelection} onSelect={() => {
+            setKind('Skills'); setState('all'); setQuery(''); setCreate(n => n + 1);
+          }}>Create skill</DropdownMenu.Item>
           <DropdownMenu.Item className="chat-context-item" onSelect={add}>Import plugin or skill folder</DropdownMenu.Item>
         </DropdownMenu.Content></DropdownMenu.Portal>
       </DropdownMenu.Root>
     </div>
     {error && <p className="activity-error" role="alert">{error}</p>}
-    {plugins && kind === 'Connectors' ? <McpServers plugins={connectorPlugins ?? []} project={project} focused={selectedServer} busy={busy || disableSelection} onToggle={toggleConnector} onEnable={plugin => toggle(plugin, true)}/> : plugins ? <section className="catalog-group plugin-group tab-reveal" key={kind}>
+    {plugins && kind === 'Skills' ? <SkillLibrary plugins={matches ?? []} busy={busy || disableSelection}
+      onUse={onUseSkill} onToggle={toggle} create={create}
+      onRefresh={items => { setPlugins(items); setState('all'); setQuery(''); }}/> : plugins && kind === 'Connectors' ? <McpServers plugins={connectorPlugins ?? []} project={project} focused={selectedServer} busy={busy || disableSelection} onToggle={toggleConnector} onEnable={plugin => toggle(plugin, true)}/> : plugins ? <section className="catalog-group plugin-group tab-reveal" key={kind}>
       <div className="plugin-heading"><h2>Your plugins</h2>
         {matches && (overview || matches.length > 4) && !term && <Button type="button" size="sm" variant="ghost" onClick={() => setShowAll(value => !value)}>
           {showAll ? 'Show fewer' : 'Show all'} <ArrowRight size={15} aria-hidden="true"/>
