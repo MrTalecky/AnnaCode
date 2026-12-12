@@ -1,33 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import * as Tabs from '@radix-ui/react-tabs';
-import { animate } from 'motion/mini';
-import {
-  ArrowDown, ArrowDownToLine, ArrowUpRight, Braces, ChevronDown, CirclePlay,
-  FolderOpen, GitBranch, Layers3, MessageSquare, Moon, PanelsTopLeft, Sun,
-  GitCompare, FolderTree, PanelRight, LayoutGrid, MousePointer2, Pencil, Palette,
-  AppWindow, FileText, Blocks, Workflow, ChartColumn, ChartLine, ChartCandlestick,
-} from 'lucide-react';
-
-import { desktopGuide, dmg, guideLinks, release, repository } from './site.js';
-const scenarios = [
-  { group: 'Code', id: 'code', label: 'Git diff', icon: GitCompare, alt: 'Split Git diff for a map tile cache with a table of test results', caption: 'Compare the patch with the test results before you accept a change.' },
-  { group: 'Code', id: 'tree', label: 'Files', icon: FolderTree, alt: 'Project tree with cache.ts open in the source viewer', caption: 'Follow a file from the project tree into its source without leaving the conversation.' },
-  { group: 'Code', id: 'panels', label: 'Panels', icon: PanelRight, alt: 'Files above a Git diff in the right sidebar, with projects on the left', caption: 'Keep the project tree and the working diff open in the same sidebar.' },
-  { group: 'Code', id: 'split', label: 'Split', icon: PanelsTopLeft, alt: 'Two Code sessions with separate tasks and composers', caption: 'Work on two tasks side by side, each with its own chat and controls.' },
-  { group: 'Design', id: 'canvas', label: 'Canvas', icon: LayoutGrid, alt: 'Six exhibition poster concepts arranged on the Design canvas', caption: 'Compare six poster directions on one canvas.' },
-  { group: 'Design', id: 'design', label: 'Editor', icon: MousePointer2, alt: 'Wild Forms poster with its headline selected and typography inspector open', caption: 'Select a headline and adjust its typography alongside the design.' },
-  { group: 'Design', id: 'sketch', label: 'Sketch', icon: Pencil, alt: 'Annotated website sketch with hero, pricing and FAQ sections', caption: 'Sketch a layout and annotate the sections you want AnnaCode to build.' },
-  { group: 'Design', id: 'system', label: 'System', icon: Palette, alt: 'Design system navigation with colors, typography, spacing and components', caption: 'Keep colors, type, spacing and component guidance together.' },
-  { group: 'Apps & chat', id: 'apps', label: 'Apps', icon: AppWindow, alt: 'Studio timer with a circular countdown next to its chat', caption: 'Try an interactive HTML app beside the conversation that created it.' },
-  { group: 'Apps & chat', id: 'artifacts', label: 'Artifacts', icon: FileText, alt: 'Exhibition brief open beside the chat, with a print schedule and checklist', caption: 'Review a document, its schedule and its checklist next to the original request.' },
-  { group: 'Apps & chat', id: 'answers', label: 'Answers', icon: MessageSquare, alt: 'Technical answer comparing map tile caching policies in a table', caption: 'Compare approaches in a table and follow the steps for handling offline requests.' },
-  { group: 'Apps & chat', id: 'plugins', label: 'Plugins', icon: Blocks, alt: 'Plugins view with search, filters and a sample documentation connector', caption: 'Find installed tools and filter plugins by category.' },
-  { group: 'Data', id: 'diagram', label: 'Diagrams', icon: Workflow, alt: 'Map tile flow diagram with the cache node selected and its connections listed', caption: 'Select a step to inspect its inputs and outputs, then follow the next branch.' },
-  { group: 'Data', id: 'dashboard', label: 'Dashboard', icon: ChartColumn, alt: 'Bike share dashboard with shared filters, ride totals and district breakdown', caption: 'Filter a dashboard and compare weekly rides with district totals.' },
-  { group: 'Data', id: 'chart', label: 'Charts', icon: ChartLine, alt: 'Two lines comparing weekend bike trips over twelve weeks', caption: 'Compare weekend trends across two routes.' },
-  { group: 'Data', id: 'candles', label: 'OHLC', icon: ChartCandlestick, alt: 'Candlestick chart showing daily open, high, low and close values', caption: 'Inspect individual sessions and compare their trading ranges.' },
-];
-const groups = [...new Set(scenarios.map(scenario => scenario.group))];
+import { useCallback, useEffect, useState, useRef } from 'react';
+import { ArrowDownToLine, ArrowUpRight, Braces, ChevronDown, CirclePlay, Play,
+  FolderOpen, GitBranch, Layers3, Palette, AppWindow, Monitor } from 'lucide-react';
+import { desktopGuide, dmg, guideLinks, release, repository, previewVersion } from './site.js';
+import { Frame, Workspace } from './gallery.jsx';
+import { scenarios } from './scenes.js';
 
 const features = [
   { icon: Braces, title: 'Choose your model and provider', text: 'Use Claude through Anthropic, GPT through OpenAI, or an OpenAI-compatible provider such as OpenRouter. Run local models with Ollama or LM Studio.', link: guideLinks.models, label: 'Connect a model' },
@@ -35,7 +11,7 @@ const features = [
   { icon: Palette, title: 'Design from a sketch', text: 'Draw a layout, compare directions on a canvas and select an element to refine its type, color or spacing. Send changes for an interactive prototype back to chat.' },
   { icon: AppWindow, title: 'Try the app inside your chat', text: 'Open an interactive HTML artifact alongside the conversation. Install a supported artifact as an offline Mac app to use it on its own.' },
   { icon: CirclePlay, title: 'Verify against the original task', text: 'Ask AnnaCode to run its built-in independent review agent. It checks the proposed result against your request and available evidence, including the Git diff and test results when present.' },
-  { icon: CirclePlay, title: 'Build and verify in the browser', text: 'Preview a local site alongside the chat, check desktop and mobile layouts, and send a selected page element to an image-capable model.' },
+  { icon: Monitor, title: 'Build and verify in the browser', text: 'Preview a local site alongside the chat, check desktop and mobile layouts, and send a selected page element to an image-capable model.' },
   { icon: FolderOpen, title: 'Keep context with the project', text: 'Share instructions, reference files and memory across project chats. Open code, documents and HTML prototypes alongside the conversation.' },
   { icon: Layers3, title: 'Bring your skills, plugins and tools', text: 'Import SKILL.md folders and supported Claude Code-style plugins. Connect MCP servers and inspect tool calls in the activity trace.', link: desktopGuide + '#skills-and-mcp', label: 'Read the extensions guide' },
 ];
@@ -47,116 +23,109 @@ const faq = [
 
 function Brand() {
   return <a className="brand" href="#" aria-label="AnnaCode home">
-    <span className="brand-icon"><Layers3 size={20} aria-hidden="true" /></span>AnnaCode
+    <img src="/images/annacode-mac.png" alt="" width="40" height="40" />AnnaCode
   </a>;
 }
 
 function Download() {
   return <a className="download-button" href={dmg}>
-    <ArrowDownToLine size={17} aria-hidden="true" /> Download for Mac
+    <ArrowDownToLine size={18} aria-hidden="true" /> Download for Mac
   </a>;
 }
 
-function Screenshot({ image, scenario, initial }) {
-  const frame = useRef(null);
-  useLayoutEffect(() => {
-    if (initial || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const transition = animate(frame.current, { opacity: [.68, 1], transform: ['translateY(3px)', 'translateY(0px)'] }, { duration: .22, ease: [.22, 1, .36, 1] });
-    return () => transition.stop();
-  }, [image, initial]);
+const highlights = [
+  ['Code', 'From source to diff', 'Find a file, inspect a patch, then run another agent alongside it.', ['tree', 'code', 'split']],
+  ['Design', 'From sketch to canvas', 'Sketch the layout, compare directions, and fine-tune the details.', ['sketch', 'canvas', 'design']],
+  ['Apps', 'From idea to app', 'Try an interactive app or review a document alongside the chat.', ['apps', 'artifacts', 'answers']],
+  ['Visuals', 'From data to diagrams', 'Follow a request through a system or compare trends in a dashboard.', ['diagram', 'dashboard', 'chart']],
+];
 
-  const imagePath = './images/' + image;
-
-  return <a className="screenshot" ref={frame} href={imagePath + '-retina.png'} aria-label={'Open full-size ' + scenario.label + ' screenshot'}>
-    <img src={imagePath + '-preview.webp'}
-      srcSet={`${imagePath}-mobile.webp 720w, ${imagePath}-preview.webp 1440w, ${imagePath}-retina.webp 2880w`}
-      sizes="(max-width: 760px) calc(100vw - 2rem), (max-width: 1410px) 92vw, 81rem"
-      alt={scenario.alt} width={1440} height={900}
-      fetchPriority={initial ? 'high' : 'auto'} decoding={initial ? 'auto' : 'async'} />
-  </a>;
-}
-
-function Workspace() {
-  const [active, setActive] = useState(scenarios[0].id);
-  const group = scenarios.find(scenario => scenario.id === active).group;
-  const views = scenarios.filter(scenario => scenario.group === group);
-  const [dark, setDark] = useState(false);
-  const [interacted, setInteracted] = useState(false);
-
-  function selectView(id) {
-    setActive(id);
-    setInteracted(true);
-  }
-
-  return <section id="workspace" className="wrap workspace" aria-label="Explore the AnnaCode workspace">
-    <Tabs.Root className="workbench" value={active} onValueChange={selectView} activationMode="manual">
-      <div className="workbench-toolbar">
-        <div className="workspace-groups" role="group" aria-label="Screenshot category">
-          {groups.map(name => <button key={name} type="button" aria-pressed={name === group}
-            onClick={() => name !== group && selectView(scenarios.find(view => view.group === name).id)}>{name}</button>)}
-        </div>
-        <Tabs.List className="workspace-tabs" aria-label={group + ' views'}>
-          {views.map(({ id, label, icon: Icon }) => <Tabs.Trigger key={id} value={id}>
-            <Icon size={17} aria-hidden="true" /> <span>{label}</span>
-          </Tabs.Trigger>)}
-        </Tabs.List>
-        <div className="workbench-controls">
-          <button className="theme-toggle" type="button" aria-label="Dark screenshot"
-            aria-pressed={dark} onClick={() => { setDark(value => !value); setInteracted(true); }}>
-            {dark ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
-            {dark ? 'Dark' : 'Light'}
-          </button>
-        </div>
-      </div>
-      {views.map(scenario => {
-        const image = `v017-${scenario.id}-${dark ? 'dark' : 'light'}`;
-        return <Tabs.Content key={scenario.id} value={scenario.id} className="workspace-panel">
-          {active === scenario.id && <figure>
-            <Screenshot image={image} scenario={scenario} initial={!interacted} />
-            <figcaption>{scenario.caption} <a href={'./images/' + image + '-retina.png'}>Full size <ArrowUpRight size={14} aria-hidden="true" /></a></figcaption>
-          </figure>}
-        </Tabs.Content>;
-      })}
-    </Tabs.Root>
-    <p className="gallery-note">Sample projects and data · <a href={repository + '/releases/download/v0.1.7/AnnaCode-0.1.7-screenshots.zip'}>Download all 32 screenshots (PNG, 2880 × 1800)</a></p>
-  </section>;
+function Highlight({ story: [name, title, copy, ids], inspect }) {
+  const [id, select] = useState(ids[0]);
+  const view = scenarios.find(scene => scene.id === id);
+  return <article className={'story ' + ids[0]}>
+    <h3 className="story-title">{title}</h3>
+    <p className="story-copy">{copy}</p>
+    <div className="story-tabs" role="group" aria-label={name + ' details'}>
+      {ids.map(key => <button key={key} aria-pressed={key === id} onClick={() => select(key)}>
+        {scenarios.find(item => item.id === key).label}
+      </button>)}
+    </div>
+    <button className={'detail crop-' + id} aria-label={'Inspect ' + view.label} onClick={event => inspect(id, event)}>
+      <Frame view={view} dark={name === 'Code'} lazy />
+      <span><ArrowUpRight size={17} aria-hidden="true"/></span>
+    </button>
+  </article>;
 }
 
 export function Landing() {
+  const [current, setCurrent] = useState(scenarios.findIndex(scene => scene.id === 'canvas'));
+  const [dark, setDark] = useState(false);
+  const [mode, setMode] = useState(null);
+  const opener = useRef(null);
+  function openViewer(event, nextMode) {
+    opener.current = event.currentTarget;
+    setMode(nextMode);
+  }
+  function closeViewer() {
+    setMode(null);
+    requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+  }
+  const choose = useCallback(index => setCurrent((index + scenarios.length) % scenarios.length), []);
+  useEffect(() => {
+    const keyboard = () => document.body.toggleAttribute('data-keyboard', true);
+    const pointer = () => document.body.removeAttribute('data-keyboard');
+    document.addEventListener('keydown', keyboard, true);
+    document.addEventListener('pointerdown', pointer, true);
+    return () => {
+      document.removeEventListener('keydown', keyboard, true);
+      document.removeEventListener('pointerdown', pointer, true);
+    };
+  }, []);
   return <>
     <a className="skip" href="#main">Skip to content</a>
+    <div className="landscape" aria-hidden="true"/>
     <header className="top"><nav className="wrap nav" aria-label="Main navigation">
       <Brand />
-      <div className="nav-links"><a href="#workspace">Workspace</a><a href={guideLinks.download}>Install</a></div>
+      <div className="nav-links"><a href="#workspace">Workspace</a><a href="#features">Features</a><a href={guideLinks.download}>Install</a><a href="#faq">FAQ</a></div>
       <a className="source-link" href={repository}>GitHub <ArrowUpRight size={16} aria-hidden="true" /></a>
     </nav></header>
     <main id="main">
       <section className="hero wrap" aria-labelledby="headline">
-        <h1 id="headline">Your coding agents. <span>Your choice of model.</span></h1>
-        <div className="hero-copy">
-          <p>A free, open-source macOS app for a Claude Code-style workflow with your choice of compatible models. Run agents side by side, inspect diffs, design interfaces and try interactive apps right in chat.</p>
-          <div className="hero-actions"><Download /><a href="#workspace" className="explore-link">Explore the workspace <ArrowDown size={16} aria-hidden="true" /></a></div>
-          <p className="download-note">macOS preview for Apple Silicon <a href={guideLinks.download}>First-launch instructions <ArrowUpRight size={13} aria-hidden="true" /></a></p>
+        <h1 id="headline">Code. Design. <em>Visualize.</em></h1>
+        <p>Run coding agents, prototype interfaces, and explore data in one open-source Mac app. Bring your own AI model.</p>
+        <div className="hero-actions"><Download />
+          <button className="tour" onClick={event => { choose(0); openViewer(event, 'tour'); }}><Play size={15} fill="currentColor"/> Take a tour</button>
         </div>
+        <div className="release-note"><a href={release}>v{previewVersion}</a> <span>·</span> Apple Silicon preview <span>·</span> <a href={guideLinks.download}>Install guide</a></div>
       </section>
-      <Workspace />
-      <section className="capabilities wrap" aria-labelledby="product-heading">
-        <h2 id="product-heading">What you can do with AnnaCode</h2>
+      <Workspace current={current} choose={choose} mode={mode} openViewer={openViewer} closeViewer={closeViewer} dark={dark} setDark={setDark} />
+      <section id="features" className="wrap highlights" aria-labelledby="features-title">
+        <h2 id="features-title">A closer look.</h2>
+        <div className="stories">{highlights.map(story =>
+          <Highlight key={story[0]} story={story} inspect={(id, event) => {
+            setDark(story[0] === 'Code');
+            choose(scenarios.findIndex(item => item.id === id)); openViewer(event, 'inspect');
+          }}/>
+        )}</div>
+      </section>
+      <section className="wrap capabilities" aria-labelledby="product-heading">
+        <h2 id="product-heading">Inside AnnaCode</h2>
         <div className="capability-list">{features.map(({ icon: Icon, title, text, link, label }) =>
           <article key={title}><Icon className="capability-icon" size={22} aria-hidden="true" /><div><h3>{title}</h3><p>{text}</p>{link && <a className="feature-link" href={link}>{label} <ArrowUpRight size={14} aria-hidden="true" /></a>}</div></article>)}</div>
       </section>
-      <section id="install" className="install" aria-labelledby="install-heading">
-        <div className="wrap install-inner"><div><h2 id="install-heading">Ready for your next project?</h2><p>Get the macOS preview or build AnnaCode from source.</p></div>
-          <div className="install-links"><Download /><a href={repository + '#install-on-macos'}>Build from source <ArrowUpRight size={15} aria-hidden="true" /></a></div>
-        </div>
-      </section>
-      <section className="faq wrap" aria-labelledby="faq-heading">
+      <section id="faq" className="faq wrap" aria-labelledby="faq-heading">
         <h2 id="faq-heading">Before you install</h2>
         <div>{faq.map(([question, answer, link, label]) => <details key={question}>
           <summary>{question}<ChevronDown size={18} aria-hidden="true" /></summary>
           <p>{answer} {link && <a href={link}>{label} <ArrowUpRight size={13} aria-hidden="true" /></a>}</p>
         </details>)}</div>
       </section>
+      <section id="install" className="install"><div className="wrap install-inner">
+        <img src="/images/annacode-mac.png" alt="" width="82" height="82" loading="lazy" />
+        <h2>AnnaCode for Mac</h2>
+        <div className="hero-actions"><Download /><a href={repository + '#from-source'}>Build from source <ArrowUpRight size={16}/></a></div>
+      </div></section>
     </main>
     <footer className="wrap footer"><Brand /><div><a href={repository}>Source</a><a href={release}>Release notes</a><a href="/llms.txt">For AI agents</a><a href="/privacy/">Privacy</a><a href={repository + '/blob/main/LICENSE'}>MIT License</a></div></footer>
   </>;

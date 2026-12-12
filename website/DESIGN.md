@@ -1,5 +1,5 @@
 # AnnaCode landing page
 
-Use a cool near-white canvas, compact Geist typography, and one muted blue accent. Keep the product statement, description, and download together on the left. The full-width application screenshot is the largest visual on the page. Put the workspace selectors above it and frame it with a thin light border.
+Center the product statement and actions on a blue mountain landscape. Use Geist for the interface, Gloock for the emphasized word and the actual macOS icon for the brand. Keep the download, preview status and install guide together. Leave the workspace screenshot unobstructed.
 
-Use actual screenshots, preserve full-resolution links, and keep the Open Source and Apple Silicon preview information visible. Projects, Split sessions, and Live Preview are keyboard-accessible tabs with manual activation. The Projects screenshot has its own light and dark toggle. Use short motion for screenshot changes and respect reduced motion.
+The main explorer starts on the Design canvas. Four categories share a scene list in `scenes.js`. Keep both themes, responsive images and full-resolution links for every view. A tour starts only on request. The viewer supports keyboard navigation, swiping, zoom and pan. The four detail cards use closer crops of the same scenes. Keep scene changes immediate for keyboard and reduced-motion users.

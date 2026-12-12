@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { chromium, webkit } from 'playwright';
+
+const url = process.argv[2] || 'http://127.0.0.1:8218/';
+for (const engine of [chromium, webkit]) {
+  const browser = await engine.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('response', r => { if (r.status() >= 400) errors.push(r.url()); });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const viewer = page.getByRole('dialog');
+    const shot = page.locator('.screen .shot');
+    const decode = element => element.evaluate(img => img.decode());
+    await page.goto(url, { waitUntil: 'networkidle' });
+
+    for (const width of [1440, 390, 320, 580, 761, 1024]) {
+      await page.setViewportSize({ width, height: 890 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (width !== 1440 && width !== 390) continue;
+      const paths = new Set();
+      for (const group of await page.locator('.categories button').all()) {
+        await group.click();
+        for (const scene of await page.locator('.scene-nav button').all()) {
+          await scene.click();
+          for (const theme of ['light', 'dark']) {
+            await decode(shot);
+            const png = await page.locator('.scene-info a').getAttribute('href');
+            assert(png.endsWith('-' + theme + '-retina.png'));
+            assert((await shot.getAttribute('src')).includes(png.slice(0, -11)));
+            paths.add(png);
+            await page.locator('.utilities button').first().click();
+          }
+        }
+      }
+      assert.equal(paths.size, 32);
+      await page.locator('.screen').click();
+      await viewer.waitFor();
+      await decode(viewer.locator('.shot'));
+      await button('Zoom in').click();
+      await page.waitForFunction(() => document.querySelector('.viewport').scrollLeft > 0);
+      const area = await page.locator('.viewport').boundingBox();
+      const before = await page.locator('.viewport').evaluate(node => node.scrollLeft);
+      await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(area.x + area.width / 2 - 60, area.y + area.height / 2, { steps: 4 });
+      await page.mouse.up();
+      assert(await page.locator('.viewport').evaluate(node => node.scrollLeft) > before);
+      await button('Fit screenshot').click();
+      await button('Next screenshot').click();
+      assert.match(await viewer.locator('.shot').getAttribute('src'), /code-light/);
+      await page.keyboard.press('Escape');
+      await viewer.waitFor({ state: 'detached' });
+      console.log(engine.name(), width, 'gallery, themes and viewer passed');
+    }
+    await page.locator('.screen').scrollIntoViewIfNeeded();
+    const box = await page.locator('.screen').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 - 80, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    assert.match(await shot.getAttribute('src'), /tree-light/);
+    assert.equal(await viewer.count(), 0);
+    await button('Take a tour').click();
+    await button('Pause tour').waitFor();
+    await viewer.locator('img.shot[src*="tree-light"]').waitFor();
+    await page.keyboard.press('ArrowRight');
+    await button('Play tour').waitFor();
+    assert.match(await viewer.locator('.shot').getAttribute('src'), /panels-light/);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement.matches('.tour'));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const story of await page.locator('.story').all()) {
+      for (const option of await story.locator('.story-tabs button').all()) {
+        await option.click();
+        const img = story.locator('.detail .shot');
+        await decode(img);
+        assert.equal(await img.evaluate(node => node.getAnimations().length), 0);
+      }
+      const filename = await story.locator('.detail .shot').getAttribute('src');
+      await story.locator('.detail').click();
+      assert.equal(await viewer.locator('.shot').getAttribute('src'), filename.replace('-preview', '-retina'));
+      await button('Close viewer').click();
+    }
+    assert.deepEqual(errors, []);
+    console.log(engine.name(), 'tour, keyboard, reduced motion and details passed');
+  } finally { await browser.close(); }
+}

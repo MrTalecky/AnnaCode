@@ -87,7 +87,7 @@ export function GuidePage({ guide: { title, Content } }) {
   return <>
     <a className="skip" href="#main">Skip to content</a>
     <header className="top"><nav className="wrap nav" aria-label="Main navigation">
-      <a className="brand" href="/">AnnaCode</a>
+      <a className="brand" href="/"><img src="/images/annacode-mac.png" alt="" width="40" height="40" />AnnaCode</a>
       <div className="nav-links"><a href="/#workspace">Workspace</a><a href={guideLinks.download}>Install</a></div>
       <a className="source-link" href={repository}>GitHub</a>
     </nav></header>
@@ -95,7 +95,7 @@ export function GuidePage({ guide: { title, Content } }) {
       <h1>{title}</h1>
       <Content />
     </main>
-    <footer className="wrap footer"><a className="brand" href="/">AnnaCode</a><div>
+    <footer className="wrap footer"><a className="brand" href="/"><img src="/images/annacode-mac.png" alt="" width="40" height="40" />AnnaCode</a><div>
       <a href={guideLinks.models}>Model setup</a><a href={guideLinks.sessions}>Parallel sessions</a><a href="/llms.txt">For AI agents</a><a href="/privacy/">Privacy</a>
     </div></footer>
   </>;
