@@ -29,3 +29,7 @@ A tool-capable model can pause a project task or a Plan turn to ask a question. 
 Put `/budget 8` on the first line of a task to allow up to eight model requests. Put the task on the next line. Use `/budget 8 120s` to also set a 120-second window for starting model requests. Supported values are 1–96 requests and 1–86400 seconds.
 
 The budget covers the main agent, subagents, independent review and context summaries within the same turn. When time runs out, requests and tool work already underway can finish. At a budget pause, conversation history retains the task and recorded tool results. Continue with a new message and add a new budget if needed.
+
+## Long sessions and conflicting edits
+
+In the project editor, **Check again** refreshes a conflicting file without discarding the draft. In long conversations, **Show earlier messages** reveals older turns in batches. The conversation rail still jumps directly to earlier prompts.

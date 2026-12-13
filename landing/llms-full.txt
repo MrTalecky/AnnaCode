@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.16/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.17/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -120,6 +120,10 @@ Put `/budget 8` on the first line of a task to allow up to eight model requests.
 
 The budget covers the main agent, subagents, independent review and context summaries within the same turn. When time runs out, requests and tool work already underway can finish. At a budget pause, conversation history retains the task and recorded tool results. Continue with a new message and add a new budget if needed.
 
+## Long sessions and conflicting edits
+
+In the project editor, **Check again** refreshes a conflicting file without discarding the draft. In long conversations, **Show earlier messages** reveals older turns in batches. The conversation rail still jumps directly to earlier prompts.
+
 ---
 
 # MCP connectors and permissions
@@ -155,6 +159,12 @@ For read-back after an uncertain write, add `"read_back":{"tool":"read_file","ta
 
 For binary copies, add `"base64_arg":"data"` to the binding, using the actual name of the writer’s string payload field. AnnaCode exposes an `attachment_id` to the model and resolves that ID against the chat’s saved attachments. After approval, the connector receives the original bytes encoded as standard base64. After writing, the connector must reopen the destination and return MCP `structuredContent` with the exact `destination` string, the integer `bytes` count, and the hex `sha256` of the bytes read back. AnnaCode compares all three to the requested transfer. A missing or mismatched receipt leaves the write unresolved and blocks another attempt in the same turn.
 
+## Protect a remote file from concurrent changes
+
+For file connectors, `harnessCapabilities.file_write` can bind an existing MCP writer to its destination argument. For example, `{"tool":"store_file","destination_arg":"path"}` identifies a writer that takes a string path. Include `write` in the connector’s operations when the connection supports writing. AnnaCode checks the discovered schema and the exact path against the selected route before requesting approval. A read-only connection can use the same binding to keep the writer out of discovery. Attaching a copy from another environment leaves its original untouched.
+
+For a connector with **conditional writes**, add `"revision_arg":"if_match"` alongside `"read_back":{"tool":"read_file","target_arg":"path"}`. Its reader must return a string in `structuredContent.revision`. Its writer must expose the named string argument and atomically reject outdated versions, returning `structuredContent.conflict: true` without modifying the file. AnnaCode requires a read of the exact destination in the current turn, attaches that revision to the approval and blocks a second write after a conflict. Compare the updated original with your draft before requesting a new save. Connectors without this contract do not gain server-side conflict protection.
+
 ---
 
 # Design, sketches and canvas
@@ -185,7 +195,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.16/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.17/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -201,7 +211,7 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.16**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.17**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
 ## Quick start
 
@@ -280,6 +290,14 @@ Enter a context limit in Model settings or apply the value reported by the conne
 **Settings → Usage** shows the last limits reported by each model connection and the reset times supplied with that reading. The activity chart counts requests on this Mac over the last seven days. The tables show usage and reporting coverage by model or session. Refresh rereads the locally recorded data.
 
 [App privacy and data handling](https://annacode.dev/privacy/)
+
+## Small or slow models
+
+Open **Settings → Models & API keys**. Leave **Harness mode** on **Auto** for most connections. It guides small models and adapts after tool failures. Choose **Guided** if the model often picks the wrong tool or leaves out arguments. It focuses the first step on a likely source and can ask the model to correct one malformed call before execution. That request counts toward your budget. Choose **Standard** to keep the usual instructions and tool selection.
+
+Under **Response timeouts**, choose **Slow model** to allow 30 seconds to connect, 10 minutes for the first event including connection time, 5 minutes between events and 5 minutes for a context summary. Use **Reset timeouts** to restore the defaults without changing the mode. An active stream can continue past 15 minutes. You can still stop it.
+
+If a stream breaks after a tool has run, inspect the saved results. When Code offers `/resume`, send it to continue from the journal. Check the destination before repeating any external action whose outcome is uncertain.
 
 ---
 

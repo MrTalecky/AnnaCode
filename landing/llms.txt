@@ -2,7 +2,7 @@
 
 > AnnaCode is a free, MIT-licensed macOS app for a Claude Code-style workflow with compatible local and cloud models. Cloud providers may charge for API usage.
 
-The guides describe the published Apple Silicon preview 0.1.16. Some models and endpoints support text only. Code requires tool calling, image attachments require a vision-capable model, and MCP tools depend on locally configured connectors and permissions.
+The guides describe the published Apple Silicon preview 0.1.17. Some models and endpoints support text only. Code requires tool calling, image attachments require a vision-capable model, and MCP tools depend on locally configured connectors and permissions.
 
 For a specific task, open the relevant Markdown guide below. Use the complete text bundle when several sections are needed. Check the release notes before describing functionality from a newer source checkout.
 
@@ -31,4 +31,4 @@ For a specific task, open the relevant Markdown guide below. Use the complete te
 ## Source and releases
 
 - [GitHub repository](https://github.com/MrTalecky/AnnaCode): Source, MIT license, and install-from-source instructions.
-- [Current macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.16): Apple Silicon download, checksum, and first-launch notes.
+- [Current macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.17): Apple Silicon download, checksum, and first-launch notes.
