@@ -51,7 +51,7 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
   onTheme: (theme: ThemePreference, trigger: HTMLButtonElement) => void; onPreferences: (updates: Partial<WorkspacePreferences>) => void;
 }) {
   const controls = {
-    fontSize: 'Text size', interfaceFont: 'Interface font', responseFont: 'Chat font', transcriptWidth: 'Transcript width',
+    fontSize: 'Text size', agentSize: 'Agent row size', interfaceFont: 'Interface font', responseFont: 'Chat font', transcriptWidth: 'Transcript width',
     motion: 'Motion', contrast: 'Contrast',
   } as const;
   const labels = { motion: 'Controls transitions and animated status indicators.', contrast: 'Makes text and controls easier to distinguish.' };
@@ -85,7 +85,7 @@ function Appearance({ preferences, theme, onTheme, onPreferences }: {
       </label>)}
     </div>}
     <h3>Typography</h3>
-    {(['fontSize', 'interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
+    {(['fontSize', 'agentSize', 'interfaceFont', 'responseFont', 'transcriptWidth'] as const).map(draw)}
     <h3>Accessibility</h3>{(['motion', 'contrast'] as const).map(draw)}
   </>;
 }

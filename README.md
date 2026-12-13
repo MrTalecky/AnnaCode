@@ -6,21 +6,24 @@ AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** w
 
 ![AnnaCode code review with a Git diff and test results](docs/images/0.1.10/anna-code-light.webp)
 
-**[Preview 0.1.15](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.15)** · Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
+**[Preview 0.1.16](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.16)** · Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
 
-**[New in 0.1.10](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.10)** · Choose Anna, warm Paper or cool Slate in **Settings → Appearance**. Each scheme works in light and dark mode, with an optional accent of your own.
+**[Agents](https://annacode.dev/docs/parallel-sessions/)** · Start independent tasks with `/parallel`, follow progress above the composer and inspect each report. Choose a row size in **Settings → Appearance**.
+
+![Three reports complete and a review in progress](docs/images/0.1.16/anna-agents-dark.webp)
 
 ## See AnnaCode in action
 
-[Explore the gallery](https://annacode.dev/#workspace) · [Download all 132 PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.10/AnnaCode-0.1.10-screenshots.zip)
+[Explore the gallery](https://annacode.dev/#workspace) · [Download all 138 PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.16/AnnaCode-0.1.16-screenshots.zip)
 
-Compare 22 views of AnnaCode 0.1.10 across three color schemes in light and dark mode. Each screenshot is 2880 × 1800 and uses sample projects and data. The app preview uses a test host for the interactive timer.
+Compare 23 views of AnnaCode across three color schemes in light and dark mode. Agents shows 0.1.16, and the other views show 0.1.10. Each screenshot is 2880 × 1800 and uses sample projects and data. The app preview uses a test host for the interactive timer.
 
 ### Code
 
 | View | Anna | Paper | Slate |
 | --- | --- | --- | --- |
 | Git diff | [Light](docs/images/0.1.10/anna-code-light.webp) · [Dark](docs/images/0.1.10/anna-code-dark.webp) | [Light](docs/images/0.1.10/paper-code-light.webp) · [Dark](docs/images/0.1.10/paper-code-dark.webp) | [Light](docs/images/0.1.10/slate-code-light.webp) · [Dark](docs/images/0.1.10/slate-code-dark.webp) |
+| Agents | [Light](docs/images/0.1.16/anna-agents-light.webp) · [Dark](docs/images/0.1.16/anna-agents-dark.webp) | [Light](docs/images/0.1.16/paper-agents-light.webp) · [Dark](docs/images/0.1.16/paper-agents-dark.webp) | [Light](docs/images/0.1.16/slate-agents-light.webp) · [Dark](docs/images/0.1.16/slate-agents-dark.webp) |
 | Files | [Light](docs/images/0.1.10/anna-tree-light.webp) · [Dark](docs/images/0.1.10/anna-tree-dark.webp) | [Light](docs/images/0.1.10/paper-tree-light.webp) · [Dark](docs/images/0.1.10/paper-tree-dark.webp) | [Light](docs/images/0.1.10/slate-tree-light.webp) · [Dark](docs/images/0.1.10/slate-tree-dark.webp) |
 | Panels | [Light](docs/images/0.1.10/anna-panels-light.webp) · [Dark](docs/images/0.1.10/anna-panels-dark.webp) | [Light](docs/images/0.1.10/paper-panels-light.webp) · [Dark](docs/images/0.1.10/paper-panels-dark.webp) | [Light](docs/images/0.1.10/slate-panels-light.webp) · [Dark](docs/images/0.1.10/slate-panels-dark.webp) |
 | Split | [Light](docs/images/0.1.10/anna-split-light.webp) · [Dark](docs/images/0.1.10/anna-split-dark.webp) | [Light](docs/images/0.1.10/paper-split-light.webp) · [Dark](docs/images/0.1.10/paper-split-dark.webp) | [Light](docs/images/0.1.10/slate-split-light.webp) · [Dark](docs/images/0.1.10/slate-split-dark.webp) |
@@ -86,7 +89,7 @@ Compare 22 views of AnnaCode 0.1.10 across three color schemes in light and dark
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.15) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.16) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 

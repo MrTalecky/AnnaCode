@@ -1,5 +1,6 @@
 import { pauseLabel, readBudget, type ModelBudget } from '../budget';
 import { BudgetPauseCard, PauseSettings } from './turn-budget';
+import { AgentProgress, type sessionAgents } from './agents-panel';
 import { SkillGlyph } from './skill-glyph';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Activity, FileOutput, Monitor, SendHorizontal, CornerDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GitMerge, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
@@ -131,7 +132,7 @@ function ComposerActivity({ entries, live, transcript }: { entries: Chat['entrie
   </div>;
 }
 
-export function Composer({ transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onBranch, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
+export function Composer({ team, onOpenAgents, transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onBranch, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
   chat: Chat; live: LiveChat; transcript: RefObject<HTMLDivElement | null>; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -140,6 +141,8 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
   onSourcePreferences: (updates: Partial<WorkspacePreferences>) => void;
   onSourceSettings: (tab: 'assistant' | 'models', trigger?: HTMLElement) => void;
   onManagePlugins: () => void;
+  team: ReturnType<typeof sessionAgents>;
+  onOpenAgents: () => void;
   projectName?: string;
   onBranch?: () => void;
   onWorktreeChange?: (checked: boolean) => void;
@@ -149,7 +152,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
   showStarterPrompts: boolean;
   onStarter: (name?: string) => void;
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
-  onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string) => void;
+  onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string, immediate?: boolean) => void;
   onBudget: (budget?: ModelBudget) => void; onBudgetResume?: (text: string, budget: ModelBudget) => Promise<boolean>;
   onAnswer: (questionId: string, choice: DecisionAnswer) => void;
   onSendNow: () => void; onQueued: (input: QueuedMessage, edit: boolean) => void; onStop: () => void; onModelSettings: (trigger?: HTMLElement) => void;
@@ -292,12 +295,19 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
     };
   }, []);
 
-  function submit(event: FormEvent) {
+  const modifier = /Mac/.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
+  const canSteer = live.running && !question && !blocked && !chat.budget && !live.steeringId && live.status !== 'Stopping';
+  const busyHint = live.running && !question && !blocked
+    ? canSteer && preferences.enterSends ? `↵ to queue · ${modifier}↵ to send now`
+      : `${preferences.enterSends ? '' : modifier}↵ to queue${canSteer ? ' · then choose Send now' : ''}`
+    : undefined;
+
+  function submit(event: FormEvent, immediate = false) {
     event.preventDefault();
     if (blocked) return;
     if (capturing) { void voice.finish(true); return; }
     if (voice.phase === 'idle' && (chat.prompt.trim() || (!question && files.length))) {
-      onSend(withStarter(chat.prompt));
+      onSend(withStarter(chat.prompt), immediate);
       onStarter();
     }
   }
@@ -420,7 +430,9 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
     if (event.key !== 'Enter'
         || event.shiftKey || event.altKey || !(preferences.enterSends || event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
-    if (!event.repeat) form.current?.requestSubmit();
+    if (event.repeat) return;
+    if (canSteer && preferences.enterSends && (event.metaKey || event.ctrlKey)) submit(event, true);
+    else form.current?.requestSubmit();
   }
 
   const voiceLabel = voice.phase === 'listening' ? 'Stop dictation' : waveform ? 'Cancel dictation' : 'Voice dictation';
@@ -717,7 +729,8 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
         ? 'Продолжи актуальное поручение с первого незавершённого шага.'
         : 'Continue the current task from its first unfinished step.', budget))}
       onDetails={() => openBudgetDetails(latestTrace.id)} />}
-    {live.running && <ComposerActivity entries={chat.entries} live={live} transcript={transcript} />}
+    {live.running && <AgentProgress rows={team} title={chat.title} onOpen={onOpenAgents}
+      fallback={<ComposerActivity entries={chat.entries} live={live} transcript={transcript} />} />}
     <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}
       onDragOver={event => {
         if (!event.dataTransfer.types.includes('Files')) return;
@@ -774,7 +787,8 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
         <Textarea ref={editor} className={`composer-field ${voice.preview ? styles.masked : ''}`} label="Task" value={display}
           aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
           aria-activedescendant={mention && !choosingFiles && activeFile >= 0 ? `${projectFilesId}-${activeFile}` : templates.length ? `${templatesId}-${activeTemplate}` : undefined} data-suggested={suggestion ? '' : undefined} readOnly={capturing}
-          placeholder={waveform ? 'Your words appear here…' : suggestion ?? (question ? 'Reply to the agent…' : chat.mode === 'code' ? 'Ask about your code or describe a change…' : designStart ? 'Describe what you want to create…' : chat.design ? 'Reply' : home ? 'How can I help today?' : 'Ask anything…')}
+          aria-description={busyHint}
+          placeholder={waveform ? 'Your words appear here…' : busyHint ?? suggestion ?? (question ? 'Reply to the agent…' : chat.mode === 'code' ? 'Ask about your code or describe a change…' : designStart ? 'Describe what you want to create…' : chat.design ? 'Reply' : home ? 'How can I help today?' : 'Ask anything…')}
           autoFocus={focusOnMount && chat.entries.length === 0} rows={1}
           onScroll={event => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop; }}
           onFocus={event => setCaret(event.currentTarget.selectionStart)}

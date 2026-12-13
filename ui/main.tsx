@@ -4,7 +4,7 @@ import { budgetPrompt, readBudget } from './budget';
 import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
 import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground, setScheduledWakeups, supportsScheduledWakeups } from './desktop';
-import { AgentProgress, AgentsPanel, sessionAgents } from './components/agents-panel';
+import { AgentsPanel, sessionAgents } from './components/agents-panel';
 import { TurnEntries } from './components/turn-entries';
 import type { SourceRange } from './components/highlighted-code';
 import { CodeAuditCard } from './components/code-audit-card';
@@ -1333,7 +1333,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       && (candidate.worktree ?? candidate.folder) === workspace && activeTurns.current.has(candidate.id));
   }
 
-  function sendDraft(chat: Chat, text: string) {
+  function sendDraft(chat: Chat, text: string, immediate = false) {
     const question = questions[chat.id];
     const incognito = privateId.current === chat.id;
     const sideCommand = text.trim().match(/^\/(?:btw|side)(?:\s+([\s\S]+))?$/u);
@@ -1386,6 +1386,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     }
     if (activeTurns.current.has(chat.id) || (!question && (workspaceHasTurn(chat) || (chat.queued?.length && !chat.queuePaused)))) {
       enqueue(chat, input, true);
+      // Keep the draft queued until the running turn acknowledges this exact message.
+      if (immediate && activeTurns.current.has(chat.id)) void sendNow(chat, input);
     } else void submitTurn(chat, input, 'draft');
   }
 
@@ -1483,8 +1485,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     });
   }
 
-  async function sendNow(chat: Chat) {
-    const input = chat.queued?.[0];
+  async function sendNow(chat: Chat, input = chat.queued?.[0]) {
     const chatId = chat.id;
     const incognito = privateId.current === chatId;
     if (!input || questions[chatId] || steerRequests.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || !chat.connection.model.trim()) return;
@@ -2437,8 +2438,6 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                 behavior: reduceMotion ? 'instant' : 'smooth' });
             }}><ArrowDown size={16} aria-hidden="true" /></Button>}
         </div>
-        {team.length > 0 && <AgentProgress key={chat.id} title={chat.title}
-          rows={team} onOpen={() => { activatePane(chat); animatePanels(() => setAgentsVisible(true)); }} />}
         {chat.archived ? <div className="archived-session" aria-label="Archived Code session" role="region">
           <span><Archive size={16} aria-hidden="true" />Archived session</span>
           <Button size="sm" variant="secondary" disabled={loadingCatalog || picking}
@@ -2455,7 +2454,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           onClearSkill={() => updateChat(chat.id, { skill: undefined })}
           preferences={composerPreferences} onDraft={(prompt, consumedSuggestion) => updateChat(chat.id, consumedSuggestion ? { prompt, consumedSuggestion } : { prompt })}
           showStarterPrompts={showStarterPrompts} onStarter={starter => updateChat(chat.id, { starter })} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
-          onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={text => sendDraft(chat, text)}
+          onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={(text, immediate) => sendDraft(chat, text, immediate)}
+          team={team} onOpenAgents={() => { activatePane(chat); animatePanels(() => setAgentsVisible(true)); }}
           onBudget={budget => updateChat(chat.id, { budget })}
           onBudgetResume={!question && !state.running && !workspaceHasTurn(chat) ? async (text, budget) => {
             return !!await submitTurn(chat, { id: id(), text, budget }, 'continue');

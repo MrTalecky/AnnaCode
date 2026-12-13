@@ -173,6 +173,33 @@ Read evidence.txt and report its exact contents.
 
 Import and enable the package, attach a project, and expand **Plugins → demo-review**. Choose **Use agent**, then send the task in the composer. The agent uses the current model, its definition, and the task. Its file access is read-only within the current workspace. Use `tools: []` for text-only tasks. The trace shows the run and its report. Clear the agent chip to return to the usual assistant.
 
+## Follow a team in Agents
+
+In Code, open **Workspace panels → Agents**. To try it in a project, paste this message and send it as one turn. Use **Shift + Enter** to add lines.
+
+```text
+/parallel
+Find where the login form submits credentials
+Trace how the session expires
+Identify missing tests for session renewal
+```
+
+Open **Run tasks in parallel** for a reminder. Each line starts an independent task. Use an Explorer to inspect files. For an edit in Build mode, start a line with `editor:`, for example `editor: Add a regression test for session expiry`. Review the patch before applying it.
+
+![Agents with sample tasks and metrics](images/0.1.16/anna-agents-light.webp)
+
+**Running** shows work in progress. Expand a row to inspect tool calls or stop one agent. Open **Finished** to distinguish successful reports from errors and stopped runs. The count above the composer tracks successful tasks in the current group. A row’s tool count measures completed calls within that task. A dash means a metric was unavailable.
+
+Choose **Settings → Appearance → Agent row size**. Compact is the default. Standard and Large give the mascot, labels and rows more room without changing chat text size.
+
+![Parallel command example](images/0.1.16/parallel.webp)
+
+### Send a correction while work continues
+
+With Enter to send enabled on Mac, press **Enter** to queue the next turn. For a correction to the running task, use **⌘ + Enter** when the composer offers it. Earlier queued messages stay in order. With Enter to send disabled, use **⌘ + Enter** to queue, then choose **Send now** if available.
+
+### Review delegated changes
+
 Built-in Explorers investigate with read-only tools, including in Plan mode. In Build mode, attach a Git repository root with a commit and ask the model to delegate independent edits in one batch. Each Editor starts from the same committed HEAD in a separate temporary worktree and can modify existing text files. Consecutive delegation calls run concurrently, without a fixed per-turn count. Subagents can make multiple requests and tool calls until they finish, encounter a repeated loop, or reach a shared user budget. Each compacts its own context. The trace shows each job and its report as it arrives. The parent receives the results in call order once the batch finishes.
 
 Open **Review patch** in a subagent trace or choose its patch from **Changes** in the top toolbar. The right panel shows the Git diff and the files you can apply. Acceptance writes the selected files' changes to the project working tree. Git rejects the entire selection if any patch conflicts. Staged changes stay staged. The app saves the review in the conversation and removes the temporary checkout after the subagent exits. Changes outside committed HEAD stay in the original working tree.

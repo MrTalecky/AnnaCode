@@ -298,6 +298,11 @@ try {
           }
           if(command==='preview_artifact' && args.path==='revision.html')return {kind:'text',format:'html',content:window.designCopy};
           if(command==='preview_artifact' && args.path==='studio.html') return {kind:'text',format:'html',content:'<h1>Studio fixture</h1>'};
+          if(command==='steer_turn' && window.agentRequest) {
+            window.steeredPrompt=args.request.prompt;
+            window.agentRequest.events.onmessage({type:'input_steered',id:args.request.id});
+            return true;
+          }
           if(command==='stop_subagent') {
             assertAgent(args);
             return;
@@ -567,6 +572,21 @@ try {
         await alpha.getByRole('button',{name:'Open Agents · 0 of 4 successful'}).click();
         await page.evaluate(()=>document.documentElement.dataset.theme='dark');
         if(process.env.AGENT_CAPTURE) await page.screenshot({path:'/tmp/ann16-'+engine+'.png'});
+        const progress=alpha.locator('.agent-progress');
+        const field=alpha.locator('.composer');
+        assert.equal((await progress.boundingBox()).width,(await field.boundingBox()).width);
+        assert.ok((await progress.locator('.agent-track').boundingBox()).height<=15);
+        assert.match(await alphaInput.getAttribute('placeholder'),/↵ to queue · ⌘↵ to send now/);
+        await alphaInput.fill('For later');
+        await alphaInput.press('Enter');
+        const queue=alpha.getByRole('region',{name:'Queued messages'});
+        await queue.getByText('For later',{exact:true}).waitFor();
+        await alphaInput.fill('Change this step');
+        await alphaInput.press('Meta+Enter');
+        await page.waitForFunction(()=>window.steeredPrompt==='Change this step');
+        await queue.getByText('For later',{exact:true}).waitFor();
+        assert.equal(await queue.locator('li').count(),1);
+        await queue.getByRole('button',{name:'Remove queued message'}).click();
         await panel.getByText('Explore 1',{exact:true}).click();
         await panel.getByText('Read marker 1').waitFor();
         await panel.getByRole('button',{name:'Stop Explore 1'}).click();
@@ -578,8 +598,22 @@ try {
         await panel.getByText('3 running').waitFor();
         await page.evaluate(()=>window.finishAgents());
         await panel.getByText('Marker 2',{exact:true}).waitFor({state:'attached'});
+        await progress.waitFor({state:'detached'});
+        assert.doesNotMatch(await alphaInput.getAttribute('placeholder'),/to queue/);
         await panel.getByText('Error',{exact:true}).waitFor();
         await panel.getByText('Stopped',{exact:true}).waitFor();
+        const finishedArrow=panel.locator('.agent-finished > summary svg');
+        const helpArrow=panel.locator('.agent-help > summary svg');
+        assert.equal((await finishedArrow.boundingBox()).x,(await helpArrow.boundingBox()).x);
+        await panel.locator('.agent-help > summary').click();
+        await panel.locator('.agent-help p').getByText('/parallel',{exact:true}).waitFor();
+        const rootSize=page.locator('html');
+        assert.equal(await rootSize.getAttribute('data-agent-size'),'compact');
+        const row=panel.locator('.agent-summary').first();
+        const compactHeight=(await row.boundingBox()).height;
+        await rootSize.evaluate(el=>el.dataset.agentSize='large');
+        assert.ok((await row.boundingBox()).height>compactHeight);
+        await rootSize.evaluate(el=>el.dataset.agentSize='compact');
         await page.waitForFunction(()=>JSON.parse(localStorage.getItem('agent-harness/workbench/v1')).chats
           .some(chat=>chat.entries.some(entry=>entry.text==='Agents finished.')));
         await page.reload();

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Square, X } from 'lucide-react';
+import { Check, ChevronRight, Square, X } from 'lucide-react';
 import { Button } from './arc/button/button';
 import { Subagent } from './thought-line';
 import { toolLabel, type SubagentActivity } from '../activity-trace';
@@ -56,19 +56,31 @@ function AnnaBot({ index }: { index: number }) {
   </svg>;
 }
 
-export function AgentProgress({rows,title,onOpen}:{rows:Row[];title:string;onOpen:()=>void}) {
+export function AgentProgress({ rows, title, onOpen, fallback }: {
+  rows: Row[]; title: string; onOpen: () => void; fallback: React.ReactNode;
+}) {
   const [hidden, hide] = useState('');
-  const current = rows.filter(r=>r.group===rows[0].group && r.liveTurn);
-  if (!current.length || hidden===current[0].group) return null;
-  const done = current.filter(r=>r.step.outcome==='complete' && !['failed','blocked'].includes(r.step.verification?.verdict ?? '')).length;
-  const percent = Math.round(done/current.length*100);
+  const current = rows.filter(row => row.group === rows[0].group && row.liveTurn);
+  if (!current.length || hidden === current[0].group) return fallback;
+  const done = current.filter(row => row.step.outcome === 'complete').length;
+  const percent = Math.round(done / current.length * 100);
+  const active = current.find(row => row.active);
+  const remaining = current.length - done;
+  const status = active ? 'Now: ' + active.step.title : remaining ? remaining + ' unsuccessful' : 'Tasks complete';
   return <div className="agent-progress">
-    <button onClick={onOpen} aria-label={'Open Agents · '+done+' of '+current.length+' successful'}>
+    <button type="button" className="agent-progress-open" onClick={onOpen}
+      aria-label={`Open Agents · ${done} of ${current.length} successful`} title={title + ' · ' + status}>
       <strong>{title}</strong>
-      <span className="agent-track"><i style={{width:percent+'%'}}/><b>{done}/{current.length}</b></span>
-      <span>{percent}%</span><AnnaBot index={0}/>×{current.length}
+      <span className="agent-track" aria-hidden="true">
+        <i style={{ transform: `scaleX(${done / current.length})` }} />
+        {current.length <= 12 && current.slice(1).map((row, i) =>
+          <span key={row.key} style={{left: (i+1)*100/current.length+'%'}} />)}
+        <b>Tasks {done}/{current.length}</b>
+      </span>
+      <span>{percent}%</span>
+      <span className="agent-now" role="status">{status}</span>
     </button>
-    <button aria-label="Hide agent progress" onClick={()=>hide(current[0].group)}><X size={15}/></button>
+    <button type="button" aria-label="Hide agent progress" onClick={() => hide(current[0].group)}><X size={14}/></button>
   </div>;
 }
 
@@ -85,7 +97,7 @@ function Summary({row}:{row:Row}) {
     <span className="agent-info">
       <strong>{step.title}</strong>
       <span><b>{role}</b> {step.model}</span>
-      <span className="agent-data"><span>{tools.length ? done+'/'+tools.length+' tools' : '—'}{active && !!tools.length && ' · '+toolLabel(tools[tools.length-1].name)}</span>
+      <span className="agent-data"><span>{tools.length ? done+'/'+tools.length+(tools.length===1?' tool':' tools') : '—'}{active && !!tools.length && ' · '+toolLabel(tools[tools.length-1].name)}</span>
         <span>{step.contextPercent!=null && 'ctx '+step.contextPercent+'% · '}{tokens(step.tokens)} {money(step.cost)} {duration===undefined?'—':clock(duration)}</span>
       </span>
       <span className="agent-rail"><i style={{width:(success?100:active && tools.length?100*done/tools.length:0)+'%'}}/></span>
@@ -159,16 +171,16 @@ export function AgentsPanel({ title, rows, session, turn, onClose, onReview }: {
         <Button size="sm" variant="ghost" aria-expanded={!collapsed} onClick={()=>collapse(!collapsed)}>{collapsed?'Expand':'Collapse'}</Button>
         <div hidden={collapsed}>
           {!!running.length && <><h4>Running · {running.length}</h4><ul aria-label="Running agents">{running.map(render)}</ul></>}
-          {!!history.length && <details open className="agent-finished"><summary>Finished · {history.length}</summary>
+          {!!history.length && <details open className="agent-finished"><summary><ChevronRight size={14} aria-hidden="true"/>Finished · {history.length}</summary>
             <ul>{history.slice(0,limit).map(render)}</ul>
             {history.length>limit && <Button variant="ghost" size="sm" onClick={()=>setLimit(limit+20)}>Show older agents</Button>}
           </details>}
         </div>
       </>}
       <details className="agent-help" open={!rows.length}>
-        <summary>Run tasks in parallel</summary>
-        <p>Start a Code message with <code>/parallel</code> and enter one task per line. Use Shift + Enter for a new line.</p>
-        <pre>{'/parallel\nFind the login form\nTrace session expiry'}</pre>
+        <summary><ChevronRight size={14} aria-hidden="true"/>Run tasks in parallel</summary>
+        <p>Start a Code message with <code>/parallel</code> and enter one task per line. Use <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line.</p>
+        <pre><code>/parallel</code>{'\nFind the login form\nTrace session expiry'}</pre>
         <p>Explorers only read files. In Build mode, prefix a task with <code>editor:</code> for a separate Git worktree and a patch to review.</p>
       </details>
     </div>

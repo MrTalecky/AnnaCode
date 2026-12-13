@@ -3,6 +3,7 @@ import type { WebSearchMode } from './desktop';
 import { writingContext, writingPreferenceLimit, writingScopes, type WritingPreferences, type WritingScope } from './writing-preferences';
 
 export const preferenceChoices = {
+  agentSize: [{ value: 'compact', label: 'Compact (default)' }, { value: 'standard', label: 'Standard' }, { value: 'large', label: 'Large' }],
   fontSize: [{ value: 'extra-small', label: 'Extra small' }, { value: 'small', label: 'Compact (default)' }, { value: 'normal', label: 'Standard' }, { value: 'large', label: 'Large' }, { value: 'extra-large', label: 'Extra large' }],
   interfaceFont: [{ value: 'system', label: 'System' }, { value: 'geist', label: 'Geist' }],
   responseFont: [{ value: 'system', label: 'System' }, { value: 'match', label: 'Match interface' }, { value: 'geist', label: 'Geist' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Monospace' }],
@@ -45,7 +46,7 @@ export type WorkspacePreferences = Choices & {
 };
 
 const defaults: WorkspacePreferences = {
-  fontSize: 'small', interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
+  agentSize: 'compact', fontSize: 'small', interfaceFont: 'system', responseFont: 'system', transcriptWidth: 'comfortable', motion: 'system', contrast: 'system',
   profileName: '', preferredName: '', instructions: '', writingProfile: '', writingPreferences: {}, memory: '', suppressedTopics: [], useMemory: false, referenceHistory: true,
   scheme: 'anna', palette: 'scheme', customPalette: { action: palettes.aqua.action, links: palettes.aqua.links, messages: palettes.aqua.messages },
 };
@@ -82,7 +83,7 @@ export function readWorkspacePreferences(): WorkspacePreferences {
       webSearchMode,
       sessionInsights: saved.sessionInsights !== false,
       codeAudit: saved.codeAudit === 'on' || saved.codeAudit === 'off' ? saved.codeAudit : undefined,
-      fontSize: choice('fontSize'), interfaceFont: choice('interfaceFont'), responseFont: choice('responseFont'), transcriptWidth: choice('transcriptWidth'),
+      agentSize: choice('agentSize'), fontSize: choice('fontSize'), interfaceFont: choice('interfaceFont'), responseFont: choice('responseFont'), transcriptWidth: choice('transcriptWidth'),
       motion: choice('motion'), contrast: choice('contrast'), profileName: copy('profileName', 80), preferredName: copy('preferredName', 80),
       instructions: copy('instructions', contextLimit), writingProfile: copy('writingProfile', writingProfileLimit), writingPreferences,
       suppressedTopics: Array.isArray(saved.suppressedTopics) ? saved.suppressedTopics.filter((topic: unknown) => typeof topic === 'string' && topic.length <= 80) : [],
@@ -102,6 +103,7 @@ export function storeWorkspacePreferences(value: WorkspacePreferences) {
 
 export function applyWorkspaceAppearance(value: WorkspacePreferences) {
   const root = document.documentElement;
+  root.dataset.agentSize = value.agentSize;
   root.dataset.fontSize = value.fontSize;
   root.dataset.interfaceFont = value.interfaceFont;
   root.dataset.responseFont = value.responseFont;
