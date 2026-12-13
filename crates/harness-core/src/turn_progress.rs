@@ -9,6 +9,7 @@ pub(super) struct Progress {
     recent: VecDeque<u64>,
     last_position: usize,
     discarded: usize,
+    quiet_waits: usize,
 }
 
 impl Progress {
@@ -25,6 +26,21 @@ impl Progress {
                 n >= 4 * period
                     && (n - 3 * period..n).all(|i| self.recent[i] == self.recent[i - period])
             })
+    }
+
+    pub fn observe_batch(&mut self, batch: &[Message], elapsed: std::time::Duration) {
+        // A real blocking poll can legitimately return the same empty cursor.
+        // Never exempt immediate polls, errors, mixed batches or completed jobs.
+        if elapsed.as_millis() >= 400 && waiting_on_process(batch) {
+            self.quiet_waits += 1;
+            if self.quiet_waits <= 8 {
+                self.recent.clear();
+                return;
+            }
+        } else {
+            self.quiet_waits = 0;
+        }
+        self.observe(batch);
     }
 
     pub fn observe(&mut self, batch: &[Message]) {
@@ -52,6 +68,19 @@ impl Progress {
         }
         self.recent.push_back(hash.finish());
     }
+}
+
+fn waiting_on_process(batch: &[Message]) -> bool {
+    let [Message::Assistant(reply), Message::Tool { id, result }] = batch else { return false };
+    let [call] = reply.calls.as_slice() else { return false };
+    if call.name != "read_project_process" || call.id != *id { return false; }
+    let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else { return false };
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(result) else { return false };
+    args["wait_ms"].as_u64().unwrap_or(0) >= 500
+        && args["process_id"].is_u64() && args["process_id"] == data["process_id"]
+        && data["cursor"].as_u64() == Some(args["after"].as_u64().unwrap_or(0))
+        && data["status"]["state"] == "running"
+        && data["output"].as_array().is_some_and(Vec::is_empty)
 }
 
 // Repair only unambiguous transport encoding. Never parse a shell command,
@@ -83,6 +112,26 @@ pub fn normalize(call: &mut ToolCall) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn blocking_wait_has_bounded_grace_but_fast_poll_stalls() {
+        let batch = [
+            Message::Assistant(crate::Reply { calls: vec![ToolCall {
+                id: "poll".into(), name: "read_project_process".into(),
+                arguments: json!({"process_id":1,"after":2,"wait_ms":500}).to_string(),
+            }], ..Default::default() }),
+            Message::Tool { id: "poll".into(), result: json!({
+                "process_id":1,"cursor":2,"status":{"state":"running"},"output":[]
+            }).to_string() },
+        ];
+        for (elapsed, limit) in [(0, 4), (500, 12)] {
+            let mut progress = Progress::default();
+            for n in 1..=limit {
+                progress.observe_batch(&batch, std::time::Duration::from_millis(elapsed));
+                assert_eq!(progress.stalled(n * 2), n == limit);
+            }
+        }
+    }
 
     #[test]
     fn only_repair_unambiguous_arrays() {

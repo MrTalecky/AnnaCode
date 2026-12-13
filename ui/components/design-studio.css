@@ -1437,3 +1437,18 @@
   background: var(--surface);
   box-shadow: 0 8px 26px #0002;
 }
+
+.ds-home form, .ds-frame-import, .ds-frame-import input, .ds-system input[type=file] {
+  min-width: 0;
+  max-width: 100%;
+}
+.ds-frame-import, .ds-criteria label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.ds-criteria textarea { min-height: 84px; resize: vertical; }
+.ds-verification section { z-index: 5; }
+.ds-verification { flex-shrink: 0; gap: 8px; }
+.ds-verification summary:hover { color: var(--text-primary); }

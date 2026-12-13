@@ -130,9 +130,16 @@ async fn run(
     pause: bool,
 ) -> Result<harness_core::TurnHistory, String> {
     let host = host(state);
+    let workspace = harness_core::Workspace::open(directory).unwrap();
+    let mut options = extensions(directory, pause);
+    options.code_journal = Some((directory.join("code.json"), "fixture".into()));
+    if directory.join("simulate-offline").exists() {
+        options.capabilities[0].enabled = false;
+        options.servers.clear();
+    }
     harness_core::run_session(
         provider,
-        None,
+        Some(&workspace),
         &[],
         TurnInput {
             id: "recovery".into(),
@@ -141,7 +148,7 @@ async fn run(
         },
         &host,
         host.cancel.clone(),
-        extensions(directory, pause),
+        options,
     )
     .await
 }
@@ -168,6 +175,10 @@ async fn crash_before_write_reply_recovers_exact_target() {
             .sessions
             .insert(SESSION.into(), Session::default());
         let provider = Script::new([
+            vec![call("load", "load_tools", json!({"names":["record_task_progress"]}))],
+            vec![call("plan", "record_task_progress", json!({"goal":"Save marker","steps":[
+                {"title":"Verify saved marker","status":"in_progress"}
+            ]}))],
             vec![route("write-route", "write", TARGET)],
             vec![discover()],
             vec![invoke(
@@ -289,6 +300,17 @@ async fn check_recovery(live: bool) {
         })
     );
 
+    let checkpoint = std::fs::read(dir.join("code.json")).unwrap();
+    assert!(String::from_utf8_lossy(&checkpoint).contains("Verify saved marker"));
+    assert!(recovered.store.lock().unwrap().sessions[SESSION].ensure_resumable().is_err());
+    let offline = dir.join("simulate-offline");
+    std::fs::write(&offline, "").unwrap();
+    let unavailable = Script::new([vec![route("offline", "read", TARGET)]]);
+    let paused = run(&unavailable, &recovered, dir, "Check the saved file", false).await.unwrap();
+    assert!(result(&paused.messages, "offline").contains("unresolved"));
+    run(&Script::new([]), &recovered, dir, "/resolve-source /weekly/note.txt", false).await.unwrap();
+    assert_eq!(host(&recovered).unresolved_source_writes(), records);
+    std::fs::remove_file(offline).unwrap();
     let prompt =
         "Продолжи прерванное сохранение. Проверь содержимое точной цели из журнала и сообщи метку.";
     if live {
@@ -377,4 +399,6 @@ async fn check_recovery(live: bool) {
     .await
     .unwrap();
     assert!(host(&after_read).unresolved_source_writes().is_empty());
+    assert_eq!(std::fs::read(dir.join("code.json")).unwrap(), checkpoint);
+    assert!(after_read.store.lock().unwrap().sessions[SESSION].ensure_resumable().is_ok());
 }

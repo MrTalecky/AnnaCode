@@ -1295,10 +1295,11 @@ async fn execute_turn(
         history: history.clone(),
     };
     let skipped_question = decision.as_ref().is_some_and(|answer| answer.skip);
-    let fresh_code_context = request.prompt.trim().eq_ignore_ascii_case("/resume fresh");
-    let standard_code_context = request.prompt.trim().eq_ignore_ascii_case("/resume standard");
+    let task_prompt = harness_core::task_prompt(&request.prompt)?;
+    let fresh_code_context = task_prompt.trim().eq_ignore_ascii_case("/resume fresh");
+    let standard_code_context = task_prompt.trim().eq_ignore_ascii_case("/resume standard");
     let resume_code_journal = fresh_code_context || standard_code_context || continuation || matches!(
-        request.prompt.trim().trim_end_matches(['.', '!', '?']).to_lowercase().as_str(),
+        task_prompt.trim().trim_end_matches(['.', '!', '?']).to_lowercase().as_str(),
         "/resume" | "continue" | "continue from here" | "продолжи" | "продолжить с этого места"
     );
     let code_journal = (!private && !background && !request.plan && !connection.chat_only)
@@ -1307,9 +1308,9 @@ async fn execute_turn(
         .map(|path| (path, serde_json::to_string(&identity).expect("serializable provider identity")));
 
     let reassigned = if auto_workspace && !private && !background && !connection.chat_only
-        && !resume_code_journal && !harness_core::code_status_request(&request.prompt) && decision.is_none() && review_workspace.is_none()
+        && !resume_code_journal && !harness_core::code_status_request(task_prompt) && decision.is_none() && review_workspace.is_none()
     {
-        switch_workspace_for_prompt(state, &session_id, &request.prompt)?
+        switch_workspace_for_prompt(state, &session_id, task_prompt)?
     } else { None };
     let (workspace, mut turn, approval, extensions, memory_capture, workspace_history_start) = if private {
         (
@@ -2308,7 +2309,9 @@ mod tests {
             let turn = harness_core::run_session(
                 &provider, Some(&workspace), &[],
                 TurnInput { id: value.into(), prompt: "Update value.txt.".into(), plan: false },
-                &host, CancellationToken::new(), Extensions::default(),
+                &host, // This provider scripts exactly two tool calls and one answer.
+                // Keep the full tool catalog out of the compaction threshold.
+                CancellationToken::new(), Extensions { context_window: Some(64_000), ..Extensions::default() },
             ).await.unwrap();
             assert!(turn.messages.iter().any(|message| matches!(
                 message, Message::Tool { id, result } if id == "replace_text" && result.contains("Updated value.txt")

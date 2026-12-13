@@ -287,6 +287,33 @@ fn file_transfer(folder: &Path, writable: bool) -> Extensions {
 }
 
 #[tokio::test]
+async fn refreshed_catalog_revokes_old_writer_before_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ext = file_transfer(dir.path(), true);
+    let McpTransport::Stdio { args, .. } = &mut ext.servers[0].transport else { unreachable!() };
+    args.push("--revoke-writer".into());
+    let discovery = |id| call(id, "mcp_tools", json!({"route_id":"source-1","server":"fixture-drive"}));
+    let provider = Script(Mutex::new(VecDeque::from([
+        vec![call("select","route_source",json!({"source":"user_data","operation":"write",
+            "target":"/weekly/note.txt","service":"Fixture Drive"}))],
+        vec![discovery("first")],
+        vec![discovery("second")],
+        vec![call("stale","mcp_call",json!({"server":"fixture-drive","route_id":"source-1",
+            "name":"store_file","arguments":{"path":"/weekly/note.txt","text":"sample"}}))],
+    ])));
+    let (events, _) = turn(&provider, "Save the attachment to Fixture Drive.", ext).await;
+    let receipt = |key| events.iter().find_map(|e| match e {
+        Event::ToolFinished {id,result,..} if id == key => Some(result),
+        _ => None,
+    }).unwrap();
+    assert!(receipt("first").contains("store_file"));
+    assert!(!receipt("second").contains("store_file"));
+    assert!(receipt("second").contains("No usable tools"));
+    assert!(receipt("stale").contains("mcp_tools"));
+    assert!(!dir.path().join("calls.jsonl").exists());
+}
+
+#[tokio::test]
 async fn file_writer_is_bound_to_the_selected_destination_before_approval() {
     let folder = tempfile::tempdir().unwrap();
     let route = |id, op| {

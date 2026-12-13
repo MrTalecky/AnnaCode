@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Palette,
@@ -21,6 +21,7 @@ export type System = {
   name: string;
   accent: string;
   font: string;
+  fontFile?: string;
   notes: string;
   published: boolean;
   logo?: string;
@@ -92,6 +93,27 @@ function extract(raw: string) {
     throw Error('No supported tokens found. Try CSS variables or a JSON token file.');
   return fields;
 }
+export function FontSample({ system }: { system: System }) {
+  const [family, setFamily] = useState('');
+  const [error, fail] = useState(false);
+  useEffect(() => {
+    setFamily('');
+    fail(false);
+    if (!system.fontFile) return;
+    let active = true;
+    const name = 'AnnaLocal' + crypto.randomUUID().replaceAll('-', '');
+    const data = Uint8Array.from(atob(system.fontFile), c=>c.charCodeAt(0));
+    const face = new FontFace(name, data);
+    face.load().then(() => {
+      if (!active) return;
+      document.fonts.add(face);
+      setFamily(name);
+    }).catch(()=>{if (active) fail(true)});
+    return () => {active = false; document.fonts.delete(face)};
+  }, [system.fontFile]);
+  return <span style={{fontFamily: family || system.font}}>{error ? 'Font unavailable' : 'Aa Бб 0123'}</span>;
+}
+
 export function SystemEditor({
   draft,
   edit,
@@ -200,8 +222,24 @@ export function SystemEditor({
         )}
         {index === 2 ? (
           <>
-            <input aria-label="Typography" value={draft.font} onChange={(e) => patch({ font: e.target.value })} />
-            <h2 style={{ fontFamily: draft.font }}>Aa Бб 0123</h2>
+            <input aria-label="Typography" value={draft.font} onChange={(e) => patch({ font: e.target.value, fontFile: undefined })} />
+            <label>Local font preview · up to 512 KB
+              <input type="file" accept=".woff2,.woff,.ttf,.otf" onChange={async event=>{
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                try {
+                  if (file.size > 512*1024 || !/\.(woff2?|ttf|otf)$/i.test(file.name))
+                    throw Error('Choose a WOFF, WOFF2, TTF or OTF file up to 512 KB.');
+                  const bytes = await file.arrayBuffer();
+                  await new FontFace('AnnaValidation', bytes).load();
+                  const fontFile = btoa(Array.from(new Uint8Array(bytes), x=>String.fromCharCode(x)).join(''));
+                  patch({font:file.name.replace(/\.[^.]+$/, ''), fontFile});
+                } catch { status('Could not load font. Choose a valid font up to 512 KB.') }
+              }}/>
+            </label>
+            <h2><FontSample system={draft}/></h2>
+            {draft.fontFile && <button onClick={()=>patch({fontFile:undefined})}>Remove local font</button>}
           </>
         ) : (
           <label>

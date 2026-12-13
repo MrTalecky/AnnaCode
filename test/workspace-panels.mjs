@@ -184,6 +184,10 @@ try {
             window.fixtureInstallCalls = [...(window.fixtureInstallCalls ?? []), args];
             return {path:'/tmp/Offline Tally.app',launch_error:null};
           }
+          if(command==='preview_artifact' && args.path==='sample.docx')
+            return {kind:'text',format:'txt',content:'Office fixture',revision:window.officeHash ?? 'a'.repeat(64)};
+          if(command==='open_artifact_in_editor' && args.path==='sample.docx' && args.editor==='pages' && args.expectedRevision==='a'.repeat(64))
+            return args.expectedRevision;
           if(command==='preview_artifact' && args.path==='preview-states.txt') {
             if (window.fixturePreviewDelay) await new Promise(resolve => setTimeout(resolve, 600));
             if (window.fixturePreviewError) throw Error('Fixture preview unavailable');
@@ -325,10 +329,10 @@ try {
               args.events.onmessage({type:'turn_finished'});
               return {status:'saved',question:null,prepared:false,paused:false};
             }
-            if (['Create preview fixture','Refine preview fixture'].includes(args.request.prompt)) {
+            if (['Create preview fixture','Refine preview fixture','Open office fixture'].includes(args.request.prompt)) {
               if (args.request.prompt === 'Refine preview fixture') window.fixturePreviewText = 'Artifact refined in chat';
               args.events.onmessage({type:'response_started'});
-              args.events.onmessage({type:'chat_artifact_available',path:'preview-states.txt'});
+              args.events.onmessage({type:'chat_artifact_available',path:args.request.prompt==='Open office fixture'?'sample.docx':'preview-states.txt'});
               args.events.onmessage({type:'text',text:'Artifact ready.'});
               args.events.onmessage({type:'turn_finished'});
               return {status:'saved',question:null,prepared:false,paused:false};
@@ -691,6 +695,13 @@ try {
           }
           return resized;
         };
+        for (const theme of ['light','dark']) {
+          await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+          await page.setViewportSize({width:760,height:750});
+          assert.ok(await page.locator('.ds-home form').evaluate(el=>el.scrollWidth <= el.clientWidth+1));
+          assert.ok(await page.getByRole('button',{name:'Create',exact:true}).isEnabled());
+        }
+        await page.setViewportSize({width:1400,height:840});
         await resizing('Design dashboard width', true);
         await page.getByPlaceholder('Project name').focus();
         await snap('home');
@@ -844,7 +855,20 @@ try {
         const appFrame=page.frameLocator('iframe[title="Design canvas"]');
         await appFrame.getByText('Rendered app').waitFor();
         await click('Verify render');
-        const verdict=page.locator('.ds-verification summary');
+        const verdict=page.locator('.ds-verification details:not(.ds-criteria) summary');
+        await verdict.filter({hasText:'Render checked'}).waitFor();
+        const criterion=async phrase=>{
+          await page.locator('.ds-criteria summary').click();
+          await page.locator('.ds-criteria textarea').fill(phrase);
+          await page.locator('.ds-criteria button').click();
+          await verdict.filter({hasText:'Outdated'}).waitFor();
+          await click('Verify render');
+        };
+        await criterion('Absent phrase');
+        await verdict.filter({hasText:'Check failed'}).click();
+        await page.getByText(/Missing text: Absent phrase/).waitFor();
+        await verdict.click();
+        await criterion('Rendered app');
         await verdict.filter({hasText:'Render checked'}).waitFor();
         const original=await verdict.textContent();
         assert.equal(await appFrame.locator('script').count(),0);
@@ -860,7 +884,7 @@ try {
         await click('Send');
         await appFrame.getByText('Rebuilt heading').waitFor();
         await verdict.filter({hasText:'Outdated'}).waitFor();
-        await click('Verify render');
+        await criterion('Rebuilt heading');
         await verdict.filter({hasText:'Render checked'}).waitFor();
         assert.notEqual(await verdict.textContent(),original);
         await page.evaluate(()=>{window.rejectRead=true});
@@ -887,6 +911,10 @@ try {
         await snap('system');
         await page.getByRole('menuitem',{name:'Colors'}).click();
         assert.match(await page.getByLabel('Colors guidelines').inputValue(),/#663399/);
+        await page.getByRole('button',{name:/Colors.*of 8/}).click();
+        await page.getByRole('menuitem',{name:'Typography'}).click();
+        await page.getByLabel(/Local font preview/).setInputFiles(root+'node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2');
+        await page.getByText('Remove local font').waitFor();
         await click('Save system');
         await page.getByText('Saved to Design systems').waitFor();
         await page.reload();
@@ -913,6 +941,19 @@ try {
         await page.locator('.ds-frame aside').waitFor();
         await page.keyboard.press('Escape');
         await page.locator('.ds-frame aside').waitFor({state:'hidden'});
+        await click('Back to designs');
+        await click('Starting layout');
+        await page.getByRole('menuitemradio',{name:'Pricing page'}).click();
+        await page.getByPlaceholder('Project name').fill('Plans');
+        await click('Create');
+        await page.locator('.ds-sketch').getByText('Business').waitFor();
+        await click('Back to designs');
+        const layout = {document:{children:[{type:'FRAME',name:'Pricing mobile',absoluteBoundingBox:{x:-20,y:90,width:390,height:844}}]}};
+        await page.getByLabel(/Import Figma/).setInputFiles({name:'layout.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(layout))});
+        await page.getByText(/names and bounds only/).waitFor();
+        await page.getByPlaceholder('Project name').fill('Layout');
+        await click('Create');
+        await page.getByText('Pricing mobile',{exact:true}).first().waitFor();
         console.log(engine+' Design passed');
         continue;
       }
@@ -1000,7 +1041,8 @@ try {
           const key = 'agent-harness/workbench/v1';
           const saved = JSON.parse(localStorage.getItem(key));
           const primary = saved.chats.find(chat => chat.id === saved.active);
-          const secondary = {...primary,id:'b'.repeat(32),title:'Compare the release candidate',entries:[],prompt:''};
+          const history=Array.from({length:80},(_,i)=>({id:'right-'+i,kind:i%2?'agent-message':'user',text:'Right turn '+i+' '+('Example. '.repeat(24))}));
+          const secondary = {...primary,id:'b'.repeat(32),title:'Compare the release candidate',entries:history,prompt:''};
           saved.chats = [primary,secondary];
           localStorage.setItem(key,JSON.stringify(saved));
           localStorage.removeItem('annacode/open-session-split');
@@ -1037,6 +1079,9 @@ try {
               assert.equal(await dock.locator('.dock-tile:visible').count(),3);
               const left = sessions.locator('[data-slot=primary]');
               const right = sessions.locator('[data-slot=secondary]');
+              await right.getByText(/^Right turn 0 /).first().waitFor({state:'attached'});
+              const transcript = right.locator('.transcript');
+              await transcript.evaluate(el=>{el.scrollTop=180});
               await right.locator('.split-session-title').click();
               await dock.locator('.git-context:visible').getByText('456beef',{exact:true}).waitFor();
               const search = dock.getByRole('searchbox',{name:'Filter project files'});
@@ -1046,6 +1091,7 @@ try {
               assert.equal(await search.inputValue(),'');
               await right.locator('.split-session-title').click();
               assert.equal(await search.inputValue(),'right-only');
+              assert.ok(Math.abs(await transcript.evaluate(el=>el.scrollTop)-180)<3);
               await search.fill('');
               const previewButton = page.getByRole('button',{name:'Toggle preview',exact:true});
               await previewButton.click();
@@ -1161,6 +1207,14 @@ try {
         await page.reload();
         await page.getByRole('textbox',{name:'Task',exact:true}).waitFor();
         assert.equal(await panel.count(),0);
+        await send('Open office fixture');
+        await panel.getByText('Office fixture',{exact:true}).waitFor();
+        await menu('Open in Pages');
+        await panel.getByText('Original unchanged at last check').waitFor();
+        await page.evaluate(()=>{window.officeHash='b'.repeat(64)});
+        await panel.getByRole('button',{name:'Check original'}).click();
+        await panel.getByText(/Original changed.*bbbbbbbbbbbb/).waitFor();
+        await panel.getByRole('button',{name:'Close preview',exact:true}).click();
         await send('Create install fixture');
         const install = async () => {
           await panel.getByRole('button',{name:'Artifact actions'}).click();
@@ -1777,6 +1831,13 @@ try {
       await approval.getByText('/tmp/example/readme.md',{exact:true}).waitFor();
       await approval.getByRole('button',{name:'Allow for session'}).click();
       assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:17,allow:true,forSession:true});
+      await page.evaluate(()=>window.traceEvent({type:'approval_requested',id:19,permission:{
+        title:'Call MCP tool issue_details',details:'connections:youtrack\nLocal process\n\n{"issueId":"QA-21"}'
+      }}));
+      await approval.getByText('connections:youtrack',{exact:true}).waitFor();
+      assert.deepEqual(await approval.locator('dd').allTextContents(),['connections:youtrack','Local process','{"issueId":"QA-21"}']);
+      await approval.getByRole('button',{name:'Deny'}).click();
+      assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:19,allow:false,forSession:false});
       const commandArgs = JSON.stringify(['grep', '-n', 'path with spaces', 'docs/' + 'long-segment'.repeat(12)]);
       await page.evaluate(args=>window.traceEvent({type:'approval_requested',id:18,permission:{
         title:'Run project command',details:'Directory: /tmp/example\nExecutable: /opt/homebrew/bin/git\nArguments: '+args
@@ -2455,6 +2516,16 @@ try {
       });
       await page.reload();
       await page.locator('.turn-resume-actions').getByText(/Last successful step/).last().waitFor();
+      await page.evaluate(() => {
+        const state = JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+        const trace = state.chats.find(chat=>chat.id===state.active).entries.findLast(entry=>entry.kind==='trace');
+        trace.outcome='running';
+        trace.steps=[{kind:'tool',id:'go',callId:'go',at:10,name:'run_check',input:'{}',status:'succeeded',
+          result:'--- PASS: TestOther (0.01s)\n--- SKIP: TestService (0.00s)\nok probe'}];
+        sessionStorage.setItem('fixture/workbench-restore',JSON.stringify(state));
+      });
+      await page.reload();
+      await page.locator('.turn-resume-actions').getByText('TestService').waitFor();
       await continueTurn.click();
       await page.getByText('Resumed from the saved evidence.',{exact:true}).waitFor();
       await continueTurn.waitFor({state:'hidden'});
@@ -2466,6 +2537,8 @@ try {
       assert.equal(await requestLimit.count(),0);
       await page.getByRole('button',{name:'Свои условия'}).click();
       await requestLimit.fill('97');
+      assert.ok(await page.getByRole('button',{name:'Применить'}).isEnabled());
+      await requestLimit.fill('0');
       assert.ok(await page.getByRole('button',{name:'Применить'}).isDisabled());
       await requestLimit.fill('1');
       await page.getByRole('button',{name:'Применить'}).click();

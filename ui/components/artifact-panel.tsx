@@ -295,6 +295,7 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
             setDelivery(undefined);
             const revision = await openArtifactInEditor(file, id, preview.revision);
             setDelivery({ file: fileIdentity, editor: label, revision });
+            reload();
           })}><ExternalLink size={15} />Open in {label}</DropdownMenu.Item>)}
           <DropdownMenu.Item className="chat-context-item" onSelect={() => action(() => revealArtifact(file))}><FolderOpen size={15} />Show in Folder</DropdownMenu.Item>
           <DropdownMenu.Item className="chat-context-item" onSelect={reload}><RefreshCw size={15} />Refresh preview</DropdownMenu.Item>
@@ -323,8 +324,13 @@ export function ArtifactPanel({ file, updates, focusOnOpen, visible = true, onCl
       <div><strong>App installed</strong><small>{installedApp.path}</small>
         {installedApp.launch_error && <small>{installedApp.launch_error}</small>}</div>
     </div>}
-    {delivery?.file === fileIdentity && <p className="artifact-announcement" role="status">
-      Sent to {delivery.editor} · <code title={delivery.revision}>SHA-256 {delivery.revision.slice(0, 12)}</code>
+    {delivery?.file === fileIdentity && <p className="artifact-feedback" role="status">
+      Opened in {delivery.editor} · <code title={delivery.revision}>SHA-256 {delivery.revision.slice(0, 12)}</code>
+      <Button size="sm" variant="ghost" disabled={loadState === 'loading'} onClick={reload}>Check original</Button>
+      {loadState === 'ready' && preview?.revision && (preview.revision !== delivery.revision
+        ? <span>Original changed · SHA-256 {preview.revision.slice(0,12)}</span>
+        : <span>Original unchanged at last check</span>)}
+      {loadState === 'error' && <span>Original could not be verified</span>}
     </p>}
     {error && <p className="activity-error" role="alert">{error}</p>}
     {saveState === 'saving' && <p className="artifact-feedback" role="status">Saving a copy…</p>}

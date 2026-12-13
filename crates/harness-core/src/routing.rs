@@ -488,6 +488,24 @@ impl RouteRuntime {
         system.push_str("\nUse current_weather for current or coming weather in a known place, even with a greeting. Today plus the next two days is days_ahead: 2. Call once per place. Use returned dates and matching units. For rain questions give the chance. Avoid guessing if or how long it will rain, or how heavy it will be. Clarify ambiguous places and state missing data. Refer to the local observation time and Open-Meteo.");
     }
 
+    // Match whole service names only. Recompute from the current turn's
+    // configuration, never infer permission from a historical catalog.
+    pub(crate) fn mentioned_connectors(&self, prompt: &str) -> Option<String> {
+        let prompt = prompt.to_lowercase();
+        let boundary = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-');
+        let mentioned = |name: &str| {
+            let name = name.trim().to_lowercase();
+            name.chars().count() >= 3 && prompt.match_indices(&name).any(|(i, _)| {
+                prompt[..i].chars().next_back().is_none_or(boundary)
+                    && prompt[i+name.len()..].chars().next().is_none_or(boundary)
+            })
+        };
+        let matches: Vec<_> = self.catalog.iter().filter(|cap| cap.profile.kind == CapabilityKind::Connector
+            && (mentioned(&cap.id) || mentioned(&cap.label) || cap.profile.aliases.iter().any(|a| mentioned(a))))
+            .take(6).map(|cap| json!({"id":cap.id,"enabled":cap.enabled,"operations":cap.profile.operations})).collect();
+        (!matches.is_empty()).then(|| json!(matches).to_string())
+    }
+
     pub(crate) fn catalog(&mut self, call: &ToolCall, host: &impl Host) -> Result<String, ToolFailure> {
         let query: CatalogQuery = parse(&call.arguments)?;
         let term = query.query.as_deref().unwrap_or_default().trim();
@@ -1549,6 +1567,13 @@ mod tests {
             arguments: json!({"source":"user_data","operation":operation,"target":"records","service":service}).to_string(),
         };
         let mut routes = RouteRuntime::new(&extensions, false);
+        assert!(routes.mentioned_connectors("mycalendar").is_none());
+        let inventory = |r: &RouteRuntime| r.mentioned_connectors("Read CALENDAR.").unwrap();
+        assert!(inventory(&routes).contains("\"enabled\":false"));
+        extensions.capabilities[0].enabled = true;
+        let refreshed = RouteRuntime::new(&extensions, false);
+        assert!(inventory(&refreshed).contains("\"enabled\":true"));
+        extensions.capabilities[0].enabled = false;
         let unsupported = routes.select(&route("Calendar", "write"), &host).unwrap_err();
         assert_eq!(unsupported.status, ToolStatus::Unavailable);
         assert!(host.0.lock().unwrap().is_empty());

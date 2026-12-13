@@ -237,6 +237,11 @@ impl ExtensionRuntime {
                         "The browser adapter has no scoped tools for this operation. Use a configured adapter or hand the action to the user.",
                     ));
                 }
+                // A fresh inventory invalidates schemas from all earlier pages.
+                // Refill only from the current, permission-filtered discovery.
+                if input.cursor.is_none() {
+                    self.discovered_tools.remove(&(input.server.clone(), surface_scope.and(input.route_id.clone())));
+                }
                 let client = self
                     .client(extensions, &input.server, host, cancel, &awaiting_approval)
                     .await?;
@@ -284,7 +289,9 @@ impl ExtensionRuntime {
                 }
                 let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
                 if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. }) = surface_scope {
-                    receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
+                    if result.tools.iter().any(|tool| tool.name == binding.tool) {
+                        receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
+                    }
                     if let Some(arg) = &binding.base64_arg
                         && let Some(tool) = receipt["tools"].as_array_mut().and_then(|tools|
                             tools.iter_mut().find(|tool| tool["name"] == binding.tool))
@@ -295,11 +302,15 @@ impl ExtensionRuntime {
                 }
                 if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
                     && let Some(read) = &binding.read_back
+                    && result.tools.iter().any(|tool| tool.name == read.tool)
                 {
                     receipt["read_back"] = json!({"tool":read.tool,"target_arg":read.target_arg,"target":target});
                 }
                 if let Some(instructions) = profile {
                     receipt["adapter_instructions"] = Value::String(instructions);
+                }
+                if result.tools.is_empty() && receipt["nextCursor"].is_null() {
+                    receipt["availability"] = json!("No usable tools on this page under the current route and permissions. Do not retry a disabled tool or infer that the requested item is absent.");
                 }
                 page_discovery(&mut receipt, remote, offset)?;
                 let names: Vec<String> = receipt["tools"].as_array().into_iter().flatten()

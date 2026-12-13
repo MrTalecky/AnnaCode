@@ -385,6 +385,7 @@ fn archived_code_evidence(
 ) -> String {
     let references = task_references(task);
     let relevance = |text: &str| evidence_references(text).filter(|value| references.contains(value)).count();
+    let mut reports = Vec::new();
     let mut checks = Vec::new();
     let mut sources = Vec::new();
     for group in message_groups(history).into_iter().rev() {
@@ -397,7 +398,16 @@ fn archived_code_evidence(
             add_source(link.into(), relevance(path), link.into());
         }
         for (offset, (call, message)) in reply.calls.iter().zip(&history[group.start + 1..group.end]).enumerate().rev() {
-            let Message::Tool { result, .. } = message else { continue };
+            let Message::Tool { result, id } = message else { continue };
+            // Keep parallel reports separate even when the generated summary
+            // omits one. Only carry current-turn data, never an old permission.
+            if current && crate::subagent::handles(&call.name) && call.id == *id {
+                reports.push(Evidence {
+                    current, relevance: relevance(&call.arguments), key: call.id.clone(),
+                    text: format!("{} unverified report {}: {}", call.name,
+                        excerpt(&call.id, 36), excerpt(result, (budget / 8).saturating_sub(116).min(260))),
+                });
+            }
             if call.name == crate::communication::USER_MESSAGE && !result.starts_with("Tool error:")
                 && let Ok(payload) = serde_json::from_str::<serde_json::Value>(&call.arguments)
                 && let Some(text) = payload["text"].as_str()
@@ -461,9 +471,9 @@ fn archived_code_evidence(
             }
         }
     }
-    let checks_limit = budget * 3 / 5;
-    let mut selected = select_evidence(checks, checks_limit);
-    selected.push_str(&select_evidence(sources, budget - checks_limit));
+    let mut selected = select_evidence(reports, budget / 2);
+    selected.push_str(&select_evidence(checks, (budget - selected.len()) * 3 / 5));
+    selected.push_str(&select_evidence(sources, budget - selected.len()));
     selected
 }
 
@@ -532,7 +542,11 @@ async fn summarize(
     code: bool,
 ) -> Result<String, String> {
     // Limit each summarization request separately. Reuse its handoff for the next chunk.
-    let bytes = (window / 2).saturating_sub(summary_budget) * 3;
+    // A summary request has no tool schemas. Reserve a third of a large
+    // window for instructions, output and tokenizer variance, plus the
+    // preceding handoff. Keep the larger margin for small windows.
+    let input_window = if window >= 12_000 { window - window / 3 } else { window / 2 };
+    let bytes = input_window.saturating_sub(summary_budget) * 3;
     let row_limit = bytes.min(4_096);
     let task_detail = if code { CODE_SUMMARY } else { "" };
     let system = Message::System(format!(
@@ -866,6 +880,26 @@ mod tests {
         let mut attached = long;
         attached.push(Message::UserWithFiles { text: "Review attachment.".into(), files: Vec::new() });
         assert!(!Context::new(Some(64_000), None, &attached, 0).should_resume_fresh(&attached));
+    }
+
+    #[test]
+    fn compacted_parallel_reports_remain_bound_to_current_task() {
+        let mut messages = vec![Message::System("Code".into()), Message::User("Investigate".into())];
+        let calls = (1..=4).map(|i| ToolCall {
+            name: if i == 4 { "delegate_code" } else { "delegate_explore" }.into(),
+            id: format!("agent-{i}"), arguments: "{}".into(),
+        }).collect();
+        messages.push(Message::Assistant(Reply { calls, ..Default::default() }));
+        for i in 1..=4 {
+            messages.push(Message::Tool { id: format!("agent-{i}"), result: format!("marker-{i} {}", "test data ".repeat(120)) });
+        }
+        let checkpoint = ContextCheckpoint { covered: messages.len()-1, summary: "No details".into(), fresh_from: None };
+        let project = |messages: &[Message]| projected_messages(messages, Some(&checkpoint), &(0..0), 0, 3072, false);
+        let projected = project(&messages);
+        let Message::User(handoff) = &projected[1] else { panic!("no handoff") };
+        for i in 1..=4 { assert!(handoff.contains(&format!("marker-{i}"))); }
+        messages.push(Message::User("New task".into()));
+        assert!(matches!(&project(&messages)[1], Message::User(text) if !text.contains("marker-")));
     }
 
     #[test]

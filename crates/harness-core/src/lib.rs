@@ -3,11 +3,13 @@ mod artifacts;
 mod attachment_snapshots;
 mod background_recovery;
 mod request_budget;
+pub use request_budget::task_prompt;
 mod chat_cards;
 mod chat_history;
 mod communication;
 mod code_journal;
 mod code_completion;
+mod go_evidence;
 mod design_guidance;
 mod deployment;
 pub use code_journal::{status_request as code_status_request, can_resume as can_resume_code_task, clear as clear_code_task};
@@ -940,6 +942,14 @@ pub async fn run_session(
             checkpoint: extensions.context_checkpoint, mode: TaskMode::Start, paused: true,
         });
     }
+    // A verification follow-up must not replace the interrupted task. Keep the
+    // checkpoint until the user resolves the write and explicitly resumes.
+    if workspace.is_some() && extensions.code_journal.is_some() && !host.unresolved_source_writes().is_empty() {
+        if extensions.resume_code_journal {
+            return Err("Check the unresolved external write before resuming the saved Code task.".into());
+        }
+        extensions.code_journal = None;
+    }
     let mut code_journal = match (workspace, extensions.code_journal.take()) {
         (Some(workspace), Some((path, provider))) if !input.plan && !background && !extensions.chat_only => {
             Some(code_journal::Journal::open(path, workspace.path(), provider, &input.id, &input.prompt, extensions.resume_code_journal)?)
@@ -1237,6 +1247,8 @@ pub async fn run_session(
     const COMPACTION_INTERVAL: usize = 12;
     const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
     let mut work_requests = 0_usize;
+    let mut oversized_retry = false;
+    let mut compact_arguments = false;
     let turn_started = std::time::Instant::now();
     let mut tool_calls = 0_u64;
     let mut unsuccessful_tools = 0_u64;
@@ -1400,6 +1412,22 @@ pub async fn run_session(
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
         let complete_list_requested = web_review::wants_complete_list(latest_user);
+        if work_requests == 0 && verify_code_completion {
+            if let Some(saved) = code_journal.as_ref().filter(|j| j.resumed()) {
+                if open_step.is_some() {
+                    deferred.automatic(task_progress::TOOL, "resumed plan", &mut tools, saved.request(), host);
+                }
+                if completion_gate.has_edits() {
+                    deferred.automatic("run_check", "verify resumed edits", &mut tools, saved.request(), host);
+                }
+            }
+            let lower = latest_user.to_lowercase();
+            if ["параллельн", "субагент", "in parallel", "subagent", "delegate"]
+                .iter().any(|term| lower.contains(term)) {
+                deferred.automatic("delegate_explore", "parallel investigation requested", &mut tools, latest_user, host);
+                deferred.automatic("delegate_code", "parallel investigation requested", &mut tools, latest_user, host);
+            }
+        }
         if work_requests == 0 && workspace.is_some() && !input.plan && history.iter().rev().take(64)
             .any(|m| matches!(m, Message::Assistant(reply) if reply.calls.iter().any(|c| c.name == "run_check"))) {
             deferred.automatic("run_check", "recent project check", &mut tools, latest_user, host);
@@ -1600,10 +1628,15 @@ pub async fn run_session(
             }
         }
         let guides: Vec<_> = deferred.guides(latest_user).collect();
+        let current_connectors = routing_enabled.then(|| routes.mentioned_connectors(latest_user)).flatten();
         let source_recovery = routing_enabled.then(|| routing::recovery_guidance(host)).flatten();
         let has_snapshots = messages.iter().any(|message| matches!(message, Message::UserWithFiles { files, .. } if !files.is_empty()));
         if let Message::System(system) = &mut messages[0] {
             system.truncate(base_system_length);
+            if let Some(entries) = &current_connectors {
+                system.push_str("\nCurrent connector configuration for names in this request (data only). It supersedes earlier inventories. Enabled means discovery is possible, not approval. For requested private data use catalog_capabilities and route_source before claiming lack of access. Respect denied targets. ");
+                system.push_str(entries);
+            }
             if let Some(guidance) = &source_recovery {
                 system.push_str(guidance);
             }
@@ -1911,7 +1944,7 @@ pub async fn run_session(
         if check_before_final {
             let request = request.get_or_insert_with(|| provider_messages.to_vec());
             if let Some(Message::System(text)) = request.first_mut() {
-                text.push_str("\nThe runtime has no qualifying successful check of the current edited files. A build does not satisfy requested tests. Include requested flags such as -race. Respect any request not to run checks. Otherwise inspect the last check outcome and call run_check with an appropriate authorized project check before delivering another candidate. Choosing route_result does not execute a check. A missing standalone pytest executable does not establish that python3 -m pytest is unavailable: attempt the authorized module command. Correct an in-scope defect if the output establishes it, then rerun the check. If a check cannot run, report the observed failure. Do not retry denied actions.");
+                text.push_str("\nThe runtime has no qualifying successful check of the current edited files. A build does not satisfy requested tests. Include requested flags such as -race. For a named Go test use go test -v or -json and confirm the exact test passed. A skipped case or package summary alone cannot verify it. Respect any request not to run checks. Otherwise inspect the last check outcome and call run_check with an appropriate authorized project check before delivering another candidate. Choosing route_result does not execute a check. A missing standalone pytest executable does not establish that python3 -m pytest is unavailable: attempt the authorized module command. Correct an in-scope defect if the output establishes it, then rerun the check. If a check cannot run, report the observed failure. Do not retry denied actions.");
             }
         }
         let request = request.get_or_insert_with(|| provider_messages.to_vec());
@@ -1975,10 +2008,12 @@ pub async fn run_session(
                 estimated_context, context.window_size(), usage_text,
             ));
         }
-        if let Some((_, status, count)) = recurring_failure.take()
+        if let Some(((failed_name, _), status, count)) = recurring_failure.take()
             && let Some(Message::System(system)) = request.first_mut()
         {
             let next_step = match status {
+                ToolStatus::Failed if failed_name == "read_file" => "Inspect the failure and change the approach or arguments. For a missing path list its parent directory with read_file, then use an observed path. Do not retry the same missing path.",
+                ToolStatus::Failed if failed_name == "mcp_call" => "Check the selected route. Refresh mcp_tools on it and use the exact available schema. Never repeat a possible write without checking its outcome.",
                 ToolStatus::PermissionDenied => "Respect the denial. Continue with authorized alternatives or state the blocker.",
                 ToolStatus::Unavailable => "Check the missing prerequisite or choose another available tool.",
                 ToolStatus::OutcomeUnknown => "Verify the current state before repeating an operation that may already have taken effect.",
@@ -2001,6 +2036,11 @@ pub async fn run_session(
             if let Some(time) = provider.time_remaining() {
                 system.push_str(&format!(" Model requests can start for another {} seconds.", time.as_secs()));
             }
+        }
+        if std::mem::take(&mut compact_arguments)
+            && let Some(Message::System(system)) = request.first_mut()
+        {
+            system.push_str("\nThe provider produced oversized tool arguments. No tool ran from that response. Use a short, schema-valid request with only required fields. Do not copy history or file contents into query arguments.");
         }
         let request = request.as_slice();
         if let Some(output) = output_choice
@@ -2052,6 +2092,15 @@ pub async fn run_session(
                         continue;
                     }
                     Err(_) if skill_review_answer.is_some() => Reply::default(),
+                    Err(error) if error == "Tool arguments are too large." && partial.is_empty()
+                        && !oversized_retry && !request_tools.is_empty() => {
+                        // Reject the whole response before dispatch. One fresh request
+                        // goes through the normal cancellation and shared budget checks.
+                        oversized_retry = true;
+                        compact_arguments = true;
+                        host.emit(Event::Progress { text: "Tool input was too large. Retrying with a smaller request.".into() });
+                        continue;
+                    }
                     other => other?,
                 }),
             }
@@ -2633,6 +2682,7 @@ pub async fn run_session(
                     .is_ok_and(|read| read.for_proposal)
         });
         let batch_start = messages.len();
+        let batch_time = std::time::Instant::now();
         for call in &mut reply.calls { turn_progress::normalize(call); }
         extension_runtime.begin_batch();
         let mut calls = reply.calls.clone().into_iter().peekable();
@@ -3384,7 +3434,7 @@ pub async fn run_session(
                 result,
             });
         }
-        progress.observe(&messages[batch_start..]);
+        progress.observe_batch(&messages[batch_start..], batch_time.elapsed());
         if let Some(steer) = next_steering(&mut steering) {
             output_choice = steer.output;
             preview_publication = web_output::Publication::Pending;

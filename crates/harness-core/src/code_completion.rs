@@ -15,6 +15,7 @@ pub(crate) struct Gate {
     retry_used: bool,
     require_tests: bool,
     require_race: bool,
+    go_tests: BTreeSet<String>,
     state: State,
 }
 
@@ -41,6 +42,7 @@ impl Gate {
     }
 
     pub fn require_checks(&mut self, prompt: &str) {
+        let original = prompt;
         let prompt = prompt.to_lowercase();
         let excluded = ["no tests", "skip tests", "do not run tests", "don't run tests",
             "не запускай тест", "без тест", "не прогоняй тест", "тесты не запускай"]
@@ -49,6 +51,10 @@ impl Gate {
         self.require_tests = !excluded && (self.require_race || ["regression test", "регресс-тест",
             "регрессионный тест", "регрессионные тест", "прогони затронутые тест", "run tests", "run the tests", "запусти тест", "прогони тест",
             "go test", "cargo test", "npm test", "pytest"].iter().any(|term| prompt.contains(term)));
+        self.go_tests.clear();
+        if !excluded && (prompt.contains("go test") || prompt.contains("golang") || prompt.contains("_test.go") || prompt.contains("go-тест")) {
+            self.go_tests = crate::go_evidence::requested(original);
+        }
     }
 
     pub fn restore_edit(&mut self, path: &str) {
@@ -61,6 +67,7 @@ impl Gate {
             return kind == CheckKind::GoTest && serde_json::from_str::<Check>(&call.arguments)
                 .is_ok_and(|check| check.args.iter().skip(1).take_while(|a| a.as_str() != "-args").any(|a| a == "-race"));
         }
+        if !self.go_tests.is_empty() { return kind == CheckKind::GoTest; }
         !self.require_tests || kind != CheckKind::Project
     }
 
@@ -159,6 +166,7 @@ impl Gate {
         }
         self.receipt = before.filter(|fingerprint| {
             status == ToolStatus::Succeeded && successful_verification(call, output)
+                && (self.go_tests.is_empty() || crate::go_evidence::passed(output, &self.go_tests))
                 && workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) == Some(*fingerprint)
         });
         self.python_test_command = self.receipt.and_then(|_| {
@@ -209,6 +217,13 @@ impl Gate {
                 "The workspace snapshot was unavailable after the command. Its result remains unverified."
             };
         }
+        if !self.go_tests.is_empty() && matches!(self.state, State::Unverified | State::Missing) {
+            return if russian {
+                "Нет подтверждения, что указанные тесты Go прошли на текущей версии. Нужен полный вывод go test -v или -json со статусом каждого теста."
+            } else {
+                "The named Go tests remain unverified on this version. Use complete go test -v or -json output with the result for each requested test."
+            };
+        }
         match (&self.state, russian) {
             (State::Declined, true) => "Правки сохранены. Запуск проверки отклонён, поэтому результат изменений остаётся неподтверждённым.",
             (State::Declined, false) => "Changes were saved. Permission to run the check was declined, so the changes remain unverified.",
@@ -228,11 +243,7 @@ pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
     }
     let lower = output.to_ascii_lowercase();
     if kind == CheckKind::GoTest {
-        if lower.contains("--- skip:") && !lower.contains("--- pass:") {
-            return false;
-        }
-        return lower.lines().any(|line| line.split_whitespace().next() == Some("ok")
-            && !line.contains("[no tests to run]") && !line.contains("[no test files]"));
+        return crate::go_evidence::passed(output, &BTreeSet::new());
     }
     let zero_tests = lower.lines().any(|line| {
         line.contains("no tests ran") || line.contains("no tests to run")
@@ -371,6 +382,18 @@ mod tests {
         gate.require_checks("Добавь регрессионный тест на реальном сервисе. Прогони затронутые тесты.");
         assert!(gate.before_check(&workspace, &build).is_none());
         assert!(gate.before_check(&workspace, &go(&["test", "./..."])).is_some());
+        gate.require_checks("Run go test -race -v -run '^TestService$' ./...");
+        let before = gate.before_check(&workspace, &race);
+        for (log, expected) in [
+            ("--- SKIP: TestService (0s)\n--- PASS: TestOther (0s)", false),
+            ("--- PASS: TestServiceExtra (0s)", false),
+            ("--- PASS: TestService (0s)\n[Output truncated at 256 KiB]", false),
+            ("", false),
+            ("--- PASS: TestService (0s)", true),
+        ] {
+            gate.checked(&workspace, &race, before, ToolStatus::Succeeded, &format!("exit status: 0\n{log}\nok pkg 0.1s"));
+            assert_eq!(gate.confirmed(&workspace), expected, "{log}");
+        }
         gate.require_checks("Build only, skip tests");
         assert!(gate.before_check(&workspace, &build).is_some());
     }

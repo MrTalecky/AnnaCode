@@ -48,7 +48,7 @@ async fn tracker_acceptance() {
                 root: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
                 transport: McpTransport::Stdio {
                     command: "python3".into(),
-                    args: vec!["issue_tracker.py".into()],
+                    args: vec!["issue_tracker.py".into(), "--native-schema".into()],
                     env: Default::default(),
                 },
             }],
@@ -59,7 +59,8 @@ async fn tracker_acceptance() {
         } else {
             "https://youtrack.example.org/issue/QA-21 Так расскажи что тут"
         };
-        let turn = run_session(
+        eprintln!("Starting {stage}");
+        let turn = tokio::time::timeout(std::time::Duration::from_secs(135), run_session(
             &provider,
             None,
             if mixed { &history } else { &[] },
@@ -71,8 +72,8 @@ async fn tracker_acceptance() {
             &host,
             CancellationToken::new(),
             ext,
-        )
-        .await
+        ))
+        .await.expect("Tracker acceptance timed out")
         .unwrap();
         let Some(Message::Assistant(reply)) = turn.messages.last() else {
             panic!()

@@ -6,7 +6,7 @@ AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** w
 
 ![AnnaCode code review with a Git diff and test results](docs/images/0.1.10/anna-code-light.webp)
 
-**[Preview 0.1.12](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.12)** · Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
+**[Preview 0.1.13](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.13)** · Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
 
 **[New in 0.1.10](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.10)** · Choose Anna, warm Paper or cool Slate in **Settings → Appearance**. Each scheme works in light and dark mode, with an optional accent of your own.
 
@@ -86,7 +86,7 @@ Compare 22 views of AnnaCode 0.1.10 across three color schemes in light and dark
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.12) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.13) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 

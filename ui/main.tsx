@@ -2274,7 +2274,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             {!empty ? (
               <div className="activity-lane" key={chat.id}>
                 {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
-                <TurnEntries deferHistory={primary && followLatest.current && !messageJump && !splitChat} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
+                <TurnEntries deferHistory={!messageJump && (primary ? followLatest.current : !scrollPositions.current.has(chat.id))} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
                   onSwitchWorkspace={chat.mode === 'code' && !incognito && !chat.archived && !state.running && !picking && !question
                     ? async (folder, draft) => {
                       if (folder === (chat.worktree ?? chat.folder)) return;

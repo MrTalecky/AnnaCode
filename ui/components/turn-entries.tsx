@@ -142,6 +142,19 @@ function missingProjectFile(trace: TraceEntry) {
   }
 }
 
+function skippedGoTest(output: string) {
+  for (const line of output.split('\n')) {
+    const name = line.match(/^\s*--- SKIP: (\S+)/)?.[1];
+    if (name) return name;
+    if (line.startsWith('{') && line.includes('"skip"')) {
+      try {
+        const event = JSON.parse(line);
+        if (event.Action === 'skip' && typeof event.Test === 'string') return event.Test;
+      } catch { /* Partial output is not evidence. */ }
+    }
+  }
+}
+
 export function TurnEntries({ deferHistory, code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { deferHistory?: boolean; live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   // Paint recent complete turns first. Restoring scroll or jumping to a
   // search result needs the whole document on the first layout.
@@ -256,9 +269,12 @@ export function TurnEntries({ deferHistory, code, entries, insights, onSearchFil
     if ((trace?.outcome === 'paused' && !trace.budgetPause) || (code && trace?.outcome === 'interrupted')) {
       const label = russian ? 'Продолжить с этого места' : 'Continue from here';
       const confirmed = trace.steps.findLast(step => step.kind === 'tool' && step.status === 'succeeded');
+      const lastCheck = trace.steps.findLast(step => step.kind === 'tool' && step.name === 'run_check');
+      const skipped = lastCheck?.kind === 'tool' ? skippedGoTest(lastCheck.result ?? lastCheck.commandOutput ?? '') : undefined;
       const unknown = trace.steps.some(step => step.kind === 'tool' && step.status === 'outcome_unknown');
       output.push(<div key={'paused-' + trace.id} className="turn-resume-actions">
-        {code && confirmed?.kind === 'tool' && <small>{russian ? 'Последний успешный шаг' : 'Last successful step'} · <code>{confirmed.name}</code></small>}
+        {code && skipped && <small role="status">{russian ? 'Тест пропущен' : 'Test skipped'} · <code>{skipped}</code></small>}
+        {code && !skipped && confirmed?.kind === 'tool' && <small>{russian ? 'Последний успешный шаг' : 'Last successful step'} · <code>{confirmed.name}</code></small>}
         {code && unknown && <small role="status">{russian ? 'Результат операции неизвестен. Проверьте его перед повтором.' : 'Operation outcome unknown. Check the destination before retrying.'}</small>}
         {journalLink}
         {trace === lastRun && (!latestPrompt || turn.includes(latestPrompt)) && onContinue && <Button variant="secondary" onClick={() => onContinue(label)}>{label}</Button>}

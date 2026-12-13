@@ -123,7 +123,7 @@ export function renderDesign(body: string, rules: Rules) {
 }
 
 // Reopen the saved artifact independently of the editor DOM and snapshot cache.
-export async function verifySavedRender(file: Artifact, session: string, expected: string) {
+export async function verifySavedRender(file: Artifact, session: string, expected: string, criteria = '') {
   async function reopen() {
     const data = await previewArtifact(file);
     if (data.kind !== 'interactive_app') throw Error('Cannot read the saved interactive app.');
@@ -135,9 +135,13 @@ export async function verifySavedRender(file: Artifact, session: string, expecte
   const template = document.createElement('template');
   template.innerHTML = html;
   template.content.querySelectorAll('script,style,title,noscript,template').forEach(el => el.remove());
-  const text = template.content.textContent?.trim() ?? '';
+  template.content.querySelectorAll('[hidden]').forEach(node => node.remove());
+  const text = template.content.textContent?.trim().replace(/\s+/g,' ') ?? '';
   const visuals = template.content.querySelectorAll('img,svg,canvas,input,button').length;
   if (!text && !visuals) throw Error('The saved app rendered an empty page.');
   await reopen();
-  return `Fresh render · ${text.length} text characters · ${visuals} visual or control elements`;
+  const phrases = criteria.split('\n').map(line=>line.trim().replace(/\s+/g,' ')).filter(Boolean);
+  const missing = phrases.filter(phrase => !text.includes(phrase));
+  if (missing.length) throw Error('Missing text: ' + missing.join(' · '));
+  return (phrases.length ? phrases.length+' text checks passed · ' : '') + `Fresh render · ${text.length} text characters · ${visuals} visual or control elements`;
 }

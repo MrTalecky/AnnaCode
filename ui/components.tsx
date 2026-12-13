@@ -642,6 +642,8 @@ export function ApprovalDialog({ permission, onDecide }: {
   permission: Permission | null; onDecide: (allow: boolean, forSession?: boolean) => void;
 }) {
   if (!permission) return null;
+  const connector = permission.title.startsWith('Call MCP tool ')
+    && /^([^\r\n]+)\n([^\r\n]+)\n\n(\{[^\r\n]*\})$/.exec(permission.details);
   const command = /^Directory: ([^\r\n]+)\nExecutable: ([^\r\n]+)\nArguments: (\[[^\r\n]*\])(?:\nPreview: ([^\r\n]+))?$/.exec(permission.details);
   return <section key={permission.id} className="inline-approval" role="group" aria-label="Action approval" tabIndex={-1}
     ref={element => {
@@ -660,7 +662,11 @@ export function ApprovalDialog({ permission, onDecide }: {
       <span className="inline-approval-icon" aria-hidden="true">{command ? <SquareTerminal size={18} /> : <Shield size={18} />}</span>
       <strong>{permission.title}</strong>
     </header>
-    {command ? <dl className="inline-approval-command">
+    {connector ? <dl className="inline-approval-command">
+      <dt>Connector</dt><dd><code>{connector[1]}</code></dd>
+      <dt>Destination</dt><dd><code>{connector[2]}</code></dd>
+      <dt>Arguments</dt><dd><code>{connector[3]}</code></dd>
+    </dl> : command ? <dl className="inline-approval-command">
       <dt>Directory</dt><dd><code>{command[1]}</code></dd>
       <dt>Executable</dt><dd><code>{command[2]}</code></dd>
       <dt>Arguments</dt><dd><code>{command[3]}</code></dd>

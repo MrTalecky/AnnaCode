@@ -22,6 +22,17 @@ pub(super) struct Budget {
 }
 
 pub(super) fn take_from_prompt(prompt: &mut String) -> Result<Option<Budget>, String> {
+    let Some((budget, body)) = parse(prompt)? else { return Ok(None); };
+    *prompt = body.to_owned();
+    Ok(Some(budget))
+}
+
+// Desktop routing runs before run_session consumes the budget line.
+pub fn task_prompt(prompt: &str) -> Result<&str, String> {
+    Ok(parse(prompt)?.map_or(prompt, |(_, body)| body))
+}
+
+fn parse(prompt: &str) -> Result<Option<(Budget, &str)>, String> {
     let (line, body) = prompt.split_once('\n').unwrap_or((prompt, ""));
     let line = line.trim();
     let mut parts = line.split_whitespace();
@@ -53,8 +64,7 @@ pub(super) fn take_from_prompt(prompt: &mut String) -> Result<Option<Budget>, St
     if parts.next().is_some() || body.trim().is_empty() {
         return Err(invalid());
     }
-    *prompt = body.trim_start().to_owned();
-    Ok(Some(Budget { requests, seconds }))
+    Ok(Some((Budget { requests, seconds }, body.trim_start())))
 }
 
 pub(super) struct BudgetedProvider<'a, P, H> {
@@ -258,6 +268,13 @@ pub(super) fn pause_notice(prompt: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_recognizes_resume_under_the_same_budget_as_the_runtime() {
+        assert_eq!(task_prompt("/budget 12 60s\n/resume fresh").unwrap(), "/resume fresh");
+        assert_eq!(task_prompt("plain request").unwrap(), "plain request");
+        assert!(task_prompt("/budget 0\n/resume").is_err());
+    }
 
     #[test]
     fn time_only_budget_has_no_request_cap() {

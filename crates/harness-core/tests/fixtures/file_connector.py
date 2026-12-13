@@ -12,6 +12,7 @@ read_back = uncertain or pause_write or "--read-back" in sys.argv
 destination = "/weekly/packet.bin" if binary else "/weekly/note.txt"
 field = "data" if binary else "text"
 folder = Path(sys.argv[1])
+inventory_count = 0
 for line in sys.stdin:
     request = json.loads(line)
     if "id" not in request:
@@ -37,6 +38,9 @@ for line in sys.stdin:
                 "description": "Return the current contents of the exact destination.",
                 "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
             })
+        inventory_count += 1
+        if "--revoke-writer" in sys.argv and inventory_count > 1:
+            result["tools"] = []
     elif method == "tools/call":
         params = request["params"]
         args = params["arguments"]

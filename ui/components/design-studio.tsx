@@ -1,9 +1,10 @@
+import { starters, importFrames, type Mark } from './design-starters';
 import { DesignCover } from './design-cover';
 import { PanelDivider } from './panel-divider';
 import { DesignBoard, type Board } from './design-board';
 import { verifySavedRender, layoutFor, editRequest, editable, renderDesign, type Layout, type Rules } from './design-document';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { Sources, SystemEditor, newSystem, type System } from './design-system';
+import { FontSample, Sources, SystemEditor, newSystem, type System } from './design-system';
 import {
   createContext,
   useContext,
@@ -61,7 +62,7 @@ import { designSource } from './artifact-panel';
 import './design-studio.css';
 
 type Point = [number, number];
-type Mark = { tool: string; points: Point[]; text?: string };
+
 function saveSystem(draft: System) {
   const name = draft.name.trim();
   const next = [
@@ -137,6 +138,7 @@ type RenderCheck = {
   at: number;
   error?: boolean;
   evidence: string;
+  criteria?: string;
 };
 type Project = {
   checks?: RenderCheck[];
@@ -174,6 +176,7 @@ export function designBrief(id: string) {
       activePage: p.activePage,
       system: p.system && {
         ...p.system,
+        fontFile: undefined,
         logo: p.system.logo ? 'Local logo preview only, ask for image if needed' : undefined,
       },
       comments: p.notes,
@@ -261,6 +264,10 @@ export function DesignHome({
 
   const [systems, save] = useState<System[]>(() => read('systems', []));
   const [draft, edit] = useState<System>();
+  const [starter, chooseStarter] = useState('Blank project');
+  const [frames, setFrames] = useState<Board>();
+  const [importStatus, setImportStatus] = useState('');
+  const [importing, setImporting] = useState(false);
   const [tutorial, show] = useState(false);
   const tabs = ['Your designs', 'Design systems'];
   const matches = (text: string) => text.toLowerCase().includes(q.toLowerCase());
@@ -280,6 +287,8 @@ export function DesignHome({
               start(name.trim(), folder, {
                 ...initial,
                 kind: style,
+                marks: frames ? [] : starters[starter],
+                board: frames,
                 system: systems.find((s) => s.published),
               });
           }}
@@ -316,7 +325,25 @@ export function DesignHome({
               format={(v) => v.split('/').pop() || 'Local design'}
             />
           )}
-          <button className="ds-primary" disabled={!name.trim()}>
+          <Choice label="Starting layout" options={Object.keys(starters)} value={frames ? 'Imported frames' : starter}
+            change={v=>{chooseStarter(v); setFrames(undefined); setImportStatus('')}} />
+          <label className="ds-frame-import">Import Figma frame layout (.json)
+            <input type="file" accept=".json" disabled={importing} onChange={async event=>{
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (!file) return;
+              setImporting(true);
+              setFrames(undefined);
+              try {
+                const board = await importFrames(file);
+                setFrames(board);
+                setImportStatus(board.items.length+' frames · names and bounds only');
+              } catch (e) { setImportStatus(String(e)) }
+              finally { setImporting(false) }
+            }}/>
+          </label>
+          {importStatus && <small role="status">{importStatus}</small>}
+          <button className="ds-primary" disabled={!name.trim() || importing}>
             <Plus /> Create
           </button>
         </form>
@@ -384,7 +411,7 @@ export function DesignHome({
                   .map((s) => (
                     <button key={s.name} onClick={() => edit(s)}>
                       <span className="ds-cover ds-font-sample" aria-hidden="true" style={{ backgroundColor: s.accent, fontFamily: s.font }}>
-                        <span>Aa</span>
+                        <span>{s.fontFile ? <FontSample system={s}/> : "Aa"}</span>
                       </span>
                       <strong>{s.name}</strong>
                       <small>{s.accent}{s.published ? ' · Default' : ''}</small>
@@ -547,7 +574,7 @@ export function Studio({
 }) {
   const [inspect, inspectFile] = useState<Artifact>();
   const [p, set] = useState(() => read(chat.id, initial)),
-    [tab, go] = useState(p.kind === 'Design system' ? 'System' : 'Design Files'),
+    [tab, go] = useState(p.kind === 'Design system' ? 'System' : !chat.entries.length && p.board?.items.length ? 'Canvas' : !chat.entries.length && p.marks.length ? 'Sketch' : 'Design Files'),
     [hidden, hide] = useState(false),
     [error, fail] = useState(''),
     [note, type] = useState(''),
@@ -1009,18 +1036,28 @@ function Verification({ file, session, version, checks, record, storage, dirty, 
   const hash = JSON.parse(storage.slice('page:'.length))[3] as string;
   const history = checks.filter(check => check.identity === identity);
   const last = history[0];
-  const stale = dirty || (last && (last.hash !== hash || last.revision !== version));
+  const [criteria, setCriteria] = useState(last?.criteria ?? '');
+  const stale = dirty || (last && ((last.criteria ?? '') !== criteria || last.hash !== hash || last.revision !== version));
   async function check() {
     checking(true);
-    const item = { identity, revision: version, hash, at: Date.now() };
+    const item = { identity, revision: version, hash, criteria, at: Date.now() };
     try {
-      const evidence = await verifySavedRender(file, session, storage);
+      const evidence = await verifySavedRender(file, session, storage, criteria);
       record({ ...item, evidence });
     } catch (reason) {
       record({ ...item, error: true, evidence: String(reason).slice(0, 500) });
     } finally { checking(false); }
   }
   return <div className="ds-verification">
+    <details className="ds-criteria">
+      <summary>Required text{criteria.trim() ? ' •' : ''}</summary>
+      <section>
+        <label>Text required in the saved render, one phrase per line
+          <textarea maxLength={500} disabled={busy} value={criteria} onChange={e=>setCriteria(e.target.value)} />
+        </label>
+        <button onClick={e=>e.currentTarget.closest('details')?.removeAttribute('open')}>Done</button>
+      </section>
+    </details>
     <button disabled={busy || dirty} onClick={check} title={dirty ? 'Send edits to chat before checking the saved version' : 'Reopen and render the saved file'}>
       {busy ? 'Checking…' : 'Verify render'}
     </button>
@@ -1030,7 +1067,7 @@ function Verification({ file, session, version, checks, record, storage, dirty, 
         <strong>{file.path}</strong>
         {history.map((item, index) => <p key={item.at}>
           {index || stale ? 'Outdated · ' : ''}{new Date(item.at).toLocaleString()} · {item.error ? 'Failed' : 'Rendered'}
-          <br />Revision {item.revision} · SHA-256 {item.hash}<br />{item.evidence}
+          {item.criteria && <><br />Required text · {item.criteria}</>}<br />Revision {item.revision} · SHA-256 {item.hash}<br />{item.evidence}
         </p>)}
         <button onClick={reload}>Reload saved file</button>
       </section>
