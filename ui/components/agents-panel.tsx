@@ -31,17 +31,28 @@ function clock(ms: number) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
-function Sprite({ index }: { index: number }) {
-  return <svg className="agent-sprite" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
-    <path fill="#ee9878" d="M3 5h10v2h2v3h-2v3h-1v2h-1v-2H9v2H8v-2H6v2H5v-2H3v-3H1V8h2z"/>
-    <path fill="#372424" d="M5 7h1v1H5zM11 7h1v1h-1z"/>
-    <g fill="currentColor">{[
-      <path d="M2 5h1V3h2V2h5v1h2v2h2v1H2z"/>,
-      <path d="M2 5h2V3h2V2h4v1h2v2h3v1H2z"/>,
-      <path d="M3 5V2h3V1h4v1h3v3h-1v1H4V5z"/>,
-      <path d="M2 5h2V3h1V2h2V1h2v1h2v1h1v2h2v1H2z"/>
-    ][index]}</g>
-    <path fill="white" opacity=".8" d={['M5 4h1v1H5zM8 3h1v1H8z','M7 2h1v3H7zM14 1h2v2h-2z','M3 2h10v3H3zM6 1h4v2H6z','M7 2h2v2H7zM3 5h10v1H3z'][index]}/>
+function AnnaBot({ index }: { index: number }) {
+  // The folded A doubles as the helmet. Keep the visor and cyan crossbar legible at 24px.
+  return <svg className="agent-sprite" viewBox="0 0 32 32" aria-hidden="true">
+    <g fill="#159eff" stroke="#0348c9" strokeWidth="1.5" strokeLinejoin="round">
+      <path d="M9 24v5h5v-5m4 0v5h5v-5M6 17H3v7h4m19-7h3v7h-4"/>
+      <path d="M13 5Q16 2 19 5L27 19Q29 26 23 26H9Q3 26 5 19Z"/>
+    </g>
+    <path fill="#0055eb" d="M16 5q2-1 4 2l7 13q1 6-5 6H10Z"/>
+    <path fill="#f3faff" d="M6 19 13 6q3-5 7 1l2 4q-4-4-7 1l-5 9Z"/>
+    <path fill="#53dfff" d="M5 22q0-2 4-2l10-2q3 0 4 4c-9-1-12 5-16 3q-2-1-2-3"/>
+    <path fill="#198bff" d="M18 10q3-2 5 2l4 8q2 6-6 6 4-1 1-7Z"/>
+    <rect x="7" y="12" width="18" height="9" rx="4" fill="#061e59" stroke="#8aeaff" strokeWidth="1.2"/>
+    <g fill="#9ef7ff">
+      <rect x="11" y="14" width="2.5" height="5" rx="1.25"/>
+      <rect x="18.5" y="14" width="2.5" height="5" rx="1.25"/>
+    </g>
+    {[
+      <g><path stroke="#78e6ff" strokeWidth="1.6" d="m19 7 4-4"/><circle cx="24" cy="3" r="2" fill="#3ecbff"/></g>,
+      <path fill="#0072ff" stroke="#7eeaff" d="M10 8q5-8 11 0l5 2H10Z"/>,
+      <path fill="none" stroke="#49cfff" strokeWidth="3" strokeLinejoin="round" d="M5 17v-6h3M27 17v-6h-3"/>,
+      <path fill="#80efff" stroke="#0072ff" d="m7 1 1.5 4L12 6.5 8.5 8 7 12 5.5 8 2 6.5 5.5 5Z"/>
+    ][index]}
   </svg>;
 }
 
@@ -55,7 +66,7 @@ export function AgentProgress({rows,title,onOpen}:{rows:Row[];title:string;onOpe
     <button onClick={onOpen} aria-label={'Open Agents · '+done+' of '+current.length+' successful'}>
       <strong>{title}</strong>
       <span className="agent-track"><i style={{width:percent+'%'}}/><b>{done}/{current.length}</b></span>
-      <span>{percent}%</span><Sprite index={1}/>×{current.length}
+      <span>{percent}%</span><AnnaBot index={0}/>×{current.length}
     </button>
     <button aria-label="Hide agent progress" onClick={()=>hide(current[0].group)}><X size={15}/></button>
   </div>;
@@ -70,7 +81,7 @@ function Summary({row}:{row:Row}) {
   const duration=active ? Date.now()-row.start : step.finishedAt===undefined ? undefined : step.finishedAt-step.at;
   const role=step.verification?'Verifier':step.editing?'Editor':step.agentId==='local-agent'?'Local':'Explorer';
   return <span className="agent-summary" data-tone={index}>
-    <Sprite index={index}/>
+    <AnnaBot index={index}/>
     <span className="agent-info">
       <strong>{step.title}</strong>
       <span><b>{role}</b> {step.model}</span>
