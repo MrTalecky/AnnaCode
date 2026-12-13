@@ -52,6 +52,7 @@ pub struct QwenChatTemplate {
 
 pub struct OpenAiProvider {
     client: Client,
+    policy: crate::ModelPolicy,
     base: Url,
     endpoint: Url,
     model: String,
@@ -62,6 +63,12 @@ pub struct OpenAiProvider {
 }
 
 impl OpenAiProvider {
+    pub fn with_policy(mut self, policy: crate::ModelPolicy) -> Result<Self,String> {
+        self.policy = policy.validate()?;
+        self.client = transport::streaming_client(policy)?;
+        Ok(self)
+    }
+
     pub fn new(base_url: &str, model: &str) -> Result<Self, String> {
         let base = Self::base_url(base_url)?;
         let model = model.trim();
@@ -72,7 +79,8 @@ impl OpenAiProvider {
             && base.host_str() == Some("openrouter.ai")
             && base.port_or_known_default() == Some(443);
         Ok(Self {
-            client: transport::streaming_client()?,
+            client: transport::streaming_client(Default::default())?,
+            policy: Default::default(),
             endpoint: Self::completion_url(&base),
             base,
             model: model.into(),
@@ -254,6 +262,8 @@ fn reported_context(catalog: ModelCatalog, model: &str, data: &Value) -> Option<
 }
 
 impl Provider for OpenAiProvider {
+    fn model_policy(&self) -> crate::ModelPolicy { self.policy }
+    fn model_id(&self) -> &str { &self.model }
     async fn complete(
         &self,
         history: &[Message],
@@ -285,7 +295,7 @@ impl Provider for OpenAiProvider {
             .collect();
         let request = self.completion_body(messages, tools)?;
         let builder = self.authorize(self.client.post(self.endpoint.clone()).json(&request));
-        let mut response = builder.send().await.map_err(transport::stream_request_error)?;
+        let (mut response, first) = transport::send(builder, self.policy).await?;
         if !response.status().is_success() {
             let status = response.status();
             if let Some(authorization) = &self.authorization {
@@ -305,7 +315,7 @@ impl Provider for OpenAiProvider {
         }
         let mut stream = Stream::default();
         stream.usage.rate_limits = RateLimits::openai(response.headers());
-        transport::read_stream(response, |line| {
+        transport::read_stream(response, first, self.policy.idle_secs, |line| {
             stream.line(line, &mut on_delta)?;
             Ok(stream.done)
         })

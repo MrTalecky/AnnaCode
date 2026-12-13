@@ -15,10 +15,41 @@ pub(crate) fn client() -> Result<Client, String> {
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn streaming_client() -> Result<Client, String> {
+const FIRST: &str =
+    "Timed out waiting for the first model event. Check the provider or increase First response.";
+const IDLE: &str = "Model stream stalled after starting. Check saved progress before resuming.";
+
+pub(crate) fn interrupted(error: &str) -> bool {
+    [
+        FIRST,
+        IDLE,
+        "The model response timed out.",
+        "The model response was interrupted.",
+        "The model provider timed out",
+        "Could not connect to the model provider.",
+        "The request to the model provider failed.",
+    ]
+    .iter()
+    .any(|prefix| error.starts_with(prefix))
+}
+
+pub(crate) async fn send(
+    builder: reqwest::RequestBuilder,
+    policy: crate::ModelPolicy,
+) -> Result<(Response, tokio::time::Instant), String> {
+    let first = tokio::time::Instant::now() + Duration::from_secs(policy.first_secs);
+    let response = tokio::time::timeout_at(first, builder.send())
+        .await
+        .map_err(|_| FIRST.to_owned())?
+        .map_err(stream_request_error)?;
+    Ok((response, first))
+}
+
+pub(crate) fn streaming_client(policy: crate::ModelPolicy) -> Result<Client, String> {
+    // Limit inactivity, not the lifetime of a stream that is still making progress.
     client_builder()
-        .read_timeout(Duration::from_secs(180))
-        .timeout(Duration::from_secs(15 * 60))
+        .connect_timeout(Duration::from_secs(policy.connect_secs))
+        .read_timeout(Duration::from_secs(policy.first_secs.max(policy.idle_secs)))
         .build()
         .map_err(|error| error.to_string())
 }
@@ -54,13 +85,27 @@ pub(crate) async fn read_metadata(mut response: Response) -> Option<serde_json::
     serde_json::from_slice(&bytes).ok()
 }
 
+fn model_event(line: &[u8]) -> bool {
+    let Some(data) = line.strip_prefix(b"data:") else {
+        return false;
+    };
+    let data = data.trim_ascii();
+    !data.is_empty()
+        && !(data.windows(6).any(|s| s == br#""ping""#)
+            && serde_json::from_slice::<serde_json::Value>(data).is_ok_and(|v| v["type"] == "ping"))
+}
+
 pub(crate) async fn read_stream(
     mut response: Response,
+    mut deadline: tokio::time::Instant,
+    idle_secs: u64,
     mut line: impl FnMut(&[u8]) -> Result<bool, String> + Send,
 ) -> Result<(), String> {
     let max_line = 1024 * 1024;
     let mut pending = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
+    let mut started = false;
+    while let Some(chunk) = tokio::time::timeout_at(deadline, response.chunk()).await
+        .map_err(|_| if started { IDLE } else { FIRST })?.map_err(|error| {
         if error.is_timeout() {
             "The model response timed out.\nThe stream did not finish. Try again to continue."
         } else {
@@ -75,6 +120,10 @@ pub(crate) async fn read_stream(
                 pending.extend_from_slice(part);
                 if line(&pending)? {
                     return Ok(());
+                }
+                if model_event(&pending) {
+                    started = true;
+                    deadline = tokio::time::Instant::now()+Duration::from_secs(idle_secs);
                 }
                 pending.clear();
             } else {
@@ -92,7 +141,65 @@ pub(crate) async fn read_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    #[tokio::test]
+    async fn first_event_idle_active_and_cancel_are_separate() {
+        for case in ["first", "idle", "active", "cancel"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut tail = [0; 4];
+                while &tail != b"\r\n\r\n" {
+                    tail.rotate_left(1);
+                    tail[3] = socket.read_u8().await.unwrap();
+                }
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                    .await
+                    .unwrap();
+                if case != "first" {
+                    socket.write_all(b"data: start\n\n").await.unwrap();
+                }
+                for _ in 0..6 {
+                    tokio::time::sleep(Duration::from_millis(220)).await;
+                    let data: &[u8] = if case == "active" {
+                        b"data: more\n\n"
+                    } else {
+                        b": keepalive\n\ndata: {\"type\":\"ping\"}\n\n"
+                    };
+                    if socket.write_all(data).await.is_err() {
+                        return;
+                    }
+                }
+                let _ = socket.write_all(b"data: done\n\n").await;
+            });
+            let policy = crate::ModelPolicy {
+                first_secs: 1,
+                idle_secs: 1,
+                ..Default::default()
+            };
+            let (response, deadline) = send(streaming_client(policy).unwrap().get(url), policy)
+                .await
+                .unwrap();
+            let task = read_stream(response, deadline, 1, |line| Ok(line == b"data: done"));
+            match case {
+                "first" => assert_eq!(task.await.unwrap_err(), FIRST),
+                "idle" => assert_eq!(task.await.unwrap_err(), IDLE),
+                "cancel" => assert!(
+                    tokio::time::timeout(Duration::from_millis(40), task)
+                        .await
+                        .is_err()
+                ),
+                _ => task.await.unwrap(),
+            }
+            server.abort();
+        }
+    }
 
     #[tokio::test]
     async fn stream_transport_distinguishes_timeout_from_truncated_body() {
@@ -107,17 +214,36 @@ mod tests {
                     tail[3] = socket.read_u8().await.unwrap();
                 }
                 socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1024\r\n\r\ndata: reasoning\n\n").await.unwrap();
-                if stall { std::future::pending::<()>().await; }
+                if stall {
+                    std::future::pending::<()>().await;
+                }
             });
-            let response = client_builder().read_timeout(Duration::from_millis(500)).build().unwrap()
-                .get(&url).send().await.unwrap();
+            let response = client_builder()
+                .read_timeout(Duration::from_millis(500))
+                .build()
+                .unwrap()
+                .get(&url)
+                .send()
+                .await
+                .unwrap();
             let mut saw_reasoning = false;
-            let error = read_stream(response, |line| {
-                saw_reasoning |= line == b"data: reasoning";
-                Ok(false)
-            }).await.unwrap_err();
+            let error = read_stream(
+                response,
+                tokio::time::Instant::now() + Duration::from_secs(4),
+                4,
+                |line| {
+                    saw_reasoning |= line == b"data: reasoning";
+                    Ok(false)
+                },
+            )
+            .await
+            .unwrap_err();
             assert!(saw_reasoning);
-            assert!(error.starts_with(if stall { "The model response timed out." } else { "The model response was interrupted." }));
+            assert!(error.starts_with(if stall {
+                "The model response timed out."
+            } else {
+                "The model response was interrupted."
+            }));
             assert!(!error.contains(&url));
             server.abort();
         }

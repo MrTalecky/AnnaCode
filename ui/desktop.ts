@@ -217,7 +217,14 @@ export type WorktreeReview = { base: string; files: string[]; patch: string; app
 export type CloudProvider = 'openai' | 'anthropic';
 export type CredentialTarget = { kind: 'cloud'; provider: CloudProvider } | { kind: 'custom'; baseUrl: string } | { kind: 'brave_search' };
 export type ContextWindow = { tokens: number; source: 'manual' | 'reported' };
-export type Connection = { baseUrl: string; model: string; chatOnly?: boolean; contextWindow?: ContextWindow; profileId?: string; profileName?: string; reasoningEffort?: string };
+export type ModelPolicy = {
+  mode: 'auto' | 'standard' | 'guided';
+  connectSecs: number;
+  firstSecs: number;
+  idleSecs: number;
+  summarySecs: number;
+};
+export type Connection = { policy?: ModelPolicy; baseUrl: string; model: string; chatOnly?: boolean; contextWindow?: ContextWindow; profileId?: string; profileName?: string; reasoningEffort?: string };
 export type ProviderConnection = Omit<Connection, 'contextWindow' | 'profileName'> & { provider: CloudProvider | null; contextTokens?: number; catalog: 'ollama' | 'lmstudio' | 'custom' | null };
 export type ModelProbe = { streaming: boolean; tools: boolean; detail: string; context_tokens: number | null };
 export type DecisionAnswer = number | 'skip' | { text: string };

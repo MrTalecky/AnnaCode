@@ -1088,6 +1088,30 @@ try {
         console.log(engine+' Design passed');
         continue;
       }
+      if (process.env.ANNACODE_MODEL_POLICY_QA) {
+        const dialog=page.getByRole('dialog',{name:'Settings'});
+        const openPolicy=async()=>{
+          await page.locator('.sidebar-account-trigger').click();
+          await page.getByRole('menuitem',{name:/Settings/}).click();
+          await dialog.getByRole('button',{name:'Models & API keys', exact:true}).click();
+          await dialog.getByText('Response timeouts',{exact:true}).click();
+        };
+        await openPolicy();
+        const field=name=>dialog.getByRole('combobox',{name,exact:true});
+        await field('Harness mode').click();
+        await page.getByRole('option',{name:'Guided',exact:true}).click();
+        await dialog.getByRole('button',{name:'Slow model'}).click();
+        await page.waitForFunction(()=>localStorage.getItem('agent-harness/workbench/v1')?.includes('"firstSecs":600'));
+        await page.reload();
+        await openPolicy();
+        assert.match(await field('Harness mode').innerText(),/Guided/);
+        assert.match(await field('First response').innerText(),/10 min/);
+        await dialog.getByRole('button',{name:'Reset timeouts'}).click();
+        assert.match(await field('First response').innerText(),/3 min/);
+        assert.match(await field('Harness mode').innerText(),/Guided/);
+        console.log(engine+' model policy passed');
+        continue;
+      }
       if (process.env.ANNACODE_SCHEMES_QA) {
         const settings = page.getByRole('dialog',{name:'Settings'});
         const appearance = async () => {
@@ -1172,7 +1196,7 @@ try {
           const key = 'agent-harness/workbench/v1';
           const saved = JSON.parse(localStorage.getItem(key));
           const primary = saved.chats.find(chat => chat.id === saved.active);
-          const history=Array.from({length:80},(_,i)=>({id:'right-'+i,kind:i%2?'agent-message':'user',text:'Right turn '+i+' '+('Example. '.repeat(24))}));
+          const history=Array.from({length:800},(_,i)=>({id:'right-'+i,kind:i%2?'agent-message':'user',text:'Right turn '+i+' '+('Example. '.repeat(24))}));
           const secondary = {...primary,id:'b'.repeat(32),title:'Compare the release candidate',entries:history,prompt:''};
           saved.chats = [primary,secondary];
           localStorage.setItem(key,JSON.stringify(saved));
@@ -1210,11 +1234,17 @@ try {
               assert.equal(await dock.locator('.dock-tile:visible').count(),3);
               const left = sessions.locator('[data-slot=primary]');
               const right = sessions.locator('[data-slot=secondary]');
-              await right.getByText(/^Right turn 0 /).first().waitFor({state:'attached'});
+              await right.locator('.transcript').getByText(/^Right turn 798 /).first().waitFor({state:'attached'});
+              const earlier=right.getByRole('button',{name:'Show earlier messages'});
+              assert.equal(await right.locator('.transcript').getByText(/^Right turn 0 /).count(),0);
+              await earlier.click();
+              await right.locator('.transcript').getByText(/^Right turn 640 /).first().waitFor({state:'attached'});
               const transcript = right.locator('.transcript');
               await transcript.evaluate(el=>{el.scrollTop=180});
+              const focusStart=Date.now();
               await right.locator('.split-session-title').click();
               await dock.locator('.git-context:visible').getByText('456beef',{exact:true}).waitFor();
+              console.log(engine,theme,'800 entries, click through dock update (ms)',Date.now()-focusStart);
               const search = dock.getByRole('searchbox',{name:'Filter project files'});
               await search.fill('right-only');
               await left.getByRole('textbox',{name:'Task',exact:true}).focus();
@@ -2022,8 +2052,13 @@ try {
       assert.equal(await edit.inputValue(),'const result = 44;\n');
       await reader.getByRole('button',{name:'Show disk version'}).click();
       await reader.getByText('99',{exact:true}).waitFor();
+      await page.evaluate(()=>{window.codeText='const result = 101;\r\n';});
+      await reader.getByRole('button',{name:'Check again'}).click();
+      await reader.getByText('101',{exact:true}).waitFor();
+      assert.equal(await edit.inputValue(),'const result = 44;\n');
+      assert.ok(await reader.getByRole('button',{name:'Save',exact:true}).isDisabled());
       await reader.getByRole('button',{name:'Discard draft and open disk version'}).click();
-      await reader.getByText('99',{exact:true}).waitFor();
+      await reader.getByText('101',{exact:true}).waitFor();
       await toggle('Terminal');
       await panel.locator('.xterm-screen').waitFor();
       await panel.getByRole('button',{name:'README.md',exact:true}).click();

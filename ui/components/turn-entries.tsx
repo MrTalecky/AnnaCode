@@ -155,35 +155,43 @@ function skippedGoTest(output: string) {
   }
 }
 
-export function TurnEntries({ deferHistory, code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { deferHistory?: boolean; live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
+export function TurnEntries({ revealAll, deferHistory, code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { revealAll?: boolean; deferHistory?: boolean; live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   // Paint recent complete turns first. Restoring scroll or jumping to a
   // search result needs the whole document on the first layout.
   const [cut, setCut] = useState(() => {
     if (!deferHistory || entries.length < 48) return 0;
     let prompts = 0;
     for (let i = entries.length - 1; i > 0; i--) {
-      if (entries[i].kind === 'user' && ++prompts === 8) return i;
+      if (entries[i].kind === 'user' && ++prompts === (entries.length > 240 ? 32 : 8)) return i;
     }
     return 0;
   });
+  if (revealAll && cut) setCut(0);
   const marker = useRef<HTMLSpanElement>(null);
   const position = useRef<{ element: HTMLElement; bottom: number } | undefined>(undefined);
-  useLayoutEffect(() => {
-    if (!cut) {
-      const prior = position.current;
-      if (prior) prior.element.scrollTop = prior.element.scrollHeight - prior.bottom;
-      position.current = undefined;
-      return;
-    }
+  const paged = entries.length > 240;
+  function showEarlier(all: boolean) {
     const element = marker.current?.closest<HTMLElement>('.transcript');
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        if (element) position.current = { element, bottom: element.scrollHeight - element.scrollTop };
-        setCut(0);
-      });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [cut]);
+    if (element) position.current = { element, bottom: element.scrollHeight - element.scrollTop };
+    let start = all ? 0 : Math.max(0, cut - 96);
+    while (start > 0 && entries[start]?.kind !== 'user') start--;
+    setCut(start);
+  }
+  useLayoutEffect(() => {
+    const prior = position.current;
+    if (prior) prior.element.scrollTop = prior.element.scrollHeight - prior.bottom;
+    position.current = undefined;
+    if (!cut) return;
+    const element = marker.current?.closest<HTMLElement>('.transcript');
+    const reveal = () => showEarlier(true);
+    element?.addEventListener('reveal-history', reveal);
+    let frame = 0;
+    if (!paged) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(reveal); });
+    return () => {
+      element?.removeEventListener('reveal-history', reveal);
+      cancelAnimationFrame(frame);
+    };
+  }, [cut, paged]);
   const journalPrefix = useId();
   const [openRequest, setOpenRequest] = useState<{ id: string; running: boolean }>();
   const output: ReactNode[] = [];
@@ -295,7 +303,9 @@ export function TurnEntries({ deferHistory, code, entries, insights, onSearchFil
     }
     turn = [];
   }
-  if (cut) output.push(<span hidden key="history-anchor" ref={marker} />);
+  if (cut) output.push(<span hidden={!paged} key="history-anchor" ref={marker}>
+    {paged && <button className="history-earlier" type="button" onClick={() => showEarlier(false)}>Show earlier messages</button>}
+  </span>);
   for (const entry of cut ? entries.slice(cut) : entries) {
     if (entry.kind === 'user') flush();
     turn.push(entry);

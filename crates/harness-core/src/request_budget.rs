@@ -224,6 +224,8 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
 }
 
 impl<P: Provider, H: Host> Provider for BudgetedProvider<'_, P, H> {
+    fn model_policy(&self) -> crate::ModelPolicy { self.inner.model_policy() }
+    fn model_id(&self) -> &str { self.inner.model_id() }
     fn context_window(&self) -> Option<u32> { self.context_window }
 
     fn runtime_usage(&self) -> Option<RuntimeUsage> {

@@ -62,7 +62,7 @@ struct LoadRequest {
 }
 
 impl DeferredTools {
-    pub(crate) fn configure(enabled: bool, tools: &mut Vec<ToolSpec>, system: &mut String) -> Self {
+    pub(crate) fn configure(enabled: bool, tools: &mut Vec<ToolSpec>, system: &mut String, compact: bool) -> Self {
         let mut catalog = BTreeMap::new();
         if enabled {
             // Derive the catalog from the already authorized tool list for this turn.
@@ -81,11 +81,13 @@ impl DeferredTools {
                 },"required":["names"],"additionalProperties":false}),
             });
             system.push_str("\nDeferred built-in tools. If a needed name is absent from the callable tools, call load_tools with the exact name before using it. Already callable tools need no setup.\n");
-            for name in catalog.keys() {
-                system.push_str(&format!(
-                    "- {name}: {}\n",
-                    catalog_hint(name).unwrap_or_default()
-                ));
+            if compact {
+                system.push_str(&catalog.keys().copied().collect::<Vec<_>>().join(", "));
+                system.push('\n');
+            } else {
+                for name in catalog.keys() {
+                    system.push_str(&format!("- {name}: {}\n", catalog_hint(name).unwrap_or_default()));
+                }
             }
         }
         Self {

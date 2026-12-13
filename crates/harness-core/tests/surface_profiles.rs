@@ -1831,3 +1831,42 @@ async fn local_youtrack_reads_issue_on_first_turn() {
     }
     assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("Orion-719")));
 }
+
+#[tokio::test]
+async fn conditional_writer_rejects_stale_versions_and_requires_fresh_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("note.txt");
+    std::fs::write(&file, "initial").unwrap();
+    std::fs::write(dir.path().join("race"), "").unwrap();
+    for conflict in [true, false] {
+        let mut ext = file_transfer(dir.path(), true);
+        let McpTransport::Stdio { args, .. } = &mut ext.servers[0].transport else { unreachable!() };
+        args.extend(["--read-back".into(), "--conditional".into()]);
+        let binding = ext.capabilities[0].profile.file_write.as_mut().unwrap();
+        binding.read_back = Some(serde_json::from_value(json!({"tool":"read_file","target_arg":"path"})).unwrap());
+        binding.revision_arg = Some("if_match".into());
+        let target = "/weekly/note.txt";
+        let route = |op| call(op,"route_source",json!({"source":"user_data","operation":op,"target":target,"service":"Fixture Drive"}));
+        let list = |id| call(id,"mcp_tools",json!({"route_id":id,"server":"fixture-drive"}));
+        let write = |id| call(id,"mcp_call",json!({"route_id":"source-2","server":"fixture-drive","name":"store_file","arguments":{"path":target,"text":"draft"}}));
+        let read = |id| call(id,"mcp_call",json!({"route_id":"source-1","server":"fixture-drive","name":"read_file","arguments":{"path":target}}));
+        let mut batches = VecDeque::from([
+            vec![route("read"),route("write")], vec![list("source-1"),list("source-2")],
+            vec![write("blind")],vec![read("inspect")],vec![write("save")],
+        ]);
+        if conflict { batches.extend([vec![read("refresh")],vec![write("retry")]]); }
+        let (events, _) = turn(&Script(Mutex::new(batches)), "Save the requested copy in Fixture Drive.",ext).await;
+        let result = |key| events.iter().find_map(|e| match e {
+            Event::ToolFinished {id,result,..} if id==key => Some(result.as_str()), _ => None
+        }).unwrap();
+        assert!(result("blind").contains("No write dispatched"));
+        if conflict {
+            assert!(result("save").contains("Remote version conflict"));
+            assert!(result("refresh").contains("external"));
+            assert!(result("retry").contains("Remote version conflict"));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "external");
+        } else {
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "draft");
+        }
+    }
+}

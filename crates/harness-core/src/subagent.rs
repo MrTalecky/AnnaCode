@@ -459,6 +459,9 @@ pub(crate) async fn run_context(
     let mut context = crate::context::Context::new(provider.context_window(), None, &[], 0);
     let mut progress = crate::turn_progress::Progress::default();
     let mut round = 0;
+    let mut repair = false;
+    let policy = provider.model_policy();
+    let mut guided = policy.guided(provider.model_id(),provider.context_window(),false);
     loop {
         round += 1;
         if progress.stalled(messages.len()) {
@@ -467,7 +470,10 @@ pub(crate) async fn run_context(
         if cancel.is_cancelled() {
             return Err("Turn canceled.".into());
         }
-        let projected = context.prepare(provider, &messages, &tools, &PrivateContext, cancel, false).await?;
+        let mut projected = context.prepare(provider, &messages, &tools, &PrivateContext, cancel, false).await?;
+        if guided {
+            crate::guided::focus(projected.get_or_insert_with(||messages.clone()),repair.then_some(crate::guided::REPAIR),false,!tools.is_empty());
+        }
         emit(SubagentEvent::ModelRequested { round });
         let reply = tokio::select! {
             biased;
@@ -489,6 +495,13 @@ pub(crate) async fn run_context(
                 i.saturating_mul(100).checked_div(u64::from(window))
             }),
         });
+        if policy.mode != crate::HarnessMode::Standard && crate::guided::invalid(&reply,&tools) {
+            if repair { return Err("Subagent repeated invalid tool input. No actions from this batch ran.".into()); }
+            guided = true;
+            repair = true;
+            continue;
+        }
+        repair = false;
         if reply.calls.is_empty() {
             let report = reply.text.trim();
             if report.is_empty() {

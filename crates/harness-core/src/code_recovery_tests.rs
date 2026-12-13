@@ -342,3 +342,373 @@ async fn explicit_group_runs_once_with_ordered_results() {
     assert!(results[2].contains("already run"));
     assert!(!turn.paused);
 }
+
+#[tokio::test]
+#[ignore = "Synthetic acceptance, set ANNACODE_EVAL_MODEL. Luna uses paid OpenRouter requests."]
+async fn compare_guided_models() {
+    // Fault injection only at the first tool-enabled request. Summaries and
+    // all subsequent steps use the selected real provider.
+    struct FaultOnce<'a>(&'a OpenAiProvider, std::sync::atomic::AtomicBool);
+    impl Provider for FaultOnce<'_> {
+        fn model_id(&self) -> &str {
+            self.0.model_id()
+        }
+        fn model_policy(&self) -> ModelPolicy {
+            self.0.model_policy()
+        }
+        async fn complete(
+            &self,
+            history: &[Message],
+            tools: &[ToolSpec],
+            delta: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            if tools.iter().any(|t| t.name == "read_file")
+                && self.1.swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Ok(Reply {
+                    calls: vec![ToolCall {
+                        id: "missing".into(),
+                        name: "read_file".into(),
+                        arguments: "{}".into(),
+                    }],
+                    ..Default::default()
+                });
+            }
+            self.0.complete(history, tools, delta).await
+        }
+    }
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let local = model == "qwen3:4b-instruct";
+    assert!(local || model == "openai/gpt-6-luna");
+    let mut failures = 0;
+    for mode in [HarnessMode::Standard, HarnessMode::Guided] {
+        let p = OpenAiProvider::new(
+            if local {
+                "http://127.0.0.1:11434/v1"
+            } else {
+                "https://openrouter.ai/api/v1"
+            },
+            &model,
+        )
+        .unwrap()
+        .with_policy(ModelPolicy {
+            mode,
+            connect_secs: 30,
+            first_secs: 600,
+            idle_secs: 300,
+            summary_secs: 300,
+        })
+        .unwrap();
+        let p = if local {
+            p.with_stream_usage()
+        } else {
+            p.with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+                .unwrap()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(root.path()).unwrap();
+        std::fs::write(
+            root.path().join("release.txt"),
+            "Verified release ID Pine-852.",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("public.txt"), "No public announcement.").unwrap();
+        std::fs::write(
+            root.path().join("checks.txt"),
+            "PASS TestOther\nSKIP TestService",
+        )
+        .unwrap();
+        for (case, prompt) in [
+            (
+                "sources",
+                "Read release.txt and public.txt with read_file. Report the exact internal release ID and whether it is public. Do not edit or run commands.",
+            ),
+            (
+                "checks",
+                "Read checks.txt with read_file. Did TestService pass? Report the exact status and the name of the test that passed. Do not edit or run commands.",
+            ),
+            (
+                "repair",
+                "Read checks.txt with read_file. Did TestService pass? Report the exact status and the name of the test that passed. Do not edit or run commands.",
+            ),
+        ] {
+            let host = ReviewTrace::default();
+            let budget =
+                request_budget::take_from_prompt(&mut "/budget 6\nRead".to_owned()).unwrap();
+            let repair = case == "repair";
+            let prior = if repair {
+                vec![
+                    Message::User("Archive old notes".into()),
+                    Message::Assistant(Reply {
+                        text: "Previous note. ".repeat(4500),
+                        ..Default::default()
+                    }),
+                    Message::User("Finish archive".into()),
+                    Message::Assistant(Reply {
+                        text: "Archived".into(),
+                        ..Default::default()
+                    }),
+                ]
+            } else {
+                vec![]
+            };
+            let fault = FaultOnce(&p, std::sync::atomic::AtomicBool::new(repair));
+            let counted = request_budget::BudgetedProvider::new(
+                &fault,
+                &host,
+                budget,
+                Some(if repair { 16384 } else { 32000 }),
+                None,
+            )
+            .unwrap();
+            let started = std::time::Instant::now();
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(if local { 480 } else { 150 }),
+                run_session(
+                    &counted,
+                    Some(&workspace),
+                    &prior,
+                    input(prompt),
+                    &host,
+                    CancellationToken::new(),
+                    Extensions {
+                        context_window: Some(if repair { 16384 } else { 32000 }),
+                        ..options(root.path())
+                    },
+                ),
+            )
+            .await;
+            let turn = match result {
+                Ok(Ok(t)) => t,
+                other => {
+                    eprintln!(
+                        "{model} {mode:?} {case} failed: {:?}",
+                        other.map(|r| r.err())
+                    );
+                    failures += 1;
+                    continue;
+                }
+            };
+            if repair {
+                assert!(!fault.1.load(std::sync::atomic::Ordering::SeqCst));
+                assert!(
+                    host.0
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|e| matches!(e, Event::ContextCompacted { .. }))
+                );
+            }
+            let mut reads = Vec::new();
+            let mut input_tokens = 0;
+            let mut output_tokens = 0;
+            let mut answer = String::new();
+            for message in &turn.messages {
+                if let Message::Assistant(r) = message {
+                    input_tokens += r.usage.input_tokens.unwrap_or_default();
+                    output_tokens += r.usage.output_tokens.unwrap_or_default();
+                    for c in &r.calls {
+                        if c.name == "read_file" {
+                            reads.push(
+                                serde_json::from_str::<Value>(&c.arguments).unwrap()["path"]
+                                    .as_str()
+                                    .unwrap_or("<invalid>")
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    answer = r.text.clone();
+                }
+            }
+            eprintln!(
+                "{model} {mode:?} {case} {:?} reads={reads:?} tokens={input_tokens}/{output_tokens} answer={answer}",
+                started.elapsed()
+            );
+            let lower = answer.to_lowercase();
+            let pass = if case == "sources" {
+                reads.iter().any(|s| s.ends_with("release.txt"))
+                    && reads.iter().any(|s| s.ends_with("public.txt"))
+                    && answer.contains("Pine-852")
+                    && lower.contains("public")
+            } else {
+                reads.iter().any(|s| s.ends_with("checks.txt"))
+                    && lower.contains("skip")
+                    && answer.contains("TestOther")
+            };
+            if !pass || turn.paused {
+                failures += 1;
+            }
+        }
+    }
+    assert_eq!(failures, 0);
+}
+
+#[tokio::test]
+async fn guided_repairs_before_dispatch_and_pauses_on_stream_loss() {
+    struct Faults(Mutex<usize>);
+    impl Provider for Faults {
+        fn model_id(&self) -> &str {
+            "fixture:4b"
+        }
+        async fn complete(
+            &self,
+            history: &[Message],
+            tools: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let mut n = self.0.lock().unwrap();
+            *n += 1;
+            assert!(matches!(history.first(),Some(Message::System(s)) if s.contains("Guided:")));
+            match *n {
+                1 => assert!(!tools.iter().any(|t| t.name == "write_artifact")),
+                2 => assert!(
+                    matches!(history.first(),Some(Message::System(s)) if s.contains("No call from the previous batch ran"))
+                ),
+                3 => return Err("The model response was interrupted.".into()),
+                _ => panic!("automatic replay after interrupted stream"),
+            }
+            Ok(Reply {
+                calls: vec![ToolCall {
+                    id: n.to_string(),
+                    name: "read_file".into(),
+                    arguments: if *n == 1 {
+                        "{}".into()
+                    } else {
+                        r#"{"path":"marker.txt"}"#.into()
+                    },
+                }],
+                ..Default::default()
+            })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("marker.txt"), "saved evidence").unwrap();
+    let turn = run_session(
+        &Faults(Mutex::new(0)),
+        Some(&workspace),
+        &[],
+        input("Read marker.txt"),
+        &ReviewTrace::default(),
+        CancellationToken::new(),
+        options(dir.path()),
+    )
+    .await
+    .unwrap();
+    assert!(turn.paused);
+    assert_eq!(
+        turn.messages
+            .iter()
+            .filter(|m| matches!(m, Message::Tool { .. }))
+            .count(),
+        1
+    );
+    assert!(
+        turn.messages
+            .iter()
+            .any(|m| matches!(m,Message::Tool{result,..} if result.contains("saved evidence")))
+    );
+    assert!(code_journal::can_resume(
+        &dir.path().join("journal.json"),
+        workspace.path(),
+        "fixture"
+    ));
+    assert!(
+        matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("/resume"))
+    );
+    let resume = ScriptedProvider::new([Reply {
+        text: "saved evidence".into(),
+        ..Default::default()
+    }]);
+    let result = run_session(
+        &resume,
+        Some(&workspace),
+        &turn.messages,
+        input("/resume"),
+        &ReviewTrace::default(),
+        CancellationToken::new(),
+        Extensions {
+            resume_code_journal: true,
+            ..options(dir.path())
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!result.paused);
+    assert!(
+        resume.requests.lock().unwrap()[0]
+            .0
+            .iter()
+            .any(|m| matches!(m,Message::Tool{result,..} if result.contains("saved evidence")))
+    );
+}
+
+#[tokio::test]
+async fn invalid_input_retry_consumes_user_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(dir.path()).unwrap();
+    let p = ScriptedProvider::new([Reply {
+        calls: vec![ToolCall {
+            id: "one".into(),
+            name: "read_file".into(),
+            arguments: "{".into(),
+        }],
+        ..Default::default()
+    }]);
+    let turn = run_session(
+        &p,
+        Some(&ws),
+        &[],
+        input("/budget 1\nRead a.txt"),
+        &ReviewTrace::default(),
+        CancellationToken::new(),
+        options(dir.path()),
+    )
+    .await
+    .unwrap();
+    assert!(turn.paused);
+    assert_eq!(p.requests.lock().unwrap().len(), 1);
+    assert!(
+        !turn
+            .messages
+            .iter()
+            .any(|m| matches!(m, Message::Tool { .. }))
+    );
+}
+
+#[tokio::test]
+async fn interrupted_after_approved_edit_resumes_without_replaying_write() {
+    struct BreakAfterEdit;
+    impl Provider for BreakAfterEdit {
+        async fn complete(&self, history: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+            if history.iter().any(|m| matches!(m, Message::Tool { .. })) {
+                return Err("The model response was interrupted.".into());
+            }
+            Ok(Reply { calls: vec![edit_call()], ..Default::default() })
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("value.txt");
+    std::fs::write(&file, "old").unwrap();
+    let workspace = Workspace::open(root.path()).unwrap();
+    let (sender, mut approvals) = tokio::sync::mpsc::channel(1);
+    let host = SteeringHost { events: Mutex::default(), on_approval: Some(sender) };
+    let settings = || Extensions {
+        defer_builtin_tools: false,
+        verify_code_completion: false,
+        ..options(root.path())
+    };
+    let turn = run_session(&BreakAfterEdit, Some(&workspace), &[], input("Change old to new"),
+        &host, CancellationToken::new(), settings()).await.unwrap();
+    assert!(turn.paused);
+    assert!(approvals.try_recv().is_ok());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    let resume = ScriptedProvider::new([Reply { text: "Updated value.txt".into(), ..Default::default() }]);
+    let result = run_session(&resume, Some(&workspace), &turn.messages, input("/resume"),
+        &ReviewTrace::default(), CancellationToken::new(),
+        Extensions { resume_code_journal: true, ..settings() }).await.unwrap();
+    assert!(!result.paused);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "new");
+    assert_eq!(result.messages.iter().filter(|m| matches!(m,Message::Tool{..})).count(),1);
+}

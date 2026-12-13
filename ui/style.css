@@ -684,6 +684,11 @@ button, input, textarea { font: inherit; }
 
 .subtle, .persistence-error { color: var(--text-secondary); font-size: var(--text-sm); }
 .dialog-actions { display: flex; gap: var(--space-2); justify-content: flex-end; margin-top: var(--space-4); }
+.model-policy { display: grid; gap: 6px; min-width: 0; }
+.model-policy summary { padding: 6px 0; cursor: pointer; color: var(--text-secondary); }
+.model-policy summary:hover { color: var(--foreground); }
+.model-waits { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); gap: 10px; margin: 6px 0 10px; }
+.model-policy-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .connection-fields { display: grid; gap: var(--space-4); }
 .provider-settings, .provider-result { display: grid; gap: var(--space-2); }
 .provider-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
@@ -3992,3 +3997,13 @@ button.code-worktree-indicator:hover { border-color: currentColor; }
 .agent-tree li::before { content:''; position:absolute; inset:0 auto 0 0; border-left:1px solid; }
 .agent-tree li:last-child::before { bottom:50%; }
 .agent-tree li::after { content:''; position:absolute; left:0; top:50%; width:8px; border-top:1px solid; }
+
+.history-earlier {
+  display: block;
+  margin: 8px auto 16px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.history-earlier:hover { background: var(--surface-hover); }

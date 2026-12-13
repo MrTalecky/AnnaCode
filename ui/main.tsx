@@ -1691,8 +1691,20 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const priorAuditTasks = pendingAuditTasks(chat.entries);
     const tools = new Map<string, string>();
     const turnArtifacts = new Set<string>();
+    let waitingTimer: number | undefined;
     function receive(event: AgentEvent) {
       if (!isCurrent()) return;
+      if (event.type === 'response_started') {
+        window.clearTimeout(waitingTimer);
+        waitingTimer = window.setTimeout(() => {
+          if (!isCurrent() || activeTurns.current.get(chatId) !== input.id) return;
+          setLive(items => items[chatId]?.status === 'Preparing response'
+            ? { ...items, [chatId]: { ...items[chatId], status: 'Waiting for model' } }
+            : items);
+        }, 12_000);
+      } else if (['reasoning', 'text', 'tool_started', 'context_compaction_started', 'task_started', 'model_progress', 'input_steered'].includes(event.type)) {
+        window.clearTimeout(waitingTimer);
+      }
       if (event.type !== 'text') flushText();
       switch (event.type) {
         case 'code_audit_started':
@@ -2112,6 +2124,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         return { queued: [...unsaved, ...(current.queued ?? [])], queuePaused: true };
       });
     } finally {
+      window.clearTimeout(waitingTimer);
       if (!detached) activeTurns.current.delete(chatId);
       steerRequests.current.delete(chatId);
       if (!detached && isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined, streamingReply: undefined });
@@ -2295,7 +2308,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             {!empty ? (
               <div className="activity-lane" key={chat.id}>
                 {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
-                <TurnEntries deferHistory={!messageJump && (primary ? followLatest.current : !scrollPositions.current.has(chat.id))} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
+                <TurnEntries revealAll={messageJump?.chatId === chat.id} deferHistory={!messageJump && (primary ? followLatest.current : !scrollPositions.current.has(chat.id))} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
                   onSwitchWorkspace={chat.mode === 'code' && !incognito && !chat.archived && !state.running && !picking && !question
                     ? async (folder, draft) => {
                       if (folder === (chat.worktree ?? chat.folder)) return;

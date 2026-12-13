@@ -220,6 +220,9 @@ impl<'a, P: Provider> Recorder<'a, P> {
 }
 
 impl<P: Provider> Provider for Recorder<'_, P> {
+    fn model_policy(&self) -> harness_core::ModelPolicy { self.provider.model_policy() }
+    fn model_id(&self) -> &str { self.provider.model_id() }
+
     fn runtime_usage(&self) -> Option<RuntimeUsage> {
         let turn = self.turn.as_ref()?.lock().ok()?;
         let current_ms = self.checkpoint.lock().ok()

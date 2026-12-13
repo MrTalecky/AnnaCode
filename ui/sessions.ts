@@ -54,7 +54,7 @@ export function cloudProvider(preset: Preset): CloudProvider | null {
 export function modelConnection({ preset, connection }: ModelSelection): ProviderConnection {
   const { baseUrl, model, chatOnly, contextWindow, profileId, reasoningEffort } = connection;
   const catalog = preset === 'ollama' || preset === 'lmstudio' || preset === 'custom' ? preset : null;
-  return { baseUrl, model, chatOnly, contextTokens: contextWindow?.tokens, provider: cloudProvider(preset), catalog, profileId, reasoningEffort };
+  return { policy: connection.policy, baseUrl, model, chatOnly, contextTokens: contextWindow?.tokens, provider: cloudProvider(preset), catalog, profileId, reasoningEffort };
 }
 
 export function modelKey({ preset, connection }: ModelSelection): string {

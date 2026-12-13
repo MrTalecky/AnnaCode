@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import type { Entry } from '../sessions';
 import { useWorkspaceReducedMotion } from '../workspace-motion';
@@ -37,6 +38,10 @@ export function TranscriptRail({ entries, transcript }: { entries: Entry[]; tran
     showIndex={false} showMarker scaleTick={!reduced} maxShift={0} markerLength={7} markerGap={0}
     markerColor="var(--text-secondary)" accentColor="var(--accent-strong)" itemGap={2}
     onItemClick={index => {
+      const root = transcript.current;
+      if (!root?.querySelector(`[data-message-id="${CSS.escape(messages[index].id)}"]`)) {
+        flushSync(() => root?.dispatchEvent(new Event('reveal-history')));
+      }
       const target = transcript.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messages[index].id)}"]`);
       target?.scrollIntoView({ block: 'center', behavior: reduced ? 'instant' : 'smooth' });
     }}/>;

@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { listModelProfiles, probeModel, providerKeyStatus, setProviderKey, type CloudProvider, type CredentialTarget, type ModelProbe, type ModelProfile, type ProviderConnection } from '../desktop';
+import { listModelProfiles, probeModel, providerKeyStatus, setProviderKey, type CloudProvider, type CredentialTarget, type ModelPolicy, type ModelProbe, type ModelProfile, type ProviderConnection } from '../desktop';
 import { cloudProvider, defaultConnections, modelConnection, profileEffort, profileModel, providerNames, type Chat, type Preset } from '../sessions';
 import { Badge } from './arc/badge/badge';
 import { Button } from './arc/button/button';
 import { Input } from './arc/input/input';
 import { Select } from './arc/select/select';
 import { Switch } from './arc/switch/switch';
+
+const defaultPolicy: ModelPolicy = { mode: 'auto', connectSecs: 8, firstSecs: 180, idleSecs: 180, summarySecs: 90 };
+const waits = [
+  ['connectSecs', 'Connection', [8, 15, 30, 60]],
+  ['firstSecs', 'First response', [30, 90, 180, 300, 600, 1200, 3600]],
+  ['idleSecs', 'Stream inactivity', [30, 90, 180, 300, 600, 1200]],
+  ['summarySecs', 'Context summary', [30, 90, 180, 300, 600, 1200]],
+] as const;
 
 const choices = Object.entries(providerNames).map(([value, label]) => ({ value, label }));
 
@@ -123,6 +131,9 @@ export function ModelFields({ chat, busy, onUpdate }: {
   }, []);
 
   const profile = profiles.find(model => model.id === chat.connection.profileId);
+  const policy = { ...defaultPolicy, ...chat.connection.policy };
+  const updatePolicy = (patch: Partial<ModelPolicy>) =>
+    onUpdate({ connection: { ...chat.connection, policy: { ...policy, ...patch } } });
   const selected = profile ? `profile:${profile.id}` : chat.preset;
   const options = [...choices, ...profiles.map(model => ({ value: `profile:${model.id}`, label: model.name }))];
 
@@ -151,6 +162,29 @@ export function ModelFields({ chat, busy, onUpdate }: {
     {profile?.apiKeyEnv && <small className="subtle">Uses {profile.apiKeyEnv} or the API key saved below.</small>}
     {(provider || customAddress) && <ProviderCredentials key={provider ?? customAddress} target={target} disabled={busy}
       onChanged={() => setCredentialRevision(revision => revision + 1)} />}
+    <div className="model-policy">
+      <Select label="Harness mode" disabled={busy} value={policy.mode}
+        options={[{value:'auto',label:'Auto'}, {value:'standard',label:'Standard'}, {value:'guided',label:'Guided'}]}
+        onValueChange={mode => updatePolicy({ mode: mode as ModelPolicy['mode'] })} />
+      <small className="subtle">{policy.mode === 'auto' ? 'Guides small models and steps in when a tool call fails.'
+        : policy.mode === 'guided' ? 'Focuses on one step at a time and checks tool inputs before execution.'
+        : 'Uses the normal instructions and tool selection.'}</small>
+      <details>
+        <summary>Response timeouts</summary>
+        <div className="model-waits">
+          {waits.map(([field, label, values]) => <Select key={field} label={label} disabled={busy}
+            value={String(policy[field])} onValueChange={v => updatePolicy({ [field]: Number(v) })}
+            options={values.map(v => ({ value: String(v), label: v % 60 ? v + ' s' : (v / 60) + ' min' }))} />)}
+        </div>
+        <small className="subtle">Active streams continue while new events arrive. Stop remains available.</small>
+        <div className="model-policy-actions">
+          <Button type="button" size="sm" variant="secondary" disabled={busy}
+            onClick={() => updatePolicy({connectSecs:30,firstSecs:600,idleSecs:300,summarySecs:300})}>Slow model</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={busy}
+            onClick={() => updatePolicy({...defaultPolicy,mode:policy.mode})}>Reset timeouts</Button>
+        </div>
+      </details>
+    </div>
     <Input label="Context limit in tokens" type="number" min={1} max={4294967295} step={1} disabled={busy}
       placeholder="Optional" value={chat.connection.contextWindow?.tokens ?? ''}
       description={chat.connection.contextWindow?.source === 'reported' ? 'Reported by the server during the connection test.' : undefined}

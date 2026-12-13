@@ -18,10 +18,13 @@ impl Host for TrackerHost {
 #[tokio::test]
 #[ignore = "Paid Luna acceptance with synthetic tracker and empty public search only"]
 async fn tracker_acceptance() {
-    let provider = OpenAiProvider::new("https://openrouter.ai/api/v1", "openai/gpt-6-luna")
-        .unwrap()
-        .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
-        .unwrap();
+    let local = std::env::var("ANNACODE_EVAL_MODEL").as_deref() == Ok("qwen3:4b-instruct");
+    let provider = if local {
+        OpenAiProvider::new("http://127.0.0.1:11434/v1","qwen3:4b-instruct").unwrap()
+    } else {
+        OpenAiProvider::new("https://openrouter.ai/api/v1", "openai/gpt-6-luna")
+            .unwrap().with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap()).unwrap()
+    }.with_policy(crate::ModelPolicy {mode: crate::HarnessMode::Guided, connect_secs:30,first_secs:600,idle_secs:300,summary_secs:300}).unwrap();
     let mut history = vec![];
     for stage in ["first", "denied", "mixed"] {
         let mixed = stage == "mixed";
@@ -60,13 +63,13 @@ async fn tracker_acceptance() {
             "https://youtrack.example.org/issue/QA-21 Назови номер карточки, версию релиза и код проверки из описания. Используй только YouTrack."
         };
         eprintln!("Starting {stage}");
-        let turn = tokio::time::timeout(std::time::Duration::from_secs(135), run_session(
+        let turn = tokio::time::timeout(std::time::Duration::from_secs(if local {480} else {135}), run_session(
             &provider,
             None,
             if mixed { &history } else { &[] },
             TurnInput {
                 id: stage.into(),
-                prompt: format!("/budget 14 120s\n{prompt}"),
+                prompt: format!("/budget 14 450s\n{prompt}"),
                 plan: false,
             },
             &host,

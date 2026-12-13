@@ -43,6 +43,8 @@ mod subagent;
 mod turn_progress;
 mod tool_result;
 mod transport;
+mod guided;
+pub use guided::{HarnessMode,ModelPolicy};
 mod translation;
 mod visual_guidance;
 mod weather;
@@ -221,6 +223,8 @@ pub struct RuntimeUsage {
 }
 
 pub trait Provider: Send + Sync {
+    fn model_policy(&self) -> ModelPolicy { ModelPolicy::default() }
+    fn model_id(&self) -> &str { "" }
     fn context_window(&self) -> Option<u32> { None }
     fn runtime_usage(&self) -> Option<RuntimeUsage> {
         None
@@ -966,6 +970,8 @@ pub async fn run_session(
         }
         _ => None,
     };
+    let policy = provider.model_policy();
+    let guided_start = policy.guided(provider.model_id(), provider.context_window(), false);
     let mut system = system.to_owned();
     if web_artifacts {
         system.push_str("\nWhen the user asks for an interactive app in this chat, call build_web_artifact with a complete default-exported React TSX component. The tool builds an offline app and opens it beside this chat. Keep state local and bundle all assets. Report what actually worked. For requests to refine an existing chat app, first read_web_artifact for that app, make the requested changes to its current source, and call build_web_artifact with the same slug and returned revision. A successful rebuild refreshes the same right panel. If ambiguous, use read_web_artifact without a name to list apps. For static prototypes and native data visualizations use their ordinary tools.");
@@ -979,7 +985,9 @@ pub async fn run_session(
         system.push_str("\nFor a long brief, start by gathering the first concrete evidence. Read the relevant local files and check connector availability for named private sources when routing tools are available. Continue independent checks while access or a later decision is pending. A deferred tool is available through load_tools when listed. For Git revision checks, load run_check if deferred and pass git with literal read-only arguments, such as rev-parse HEAD.");
     }
     system.push_str("\n\n");
-    system.push_str(communication::BASE);
+    system.push_str(if guided_start && workspace.is_some() && extensions.verify_code_completion && !input.plan && !background {
+        include_str!("../prompts/guided-code.md")
+    } else { communication::BASE });
     if extensions.verify_code_completion && workspace.is_some() && !input.plan && !background {
         system.push_str("\nFor substantial Code edits, identify the observable outcome and the focused check that would establish it before changing files. Report the scope of the check and any remaining gap.");
     }
@@ -1176,7 +1184,7 @@ pub async fn run_session(
     if result_routing && pdf_tools::available() && output_workspace.is_some() {
         system.push_str("\nFor PDF creation in this chat, route to artifact/pdf or file/pdf and use write_pdf with the full document text. For an explicit update of a saved PDF, use its exact filename, the full updated text and replace_existing: true.");
     }
-    let defer_builtins = extensions.defer_builtin_tools && !input.plan && !extensions.chat_only;
+    let defer_builtins = (extensions.defer_builtin_tools || guided_start) && !input.plan && !extensions.chat_only;
     if cards_available {
         system.push_str(if defer_builtins { visual_guidance::CHOICE } else { include_str!("../prompts/visuals.md") });
     }
@@ -1188,7 +1196,7 @@ pub async fn run_session(
             || communication::TurnCommunication::preparation_tool(t.name, output_workspace.is_some()));
         system.push_str(include_str!("../prompts/background.md"));
     }
-    let mut deferred = deferred_tools::DeferredTools::configure(defer_builtins, &mut tools, &mut system);
+    let mut deferred = deferred_tools::DeferredTools::configure(defer_builtins, &mut tools, &mut system, guided_start);
     if background && task_progress {
         // Recording a checkpoint should not cost another model request to load its schema.
         tools.push(task_progress::spec());
@@ -1272,6 +1280,8 @@ pub async fn run_session(
     const COMPACTION_INTERVAL: usize = 12;
     const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
     let mut work_requests = 0_usize;
+    let mut repairing_input = false;
+    let mut adaptive = guided_start;
     let mut oversized_retry = false;
     let mut compact_arguments = false;
     let turn_started = std::time::Instant::now();
@@ -1302,6 +1312,7 @@ pub async fn run_session(
     let mut check_before_final = false;
     let mut pause_after_empty_reply = false;
     let mut pause_for_user_budget = false;
+    let mut explicit_route_for = None;
     let mut evidence_retry_for: Option<(String, &str)> = None;
     let mut heading_retry_for = None;
     let mut web_review = web_review::WebReview::default();
@@ -1420,6 +1431,8 @@ pub async fn run_session(
         }
         if read_input != current_input {
             read_input = current_input.clone();
+            repairing_input = false;
+            adaptive = guided_start;
             completion_gate.require_checks(latest_user_message(&messages).0);
             open_step = None;
             step_retries = 0;
@@ -1436,6 +1449,9 @@ pub async fn run_session(
         let evidence_instruction = routes.evidence_instruction();
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
+        if adaptive && verify_code_completion && work_requests == 0 && guided::multi_step(latest_user) {
+            deferred.automatic(task_progress::TOOL, "guided milestones", &mut tools, latest_user, host);
+        }
         let complete_list_requested = web_review::wants_complete_list(latest_user);
         if work_requests == 0 && (verify_code_completion || parallel_turn) {
             if let Some(saved) = code_journal.as_ref().filter(|j| j.resumed()) {
@@ -1544,7 +1560,11 @@ pub async fn run_session(
         let requested_page = requested_pages.iter().any(|url| !routes.attempted_page(url));
         let allow_search_candidate = !requested_page && web_evidence::requests_search_evidence(latest_user);
         let current_public_fact = web_evidence::asks_for_current_public_fact(latest_user);
-        let needs_lookup = routing_enabled && !service_diagnostics
+        // A successful private lookup is not evidence that the explicitly requested public search ran.
+        let missing_public_search = routing_enabled && extensions.web_search.is_some()
+            && !extensions.web_search_disabled && !routes.built_in_public_attempted
+            && routes.issues.compact().is_some() && guided::explicit_search(latest_user);
+        let needs_lookup = missing_public_search || routing_enabled && !service_diagnostics
             && (requested_page || (!routes.lookup_attempted && extensions.web_search.is_some()
                 && !extensions.web_search_disabled
                 && current_public_fact));
@@ -1676,7 +1696,7 @@ pub async fn run_session(
                 system.push_str("\nThe skill review card is visible. If the user asked for a distinct result, give that result in the final answer now, using their current data and requested format. Text alongside tool calls can be hidden. The card already explains how to save it; skip commentary about the skill.");
             }
             if history_pending {
-                system.push_str("\nThe search returned previews. Read the relevant original using read_chat_history now. Use its IDs and match_offset. Answer only after reading the original.");
+                system.push_str("\nThe search returned previews. Read the relevant original using read_chat_history now. Use its IDs and match_offset. Answer only after reading the original. Distinguish proposals from approval. Compare dates and authors when decisions changed. A one-time instruction applies to its turn only. If accounts disagree, state what each source supports.");
             }
 
             for guide in guides {
@@ -1894,6 +1914,14 @@ pub async fn run_session(
         } else {
             &tools
         };
+        if policy.mode == HarnessMode::Auto && last_unsuccessful_tool.is_some() {
+            adaptive = true;
+        }
+        let focused = if adaptive && work_requests == 0 && !background && !parallel_turn
+            && !replaying && !extensions.resume_code_journal && !input.plan && !has_files
+            && output_choice.is_none() && !waiting_for_output && !communication.needs_start()
+        { guided::first_step(latest_user_message(&messages).0, request_tools) } else { None };
+        let request_tools = focused.as_deref().unwrap_or(request_tools);
         let compaction_milestone = work_requests > 0 && work_requests % COMPACTION_INTERVAL == 0;
         if !replaying && provider.exhausted() {
             pause_for_user_budget = true;
@@ -2087,6 +2115,9 @@ pub async fn run_session(
         {
             system.push_str("\nThe provider produced oversized tool arguments. No tool ran from that response. Use a short, schema-valid request with only required fields. Do not copy history or file contents into query arguments.");
         }
+        if adaptive {
+            guided::focus(request, repairing_input.then_some(guided::REPAIR), last_unsuccessful_tool.is_some(), !request_tools.is_empty());
+        }
         let request = request.as_slice();
         if let Some(output) = output_choice
             && output_reported_for.as_ref() != Some(&current_input)
@@ -2118,6 +2149,7 @@ pub async fn run_session(
         // Use ordinary dispatch, transcript, cancellation and budget accounting.
         // A replayed first reply already owns this group.
         let batch = explicit_batch.take().filter(|_| current_input == input.id);
+        let generated = !replay && batch.is_none();
         let reply = if let Some(reply) = cached {
             Ok(reply)
         } else if let Some(calls) = batch {
@@ -2141,6 +2173,27 @@ pub async fn run_session(
                         pause_for_user_budget = true;
                         continue;
                     }
+                    Err(error) if transport::interrupted(&error) && !background
+                        && messages.iter().rev().take_while(|m| !matches!(m, Message::User(_) | Message::UserWithFiles {..}))
+                            .any(|m| matches!(m, Message::Tool { .. })) => {
+                        // Never replay an interrupted request automatically. Persist completed
+                        // actions and discard the unfinished draft and partial tool arguments.
+                        let mut text = error;
+                        if let Some(journal) = &mut code_journal {
+                            journal.save(None, &check_results)?;
+                            text.push_str("\nPaused. Use /resume to continue from saved results.");
+                        } else {
+                            text.push_str("\nPaused. Review the completed steps before continuing.");
+                        }
+                        host.emit(Event::ResponseStarted);
+                        host.emit(Event::Text {text: text.clone()});
+                        messages.push(Message::Assistant(Reply {text,..Default::default()}));
+                        return Ok(TurnHistory {
+                            current_python_test: None, current_independent_review: false,
+                            messages: messages.split_off(1), user_message_ids, checkpoint:context.checkpoint(),
+                            mode:communication.mode(),paused:true,
+                        });
+                    }
                     Err(_) if skill_review_answer.is_some() => Reply::default(),
                     Err(error) if error == "Tool arguments are too large." && partial.is_empty()
                         && !oversized_retry && !request_tools.is_empty() => {
@@ -2156,7 +2209,21 @@ pub async fn run_session(
             }
         };
         let mut reply = match reply {
-            Ok(reply) => {
+            Ok(mut reply) => {
+                if generated && !background && policy.mode != HarnessMode::Standard {
+                    for call in &mut reply.calls { turn_progress::normalize(call); }
+                }
+                if generated && !background && policy.mode != HarnessMode::Standard && !request_tools.is_empty()
+                    && !reply.calls.is_empty() && guided::invalid(&reply, request_tools) {
+                    if repairing_input {
+                        return Err("The model repeated an invalid tool call. No actions from this batch ran. Check the model's tool support.".into());
+                    }
+                    adaptive = true;
+                    repairing_input = true;
+                    host.emit(Event::Progress {text:"Correcting tool arguments before execution…".into()});
+                    continue;
+                }
+                repairing_input = false;
                 if let Some(log) = recovery.as_ref().filter(|_| !replay) {
                     log.record(&reply)?;
                 }
@@ -2394,6 +2461,15 @@ pub async fn run_session(
             // Complete the selected retrieval, or try a discovered public page before reporting a gap.
             reply = Reply { calls: vec![retrieval], ..Reply::default() };
         }
+        if missing_public_search && reply.calls.is_empty() && !provider.exhausted()
+            && preview_prompt.is_none() && !ask_first && !input.plan && !background
+            && explicit_route_for.as_ref() != Some(&current_input)
+            && request_tools.iter().any(|t| t.name == routing::ROUTE)
+            && let Some(route) = routes.explicit_public_route(latest_user_message(&messages).0, &current_input)
+        {
+            explicit_route_for = Some(current_input.clone());
+            reply = Reply { calls: vec![route], ..Reply::default() };
+        }
         if pending_delivery.is_some() && reply.calls.is_empty() {
             if provider.exhausted() { continue; }
             if delivery_retry_for.as_ref() == Some(&current_input) {
@@ -2442,7 +2518,9 @@ pub async fn run_session(
         let mut web_answer_checked = false;
         if reply.calls.is_empty() && preview_prompt.is_none() && (needs_lookup || check_citations) {
             let checked = if needs_lookup {
-                Err(if requested_page {
+                Err(if missing_public_search {
+                    "You have tracker evidence but have not searched the web. Use route_source (source public_web, operation search) with ONLY the public query explicitly provided by the user, then web_search with the returned route_id. Never send private details."
+                } else if requested_page {
                     "Open each remaining public page the user asked to verify. Use web_read with its exact URL or the authorized reader before drawing a conclusion."
                 } else {
                     "This asks about a current fact. Use the appropriate authorized retrieval tool before answering. Keep any private context out of the query."
@@ -2979,7 +3057,7 @@ pub async fn run_session(
                                 history_read_fallback = result
                                     .as_ref()
                                     .ok()
-                                    .and_then(|text| chat_history::read_only_hit(text, &call.id));
+                                    .and_then(|text| chat_history::likely_original(text, &call.id));
                             }
                             chat_history::READ => {
                                 deferred_proposal_for = result.as_ref().ok()

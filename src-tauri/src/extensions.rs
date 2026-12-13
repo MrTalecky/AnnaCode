@@ -852,6 +852,13 @@ fn load_servers(
                     if let Some(binding) = &profile.file_write
                         && (profile.kind != harness_core::CapabilityKind::Connector
                             || !valid_name(&binding.tool) || !valid_name(&binding.destination_arg)
+                            || binding.revision_arg.as_ref().is_some_and(|arg| !valid_name(arg)
+                                || arg == &binding.destination_arg || arg == "attachment_id"
+                                || binding.base64_arg.as_ref() == Some(arg)
+                                || !profile.operations.contains(&harness_core::Operation::Read)
+                                || !profile.operations.contains(&harness_core::Operation::Write)
+                                || binding.read_back.as_ref().is_none_or(|read| !valid_name(&read.tool)
+                                    || !valid_name(&read.target_arg) || read.tool == binding.tool))
                             || binding.base64_arg.as_ref().is_some_and(|arg| !valid_name(arg)
                                 || arg == &binding.destination_arg || arg == "attachment_id" || binding.destination_arg == "attachment_id"))
                     {

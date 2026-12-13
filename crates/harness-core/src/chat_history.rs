@@ -24,6 +24,12 @@ pub(crate) fn requires_original(prompt: &str) -> bool {
         "что согласовали",
         "что мы согласовали",
         "what was agreed",
+        "what did i correct",
+        "what did i change my mind about",
+        "что я исправил",
+        "на чём остановились",
+        "на чем остановились",
+        "какое решение приняли",
     ]
     .iter()
     .any(|phrase| prompt.contains(phrase))
@@ -98,10 +104,23 @@ fn empty_search_allows_only_one_distinct_nonempty_retry() {
     assert!(limit.check(&search("6382")).is_err());
 }
 
-pub(crate) fn read_only_hit(result: &str, id: &str) -> Option<ToolCall> {
+pub(crate) fn likely_original(result: &str, id: &str) -> Option<ToolCall> {
     let value: serde_json::Value = serde_json::from_str(result).ok()?;
-    let [hit] = value["matches"].as_array()?.as_slice() else {
-        return None;
+    let hits = value["matches"].as_array()?;
+    let hit = match hits.as_slice() {
+        [one] => one,
+        _ if value["next_offset"].is_null() => {
+            // Search snippets are navigation hints only. Prefer a unique user
+            // original over assistant paraphrases in the same conversation.
+            let mut users = hits.iter().filter(|h| h["message"]["author"] == "user");
+            let one = users.next()?;
+            if users.next().is_some() || hits.iter().any(|h|
+                h["message"]["chat_id"] != one["message"]["chat_id"]) {
+                return None;
+            }
+            one
+        }
+        _ => return None,
     };
     let message = &hit["message"];
     let chat_id = message["chat_id"].as_str().filter(|id| valid_id(id))?;
@@ -536,4 +555,14 @@ mod tests {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn history_prefers_one_user_original_without_crossing_chats() {
+    let hit = |author: &str, chat: &str| json!({"message":{"author":author,"chat_id":chat.repeat(32),"message_id":"c".repeat(32),"match_offset":24}});
+    let read = |hits: Vec<serde_json::Value>| likely_original(&json!({"matches":hits}).to_string(), "test");
+    let chosen = read(vec![hit("assistant","a"),hit("user","a")]).unwrap();
+    assert!(chosen.arguments.contains("24"));
+    assert!(read(vec![hit("user","a"),hit("user","a")]).is_none());
+    assert!(read(vec![hit("assistant","b"),hit("user","a")]).is_none());
 }

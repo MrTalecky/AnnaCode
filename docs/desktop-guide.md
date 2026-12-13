@@ -12,6 +12,14 @@ Named local models can be defined in `model-profiles.yaml` in the app data direc
 
 Enter a context limit in Model settings or apply the value reported by the connection test. The test can read the active context window from Ollama and LM Studio or `context_length` from a compatible server's model list. The composer displays the selected value as a reference.
 
+### Small or slow models
+
+Open **Settings → Models & API keys**. Leave **Harness mode** on **Auto** for most connections. It guides small models and adapts after tool failures. Choose **Guided** if the model often picks the wrong tool or leaves out arguments. It focuses the first step on a likely source and can ask the model to correct one malformed call before execution. That request counts toward your budget. Choose **Standard** to keep the usual instructions and tool selection.
+
+Under **Response timeouts**, choose **Slow model** to allow 30 seconds to connect, 10 minutes for the first event including connection time, 5 minutes between events and 5 minutes for a context summary. Use **Reset timeouts** to restore the defaults without changing the mode. An active stream can continue past 15 minutes. You can still stop it.
+
+If a stream breaks after a tool has run, inspect the saved results. When Code offers `/resume`, send it to continue from the journal. Check the destination before repeating any external action whose outcome is uncertain.
+
 **Settings → Usage** shows the last limits reported by each model connection and the reset times supplied with that reading. The activity chart counts requests on this Mac over the last seven days. The tables show usage and reporting coverage by model or session. Refresh rereads the locally recorded data.
 
 ## Public web search
@@ -221,6 +229,10 @@ For a native macOS window, install an app-specific MCP adapter and declare its t
 The server implements the named tool and handles macOS permissions. AnnaCode discovers the tools for the selected operation and returns any MCP initialization instructions with their schemas. The model can request an action after receiving that result. The approval inside the chat shows the adapter, tool and arguments.
 
 For file connectors, `harnessCapabilities.file_write` can bind an existing MCP writer to its destination argument. For example, `{"tool":"store_file","destination_arg":"path"}` identifies a writer that takes a string path. Include `write` in the connector’s operations when the connection supports writing. AnnaCode checks the discovered schema and the exact path against the selected route before requesting approval. A read-only connection can use the same binding to keep the writer out of discovery. Attaching a copy from another environment leaves its original untouched.
+
+For a connector with **conditional writes**, add `"revision_arg":"if_match"` alongside the read-back binding below. Its reader must return a string in `structuredContent.revision`. Its writer must expose the named string argument and atomically reject outdated versions, returning `structuredContent.conflict: true` without modifying the file. AnnaCode requires a read of the exact destination in the current turn, attaches that revision to the approval and blocks a second write after a conflict. Compare the updated original with your draft before requesting a new save. Connectors without this contract do not gain server-side conflict protection.
+
+In the project editor, **Check again** refreshes a conflicting file without discarding the draft. In long conversations, **Show earlier messages** reveals older turns in batches. The conversation rail still jumps directly to earlier prompts.
 
 For read-back after an uncertain write, add `"read_back":{"tool":"read_file","target_arg":"path"}` inside `file_write` and include `read` in the connector’s operations. AnnaCode temporarily restricts the affected destination to that reader. A public HTTPS destination can also use the built-in reader for the exact URL. Review what the read returned, then enter `/resolve-source <exact target>` to close the target hold. Any later write still uses the normal approval checks.
 

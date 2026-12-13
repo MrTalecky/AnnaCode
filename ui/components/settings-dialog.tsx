@@ -26,7 +26,7 @@ const sections = [
   { id: 'profile', label: 'Profile', icon: UserRound, search: 'name local account avatar' },
   { id: 'appearance', label: 'Appearance', icon: Palette, search: 'theme scheme anna paper slate palette accent colors fonts interface response transcript width motion contrast accessibility dark light' },
   { id: 'assistant', label: 'Assistant', icon: Sparkles, search: 'instructions memory preferences personalization writing profile tone import export' },
-  { id: 'models', label: 'Models & API keys', icon: Settings2, search: 'model connection provider key endpoint ollama anthropic openai context code brave search web' },
+  { id: 'models', label: 'Models & API keys', icon: Settings2, search: 'model connection provider harness guided standard slow timeout key endpoint ollama anthropic openai context code brave search web' },
   { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn, search: 'tokens requests sessions models limits telemetry consumption billing cost' },
   { id: 'composer', label: 'Composer', icon: Code2, search: 'dictation language microphone send enter keyboard' },
   { id: 'privacy', label: 'Privacy', icon: Shield, search: 'incognito data history past chats reference local provider' },

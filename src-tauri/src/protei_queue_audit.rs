@@ -70,6 +70,7 @@ async fn audit_protei_queue() {
     };
     println!("Audit profile: {profile_id}");
     let connection = Connection {
+        policy: Default::default(),
         base_url: base_url.into(),
         model: model.into(),
         provider: None,

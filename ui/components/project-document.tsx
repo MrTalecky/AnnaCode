@@ -60,6 +60,20 @@ export function DocumentReader({ location, text, editable, discussion, onSave, a
     } catch (e) { setError(String(e)); }
     finally { inFlight.current = false; setSaving(false); }
   }
+  async function checkCurrent() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      const { sessionId, project, path } = location;
+      const current = await invoke<{kind: string; working_path: string; text: string}>('browse_project', {sessionId, project, path});
+      if (current.kind !== 'file' || current.working_path !== location.workingPath) throw new Error('Reopen the file in the correct worktree.');
+      setConflict(current.text === original ? undefined : {current: current.text});
+      setShowDisk(current.text !== original);
+    } catch (e) { setError(String(e)); }
+    finally { inFlight.current = false; setSaving(false); }
+  }
   function discard() {
     const next = conflict?.current ?? original;
     setOriginal(next);
@@ -94,11 +108,12 @@ export function DocumentReader({ location, text, editable, discussion, onSave, a
     {error && <p className="activity-error" role="alert">{error}</p>}
   {conflict && <div className="editor-conflict">
     <p role="alert">File changed on disk. Your draft is still open.</p>
+    <button type="button" disabled={saving} onClick={() => void checkCurrent()}>Check again</button>
     {conflict.current != null && <>
       <button type="button" aria-expanded={showDisk} onClick={() => setShowDisk(value => !value)}>
         {showDisk ? 'Hide disk version' : 'Show disk version'}
       </button>
-      {showDisk && <HighlightedCode title="Disk version at conflict" language={ext} text={conflict.current}/>}
+      {showDisk && <HighlightedCode title="Last checked disk version" language={ext} text={conflict.current}/>}
     </>}
   </div>}
   <article className={editing && !(rich && !source) ? "document-page source-editing" : "document-page"} onClick={event => {

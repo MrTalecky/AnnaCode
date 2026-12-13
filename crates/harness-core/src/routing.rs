@@ -156,6 +156,9 @@ pub struct FileWriteBinding {
     pub base64_arg: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_back: Option<FileReadBinding>,
+    /// Server-enforced compare-and-set. Clients cannot supply a revision without a read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_arg: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -948,6 +951,19 @@ impl RouteRuntime {
             id: format!("harness-discovery-{id}"),
             name: "mcp_tools".into(),
             arguments: json!({"route_id": id, "server": server}).to_string(),
+        })
+    }
+
+    pub(crate) fn explicit_public_route(&self, prompt: &str, input_id: &str) -> Option<ToolCall> {
+        if self.web_search_disabled || !self.browser_pins.is_empty() || !self.restricted.is_empty()
+            || !self.pending_public_access.is_empty() || self.built_in_public_attempted {
+            return None;
+        }
+        let target = crate::guided::public_query(prompt)?;
+        Some(ToolCall {
+            id: format!("harness-public-query-{input_id}"),
+            name: ROUTE.into(),
+            arguments: json!({"source":"public_web","operation":"search","target":target}).to_string(),
         })
     }
 

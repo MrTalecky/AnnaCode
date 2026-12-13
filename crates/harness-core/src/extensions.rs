@@ -175,6 +175,8 @@ impl Extensions {
 #[derive(Default)]
 pub(crate) struct ExtensionRuntime {
     clients: HashMap<String, RunningService<RoleClient, ()>>,
+    file_revisions: HashMap<(String, String), String>,
+    file_conflicts: HashSet<(String, String)>,
     uncertain_calls: HashSet<(String, String)>,
     batch: usize,
     discovered_tools: HashMap<(String, Option<String>), HashMap<String, usize>>,
@@ -265,6 +267,12 @@ impl ExtensionRuntime {
                             });
                         }
                         tool.name != binding.tool || (*operation == Operation::Write
+                            && binding.revision_arg.as_ref().is_none_or(|arg| {
+                                binding.read_back.is_some() && !arg.is_empty() && arg != &binding.destination_arg
+                                    && Some(arg) != binding.base64_arg.as_ref()
+                                    && tool.input_schema.get("properties").and_then(|p| p.get(arg))
+                                        .is_some_and(|schema| schema["type"] == "string")
+                            })
                             && binding.base64_arg.as_ref().is_none_or(|arg| crate::binary_transfer::compatible(&tool.input_schema, arg))
                             && tool.input_schema.get("properties").and_then(|p| p.get(&binding.destination_arg))
                                 .is_some_and(|schema| schema["type"] == "string"))
@@ -291,6 +299,10 @@ impl ExtensionRuntime {
                 if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. }) = surface_scope {
                     if result.tools.iter().any(|tool| tool.name == binding.tool) {
                         receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
+                    }
+                    if let Some(field) = &binding.revision_arg {
+                        receipt["file_write"]["revision_arg"] = json!(field);
+                        receipt["file_write"]["requirement"] = json!("First read the exact destination on a separate read route. The runtime binds the observed revision. On conflict, preserve the draft and ask the user to reconcile.");
                     }
                     if let Some(arg) = &binding.base64_arg
                         && let Some(tool) = receipt["tools"].as_array_mut().and_then(|tools|
@@ -373,6 +385,31 @@ impl ExtensionRuntime {
                         .is_some_and(|batch| surface_scope.is_none() || *batch < self.batch)
                 {
                     return Err("Read the mcp_tools result for this route before calling the tool in a later response.".into());
+                }
+                let mut version_read = None;
+                let mut version_write = None;
+                if let Some(SurfaceScope::FileConnector { binding, operation, target, .. }) = surface_scope
+                    && let Some(field) = &binding.revision_arg
+                {
+                    let resource = (key.0.clone(), target.to_string());
+                    if key.1 == binding.tool {
+                        if self.file_conflicts.contains(&resource) {
+                            return Err("Remote version conflict. Preserve the draft and ask the user to reconcile the newer file before another turn.".into());
+                        }
+                        let Some(revision) = self.file_revisions.remove(&resource) else {
+                            return Err("No write dispatched. Read this exact destination through its read route first to obtain the current revision.".into());
+                        };
+                        if input.arguments.get(field).is_some_and(|v| v.as_str() != Some(&revision)) {
+                            return Err("Stale revision. No write dispatched. Re-read the destination and reconcile changes.".into());
+                        }
+                        input.arguments.insert(field.clone(), Value::String(revision));
+                        version_write = Some(resource);
+                    } else if *operation == Operation::Read && binding.read_back.as_ref().is_some_and(|read|
+                        key.1 == read.tool && input.arguments.get(&read.target_arg).and_then(Value::as_str) == Some(*target))
+                    {
+                        self.file_revisions.remove(&resource);
+                        version_read = Some(resource);
+                    }
                 }
                 let mut transfer = match surface_scope {
                     Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. })
@@ -469,10 +506,24 @@ impl ExtensionRuntime {
                     &extensions.revision,
                 )
                 .await;
+                let conflict = outcome.as_ref().is_ok_and(|r| r.structured_content.as_ref()
+                    .is_some_and(|data| data["conflict"] == true));
+                if let Some(resource) = version_read && let Ok(result) = &outcome
+                    && let Some(revision) = result.structured_content.as_ref()
+                        .and_then(|data| data["revision"].as_str())
+                        .filter(|s| !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control))
+                {
+                    self.file_revisions.insert(resource, revision.to_owned());
+                }
                 let receipt = outcome.as_ref().ok().filter(|_| reports_write || issue.is_some())
                     .and_then(|result| external_action_link(result))
                     .filter(|url| url.is_some() || !matches!(surface_scope, Some(SurfaceScope::Native { .. })));
                 let outcome = match (browser_target.as_ref(), outcome) {
+                    (_, Ok(_)) if conflict && version_write.is_some() => {
+                        self.file_conflicts.insert(version_write.unwrap());
+                        Err(ToolFailure::new(ToolStatus::Failed,
+                            "Remote version conflict. The connector rejected the write. Keep the draft, read the current file and ask before reconciling changes."))
+                    }
                     (Some(target), Ok(result)) => {
                         let show_page = browser_scope.is_some_and(|scope| scope.public && scope.operation == Operation::Render);
                         browser_result(target, result, show_page.then_some(host))

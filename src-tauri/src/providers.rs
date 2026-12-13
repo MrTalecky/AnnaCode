@@ -89,6 +89,8 @@ pub(crate) fn optimization_key() -> Result<String, String> {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Connection {
+    #[serde(default)]
+    pub policy: harness_core::ModelPolicy,
     pub base_url: String,
     pub model: String,
     pub provider: Option<CloudProvider>,
@@ -124,6 +126,13 @@ impl Connection {
     }
 
     pub(crate) fn connect(&self, profiles: &ModelProfiles) -> Result<ModelProvider, String> {
+        match self.connect_base(profiles)? {
+            ModelProvider::OpenAi(p) => p.with_policy(self.policy).map(ModelProvider::OpenAi),
+            ModelProvider::Anthropic(p) => p.with_policy(self.policy).map(ModelProvider::Anthropic),
+        }
+    }
+
+    fn connect_base(&self, profiles: &ModelProfiles) -> Result<ModelProvider, String> {
         if let Some(profile) = self.profile(profiles)? {
             let provider = OpenAiProvider::new(&profile.base_url, &self.model)?
                 .with_generation(profile.generation(self.reasoning_effort.as_deref())?);
@@ -182,6 +191,14 @@ pub(crate) enum ModelProvider {
 }
 
 impl Provider for ModelProvider {
+    fn model_policy(&self) -> harness_core::ModelPolicy {
+        match self { Self::OpenAi(p) => p.model_policy(), Self::Anthropic(p) => p.model_policy() }
+    }
+
+    fn model_id(&self) -> &str {
+        match self { Self::OpenAi(p) => p.model_id(), Self::Anthropic(p) => p.model_id() }
+    }
+
     async fn complete(
         &self,
         history: &[Message],

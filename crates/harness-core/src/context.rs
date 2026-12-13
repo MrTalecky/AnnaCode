@@ -201,7 +201,7 @@ impl Context {
             biased;
             _ = cancel.cancelled() => return Err("Turn canceled.".into()),
             result = tokio::time::timeout(
-                Duration::from_secs(90),
+                Duration::from_secs(provider.model_policy().summary_secs),
                 summarize(provider, old_summary, &history[covered..cutoff], self.window, summary_budget, self.code_evidence_budget > 0),
             ) => result.map_err(|_| "Summarizing the context timed out.".to_owned()).and_then(|result| result),
         };

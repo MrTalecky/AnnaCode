@@ -12,6 +12,11 @@ read_back = uncertain or pause_write or "--read-back" in sys.argv
 destination = "/weekly/packet.bin" if binary else "/weekly/note.txt"
 field = "data" if binary else "text"
 folder = Path(sys.argv[1])
+service = None
+if "--conditional" in sys.argv:
+    sys.dont_write_bytecode = True
+    from revision_service import start
+    service = start(folder)
 inventory_count = 0
 for line in sys.stdin:
     request = json.loads(line)
@@ -32,6 +37,8 @@ for line in sys.stdin:
                 "path": {"type": "string"}, field: {"type": "string"},
             }, "required": ["path", field]},
         }]}
+        if service:
+            result["tools"][0]["inputSchema"]["properties"]["if_match"] = {"type":"string"}
         if read_back:
             result["tools"].append({
                 "name": "read_file",
@@ -47,7 +54,9 @@ for line in sys.stdin:
         reading = read_back and params["name"] == "read_file" and args.get("path") == destination
         ok = params["name"] == "store_file" and args.get("path") == destination
         receipt = None
-        if ok and binary:
+        if service and (ok or reading):
+            receipt = service(reading, args)
+        elif ok and binary:
             saved = folder / destination.lstrip("/")
             saved.parent.mkdir(exist_ok=True)
             saved.write_bytes(base64.b64decode(args[field], validate=True))
@@ -63,7 +72,9 @@ for line in sys.stdin:
             # The parent can observe the committed write while the reply is still pending.
             sys.stdin.read()
             break
-        if reading:
+        if service:
+            result = {"content": [{"type":"text","text":json.dumps(receipt)}]}
+        elif reading:
             result = {"content": [{"type": "text", "text": (folder / "note.txt").read_text(encoding="utf-8")}]}
         elif ok and uncertain:
             result = {"isError": True, "content": [{"type": "text", "text": "The write receipt was lost."}]}

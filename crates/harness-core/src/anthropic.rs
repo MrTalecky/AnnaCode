@@ -9,18 +9,26 @@ pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 
 pub struct AnthropicProvider {
     client: Client,
+    policy: crate::ModelPolicy,
     model: String,
     key: HeaderValue,
 }
 
 impl AnthropicProvider {
+    pub fn with_policy(mut self, policy: crate::ModelPolicy) -> Result<Self,String> {
+        self.policy = policy.validate()?;
+        self.client = transport::streaming_client(policy)?;
+        Ok(self)
+    }
+
     pub fn new(model: &str, key: &str) -> Result<Self, String> {
         let model = model.trim();
         if model.is_empty() {
             return Err("Enter the model ID exposed by the server.".into());
         }
         Ok(Self {
-            client: transport::streaming_client()?,
+            client: transport::streaming_client(Default::default())?,
+            policy: Default::default(),
             model: model.into(),
             key: transport::secret(key)?,
         })
@@ -28,6 +36,8 @@ impl AnthropicProvider {
 }
 
 impl Provider for AnthropicProvider {
+    fn model_policy(&self) -> crate::ModelPolicy { self.policy }
+    fn model_id(&self) -> &str { &self.model }
     async fn complete(
         &self,
         history: &[Message],
@@ -84,21 +94,19 @@ impl AnthropicProvider {
             request["thinking"] = json!({"type":"adaptive","display":"summarized"});
             request["max_tokens"] = json!(16_384);
         }
-        let response = self
+        let builder = self
             .client
             .post(format!("{ANTHROPIC_BASE_URL}/messages"))
             .header("x-api-key", self.key.clone())
             .header("anthropic-version", "2023-06-01")
-            .json(&request)
-            .send()
-            .await
-            .map_err(transport::stream_request_error)?;
+            .json(&request);
+        let (response, first) = transport::send(builder, self.policy).await?;
         if !response.status().is_success() {
             return Err(format!("Anthropic returned {}.", response.status()));
         }
         let mut stream = Stream::default();
         stream.usage.rate_limits = RateLimits::anthropic(response.headers());
-        transport::read_stream(response, |line| stream.line(line, &mut on_delta)).await?;
+        transport::read_stream(response, first, self.policy.idle_secs, |line| stream.line(line, &mut on_delta)).await?;
         stream.finish()
     }
 }
