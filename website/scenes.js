@@ -1,5 +1,5 @@
 import {
-  Search, ScrollText, SlidersHorizontal, Images, GitCompare, FolderTree, PanelRight, PanelsTopLeft, LayoutGrid, MousePointer2, Pencil, Palette,
+  Network, Search, ScrollText, SlidersHorizontal, Images, GitCompare, FolderTree, PanelRight, PanelsTopLeft, LayoutGrid, MousePointer2, Pencil, Palette,
   AppWindow, FileText, MessageSquare, Blocks, Workflow, ChartColumn, ChartLine, ChartCandlestick,
 } from 'lucide-react';
 
@@ -8,6 +8,7 @@ export const scenarios = [
   { group: 'Code', id: 'tree', label: 'Files', icon: FolderTree, alt: 'Project tree with cache.ts open in the source viewer', caption: 'Follow a file from the project tree into its source without leaving the conversation.' },
   { group: 'Code', id: 'panels', label: 'Panels', icon: PanelRight, alt: 'Files above a Git diff in the right sidebar, with projects on the left', caption: 'Keep the project tree and the working diff open in the same sidebar.' },
   { group: 'Code', id: 'split', label: 'Split', icon: PanelsTopLeft, alt: 'Two Code sessions with separate tasks and composers', caption: 'Work on two tasks side by side, each with its own chat and controls.' },
+  { group: 'Code', id: 'agents', label: 'Agents', icon: Network, alt: 'Three finished tasks and a running launch review in the Agents panel', caption: 'Follow parallel tasks, inspect individual reports and send a correction while the review runs.' },
   { group: 'Design', id: 'canvas', label: 'Canvas', icon: LayoutGrid, alt: 'Six exhibition poster concepts arranged on the Design canvas', caption: 'Compare six poster directions on one canvas.' },
   { group: 'Design', id: 'design', label: 'Editor', icon: MousePointer2, alt: 'Wild Forms poster with its headline selected and typography inspector open', caption: 'Select a headline and adjust its typography alongside the design.' },
   { group: 'Design', id: 'sketch', label: 'Sketch', icon: Pencil, alt: 'Annotated website sketch with hero, pricing and FAQ sections', caption: 'Sketch a layout and annotate the sections you want AnnaCode to build.' },

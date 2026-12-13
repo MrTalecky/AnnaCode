@@ -2,6 +2,8 @@
 title: Code, permissions and review
 ---
 
+To split a task across agents, see [Run parallel tasks and follow progress in Agents](/docs/parallel-sessions/#follow-a-team-in-agents).
+
 Attach a local repository in Code and select a model that supports tools. For a first task, try:
 
 ```text

@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.10/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.16/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -55,7 +55,7 @@ Use Cmd+N or Ctrl+N to start a new conversation in the current mode. An empty ch
 
 The transcript shows model reasoning, tool actions, and context compaction in separate expandable rows. **Thinking…** starts when the provider sends reasoning and rotates through short labels on longer phases. The response shows **Preparing response…** while waiting for the provider. During an action, the row shows what is running. Completed actions are grouped into summaries such as **Read files, edited files, ran checks**. Expand a row to see its timing, calls, and results. Reasoning text depends on what the selected provider exposes. [OpenAI reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses) · [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)
 
-While the agent is working, send a message to queue it for the next turn. **Send now** passes the first queued message to the active agent. It interrupts model streaming or waits for the current tool action to finish, then applies the follow-up with the completed tool results in context. Outstanding tools from the previous request are skipped. The queue stays available if you stop a response or reopen a conversation. A question from the agent pauses automatic delivery until you answer. Edit and remove messages from the queue above the composer.
+While the agent works, check the shortcut hint in the empty composer. With Enter to send enabled on Mac, **Enter** queues a follow-up for the next turn. **⌘ + Enter** sends the current draft to the running agent when offered, leaving earlier queued messages in place. If Enter inserts a new line, **⌘ + Enter** queues the draft. **Send now** passes the first queued message to the active agent. It interrupts model streaming or waits for the current tool action to finish, then applies the follow-up with the completed tool results in context. Outstanding tools from the previous request are skipped. The queue stays available if you stop a response or reopen a conversation. A question from the agent pauses automatic delivery until you answer. Edit and remove messages from the queue above the composer.
 
 Start a tool-enabled turn with `/background <task>` to let AnnaCode work while you are away. Queued turns that start in an inactive chat also use this mode. The agent states its working assumption, can read project files and saves drafts in the chat’s artifacts. Before a consequential action it asks for your decision in the original chat. You can reopen the question, keep the draft or authorize the next step. On macOS a separate worker continues after you quit the app. Reopen the original chat to see its result or answer its question. If the worker itself stops unexpectedly, the chat shows the interruption.
 
@@ -89,6 +89,8 @@ Enter sends messages by default and Shift+Enter adds a line. Open **Composer set
 # Code, permissions and review
 
 Published guide: https://annacode.dev/docs/code/
+
+To split a task across agents, see [Run parallel tasks and follow progress in Agents](https://annacode.dev/docs/parallel-sessions/#follow-a-team-in-agents).
 
 Attach a local repository in Code and select a model that supports tools. For a first task, try:
 
@@ -183,7 +185,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.10/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.16/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -199,7 +201,7 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.10**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.16**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
 ## Quick start
 
@@ -295,9 +297,35 @@ In Code, attach a Git repository and choose **Create Git worktree** in the toolb
 
 To set a Code session aside, choose **Archive session** from its menu. Open **Archived sessions** in the Code sidebar to read it or choose **Restore session** to continue. The Git worktree, staged and unstaged changes, and untracked files stay on disk. Any queued messages stay paused until you resume them.
 
-## Delegate independent work
 
-Built-in Explorers investigate with read-only tools, including in Plan mode. In Build mode, attach a Git repository root with a commit and ask the model to delegate independent edits in one batch. Each Editor starts from the same committed HEAD in a separate temporary worktree and can modify existing text files. Consecutive delegation calls run concurrently, up to three subagents per turn. The trace shows each job and its report as it arrives. The parent receives the results in call order once the batch finishes.
+## Follow a team in Agents
+
+In Code, open **Workspace panels → Agents**. To try it in a project, paste this message and send it as one turn. Use **Shift + Enter** to add lines.
+
+```text
+/parallel
+Find where the login form submits credentials
+Trace how the session expires
+Identify missing tests for session renewal
+```
+
+Open **Run tasks in parallel** for a reminder. Each line starts an independent task. Use an Explorer to inspect files. For an edit in Build mode, start a line with `editor:`, for example `editor: Add a regression test for session expiry`. Review the patch before applying it.
+
+[![Agents with three completed reports and one review in progress](https://annacode.dev/images/v0116/anna-agents-light-preview.webp)](https://annacode.dev/images/v0116/anna-agents-light-retina.png)
+
+**Running** shows work in progress. Expand a row to inspect tool calls or stop one agent. Open **Finished** to distinguish successful reports from errors and stopped runs. The count above the composer tracks successful tasks in the current group. A row’s tool count measures completed calls within that task. A dash means a metric was unavailable.
+
+Choose **Settings → Appearance → Agent row size**. Compact is the default. Standard and Large give the mascot, labels and rows more room without changing chat text size.
+
+![Parallel command example](https://annacode.dev/images/v0116/parallel.webp)
+
+### Send a correction while work continues
+
+With Enter to send enabled on Mac, press **Enter** to queue the next turn. For a correction to the running task, use **⌘ + Enter** when the composer offers it. Earlier queued messages stay in order. With Enter to send disabled, use **⌘ + Enter** to queue, then choose **Send now** if available.
+
+### Review delegated changes
+
+Built-in Explorers investigate with read-only tools, including in Plan mode. In Build mode, attach a Git repository root with a commit and ask the model to delegate independent edits in one batch. Each Editor starts from the same committed HEAD in a separate temporary worktree and can modify existing text files. Consecutive delegation calls run concurrently, without a fixed per-turn count. Subagents can make multiple requests and tool calls until they finish, encounter a repeated loop, or reach a shared user budget. Each compacts its own context. The trace shows each job and its report as it arrives. The parent receives the results in call order once the batch finishes.
 
 Open **Review patch** in a subagent trace or choose its patch from **Changes** in the top toolbar. The right panel shows the Git diff and the files you can apply. Acceptance writes the selected files' changes to the project working tree. Git rejects the entire selection if any patch conflicts. Staged changes stay staged. The app saves the review in the conversation and removes the temporary checkout after the subagent exits. Changes outside committed HEAD stay in the original working tree.
 
