@@ -1307,7 +1307,7 @@ async fn execute_turn(
         .map(|path| (path, serde_json::to_string(&identity).expect("serializable provider identity")));
 
     let reassigned = if auto_workspace && !private && !background && !connection.chat_only
-        && !resume_code_journal && decision.is_none() && review_workspace.is_none()
+        && !resume_code_journal && !harness_core::code_status_request(&request.prompt) && decision.is_none() && review_workspace.is_none()
     {
         switch_workspace_for_prompt(state, &session_id, &request.prompt)?
     } else { None };

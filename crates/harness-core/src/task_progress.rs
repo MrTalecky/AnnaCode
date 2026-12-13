@@ -68,6 +68,33 @@ pub(crate) fn record(arguments: &str) -> Result<String, &'static str> {
     Ok(json!({ "task_progress": progress, "first_unfinished": next }).to_string())
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct OpenStep {
+    pub title: String,
+    pub blocker: Option<String>,
+}
+
+pub(crate) fn open_step(result: &str) -> Option<OpenStep> {
+    let value = serde_json::from_str::<serde_json::Value>(result).ok()?;
+    let progress: Progress = serde_json::from_value(value["task_progress"].clone()).ok()?;
+    let step = progress.steps.into_iter().find(|step| step.status != Status::ReportedDone)?;
+    Some(OpenStep {
+        title: step.title,
+        blocker: step.evidence.filter(|_| step.status == Status::Blocked),
+    })
+}
+
+impl OpenStep {
+    pub fn notice(&self, russian: bool) -> String {
+        match (&self.blocker, russian) {
+            (Some(reason), true) => format!("Шаг «{}» заблокирован. {}", self.title, reason),
+            (Some(reason), false) => format!("Blocked step “{}”. {}", self.title, reason),
+            (None, true) => format!("Задача не завершена. По журналу остался шаг «{}».", self.title),
+            (None, false) => format!("The task is unfinished. The next recorded step is “{}”.", self.title),
+        }
+    }
+}
+
 pub(crate) fn first_unfinished(history: &[Message]) -> Option<String> {
     let start = history.iter().rposition(|message| matches!(message, Message::User(_) | Message::UserWithFiles { .. }))?;
     let result = serde_json::from_str::<serde_json::Value>(latest_archived(&history[start..])?).ok()?;

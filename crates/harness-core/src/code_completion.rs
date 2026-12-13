@@ -13,6 +13,8 @@ pub(crate) struct Gate {
     managed_processes: BTreeSet<u64>,
     task: Option<String>,
     retry_used: bool,
+    require_tests: bool,
+    require_race: bool,
     state: State,
 }
 
@@ -36,6 +38,30 @@ impl Gate {
         self.command_receipt = None;
         self.retry_used = false;
         self.state = State::Missing;
+    }
+
+    pub fn require_checks(&mut self, prompt: &str) {
+        let prompt = prompt.to_lowercase();
+        let excluded = ["no tests", "skip tests", "do not run tests", "don't run tests",
+            "не запускай тест", "без тест", "не прогоняй тест", "тесты не запускай"]
+            .iter().any(|term| prompt.contains(term));
+        self.require_race = !excluded && prompt.contains("go test") && prompt.split_whitespace().any(|arg| arg.trim_matches('`') == "-race");
+        self.require_tests = !excluded && (self.require_race || ["regression test", "регресс-тест",
+            "регрессионный тест", "регрессионные тест", "прогони затронутые тест", "run tests", "run the tests", "запусти тест", "прогони тест",
+            "go test", "cargo test", "npm test", "pytest"].iter().any(|term| prompt.contains(term)));
+    }
+
+    pub fn restore_edit(&mut self, path: &str) {
+        self.paths.insert(path.to_owned());
+    }
+
+    fn accepts(&self, call: &ToolCall) -> bool {
+        let Some(kind) = verification_command(call) else { return false };
+        if self.require_race {
+            return kind == CheckKind::GoTest && serde_json::from_str::<Check>(&call.arguments)
+                .is_ok_and(|check| check.args.iter().skip(1).take_while(|a| a.as_str() != "-args").any(|a| a == "-race"));
+        }
+        !self.require_tests || kind != CheckKind::Project
     }
 
     pub fn has_edits(&self) -> bool {
@@ -118,13 +144,13 @@ impl Gate {
     }
 
     pub fn before_check(&self, workspace: &Workspace, call: &ToolCall) -> Option<u64> {
-        (self.has_edits() && verification_command(call).is_some())
+        (self.has_edits() && self.accepts(call))
             .then(|| workspace.completion_fingerprint(self.paths.iter().map(String::as_str)))
             .flatten()
     }
 
     pub fn checked(&mut self, workspace: &Workspace, call: &ToolCall, before: Option<u64>, status: ToolStatus, output: &str) {
-        if !self.has_edits() || verification_command(call).is_none() {
+        if !self.has_edits() || !self.accepts(call) {
             return;
         }
         let reused = output.starts_with("[Reused a successful pytest run");
@@ -201,6 +227,13 @@ pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
         return unittest_passed(output);
     }
     let lower = output.to_ascii_lowercase();
+    if kind == CheckKind::GoTest {
+        if lower.contains("--- skip:") && !lower.contains("--- pass:") {
+            return false;
+        }
+        return lower.lines().any(|line| line.split_whitespace().next() == Some("ok")
+            && !line.contains("[no tests to run]") && !line.contains("[no test files]"));
+    }
     let zero_tests = lower.lines().any(|line| {
         line.contains("no tests ran") || line.contains("no tests to run")
         || line.contains("running 0 tests") || line.contains("test result: ok. 0 passed")
@@ -244,6 +277,8 @@ enum CheckKind {
     Pytest,
     Unittest,
     Project,
+    Test,
+    GoTest,
 }
 
 pub(crate) fn is_verification_command(call: &ToolCall) -> bool {
@@ -253,8 +288,15 @@ pub(crate) fn is_verification_command(call: &ToolCall) -> bool {
 fn verification_command(call: &ToolCall) -> Option<CheckKind> {
     let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
     let args: Vec<_> = check.args.iter().map(String::as_str).collect();
-    let module = match (check.executable.as_str(), args.as_slice()) {
-        ("env", [program, "-m", module, ..]) => Some((*program, *module)),
+    // Integration checks often pass service configuration via env.
+    let (program, argv) = if check.executable == "env" {
+        let mut words = args.iter().copied().skip_while(|word| word.contains('=') && !word.starts_with('-'));
+        let program = words.next()?;
+        (program, &args[args.len() - words.count()..])
+    } else {
+        (check.executable.as_str(), args.as_slice())
+    };
+    let module = match (program, argv) {
         (program, ["-m", module, ..]) => Some((program, *module)),
         _ => None,
     };
@@ -269,14 +311,26 @@ fn verification_command(call: &ToolCall) -> Option<CheckKind> {
             _ => {}
         }
     }
-    if check.executable == "pytest" {
+    if program == "pytest" {
         return Some(CheckKind::Pytest);
     }
-    matches!((check.executable.as_str(), args.as_slice()),
-        ("cargo", ["test" | "check" | "clippy" | "build", ..])
-        | ("go" | "swift", ["test" | "build", ..])
-        | ("npm" | "pnpm" | "yarn", ["test", ..] | ["run", "test" | "build" | "lint" | "typecheck", ..])
-        | ("make", ["test" | "check", ..])
+    match (program, argv) {
+        ("go", ["test", rest @ ..]) => {
+            if rest.iter().any(|arg| matches!(*arg, "-c" | "-list") || arg.starts_with("-list=")) {
+                return None;
+            }
+            return Some(CheckKind::GoTest);
+        }
+        ("cargo" | "swift" | "make" | "npm" | "pnpm" | "yarn", ["test", rest @ ..])
+            if !rest.contains(&"--no-run") && !rest.contains(&"--list") => return Some(CheckKind::Test),
+        ("npm" | "pnpm" | "yarn", ["run", "test", ..]) => return Some(CheckKind::Test),
+        _ => {}
+    }
+    matches!((program, argv),
+        ("cargo", ["check" | "clippy" | "build", ..])
+        | ("go" | "swift", ["build", ..])
+        | ("npm" | "pnpm" | "yarn", ["run", "build" | "lint" | "typecheck", ..])
+        | ("make", ["check", ..])
     ).then_some(CheckKind::Project)
 }
 
@@ -284,6 +338,42 @@ fn verification_command(call: &ToolCall) -> Option<CheckKind> {
 mod tests {
     use super::*;
     use std::{path::Path, process::Command};
+
+    #[test]
+    fn regression_requires_tests_on_current_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("store.go");
+        std::fs::write(&file, "edited").unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let mut gate = Gate::default();
+        gate.restore_edit("store.go");
+        gate.require_checks("Добавь регресс-тест и запусти go test -race ./...");
+        let go = |args: &[&str]| ToolCall {
+            name: "run_check".into(), id: "go".into(),
+            arguments: serde_json::json!({"executable":"go","args":args}).to_string(),
+        };
+        let build = go(&["build","./..."]);
+        assert!(gate.before_check(&workspace, &build).is_none());
+        assert!(gate.before_check(&workspace, &go(&["test","./..."])).is_none());
+        let race = ToolCall {
+            name: "run_check".into(), id: "race".into(),
+            arguments: serde_json::json!({"executable":"env","args":["SERVICE=local","go","test","-race","./..."]}).to_string(),
+        };
+        let before = gate.before_check(&workspace, &race);
+        for output in ["--- SKIP: TestService\nok pkg 0.1s", "? pkg [no test files]", "ok pkg 0.1s [no tests to run]", "FAIL"] {
+            gate.checked(&workspace, &race, before, ToolStatus::Succeeded, &format!("exit status: 0\n{output}"));
+            assert!(gate.needs_check(&workspace));
+        }
+        gate.checked(&workspace, &race, before, ToolStatus::Succeeded, "exit status: 0\nok\tpkg 1.0s");
+        assert!(gate.confirmed(&workspace));
+        std::fs::write(file, "changed").unwrap();
+        assert!(gate.needs_check(&workspace));
+        gate.require_checks("Добавь регрессионный тест на реальном сервисе. Прогони затронутые тесты.");
+        assert!(gate.before_check(&workspace, &build).is_none());
+        assert!(gate.before_check(&workspace, &go(&["test", "./..."])).is_some());
+        gate.require_checks("Build only, skip tests");
+        assert!(gate.before_check(&workspace, &build).is_some());
+    }
 
     fn git(root: &Path, args: &[&str]) {
         let output = Command::new("git").current_dir(root).args(args).output().unwrap();

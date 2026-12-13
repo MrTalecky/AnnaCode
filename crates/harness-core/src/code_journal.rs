@@ -56,6 +56,22 @@ fn git_ref(workspace: &Path) -> Result<Option<String>, String> {
     Ok(Some(String::from_utf8(result.stdout).map_err(|e| e.to_string())?.trim().to_owned()))
 }
 
+pub fn status_request(prompt: &str) -> bool {
+    let normalized = prompt.to_lowercase().split(|c: char| c.is_whitespace() || ".,!?".contains(c))
+        .filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    matches!(normalized.as_str(), "что у тебя случилось ты закончил" | "ты закончил" | "закончил"
+        | "ты закончил работу" | "как дела с задачей" | "какой статус" | "статус задачи"
+        | "are you done" | "are you finished" | "task status" | "what happened are you done")
+}
+
+pub(crate) fn status(path: &Path, workspace: &Path, provider: &str) -> Option<crate::task_progress::OpenStep> {
+    let snapshot = read(path)?;
+    if snapshot.workspace != workspace || snapshot.provider != provider || git_ref(workspace).ok()? != snapshot.git_ref {
+        return None;
+    }
+    crate::task_progress::open_step(snapshot.progress.as_deref()?)
+}
+
 pub fn can_resume(path: &Path, workspace: &Path, provider: &str) -> bool {
     read(path).is_some_and(|snapshot| snapshot.workspace == workspace && snapshot.provider == provider
         && git_ref(workspace).is_ok_and(|current| current == snapshot.git_ref))
@@ -97,6 +113,12 @@ impl Journal {
         journal.persist()?;
         Ok(journal)
     }
+
+    pub fn progress(&self) -> Option<&str> { self.snapshot.progress.as_deref() }
+
+    pub fn last_edit(&self) -> Option<&str> { self.snapshot.last_edit.as_deref() }
+
+    pub fn request(&self) -> &str { &self.snapshot.original_request }
 
     pub fn resumed(&self) -> bool { self.resumed }
 
