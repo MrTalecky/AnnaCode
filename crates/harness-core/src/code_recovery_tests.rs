@@ -92,6 +92,16 @@ async fn luna_resumes_after_narration() {
 #[tokio::test]
 #[ignore = "Live synthetic parallel Code test with Luna"]
 async fn luna_returns_four_reports_and_fourth_patch() {
+    run_group_scenario(false).await;
+}
+
+#[tokio::test]
+#[ignore = "Paid Luna explicit batch, synthetic files and fixture connector"]
+async fn luna_explicit_parallel_group() {
+    run_group_scenario(true).await;
+}
+
+async fn run_group_scenario(explicit: bool) {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
     std::fs::create_dir(&project).unwrap();
@@ -106,19 +116,119 @@ async fn luna_returns_four_reports_and_fourth_patch() {
     }
     let key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap();
     let luna = OpenAiProvider::new("https://openrouter.ai/api/v1","openai/gpt-6-luna").unwrap().with_api_key(&key).unwrap();
-    let host = ExplorerHost::default();
+    #[derive(Default)]
+    struct Sweep(Mutex<Vec<Event>>);
+    impl Host for Sweep {
+        fn register_subagent(&self, id: &str, token: CancellationToken) {
+            if id == "explorer-5" { token.cancel(); }
+        }
+        fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
+        async fn approve(&self, _: Permission) -> bool { false }
+    }
+    let host = Sweep::default();
 
     let id = "22222222222222222222222222222222";
     let store = dir.path().join("reviews");
     let request = TurnInput { id:id.into(), plan:false,
-        prompt:"/budget 20\nDelegate exactly four tasks in parallel in one batch, in order. Use delegate_explore separately for 0.txt, 1.txt, 2.txt to read and return each exact marker. Fourth use delegate_code to read 3.txt, report its original marker and replace its contents with Updated in its isolated copy. Return all four original markers and patch status. Do not apply or run commands.".into() };
-    let turn = tokio::time::timeout(std::time::Duration::from_secs(150),
-        run_session(&luna, Some(&workspace), &[], request, &host, CancellationToken::new(),
-            Extensions {worktree_reviews:Some(ReviewStore::new(store.clone())), ..options(dir.path())})).await.unwrap().unwrap();
+        prompt:"/budget 30\nDelegate exactly five tasks in parallel in one batch, in order. Use delegate_explore separately for 0.txt, 1.txt, 2.txt to read and return each exact marker. Fourth use delegate_code to read 3.txt, report its original marker and replace its contents with Updated in its isolated copy. Fifth use delegate_explore to inspect README.md. If stopped, do not retry. Return all four original markers and patch status. Do not apply or run commands.".into() };
+    let request = if explicit {
+        TurnInput { prompt: "/budget 30\n/parallel\nRead 0.txt and report the exact original marker\nRead 1.txt and report the exact original marker\nRead 2.txt and report the exact original marker\neditor: Read 3.txt, report the exact original marker and replace its contents with Updated in your isolated copy\nInspect README.md".into(), ..request }
+    } else { request };
+    let mut history = Vec::new();
+    for _ in 0..22 {
+        history.push(Message::User("Synthetic archived task. ".repeat(250)));
+        history.push(Message::Assistant(Reply {text:"Historical task handled.".into(),..Default::default()}));
+    }
+    let turn = tokio::time::timeout(std::time::Duration::from_secs(180),
+        run_session(&luna, Some(&workspace), &history, request, &host, CancellationToken::new(),
+            Extensions {context_window:Some(24000), worktree_reviews:Some(ReviewStore::new(store.clone())), ..options(dir.path())})).await.unwrap().unwrap();
+    let events = std::mem::take(&mut *host.0.lock().unwrap());
+    let budgets: Vec<_> = events.iter().filter_map(|e| match e {
+        Event::ModelBudget { remaining, limit: 30 } => Some(*remaining),
+        _ => None,
+    }).collect();
+    assert!(budgets.len() >= 5 && budgets.last().unwrap() < &26);
+    for e in events.iter() {
+        if let Event::SubagentFinished {id,outcome,..} = e { eprintln!("{id} {outcome:?}"); }
+    }
+    assert!(events.iter().any(|e| matches!(e, Event::ContextCompacted {..})));
+    assert!(events.iter().any(|e| matches!(e, Event::SubagentFinished { outcome:SubagentOutcome::Canceled,..})));
+    assert_eq!(events.iter().filter(|e| matches!(e, Event::SubagentFinished { outcome:SubagentOutcome::Complete,..})).count(), 4);
     assert!(!turn.paused);
     assert!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if markers.iter().all(|m|r.text.contains(m))));
     assert_eq!(std::fs::read_to_string(project.join("3.txt")).unwrap(),markers[3]);
-    assert!(ReviewStore::new(store).read(workspace.path(),&format!("{id}-4")).unwrap().patch.contains("+Updated"));
+    let review = format!("{id}-4");
+    assert!(ReviewStore::new(store.clone()).read(workspace.path(), &review).unwrap().patch.contains("+Updated"));
+
+    // Restore the same history and checkpoint. Drive a stale call deterministically:
+    // asking a live model to attempt a revoked write would not be reproducible.
+    let call = |id: &str, name: &str, args: serde_json::Value| Reply {
+        calls: vec![ToolCall {id:id.into(), name:name.into(), arguments:args.to_string()}],
+        ..Reply::default()
+    };
+    let discover = |id| call(id, "mcp_tools", json!({"route_id":"source-1","server":"fixture-drive"}));
+    let script = ScriptedProvider::new([
+        call("select","route_source",json!({"source":"user_data","operation":"write",
+            "target":"/weekly/note.txt","service":"Fixture Drive"})),
+        discover("first"), discover("second"),
+        call("stale","mcp_call",json!({"server":"fixture-drive","route_id":"source-1",
+            "name":"store_file","arguments":{"path":"/weekly/note.txt","text":"sample"}})),
+        Reply { text:"Write unavailable.".into(), ..Reply::default() },
+    ]);
+    let ext = Extensions {
+        attachments: vec![Attachment {id:"sample".into(), name:"note.txt".into(), content:Some(AttachmentContent::Text("sample".into()))}],
+        source_routing: true, context_checkpoint: turn.checkpoint, context_window: Some(128_000),
+        servers: vec![McpServer {
+            id: "fixture-drive".into(),
+            root: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+            transport: McpTransport::Stdio {
+                command: "python3".into(),
+                args: vec!["file_connector.py".into(), dir.path().to_str().unwrap().into(), "--revoke-writer".into()],
+                env: Default::default(),
+            },
+        }],
+        capabilities: vec![Capability {
+            id: "fixture-drive".into(), label: "Fixture Drive".into(), enabled: true,
+            profile: serde_json::from_value(json!({"kind":"connector","operations":["read","write"],
+                "file_write":{"tool":"store_file","destination_arg":"path"}})).unwrap(),
+        }],
+        ..options(dir.path())
+    };
+    // Only the fixed script above may request access to the disposable fixture.
+    struct FixtureAccess;
+    impl Host for FixtureAccess {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool { true }
+    }
+    let restored = run_session(&script, Some(&workspace), &turn.messages,
+        input("/budget 5\nSave sample to Fixture Drive."), &FixtureAccess, CancellationToken::new(), ext).await.unwrap();
+    let receipt = |wanted: &str| restored.messages.iter().rev().find_map(|m| match m {
+        Message::Tool {id,result} if id == wanted => Some(result), _ => None,
+    }).unwrap();
+    assert!(receipt("first").contains("store_file"), "select={} first={}", receipt("select"), receipt("first"));
+    assert!(!receipt("second").contains("store_file"));
+    assert!(receipt("stale").contains("mcp_tools"));
+    assert!(!dir.path().join("calls.jsonl").exists());
+    // A new local task after revocation must still be able to recover from a
+    // missing file by changing the arguments, within its own turn budget.
+    std::fs::write(project.join("fallback.txt"), "Alder-634").unwrap();
+    let next = TurnInput {
+        id: "33333333333333333333333333333333".into(), plan: false,
+        prompt: "/budget 10\nUse read_file on primary.txt first. If missing, use read_file on fallback.txt. Return only the marker. No commands or writes.".into(),
+    };
+    let recovered = tokio::time::timeout(std::time::Duration::from_secs(120),
+        run_session(&luna, Some(&workspace), &restored.messages, next, &host, CancellationToken::new(),
+            Extensions { context_checkpoint: restored.checkpoint, context_window: Some(24000), ..options(dir.path()) })
+    ).await.unwrap().unwrap();
+    let calls: Vec<_> = host.0.lock().unwrap().iter().filter_map(|e| match e {
+        Event::ToolStarted {name, input, ..} if name == "read_file" =>
+            Some(serde_json::from_str::<serde_json::Value>(input).unwrap()["path"].as_str().unwrap().to_owned()),
+        _ => None,
+    }).collect();
+    assert_eq!(calls, ["primary.txt", "fallback.txt"]);
+    assert!(!recovered.paused);
+    assert!(matches!(recovered.messages.last(), Some(Message::Assistant(r)) if r.text.contains("Alder-634")));
+    assert!(ReviewStore::new(store).read(workspace.path(), &review).unwrap().patch.contains("+Updated"));
 }
 
 #[tokio::test]
@@ -170,7 +280,7 @@ func TestService(t *testing.T) {
     let luna = OpenAiProvider::new("https://openrouter.ai/api/v1","openai/gpt-6-luna").unwrap().with_api_key(&key).unwrap();
     let host = Fixture(Mutex::default());
     let turn = tokio::time::timeout(std::time::Duration::from_secs(120),
-        run_session(&luna, Some(&workspace), &history, input("/budget 12\n/resume"), &host, CancellationToken::new(),
+        run_session(&luna, Some(&workspace), &history, input("/budget 20\n/resume"), &host, CancellationToken::new(),
             Extensions {resume_code_journal:true,context_window:Some(12000), ..options(dir.path())})).await.unwrap().unwrap();
     assert!(host.0.lock().unwrap().iter().any(|e| matches!(e, Event::ContextCompacted {..})));
     for event in host.0.lock().unwrap().iter() {
@@ -208,4 +318,27 @@ async fn oversized_arguments_retry_once_within_user_budget() {
         if limit == 1 { assert!(result.unwrap().paused); }
         else { assert!(matches!(result, Err(e) if e == "Tool arguments are too large.")); }
     }
+}
+
+#[tokio::test]
+async fn explicit_group_runs_once_with_ordered_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path()).unwrap();
+    let provider = ScriptedProvider::new([
+        Reply { text:"First".into(), ..Reply::default() },
+        Reply { text:"Second".into(), ..Reply::default() },
+        Reply { calls:vec![delegate_call("repeat", "Read a")], ..Reply::default() },
+        Reply { text:"Summary".into(), ..Reply::default() },
+    ]);
+    let host = ExplorerHost::default();
+    let turn = run_session(&provider, Some(&workspace), &[],
+        input("/budget 4\n/parallel\nRead a\nRead b"), &host, CancellationToken::new(),
+        Extensions { defer_builtin_tools:true, ..scripted_code_context() }).await.unwrap();
+    let results: Vec<_> = turn.messages.iter().filter_map(|m| match m {
+        Message::Tool {result,..} => Some(result.as_str()), _ => None,
+    }).collect();
+    assert_eq!(results.len(), 3);
+    assert!(results[0].contains("First") && results[1].contains("Second"));
+    assert!(results[2].contains("already run"));
+    assert!(!turn.paused);
 }

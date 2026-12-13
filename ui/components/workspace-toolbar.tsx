@@ -2,7 +2,7 @@ import { InlineName } from './inline-name';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useState, type ReactNode } from 'react';
 import type { ProjectPane } from './changes-panel';
-import { Activity, FileDown, FolderSearch, GitFork, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
+import { Network, Activity, FileDown, FolderSearch, GitFork, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
 import { ChatActionsMenu, type ChatAction, type ChatMenuData } from '../components';
 import { folderName, type Chat, type Mode, type ModeAttention, type View } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
@@ -28,6 +28,9 @@ type CodeWorkspaceMenuProps = {
   onPane: (pane: ProjectPane) => void;
   onPreview: () => void;
   onBrowser?: () => void;
+  agentsOpen?: boolean;
+  agentCount?: number;
+  onAgents?: () => void;
   onActivity?: () => void;
   onPlan?: () => void;
   onRevealProject: () => void;
@@ -37,7 +40,7 @@ type CodeWorkspaceMenuProps = {
 };
 
 export function CodeWorkspaceMenu({ label = 'Workspace panels', chat, panes, busy, canPreview, previewOpen, browserOpen,
-  canExport, exporting, onSplit, splitOpen, onPane, onPreview, onBrowser, onActivity, onPlan, onRevealProject, onWorktree, onExport, onIncognito }: CodeWorkspaceMenuProps) {
+  canExport, exporting, onSplit, splitOpen, onPane, onPreview, onBrowser, agentsOpen, agentCount, onAgents, onActivity, onPlan, onRevealProject, onWorktree, onExport, onIncognito }: CodeWorkspaceMenuProps) {
   const modifier = /Mac/i.test(navigator.userAgent) ? '⇧⌘' : 'Ctrl+Shift+';
   const [open, setOpen] = useState(false);
   return <Menu.Root open={open} onOpenChange={setOpen}>
@@ -61,6 +64,11 @@ export function CodeWorkspaceMenu({ label = 'Workspace panels', chat, panes, bus
           <Menu.ItemIndicator className="code-panel-checked"><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
           {'shortcut' in option && <kbd aria-hidden="true">{option.shortcut}</kbd>}
         </Menu.CheckboxItem>)}
+      {onAgents && <Menu.CheckboxItem className="chat-context-item" checked={agentsOpen} onCheckedChange={onAgents}>
+        <Network size={15} aria-hidden="true"/><span>Agents</span>
+        <Menu.ItemIndicator className="code-panel-checked"><Check size={14} aria-hidden="true"/></Menu.ItemIndicator>
+        {!!agentCount && <kbd aria-hidden="true">{agentCount}</kbd>}
+      </Menu.CheckboxItem>}
       {onBrowser && <Menu.CheckboxItem className="chat-context-item" checked={browserOpen} onCheckedChange={onBrowser}>
         <Globe size={15} aria-hidden="true" /><span>Browser</span>
         <Menu.ItemIndicator className="code-panel-checked"><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>

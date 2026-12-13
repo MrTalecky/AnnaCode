@@ -95,6 +95,27 @@ impl Issues {
         }
     }
 
+    // A card number is the tracker key, not another identifier in its description.
+    pub fn requested_key(&self, prompt: &str) -> Option<String> {
+        let lower = prompt.to_lowercase();
+        if self.0.len() != 1 || !["номер карточки", "номер задачи", "ключ задачи", "issue key", "issue id", "ticket number"]
+            .iter().any(|phrase| lower.contains(phrase)) {
+            return None;
+        }
+        let key = self.0[0]["idReadable"].as_str()?;
+        crate::web_evidence::linked_pages(prompt).iter().any(|url| {
+            url.host_str().is_some_and(|host| host.starts_with("youtrack.") || host.ends_with(".youtrack.cloud"))
+                && url.path().split_once("/issue/").and_then(|(_, tail)| tail.split('/').next()) == Some(key)
+        }).then(|| key.to_owned())
+    }
+
+    pub fn key_fallback(&self, key: &str) -> String {
+        let title = self.0.iter().find(|row| row["idReadable"] == key)
+            .and_then(|row| row["summary"].as_str()).unwrap_or_default();
+        let plain = title.split_whitespace().collect::<Vec<_>>().join(" ").replace('`', "ʼ");
+        format!("YouTrack · {key} — `{plain}`")
+    }
+
     pub fn compact(&self) -> Option<String> {
         if self.0.is_empty() {
             return None;
@@ -182,4 +203,16 @@ fn youtrack_release_filters_unrelated_cards_and_failed_responses() {
     issues.combine(&mut answer, false, false);
     assert!(answer.contains("QA-1") && answer.contains("RC1 checklist"));
     assert!(!answer.contains("QA-2") && !answer.contains("QA-3"));
+}
+
+#[test]
+fn requested_key_requires_matching_successful_tracker_evidence() {
+    let mut issues = Issues::default();
+    let prompt = "https://youtrack.example.org/issue/QA-21 Назови номер карточки и версию";
+    assert!(issues.requested_key(prompt).is_none());
+    issues.capture(&json!({"structuredContent":{"success":true,"payload":{"issue":{
+        "idReadable":"QA-21","summary":"Release","description":"Example 432"}}}}), "");
+    assert_eq!(issues.requested_key(prompt).as_deref(), Some("QA-21"));
+    assert!(issues.requested_key(&prompt.replace("QA-21", "QA-210")).is_none());
+    assert!(issues.requested_key(&prompt.replace("номер карточки", "статус")).is_none());
 }

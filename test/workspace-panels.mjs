@@ -298,7 +298,30 @@ try {
           }
           if(command==='preview_artifact' && args.path==='revision.html')return {kind:'text',format:'html',content:window.designCopy};
           if(command==='preview_artifact' && args.path==='studio.html') return {kind:'text',format:'html',content:'<h1>Studio fixture</h1>'};
+          if(command==='stop_subagent') {
+            assertAgent(args);
+            return;
+          }
+          function assertAgent(args) {
+            if (args.turnId !== window.agentRequest.request.id || args.sessionId !== window.agentRequest.sessionId)
+              throw Error('Wrong session or turn');
+            window.agentRequest.events.onmessage({type:'subagent_finished',id:args.agentId,outcome:'canceled',result:'Stopped by user'});
+          }
           if(command==='run_turn') {
+            if(args.request.prompt==='Agents fixture'){
+              window.agentRequest=args;
+              for (let i=1;i<=4;i++) {
+                const id='explorer-'+i;
+                args.events.onmessage({type:'subagent_started',id,parent_call_id:id,title:'Explore '+i,task:'Read marker '+i});
+                args.events.onmessage({type:'subagent_activity',id,event:{type:'usage',tokens:1000,cost:0.02,context_percent:3}});
+                args.events.onmessage({type:'subagent_activity',id,event:{type:'tool_started',id:'read',name:'read_file',input:'{}'}});
+              }
+              await new Promise(resolve=>{window.finishAgents=resolve});
+              for(let i=2;i<=4;i++)args.events.onmessage({type:'subagent_finished',id:'explorer-'+i,outcome:i===4?'failed':'complete',result:'Marker '+i});
+              args.events.onmessage({type:'text',text:'Agents finished.'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null};
+            }
             if(args.request.prompt.startsWith('Explore six poster directions')){
               args.events.onmessage({type:'response_started'});
               for(let i=1;i<=6;i++)args.events.onmessage({type:'chat_artifact_available',path:'poster-'+i+'.html'});
@@ -499,6 +522,74 @@ try {
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_AGENTS_QA) {
+      await page.evaluate(()=>{
+        const fixture=(letter,title,project)=>({id:letter.repeat(32),mode:'code',title,folder:'/tmp/'+project,
+          renamed:true,greeting:0,prompt:'',preset:'custom',connection:{baseUrl:'http://127.0.0.1:11478/v1',model:project},
+          entries:[{id:letter,kind:'user',text:'Previous '+title}]});
+        const one=fixture('e','Alpha session','alpha-project');
+        const two=fixture('f','Beta session','beta-project');
+        two.entries.push({id:'legacy-artifact-audit',kind:'code-audit',at:Number.MAX_SAFE_INTEGER,status:'complete',
+          report:{rows:[{label:'Workspace comparison unavailable',status:'unknown',details:[]},
+            {label:'Artifact checks',status:'observed',details:['passed · weather-clock.html · read back']}],
+            summary:'Evidence collected',tasks:[],skills:[]}});
+
+        sessionStorage.setItem('fixture/split-state',JSON.stringify({active:one.id,chats:[one,two]}));
+      });
+      await page.setViewportSize({width:1440,height:900});
+      await page.reload();
+      const actions=page.locator('.workspace-toolbar .header-actions');
+      await actions.getByRole('button',{name:'Workspace panels'}).waitFor();
+      assert.equal(await actions.getByRole('button',{name:'GEPA / HALO report',exact:true}).count(),0);
+      await actions.getByRole('button',{name:'Workspace panels'}).evaluate(button=>button.click());
+      await page.getByRole('menuitem',{name:'Split-screen…',exact:true}).click();
+      const chooser=page.getByRole('dialog',{name:'Open in Split-screen'});
+      await chooser.getByRole('textbox',{name:'Find a Code session'}).fill('beta-project');
+      await chooser.getByRole('button',{name:/Beta session/}).click();
+      const split=page.getByRole('main',{name:'Code Split-screen'});
+      const alpha=split.getByRole('region',{name:'Code session Alpha session'});
+      const beta=split.getByRole('region',{name:'Code session Beta session'});
+      await alpha.getByText('Previous Alpha session').waitFor();
+      await beta.getByText('Previous Beta session').waitFor();
+      const alphaInput=alpha.getByRole('textbox',{name:'Task'});
+      const betaInput=beta.getByRole('textbox',{name:'Task'});
+
+        await alphaInput.fill('Agents fixture');
+        await alpha.getByRole('button',{name:'Send',exact:true}).click();
+        await actions.getByRole('button',{name:'Workspace panels'}).click();
+        await page.getByRole('menuitemcheckbox',{name:'Agents',exact:true}).click();
+        const panel = page.getByRole('complementary',{name:'Agents'});
+        await panel.getByText('4 running').waitFor();
+        await panel.getByText('≈$0.08',{exact:true}).waitFor();
+        await panel.getByText('Collapse',{exact:true}).click();
+        await panel.getByText('Expand',{exact:true}).click();
+        await alpha.getByText('4 agents launched').waitFor();
+        await alpha.getByRole('button',{name:'Open Agents · 0 of 4 successful'}).click();
+        await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+        if(process.env.AGENT_CAPTURE) await page.screenshot({path:'/tmp/ann16-'+engine+'.png'});
+        await panel.getByText('Explore 1',{exact:true}).click();
+        await panel.getByText('Read marker 1').waitFor();
+        await panel.getByRole('button',{name:'Stop Explore 1'}).click();
+        await panel.getByText('3 running').waitFor();
+        await betaInput.focus();
+        await panel.getByText('0 running').waitFor();
+        assert.equal(await panel.locator('.agent-item').count(),0);
+        await alphaInput.focus();
+        await panel.getByText('3 running').waitFor();
+        await page.evaluate(()=>window.finishAgents());
+        await panel.getByText('Marker 2',{exact:true}).waitFor({state:'attached'});
+        await panel.getByText('Error',{exact:true}).waitFor();
+        await panel.getByText('Stopped',{exact:true}).waitFor();
+        await page.waitForFunction(()=>JSON.parse(localStorage.getItem('agent-harness/workbench/v1')).chats
+          .some(chat=>chat.entries.some(entry=>entry.text==='Agents finished.')));
+        await page.reload();
+        await actions.getByRole('button',{name:'Workspace panels'}).click();
+        await page.getByRole('menuitemcheckbox',{name:'Agents',exact:true}).click();
+        await panel.getByText('Finished · 4').waitFor();
+        await panel.getByText('0 running').waitFor();
+        console.log(engine,'Agents passed');
+        continue;
+      }
       if (process.env.ANNACODE_SWITCH_QA) {
         await page.evaluate(() => {
           const saved=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
@@ -862,6 +953,12 @@ try {
           await page.locator('.ds-criteria textarea').fill(phrase);
           await page.locator('.ds-criteria button').click();
           await verdict.filter({hasText:'Outdated'}).waitFor();
+          if (phrase === 'Absent phrase') {
+            await page.waitForFunction(()=>JSON.parse(localStorage.getItem("agent-harness/workbench/v1")).chats.some(c=>c.entries.some(e=>e.kind==="artifact" && e.file.path==="offline-tally.webapp.html")));
+            await page.reload();
+            await verdict.filter({hasText:'Outdated'}).waitFor();
+            assert.equal(await page.locator('.ds-criteria textarea').inputValue(), phrase);
+          }
           await click('Verify render');
         };
         await criterion('Absent phrase');

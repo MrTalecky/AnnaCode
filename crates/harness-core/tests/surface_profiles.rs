@@ -427,6 +427,22 @@ async fn uncertain_write_requires_exact_read_back_before_user_resolution() {
     ])));
     let lost = run(&first, &[], "Save the release file.").await.unwrap();
     let before_read = Script(Mutex::new(VecDeque::new()));
+    let manual = |prompt: &str, ext| run_session(
+        &before_read, Some(&workspace), &lost.messages,
+        TurnInput { id: prompt.into(), prompt: prompt.into(), plan: false },
+        &host, CancellationToken::new(), ext,
+    );
+    let confirm = "/confirm-inspected-source /weekly/note.txt";
+    manual(confirm, config()).await.unwrap();
+    assert_eq!(host.0.lock().unwrap().len(), 1);
+    let no_readback = || file_transfer(remote.path(), true);
+    manual("/confirm-inspected-source /weekly/NOTE.txt", no_readback()).await.unwrap();
+    assert_eq!(host.0.lock().unwrap().len(), 1);
+    let original = host.0.lock().unwrap().clone();
+    manual(confirm, no_readback()).await.unwrap();
+    assert!(host.0.lock().unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(remote.path().join("calls.jsonl")).unwrap().lines().count(), 1);
+    *host.0.lock().unwrap() = original;
     run(&before_read, &lost.messages, "/resolve-source /weekly/note.txt").await.unwrap();
     assert_eq!(host.0.lock().unwrap().len(), 1);
     let next = Script(Mutex::new(VecDeque::from([

@@ -96,6 +96,7 @@ struct Session {
 
 #[derive(Clone)]
 struct ActiveSteering {
+    agents: Arc<Mutex<HashMap<String, CancellationToken>>>,
     turn_id: String,
     sender: mpsc::Sender<SteeringInput>,
     documents: bool,
@@ -608,7 +609,21 @@ impl Host for DesktopHost<'_> {
         result
     }
 
+    fn register_subagent(&self, id: &str, token: CancellationToken) {
+        if let Some((state, session)) = self.session
+            && let Some(turn) = state.store.lock().expect("session state").sessions.get(session).and_then(|s| s.steering.clone())
+        {
+            turn.agents.lock().expect("subagents").insert(id.into(), token);
+        }
+    }
+
     fn emit(&self, event: Event) {
+        if let Event::SubagentFinished { id, .. } = &event
+            && let Some((state, session)) = self.session
+            && let Some(turn) = state.store.lock().expect("session state").sessions.get(session).and_then(|s| s.steering.clone())
+        {
+            turn.agents.lock().expect("subagents").remove(id);
+        }
         if self.events.send(event).is_err() {
             self.cancel.cancel();
         }
@@ -1288,6 +1303,7 @@ async fn execute_turn(
     let history = (!state.worker && !private && !connection.chat_only && !history_reference_off)
         .then(|| Arc::new(HistoryBridge::default()));
     let steering = ActiveSteering {
+        agents: Default::default(),
         turn_id: request.id.clone(),
         sender: steering_sender,
         documents: connection.provider.is_some(),
@@ -1854,6 +1870,21 @@ async fn steer_turn(
 }
 
 #[tauri::command]
+fn stop_subagent(state: State<'_, AppState>, session_id: String, turn_id: String, agent_id: String) -> Result<(), String> {
+    let store = state.store.lock().expect("session state");
+    let session = store.sessions.get(&session_id).ok_or("Session closed.")?;
+    if let Some(turn) = session.steering.as_ref().filter(|t| t.turn_id == turn_id) {
+        let agents = turn.agents.lock().expect("subagents");
+        agents.get(&agent_id).ok_or("Agent already finished.")?.cancel();
+        return Ok(());
+    }
+    if let Some(job) = session.background_job.as_ref().filter(|j| !j.applied && j.id == turn_id) {
+        return background::stop_agent(&state, &session_id, &job.id, &agent_id);
+    }
+    Err("Turn already finished.".into())
+}
+
+#[tauri::command]
 fn cancel_turn(state: State<'_, AppState>, session_id: String, incognito: Option<bool>) {
     if incognito.unwrap_or(false) {
         state.incognito.cancel(&session_id);
@@ -2097,6 +2128,7 @@ fn main() {
             providers::probe_model,
             decide,
             cancel_turn,
+            stop_subagent,
             dev_preview::dev_preview_profile,
             dev_preview::launch_dev_preview_profile,
             dev_preview::dev_preview_status,

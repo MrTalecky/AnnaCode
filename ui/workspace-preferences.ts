@@ -49,13 +49,13 @@ const defaults: WorkspacePreferences = {
   profileName: '', preferredName: '', instructions: '', writingProfile: '', writingPreferences: {}, memory: '', suppressedTopics: [], useMemory: false, referenceHistory: true,
   scheme: 'anna', palette: 'scheme', customPalette: { action: palettes.aqua.action, links: palettes.aqua.links, messages: palettes.aqua.messages },
 };
-const key = 'agent-harness/workspace-preferences/v1';
+export const preferencesKey = 'agent-harness/workspace-preferences/v1';
 export const contextLimit = 4000;
 export const writingProfileLimit = 1000;
 
 export function readWorkspacePreferences(): WorkspacePreferences {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {};
+    const saved = JSON.parse(localStorage.getItem(preferencesKey) ?? '{}') ?? {};
     function choice<K extends Choice>(name: K): Choices[K] {
       return preferenceChoices[name].some(option => option.value === saved[name]) ? saved[name] : defaults[name];
     }
@@ -97,7 +97,7 @@ function readColor(value: unknown, fallback: string) {
 }
 
 export function storeWorkspacePreferences(value: WorkspacePreferences) {
-  localStorage.setItem(key, JSON.stringify(value));
+  localStorage.setItem(preferencesKey, JSON.stringify(value));
 }
 
 export function applyWorkspaceAppearance(value: WorkspacePreferences) {

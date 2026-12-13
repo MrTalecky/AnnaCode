@@ -23,6 +23,10 @@ type ReasoningActivity = { id: string; kind: 'reasoning'; at: number; text: stri
 type ModelActivity = { id: string; kind: 'model'; at: number; round: number };
 
 export type SubagentActivity = {
+  model?: string;
+  tokens?: number | null;
+  cost?: number | null;
+  contextPercent?: number | null;
   id: string;
   kind: 'subagent';
   agentId: string;
@@ -258,6 +262,11 @@ export function toolStatus(result: string | undefined, unfinished: string, statu
 export function addSubagentEvent(agent: SubagentActivity, event: SubagentEvent, at: number): SubagentActivity {
   const id = `${agent.id}-${agent.steps.length}`;
   switch (event.type) {
+    case 'usage': {
+      const sum = (prior: number | null | undefined, value: number | null) =>
+        prior === null || value == null ? null : (prior ?? 0) + value;
+      return { ...agent, tokens: sum(agent.tokens, event.tokens), cost: sum(agent.cost, event.cost), contextPercent: event.context_percent };
+    }
     case 'model_requested':
       return { ...agent, steps: [...agent.steps, { id, kind: 'model', at, round: event.round }] };
     case 'reasoning':

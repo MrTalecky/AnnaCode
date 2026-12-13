@@ -164,6 +164,10 @@ impl Context {
             .map(|(_, message)| message_tokens(message))
             .sum::<usize>();
         let tail_budget = trigger.saturating_sub(fixed_with_anchor + summary_budget + self.code_evidence_budget.div_ceil(3) + 32);
+        // When tool schemas and instructions alone consume the soft target, a
+        // zero tail would summarize even a single short check on every round.
+        // Keep a small, bounded working set until there is real history to trim.
+        let tail_budget = tail_budget.max((self.window / 12).min(1_200));
         let size_cutoff = if before > trigger {
             choose_prefix(&history[covered..], &groups, &self.protected, covered, tail_budget)
         } else {
@@ -1021,6 +1025,22 @@ mod tests {
         assert!(handoff.contains("Archived task progress from a prior request"));
         assert!(matches!(requests[0].last(), Some(Message::User(text)) if text == request));
         assert_eq!(saved.messages.len(), history.len() + 2);
+    }
+
+    #[tokio::test]
+    async fn large_fixed_prompt_does_not_recompact_each_small_tool_result() {
+        let mut context = Context::new(Some(18_000), None, &[], 0);
+        let mut messages = vec![Message::System("x".repeat(55_000)), Message::User("/resume".into())];
+        for i in 0..3 {
+            let id = i.to_string();
+            messages.push(Message::Assistant(Reply {
+                calls: vec![crate::ToolCall { id: id.clone(), name: "run_check".into(), arguments: "{}".into() }],
+                ..Reply::default()
+            }));
+            messages.push(Message::Tool { id, result: "--- SKIP: TestService".into() });
+            assert!(context.prepare(&RecordingProvider::default(), &messages, &[],
+                &RecordingHost::default(), &CancellationToken::new(), false).await.unwrap().is_none());
+        }
     }
 
     #[tokio::test]

@@ -465,6 +465,8 @@ pub struct Permission {
 }
 
 pub trait Host: Send + Sync {
+    fn register_subagent(&self, _id: &str, _token: CancellationToken) {}
+
     fn system_diagnostics_available(&self) -> bool { false }
 
     fn project_process_scope(&self) -> Option<(&ProjectProcesses, &str)> {
@@ -707,14 +709,22 @@ pub async fn run_session(
 ) -> Result<TurnHistory, String> {
     communication::scope_notes(&mut extensions.personal_context, &input.prompt);
     let request_limit = request_budget::take_from_prompt(&mut input.prompt)?;
+    let manual_inspection = routing::source_command(&input.prompt, "/confirm-inspected-source");
     let source_command = routing::source_command(&input.prompt, "/allow-source")
         .map(|target| (target, false))
-        .or_else(|| routing::source_command(&input.prompt, "/resolve-source").map(|target| (target, true)));
+        .or_else(|| routing::source_command(&input.prompt, "/resolve-source").map(|target| (target, true)))
+        .or_else(|| manual_inspection.map(|target| (target, true)));
     if !extensions.background && Message::pending_decision(history).is_none()
         && let Some((target, resolve_write)) = source_command
     {
         if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
-        let changed = if resolve_write { routing::resolve_write(target, host)? } else { routing::reopen_access(target, host)? };
+        let changed = if manual_inspection.is_some() {
+            routing::acknowledge_manual_inspection(target, host, &extensions.capabilities)?
+        } else if resolve_write {
+            routing::resolve_write(target, host)?
+        } else {
+            routing::reopen_access(target, host)?
+        };
         let russian = target.chars().chain(latest_user_message(history).0.chars())
             .any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
         let text = match (resolve_write, changed, russian) {
@@ -1217,6 +1227,21 @@ pub async fn run_session(
             system.push_str(" Never infer the active workspace from past replies. For requested Git root or revision checks, gather fresh evidence here before reporting a blocker.");
         }
     }
+    let mut key_retry = None;
+    let mut explicit_batch = subagent::parallel_calls(&input.prompt, reviews.is_some())?;
+    if explicit_batch.is_some() {
+        if delegation.is_none() || background || Message::pending_decision(history).is_some() {
+            return Err("Use /parallel in an active foreground Code session with a project and tools enabled, after answering pending questions.".into());
+        }
+        system.push_str("\nThe runtime dispatches the /parallel list once. Summarize the ordered reports, failures and stops. Never redelegate canceled work or apply editor patches.");
+    }
+    let parallel_turn = explicit_batch.is_some();
+    if let Some(calls) = &mut explicit_batch {
+        // Keep IDs distinct across turns without copying user text into IDs.
+        for call in calls {
+            call.id.push_str(&format!("_{}", history.len()));
+        }
+    }
     let base_system_length = system.len();
     let mut messages = vec![Message::System(system)];
     messages.extend_from_slice(history);
@@ -1412,7 +1437,7 @@ pub async fn run_session(
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
         let complete_list_requested = web_review::wants_complete_list(latest_user);
-        if work_requests == 0 && verify_code_completion {
+        if work_requests == 0 && (verify_code_completion || parallel_turn) {
             if let Some(saved) = code_journal.as_ref().filter(|j| j.resumed()) {
                 if open_step.is_some() {
                     deferred.automatic(task_progress::TOOL, "resumed plan", &mut tools, saved.request(), host);
@@ -1422,7 +1447,7 @@ pub async fn run_session(
                 }
             }
             let lower = latest_user.to_lowercase();
-            if ["параллельн", "субагент", "in parallel", "subagent", "delegate"]
+            if parallel_turn || ["параллельн", "субагент", "in parallel", "subagent", "delegate"]
                 .iter().any(|term| lower.contains(term)) {
                 deferred.automatic("delegate_explore", "parallel investigation requested", &mut tools, latest_user, host);
                 deferred.automatic("delegate_code", "parallel investigation requested", &mut tools, latest_user, host);
@@ -1592,7 +1617,9 @@ pub async fn run_session(
             && !review_required && preview_prompt.is_none() && output_choice.is_none();
         let skill_review_answer = pending_skill_answer.take()
             .filter(|(id, _)| id == &current_input).map(|(_, answer)| answer);
-        let withhold_draft = (verify_code_completion && open_step.is_some()) || completion_gate.has_edits() || completion_gate.watches_managed_command()
+        let requested_key = routes.issues.requested_key(latest_user);
+        let summarize_batch = parallel_turn && current_input == input.id && explicit_batch.is_none();
+        let withhold_draft = requested_key.is_some() || (verify_code_completion && open_step.is_some()) || completion_gate.has_edits() || completion_gate.watches_managed_command()
             || deployment_required
             || background || skill_review_answer.is_some() || check_recurring_brief || review_required
             || brief_evaluation
@@ -1682,6 +1709,9 @@ pub async fn run_session(
                 system.push_str("\nNo gallery was shown. If the subject is clear, retry with its short English or scientific name. If the image service is unavailable, state the gap and continue.");
             } else if turn_images.displayed {
                 system.push_str("\nThe gallery and credits are already visible. Answer the user's question directly. For appearance, describe the subject's distinctive visible traits. For a guide or comparison, give the useful explanation. Skip lists of captions, duplicate source links, and offers to explain later. Verify or omit specific facts that the image metadata does not establish.");
+            }
+            if let Some(key) = &requested_key {
+                system.push_str(&format!("\nThe approved YouTrack result confirms idReadable={key}. Give this exact key as the requested issue number. Other numbers in the description are not issue identifiers. Use the existing result without another read."));
             }
             if tracker_followup {
                 system.push_str("\nThe recent tracker link refers to YouTrack. For this tracker search, use route_source with source user_data, service youtrack, operation search. Keep private details out of public searches.");
@@ -1824,7 +1854,9 @@ pub async fn run_session(
         }
         let retry_tools;
         let recovering_empty_reply = empty_reply_retry_for.as_ref() == Some(&current_input);
-        let request_tools = if recovering_empty_reply {
+        let request_tools = if summarize_batch || key_retry.as_ref() == Some(&current_input) {
+            &[][..]
+        } else if recovering_empty_reply {
             if let Message::System(text) = &mut provider_messages.to_mut()[0] {
                 text.push_str("\nYour previous response contained no visible answer. Write a concise response in the user’s language. Explain what worked, what blocked completion, and the next step when known. Name relevant files or checks in plain language. Avoid raw activity counts. Do not call tools again.");
             }
@@ -1941,13 +1973,26 @@ pub async fn run_session(
                 text.push_str(&serde_json::json!(step.title).to_string());
             }
         }
-        if check_before_final {
+        // An open plan can exhaust its retries before reaching the final-check gate.
+        let resumed_check = (step_retries > 0 || work_requests == 1) && open_step.is_some()
+            && workspace.is_some_and(|w| completion_gate.needs_check(w))
+            && code_journal.as_ref().is_some_and(|journal| journal.resumed());
+        if check_before_final || resumed_check {
             let request = request.get_or_insert_with(|| provider_messages.to_vec());
             if let Some(Message::System(text)) = request.first_mut() {
                 text.push_str("\nThe runtime has no qualifying successful check of the current edited files. A build does not satisfy requested tests. Include requested flags such as -race. For a named Go test use go test -v or -json and confirm the exact test passed. A skipped case or package summary alone cannot verify it. Respect any request not to run checks. Otherwise inspect the last check outcome and call run_check with an appropriate authorized project check before delivering another candidate. Choosing route_result does not execute a check. A missing standalone pytest executable does not establish that python3 -m pytest is unavailable: attempt the authorized module command. Correct an in-scope defect if the output establishes it, then rerun the check. If a check cannot run, report the observed failure. Do not retry denied actions.");
             }
         }
         let request = request.get_or_insert_with(|| provider_messages.to_vec());
+        // Resolve an explicit resume command in the projected copy only. A compacted
+        // history may otherwise leave a bare slash command as the last user request.
+        if current_input == input.id && let Some(saved) = code_journal.as_ref().filter(|j| j.resumed())
+            && let Some(Message::User(prompt)) = request.iter_mut().rev().find(|m| matches!(m, Message::User(_) | Message::UserWithFiles { .. }))
+            && matches!(prompt.trim().to_ascii_lowercase().as_str(), "/resume" | "/resume standard" | "/resume fresh")
+        {
+            prompt.push_str("\nResume now. A saved blocker describes the previous attempt. If a local check was skipped or unavailable, recheck its prerequisite or retry the authorized check once this turn before reporting that it is still blocked. Update record_task_progress with current evidence. Respect denials and permissions. Never repeat an uncertain external write. Original request from this session: ");
+            prompt.push_str(&serde_json::to_string(&saved.request().chars().take(2000).collect::<String>()).unwrap_or_default());
+        }
         let design_history = messages.get(1 + extensions.workspace_history_start..).unwrap_or_default();
         let latest_design_request = latest_user_message(design_history).0;
         let explicit_design = extensions.design || output_choice == Some(OutputChoice::Design);
@@ -2070,8 +2115,13 @@ pub async fn run_session(
             });
             recovered_files.clear();
         }
+        // Use ordinary dispatch, transcript, cancellation and budget accounting.
+        // A replayed first reply already owns this group.
+        let batch = explicit_batch.take().filter(|_| current_input == input.id);
         let reply = if let Some(reply) = cached {
             Ok(reply)
+        } else if let Some(calls) = batch {
+            Ok(Reply { calls, ..Reply::default() })
         } else {
             tokio::select! {
                 biased;
@@ -2287,6 +2337,17 @@ pub async fn run_session(
                 reply.anthropic_blocks.clear();
             }
         }
+        if let Some(key) = &requested_key
+            && reply.calls.is_empty()
+            && !reply.text.split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_')).any(|word| word == key)
+        {
+            if key_retry.as_ref() != Some(&current_input) && !provider.exhausted() {
+                key_retry = Some(current_input.clone());
+                continue;
+            }
+            reply.anthropic_blocks.clear();
+            reply.text = routes.issues.key_fallback(key);
+        }
         if requested_images && turn_images.attempts == 0 && !turn_images.prompted
             && preview_prompt.is_none() && reply.calls.is_empty() && !provider.exhausted()
         {
@@ -2459,7 +2520,8 @@ pub async fn run_session(
         }
         let unfinished = open_step.as_ref().filter(|_| verify_code_completion && reply.calls.is_empty() && preview_prompt.is_none());
         if let Some(step) = unfinished {
-            if step.blocker.is_none() && step_retries < 2 && !provider.exhausted() {
+            if (step.blocker.is_none() || (resumed_check && work_requests == 1 && step_retries == 0))
+                && step_retries < 2 && !provider.exhausted() {
                 step_retries += 1;
                 let (latest, _) = latest_user_message(&messages);
                 deferred.automatic(task_progress::TOOL, "unfinished Code task", &mut tools, latest, host);
@@ -2727,6 +2789,11 @@ pub async fn run_session(
             }
             if cancel.is_cancelled() {
                 return Err("Turn canceled.".into());
+            }
+            // Reject unsolicited tool calls even if a provider ignores the empty schema list.
+            if summarize_batch || key_retry.as_ref() == Some(&current_input) {
+                messages.push(Message::Tool { id: call.id, result: "This group has already run. Report its results without retrying.".into() });
+                continue;
             }
             let is_discovery = call.name == deferred_tools::LOAD;
             let is_delivery = communication::TurnCommunication::handles(&call.name);
@@ -8151,6 +8218,34 @@ exit 7
                 ("finished", "explorer-4"),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn stopping_one_explorer_preserves_sibling_and_parent() {
+        #[derive(Default)]
+        struct Target(Mutex<Vec<Event>>);
+        impl Host for Target {
+            fn register_subagent(&self, id: &str, token: CancellationToken) {
+                if id == "explorer-1" { token.cancel(); }
+            }
+            fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
+            async fn approve(&self, _: Permission) -> bool { false }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(folder.path()).unwrap();
+        let provider = ScriptedProvider::new([Reply {
+            calls: vec![delegate_call("a", "Read value.txt"), delegate_call("b", "Examine other files")],
+            ..Reply::default()
+        }, Reply { text: "Sibling report".into(), ..Reply::default() },
+           Reply { text: "Parent finished".into(), ..Reply::default() }]);
+        let host = Target::default();
+        let cancel = CancellationToken::new();
+        run(&provider, Some(&workspace), &[], TurnInput { id: "turn".into(), prompt: "Investigate".into(), plan: true },
+            &host, cancel.clone()).await.unwrap();
+        assert!(!cancel.is_cancelled());
+        let events = host.0.lock().unwrap();
+        assert!(events.iter().any(|e| matches!(e, Event::SubagentFinished {id, outcome:SubagentOutcome::Canceled,..} if id == "explorer-1")));
+        assert!(events.iter().any(|e| matches!(e, Event::SubagentFinished {id, outcome:SubagentOutcome::Complete,result} if id == "explorer-2" && result == "Sibling report")));
     }
 
     #[tokio::test]

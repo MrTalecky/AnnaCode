@@ -4,7 +4,7 @@ import type { BackgroundUpdate } from './desktop';
 import type { Chat, Entry } from './sessions';
 import { auditToolEvent, codeAuditId, codeAuditReport, pendingAuditTasks, shouldShowCodeAudit } from './code-audit';
 import type { CodeAuditEvidence } from './desktop';
-import type { TraceEntry, TraceStep } from './activity-trace';
+import { addSubagentEvent, traceText, type TraceEntry, type TraceStep } from './activity-trace';
 
 // Turn and event IDs survive both sides of the native/webview delivery boundary.
 export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: boolean): Chat {
@@ -42,7 +42,26 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
         steps.push({ id, kind: 'progress', text: event.text, at: 0 });
         break;
       case 'progress': steps.push({ id, kind: 'progress', text: event.text, at: 0 }); break;
+      case 'subagent_started':
+      case 'subagent_activity':
+      case 'subagent_review_ready':
+      case 'subagent_finished': {
+        const elapsed = 'elapsed_ms' in event && typeof event.elapsed_ms === 'number' ? event.elapsed_ms : 0;
+        if (event.type === 'subagent_started') {
+          steps.push({ kind: 'subagent', id, agentId: event.id, callId: event.parent_call_id, title: event.title,
+            task: traceText(event.task), editing: event.editing, steps: [], outcome: 'running', at: elapsed });
+          break;
+        }
+        const pos = steps.findLastIndex(s => s.kind === 'subagent' && s.agentId === event.id);
+        const agent = steps[pos];
+        if (agent?.kind !== 'subagent') break;
+        if (event.type === 'subagent_activity') steps[pos] = addSubagentEvent(agent, event.event, elapsed - agent.at);
+        else if (event.type === 'subagent_review_ready') agent.reviewId = event.review_id;
+        else Object.assign(agent, { outcome: event.outcome, result: traceText(event.result), finishedAt: elapsed });
+        break;
+      }
       case 'tool_finished':
+        if (steps.some(s => s.kind === 'subagent' && s.callId === event.id)) break;
         steps.push({ id, kind: 'tool', name: event.name, callId: event.id, input: '', status: event.status, at: 0 });
         break;
       case 'workspace_selected': workspace = event.path; break;

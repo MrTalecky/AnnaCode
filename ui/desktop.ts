@@ -94,6 +94,7 @@ export type SourceRoute = {
 };
 
 export type SubagentEvent =
+  | { type: 'usage'; tokens: number | null; cost: number | null; context_percent: number | null }
   | { type: 'model_requested'; round: number }
   | { type: 'reasoning'; text: string }
   | { type: 'tool_started'; id: string; name: string; input: string }
@@ -364,6 +365,10 @@ export function steerTurn(sessionId: string, turnId: string, input: { id: string
   return invoke<boolean>('steer_turn', { sessionId, request: {
     turn_id: turnId, id: input.id, prompt: input.text, output: input.output, attachment_ids: input.files?.map(file => file.id) ?? [], incognito,
   } });
+}
+
+export function stopSubagent(sessionId: string, turnId: string, agentId: string) {
+  return invoke<void>('stop_subagent', { sessionId, turnId, agentId });
 }
 
 export function cancelTurn(sessionId: string, incognito = false) {

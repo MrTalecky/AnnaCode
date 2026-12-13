@@ -87,7 +87,9 @@ export function ThoughtLine({ duration }: { duration: number }) {
   </div>;
 }
 
-function Subagent({ step, running, onReview }: {
+export function Subagent({ step, running, onReview, elapsed, summary }: {
+  summary?: React.ReactNode;
+  elapsed?: number;
   step: SubagentActivity; running: boolean; onReview?: (id: string) => void;
 }) {
   const live = running && step.outcome === 'running';
@@ -99,13 +101,13 @@ function Subagent({ step, running, onReview }: {
   const Icon = step.editing ? GitCompareArrows : ScanSearch;
   const tools = step.steps.filter(event => event.kind === 'tool').length;
   return <details className="tool-row trace-subagent">
-    <summary><ChevronRight size={14} className="disclosure" aria-hidden="true" />
+    <summary>{summary ?? <><ChevronRight size={14} className="disclosure" aria-hidden="true" />
       <Icon size={15} aria-hidden="true" /><span className="trace-tool-name">{step.title}</span>
       <span className="trace-state" data-state={label}>{label}</span>
-      <span className="trace-time">{step.finishedAt === undefined ? `+${(step.at / 1000).toFixed(1)}s` : formatDuration(step.finishedAt - step.at)}</span>
+      <span className="trace-time">{elapsed !== undefined ? formatDuration(elapsed) : step.finishedAt === undefined ? `+${(step.at / 1000).toFixed(1)}s` : formatDuration(step.finishedAt - step.at)}</span></>}
     </summary>
     <div className="trace-tool-body">
-      <small className="trace-call-id">{verification ? `Verifier · read-only · ${verification.historyMessages} history messages` : step.editing ? 'Editor · Git worktree' : 'Explorer · read-only'} · {tools} {tools === 1 ? 'tool call' : 'tool calls'}</small>
+      <small className="trace-call-id">{verification ? `Verifier · read-only · ${verification.historyMessages} history messages` : step.agentId === 'local-agent' ? 'Local agent' : step.editing ? 'Editor · Git worktree' : 'Explorer · read-only'} · {tools} {tools === 1 ? 'tool call' : 'tool calls'}</small>
       {reviewId && onReview && <button className="trace-review-link" type="button" onClick={() => onReview(reviewId)}>
         <GitCompareArrows size={14} aria-hidden="true" />Review patch
       </button>}

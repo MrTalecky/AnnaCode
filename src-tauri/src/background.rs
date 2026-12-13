@@ -8,7 +8,7 @@ use std::time::Duration;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Job {
-    id: String,
+    pub(super) id: String,
     prompt: String,
     pub applied: bool,
 }
@@ -262,6 +262,7 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
             .persist(dir.join("events"))
             .map_err(err)?,
     );
+    let started = std::time::Instant::now();
     let auditing = request.turn.code_audit;
     let events = Channel::new(move |body| {
         if let tauri::ipc::InvokeResponseBody::Json(data) = body {
@@ -278,13 +279,25 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
                     | "model_progress"
                     | "model_budget"
                     | "budget_paused"
+                    | "subagent_started" | "subagent_finished" | "subagent_review_ready" | "subagent_activity"
                     | "tool_finished"
                     | "turn_usage"
                     | "code_audit_started"
                     | "code_audit_finished"
             ) || (auditing && (kind == "artifact_checked"
                 || (kind == "tool_started" && matches!(event["name"].as_str(), Some("run_check" | "read_skill"))))) {
-                if kind == "tool_finished" {
+                if kind.starts_with("subagent_") {
+                    // Keep the worker journal free of nested raw tool inputs and outputs.
+                    if kind == "subagent_activity" {
+                        match event["event"]["type"].as_str() {
+                            Some("tool_started") => event["event"]["input"] = Value::String(String::new()),
+                            Some("tool_finished") => event["event"]["result"] = Value::String(String::new()),
+                            Some("model_requested" | "usage") => (),
+                            _ => return Ok(()),
+                        }
+                    }
+                    event["elapsed_ms"] = Value::from(started.elapsed().as_millis() as u64);
+                } else if kind == "tool_finished" {
                     if let Some(fields) = event.as_object_mut() {
                         let audit_exit = auditing && fields.get("name").and_then(Value::as_str) == Some("run_check")
                             && fields.get("result").and_then(Value::as_str)
@@ -316,6 +329,12 @@ async fn work(path: PathBuf, dir: &Path) -> Result<Receipt, String> {
         tokio::select! {
             result = &mut run => break result?,
             _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                let active = state.store.lock().expect("session state").sessions[&session].steering.clone();
+                if let Some(turn) = active {
+                    for (id, token) in turn.agents.lock().expect("subagents").iter() {
+                        if dir.join(format!("stop-{id}")).exists() { token.cancel(); }
+                    }
+                }
                 if dir.join("cancel").exists() {
                     if let Some(cancel) = state.store.lock().expect("session state").sessions[&session].active.as_ref() {
                         cancel.cancel();
@@ -489,6 +508,13 @@ pub(super) fn ack_background(
         return Err(e);
     }
     fs::remove_dir_all(directory(&state, &session_id).join(turn_id)).map_err(err)
+}
+
+pub(super) fn stop_agent(state: &AppState, session: &str, job: &str, agent: &str) -> Result<(), String> {
+    if agent.is_empty() || agent.len() > 64 || !agent.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("Invalid agent ID.".into());
+    }
+    File::create_new(directory(state, session).join(job).join(format!("stop-{agent}"))).map(|_| ()).map_err(err)
 }
 
 pub(super) fn cancel(state: &AppState, id: &str) {

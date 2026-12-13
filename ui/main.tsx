@@ -4,13 +4,14 @@ import { budgetPrompt, readBudget } from './budget';
 import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
 import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground, setScheduledWakeups, supportsScheduledWakeups } from './desktop';
+import { AgentProgress, AgentsPanel, sessionAgents } from './components/agents-panel';
 import { TurnEntries } from './components/turn-entries';
 import type { SourceRange } from './components/highlighted-code';
 import { CodeAuditCard } from './components/code-audit-card';
 import { codeAuditId, codeAuditReport, pendingAuditTasks, shouldShowCodeAudit } from './code-audit';
 import { PanelDivider } from './components/panel-divider';
 import { WorkspaceMark } from './components/workspace-mark';
-import { Archive, ArrowDown, FolderOpen, FolderPlus, Ghost, Play, X } from 'lucide-react';
+import { Archive, ArrowDown, Network, FolderOpen, FolderPlus, Ghost, Play, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -50,7 +51,7 @@ import { reviewMessage, type DiffComment } from './diff-review';
 import { findHistorySource, pickHistory, type HistoryAnchor, type HistorySource } from './chat-history';
 import { artifactCardsByTurn, conversationMarkdown, mentionsLinks } from './transcript';
 import { ReducedWorkspaceMotion } from './workspace-motion';
-import { applyWorkspaceAppearance, personalContext, readWorkspacePreferences, storeWorkspacePreferences, type WorkspacePreferences } from './workspace-preferences';
+import { applyWorkspaceAppearance, personalContext, preferencesKey, readWorkspacePreferences, storeWorkspacePreferences, type WorkspacePreferences } from './workspace-preferences';
 import { suppressedTopicCommand, withheldTopicWords } from './workspace-memory';
 import { writingPreferenceCommand, writingScopes } from './writing-preferences';
 import { projectMemoryCommand } from './project-memory-command';
@@ -235,6 +236,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (changes) localStorage.setItem('annacode/open-project-panes', JSON.stringify(changes));
     else localStorage.removeItem('annacode/open-project-panes');
   }, [changes]);
+  const [agentsVisible, setAgentsVisible] = useState(false);
   const [sideOpen, setSideOpen] = useState<string>();
   const [sideThreads, setSideThreads] = useState<Record<string, SideThread>>({});
   const sidePending = useRef(new Set<string>());
@@ -680,6 +682,18 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     setSettingsRevision(revision => revision + 1);
     setPanel('settings');
   }
+
+  useEffect(() => {
+    function syncPreferences(event: StorageEvent) {
+      if (event.key !== preferencesKey && event.key !== null) return;
+      const next = readWorkspacePreferences();
+      referenceHistory.current = next.referenceHistory;
+      setWorkspacePreferences(next);
+      applyWorkspaceAppearance(next);
+    }
+    window.addEventListener('storage', syncPreferences);
+    return () => window.removeEventListener('storage', syncPreferences);
+  }, []);
 
   function updateWorkspacePreferences(updates: Partial<WorkspacePreferences>) {
     if (updates.referenceHistory !== undefined) referenceHistory.current = updates.referenceHistory;
@@ -1908,7 +1922,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           const parentId = tools.get(event.parent_call_id);
           const activity: SubagentActivity = {
             id: parentId ?? id(), kind: 'subagent', agentId: event.id, callId: event.parent_call_id,
-            title: event.title, task: traceText(event.task), editing: event.editing, at: elapsed(), outcome: 'running', steps: [],
+            title: event.title, model: connection.model, task: traceText(event.task), editing: event.editing, at: elapsed(), outcome: 'running', steps: [],
           };
           if (parentId) updateTrace(trace.steps.map(step => step.id === parentId ? activity : step));
           else record(activity);
@@ -2153,7 +2167,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   }
 
   const dockAway = detached === chat.id;
-  const workspacePanelOpen = (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
+  const agentsOpen = agentsVisible && sessionVisible && chat.mode === 'code' && !incognito;
+  const agentRows = chat.mode === 'code' && (agentsOpen || state.running) ? sessionAgents(chat, state.running) : [];
+  const toggleAgents = () => animatePanels(() => setAgentsVisible(value => !value));
+  const workspacePanelOpen = agentsOpen || (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
   const showRightPanel = workspacePanelOpen;
   async function detachDock() {
     if (!changesOpen || !chat.folder || !changes || dockTransfer.current) return;
@@ -2191,6 +2208,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     previewOpen: devPreviewOpen, browserOpen, canExport, exporting,
     onPane: (pane: ProjectPane) => animatePanels(() => toggleProjectPane(pane)),
     onPreview: toggleDevPreview, onBrowser: canBrowse ? toggleBrowser : undefined,
+    agentsOpen, agentCount: agentRows.filter(row => row.active).length, onAgents: incognito ? undefined : toggleAgents,
     onActivity: chat.entries.some(entry => ['trace', 'tool', 'thought', 'task-start'].includes(entry.kind)) ? showTaskActivity : undefined,
     onPlan: chat.archived || chat.connection.chatOnly ? undefined
       : () => updateChat(chat.id, { plan: !chat.plan, bypassPermissions: false }),
@@ -2252,6 +2270,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const codeHome = empty && !projectIntro && !splitChat && !incognito && !chat.archived && chat.mode === 'code';
     const showStarterPrompts = empty && !incognito && chat.mode === 'chat' && !chat.design;
     const greeting = incognito ? 'You’re incognito' : chat.design ? 'What are we designing?' : showStarterPrompts && !chat.folder ? 'What should we try today?' : greetings[chat.greeting];
+    const team = state.running && chat.mode === 'code' && !incognito
+      ? sessionAgents(chat, true).filter(row => row.liveTurn && !row.step.verification) : [];
     const sessionTranscript = primary ? transcript : splitTranscript;
     const transcriptDesign = designTranscript(chat);
     const replies = completedReplies(chat.entries);
@@ -2365,6 +2385,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                       ? { ...item, steps: item.steps.map(step => step.kind === 'browser-scenario' && step.source === source
                         ? { ...step, saved: true } : step) } : item),
                   }))} />} />
+                {team.length > 1 && <div className="agent-tree">
+                  <strong>{team.length} agents launched</strong>
+                  <ul>{team.map(({key,step}) => <li key={key}>{step.title}</li>)}</ul>
+                </div>}
                 <ApprovalDialog permission={state.permission} onDecide={(allow, forSession) => void decision(chat.id, allow, forSession)} />
                 {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived} />}
               </div>
@@ -2413,6 +2437,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                 behavior: reduceMotion ? 'instant' : 'smooth' });
             }}><ArrowDown size={16} aria-hidden="true" /></Button>}
         </div>
+        {team.length > 0 && <AgentProgress key={chat.id} title={chat.title}
+          rows={team} onOpen={() => { activatePane(chat); animatePanels(() => setAgentsVisible(true)); }} />}
         {chat.archived ? <div className="archived-session" aria-label="Archived Code session" role="region">
           <span><Archive size={16} aria-hidden="true" />Archived session</span>
           <Button size="sm" variant="secondary" disabled={loadingCatalog || picking}
@@ -2496,6 +2522,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       </header> : <>
       <WorkspaceToolbar chat={chat} data={chatMenu} onOpenProject={openProject}
         codeActions={<>
+          {!incognito && !!codePanels.agentCount && <Button variant="ghost" size="sm" aria-label="Running agents"
+            aria-pressed={agentsOpen} title="Running agents" onClick={toggleAgents}>
+            <Network size={15}/>{codePanels.agentCount}
+          </Button>}
           {canPreview && <Button className="toolbar-icon" variant="ghost" size="sm" aria-label="Toggle preview" title="Toggle preview (⌘/Ctrl+Shift+P)"
             aria-pressed={devPreviewOpen} onClick={toggleDevPreview}><Play size={16} aria-hidden="true" />
             {devPreviewOpen && state.previewActive && <span className="code-preview-indicator" title="Development server running" />}
@@ -2598,6 +2628,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         </Button>
       </div>}
       {(workspacePanelOpen || (splitChat && parkedDock)) && <div className="changes-panel workspace-dock" hidden={!workspacePanelOpen} data-owner={chat.id}>
+      {agentsOpen && <AgentsPanel title={chat.title} key={chat.id} session={chat.id} rows={agentRows}
+        turn={activeTurns.current.get(chat.id)} onClose={toggleAgents} onReview={openChanges}/>}
       {(!combinedDock || dockAway) && dockPreview}
       {!hasProjectDock && sidePane}
       {(splitChat ? [primaryChat, splitChat] : [primaryChat]).map(owner => {

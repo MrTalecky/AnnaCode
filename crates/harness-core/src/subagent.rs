@@ -21,6 +21,11 @@ pub(super) fn handles(name: &str) -> bool {
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SubagentEvent {
+    Usage {
+        tokens: Option<u64>,
+        cost: Option<f64>,
+        context_percent: Option<u64>,
+    },
     Reasoning {
         text: String,
     },
@@ -75,6 +80,43 @@ impl Assignment {
     }
 }
 
+/// Parse only an explicit user command, never text from tools or a handoff.
+/// Validate the entire list before registering any child.
+pub(super) fn parallel_calls(prompt: &str, editors: bool) -> Result<Option<Vec<ToolCall>>, String> {
+    let mut lines = prompt.trim().lines();
+    if lines.next().map(str::trim) != Some("/parallel") {
+        return Ok(None);
+    }
+    let mut calls = Vec::new();
+    for line in lines.map(str::trim).filter(|line| !line.is_empty()) {
+        let line = line.strip_prefix("- ").unwrap_or(line).trim();
+        let (name, task) = match line.strip_prefix("editor:") {
+            Some(_) if !editors => return Err("Editor tasks require Build mode and worktree reviews.".into()),
+            Some(text) => (DELEGATE_CODE, text.trim()),
+            None => (DELEGATE, line),
+        };
+        let title: String = task.chars().take(80).collect();
+        let arguments = json!({"title":title,"task":task}).to_string();
+        Assignment::parse(&arguments)?;
+        calls.push(ToolCall { id: format!("parallel_{}", calls.len()+1), name: name.into(), arguments });
+    }
+    if calls.len() < 2 {
+        return Err("Use /parallel followed by at least two independent tasks, one per line.".into());
+    }
+    Ok(Some(calls))
+}
+
+#[test]
+fn parallel_command_validates_before_dispatch() {
+    assert!(parallel_calls("Explain /parallel", true).unwrap().is_none());
+    assert!(parallel_calls("/parallel\nOne", true).is_err());
+    assert!(parallel_calls("/parallel\nOne\neditor: Two", false).is_err());
+    assert!(parallel_calls("/parallel\nOne\neditor:", true).is_err());
+    let calls = parallel_calls("/parallel\n- Read a\n\neditor: Update b", true).unwrap().unwrap();
+    assert_eq!(calls[0].name, DELEGATE);
+    assert_eq!(calls[1].name, DELEGATE_CODE);
+}
+
 pub(super) fn spec() -> ToolSpec {
     ToolSpec {
         name: DELEGATE,
@@ -100,6 +142,7 @@ pub(super) fn code_spec() -> ToolSpec {
 }
 
 struct Job {
+    token: CancellationToken,
     id: String,
     task: String,
     review_id: Option<String>,
@@ -140,7 +183,7 @@ pub(super) async fn run_batch(
             .ok_or("Attach a project and enable tools to delegate.")
             .map_err(str::to_owned)
             .and_then(|workspace| {
-                prepare(host, &call, delegated, reviews.map(|(_, turn)| turn), base)
+                prepare(host, cancel, &call, delegated, reviews.map(|(_, turn)| turn), base)
                     .map(|job| (workspace, job))
             });
         pending.push_back(async move {
@@ -150,7 +193,6 @@ pub(super) async fn run_batch(
                         provider,
                         workspace,
                         host,
-                        cancel,
                         job,
                         reviews.map(|(store, _)| store).zip(base.as_ref().ok()),
                     )
@@ -183,6 +225,7 @@ pub(super) async fn run_batch(
 
 fn prepare(
     host: &impl Host,
+    parent: &CancellationToken,
     call: &ToolCall,
     delegated: &mut usize,
     turn: Option<&str>,
@@ -196,6 +239,8 @@ fn prepare(
     *delegated += 1;
     let role = if editing { "editor" } else { "explorer" };
     let id = format!("{role}-{delegated}");
+    let token = parent.child_token();
+    host.register_subagent(&id, token.clone());
     host.emit(Event::SubagentStarted {
         id: id.clone(),
         parent_call_id: call.id.clone(),
@@ -207,6 +252,7 @@ fn prepare(
         .filter(|_| editing)
         .map(|turn| format!("{turn}-{delegated}"));
     Ok(Job {
+        token,
         id,
         task,
         review_id,
@@ -217,11 +263,12 @@ async fn run_agent(
     provider: &impl Provider,
     workspace: &Workspace,
     host: &impl Host,
-    cancel: &CancellationToken,
     job: Job,
     review: Option<(&ReviewStore, &String)>,
 ) -> Result<String, String> {
+    let cancel = &job.token;
     let Job {
+        token: _,
         id,
         task,
         review_id,
@@ -255,6 +302,10 @@ async fn run_agent(
                 }
                 Err(error) => Err(error),
             };
+            if cancel.is_cancelled() {
+                tokio::task::spawn_blocking(move || drop(worktree)).await.map_err(|e| e.to_string())?;
+                return Err("Subagent stopped. No patch published.".into());
+            }
             let store = store.clone();
             let pending_review = review_id.clone();
             let published =
@@ -280,6 +331,9 @@ async fn run_agent(
     } else {
         run_child(provider, workspace, host, cancel, task, &emit, false).await
     };
+    let result = if result.is_err() && cancel.is_cancelled() {
+        Err("Subagent stopped. Do not retry this assignment without user approval.".into())
+    } else { result };
     let (outcome, report) = match &result {
         Ok(report) => (SubagentOutcome::Complete, report),
         Err(error) if cancel.is_cancelled() => (SubagentOutcome::Canceled, error),
@@ -348,6 +402,8 @@ pub(crate) async fn run_local(
         return Err("Turn canceled.".into());
     }
     let id = "local-agent";
+    let cancel = &cancel.child_token();
+    host.register_subagent(id, cancel.clone());
     host.emit(Event::SubagentStarted {
         id: id.into(), parent_call_id: id.into(), title: agent.name.clone(),
         task: task.into(), editing: false,
@@ -425,6 +481,14 @@ pub(crate) async fn run_context(
         if cancel.is_cancelled() {
             return Err("Turn canceled.".into());
         }
+        let usage = &reply.usage;
+        emit(SubagentEvent::Usage {
+            tokens: usage.input_tokens.zip(usage.output_tokens).map(|(i, o)| i.saturating_add(o)),
+            cost: usage.openrouter_cost,
+            context_percent: usage.input_tokens.zip(provider.context_window()).and_then(|(i, window)| {
+                i.saturating_mul(100).checked_div(u64::from(window))
+            }),
+        });
         if reply.calls.is_empty() {
             let report = reply.text.trim();
             if report.is_empty() {

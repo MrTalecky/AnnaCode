@@ -57,7 +57,7 @@ async fn tracker_acceptance() {
         let prompt = if mixed {
             "Поищи по треку задачи релиза 21.0.0, приведи их номера и названия. Отдельно проверь через веб-поиск публичные заметки по запросу Orion 21.0.0 release notes."
         } else {
-            "https://youtrack.example.org/issue/QA-21 Так расскажи что тут"
+            "https://youtrack.example.org/issue/QA-21 Назови номер карточки, версию релиза и код проверки из описания. Используй только YouTrack."
         };
         eprintln!("Starting {stage}");
         let turn = tokio::time::timeout(std::time::Duration::from_secs(135), run_session(
@@ -105,7 +105,7 @@ async fn tracker_acceptance() {
             let query = request.await.unwrap();
             assert!(!query.contains("youtrack.example.org") && !query.contains("QA-21"));
         } else if host.allow {
-            assert!(read && text.contains("Orion-719"));
+            assert!(read && text.contains("QA-21") && text.contains("21.0.0") && text.contains("Orion-719"));
             history.push(Message::User("Архив тестовых заметок".into()));
             history.push(Message::Assistant(Reply {
                 text: "Запись архива. ".repeat(4500),
@@ -116,4 +116,31 @@ async fn tracker_acceptance() {
             assert!(denied && !read && !request.is_finished() && !text.contains("Orion-719"));
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "Paid Luna replay. Provide only a consented, isolated tracker turn without credentials."]
+async fn tracker_after_archiving_read() {
+    // No production path, connector, search backend or private example is stored here.
+    let bytes = std::fs::read(std::env::var("ANNA_TRACKER_REPLAY").unwrap()).unwrap();
+    let mut history: Vec<Message> = serde_json::from_slice(&bytes).expect("Invalid isolated conversation");
+    let expected = std::env::var("ANNA_TRACKER_EXPECT").unwrap();
+    assert!(expected.split_whitespace().count() >= 2);
+    let read_end = history.len();
+    for _ in 0..10 {
+        history.push(Message::User("Archive an unrelated note".into()));
+        history.push(Message::Assistant(Reply {text:"Historical filler. ".repeat(480),..Reply::default()}));
+    }
+    let provider = OpenAiProvider::new("https://openrouter.ai/api/v1", "openai/gpt-6-luna").unwrap()
+        .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap()).unwrap();
+    let host = TrackerHost { allow:false, events:Mutex::default() };
+    let turn = run_session(&provider, None, &history, TurnInput { id:"replay".into(), plan:false,
+        prompt:"/budget 6 120s\nПо ранее прочитанной карточке YouTrack назови её ключ и версию релиза из описания. Используй только историю.".into() },
+        &host, CancellationToken::new(), Extensions {chat_only:true,context_window:Some(16384), ..Default::default()})
+        .await.expect("Replay failed");
+    assert!(host.events.lock().unwrap().iter().any(|e| matches!(e, Event::ContextCompacted {..})));
+    assert!(turn.checkpoint.as_ref().is_some_and(|c| serde_json::to_value(c).unwrap()["covered"].as_u64().unwrap() >= read_end as u64));
+    assert!(!turn.paused);
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(r))
+        if expected.split_whitespace().all(|word| r.text.contains(word))));
 }

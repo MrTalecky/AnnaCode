@@ -141,6 +141,7 @@ type RenderCheck = {
   criteria?: string;
 };
 type Project = {
+  requiredText?: Record<string, string>;
   checks?: RenderCheck[];
   kind: string;
   system?: System;
@@ -844,6 +845,8 @@ export function Studio({
         ) : file ? (
           <Page
             key={JSON.stringify([file.project, file.path])}
+            requiredText={p.requiredText}
+            changeText={(id, text) => set(current => ({ ...current, requiredText: { ...current.requiredText, [id]: text } }))}
             checks={p.checks ?? []}
             record={check => set(current => ({ ...current, checks: [check, ...(current.checks ?? [])].slice(0, 40) }))}
             version={recentPages.findLast(e => e.kind === 'artifact' && e.file.path === file.path && e.file.project === file.project)?.id ?? file.path}
@@ -985,6 +988,8 @@ function FileInfo({ file, open }: { file: Artifact; open: (file: Artifact) => vo
 }
 
 type PageProps = {
+  requiredText?: Record<string, string>;
+  changeText: (id: string, text: string) => void;
   checks: RenderCheck[];
   record: (check: RenderCheck) => void;
   version: string;
@@ -1029,14 +1034,14 @@ function Page(props: PageProps) {
   if (!layout) return <p role="status">Rendering design…</p>;
   return <Editor key={layout.storage} {...props} layout={layout} reload={() => reload((v) => v + 1)} />;
 }
-function Verification({ file, session, version, checks, record, storage, dirty, reload }:
-  Pick<PageProps, 'file' | 'session' | 'version' | 'checks' | 'record'> & { storage: string; dirty: boolean; reload: () => void }) {
+function Verification({ file, session, version, checks, requiredText, changeText, record, storage, dirty, reload }:
+  Pick<PageProps, 'file' | 'session' | 'version' | 'checks' | 'requiredText' | 'changeText' | 'record'> & { storage: string; dirty: boolean; reload: () => void }) {
   const [busy, checking] = useState(false);
   const identity = JSON.stringify([session, file.project, file.path]);
   const hash = JSON.parse(storage.slice('page:'.length))[3] as string;
   const history = checks.filter(check => check.identity === identity);
   const last = history[0];
-  const [criteria, setCriteria] = useState(last?.criteria ?? '');
+  const criteria = requiredText?.[identity] ?? last?.criteria ?? '';
   const stale = dirty || (last && ((last.criteria ?? '') !== criteria || last.hash !== hash || last.revision !== version));
   async function check() {
     checking(true);
@@ -1053,7 +1058,7 @@ function Verification({ file, session, version, checks, record, storage, dirty, 
       <summary>Required text{criteria.trim() ? ' •' : ''}</summary>
       <section>
         <label>Text required in the saved render, one phrase per line
-          <textarea maxLength={500} disabled={busy} value={criteria} onChange={e=>setCriteria(e.target.value)} />
+          <textarea maxLength={500} disabled={busy} value={criteria} onChange={e=>changeText(identity, e.target.value)} />
         </label>
         <button onClick={e=>e.currentTarget.closest('details')?.removeAttribute('open')}>Done</button>
       </section>
@@ -1076,7 +1081,7 @@ function Verification({ file, session, version, checks, record, storage, dirty, 
 }
 
 function Editor({
-  checks, record, version,
+  checks, requiredText, changeText, record, version,
   file,
   session,
   onCopy,
@@ -1282,7 +1287,7 @@ function Editor({
               <Play />
             </button>
           )}
-          {app && <Verification {...{file, session, version, checks, record, storage, reload}} dirty={Object.keys(rules).length > 0} />}
+          {app && <Verification {...{file, session, version, checks, requiredText, changeText, record, storage, reload}} dirty={Object.keys(rules).length > 0} />}
           <Choice
             label="Zoom"
             value={String(zoom)}

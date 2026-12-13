@@ -65,3 +65,10 @@ test('scoped preferences apply only to the matching personal draft', () => {
   assert.deepEqual(writingContext('', prefs, 'Напиши пример рабочего письма'), []);
   assert.deepEqual(writingContext('', prefs, 'Draft a short post in my voice about work emails'), []);
 });
+
+test('temporary draft overrides never update durable scoped preferences', () => {
+  for (const command of ['Запомни: на этот раз рабочие письма пиши подробнее',
+    'Remember: for this work email only sign with Blue', 'Remember: just once make work messages informal']) {
+    assert.equal(writingPreferenceCommand(command), undefined);
+  }
+});

@@ -41,6 +41,21 @@ pub(crate) fn reopen_access(target: &str, host: &impl Host) -> Result<bool, Stri
     host.set_source_access_denied(&command_target(target)?, false)
 }
 
+/// A user may inspect a destination outside AnnaCode when the adapter cannot
+/// read it back. This only acknowledges the journal entry, never dispatches a write.
+pub(crate) fn acknowledge_manual_inspection(target: &str, host: &impl Host, catalog: &[crate::Capability]) -> Result<bool, String> {
+    let key = command_target(target)?;
+    let Some(state) = host.source_write_state(&key) else { return Ok(false) };
+    if state.destination.as_deref() != Some(target) || !catalog.iter().any(|entry| {
+        entry.id == state.adapter && entry.profile.kind == CapabilityKind::Connector
+            && entry.profile.file_write.as_ref().is_some_and(|binding| binding.read_back.is_none())
+    }) {
+        return Ok(false);
+    }
+    host.set_source_write_state(&key, None)?;
+    Ok(true)
+}
+
 pub(crate) fn resolve_write(target: &str, host: &impl Host) -> Result<bool, String> {
     let key = command_target(target)?;
     if !host.source_write_state(&key).is_some_and(|state| {
@@ -71,6 +86,8 @@ pub(crate) fn recovery_guidance(host: &impl Host) -> Option<String> {
          operation read, and the exact saved target and service. Discover and call only the configured \
          read_back tool. Never resend the write. If inspected is true, tell the user they can review \
          the result and explicitly release the write hold with /resolve-source followed by the exact target. \
+         If the configured adapter lacks read_back, ask the user to inspect the exact destination externally. \
+         Only after manual inspection can the user send /confirm-inspected-source followed by the exact target. \
          For unrelated tasks, leave these records alone.\n{}",
         json!(targets),
     ))
