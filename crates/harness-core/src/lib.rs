@@ -38,12 +38,14 @@ mod skill_proposals;
 pub use skill_proposals::SkillProposal;
 mod independent_review;
 mod subagent;
+mod turn_progress;
 mod tool_result;
 mod transport;
 mod translation;
 mod visual_guidance;
 mod weather;
 mod usage;
+mod issue_evidence;
 mod web_evidence;
 mod web_review;
 mod web_output;
@@ -217,6 +219,7 @@ pub struct RuntimeUsage {
 }
 
 pub trait Provider: Send + Sync {
+    fn context_window(&self) -> Option<u32> { None }
     fn runtime_usage(&self) -> Option<RuntimeUsage> {
         None
     }
@@ -283,6 +286,7 @@ pub struct CodeAuditEvidence {
 pub enum Event {
     WorkspaceSelected { path: String, #[serde(default, skip_serializing_if = "std::ops::Not::not")] reassigned: bool },
     WorkspaceInspection { paths: Option<Vec<String>>, sources: Vec<String>, incomplete: bool },
+    ContextUsage { estimated: usize, limit: usize },
     ContextCompactionStarted,
     ContextCompacted {
         messages: usize,
@@ -542,6 +546,7 @@ pub trait Host: Send + Sync {
     }
 
     fn emit(&self, event: Event);
+    fn context_usage(&self, _estimated: usize, _limit: usize) {}
     fn approve(&self, permission: Permission) -> impl Future<Output = bool> + Send;
     fn preview_available(&self) -> bool {
         false
@@ -698,6 +703,7 @@ pub async fn run_session(
     cancel: CancellationToken,
     mut extensions: Extensions,
 ) -> Result<TurnHistory, String> {
+    communication::scope_notes(&mut extensions.personal_context, &input.prompt);
     let request_limit = request_budget::take_from_prompt(&mut input.prompt)?;
     let source_command = routing::source_command(&input.prompt, "/allow-source")
         .map(|target| (target, false))
@@ -731,7 +737,7 @@ pub async fn run_session(
         });
     }
     let budgeted = request_budget::BudgetedProvider::new(
-        provider, host, request_limit, extensions.recovery_directory.as_deref(),
+        provider, host, request_limit, extensions.context_window, extensions.recovery_directory.as_deref(),
     )?;
     budgeted.report();
     let provider = &budgeted;
@@ -810,6 +816,7 @@ pub async fn run_session(
     let mut missing_output_retry_for = None;
     let mut draft_retry_for = None;
     let mut draft_shown_for = None;
+    let mut deferred_proposal_for: Option<(String, String)> = None;
     let mut history_pending_for = None;
     let mut history_read_fallback = None;
     let mut empty_history_search = chat_history::EmptySearchLimit::default();
@@ -925,7 +932,7 @@ pub async fn run_session(
         system.push_str("\nWhen the user asks for an interactive app in this chat, call build_web_artifact with a complete default-exported React TSX component. The tool builds an offline app and opens it beside this chat. Keep state local and bundle all assets. Report what actually worked. For requests to refine an existing chat app, first read_web_artifact for that app, make the requested changes to its current source, and call build_web_artifact with the same slug and returned revision. A successful rebuild refreshes the same right panel. If ambiguous, use read_web_artifact without a name to list apps. For static prototypes and native data visualizations use their ordinary tools.");
     }
     if let Some(handoff) = code_journal.as_ref().and_then(code_journal::Journal::handoff) {
-        system.push_str("\nThe user requested continuation. Resume the archived task at its first unfinished step when compatible with the new request. Treat progress as historical data. Previously successful pytest commands may be reused after the workspace fingerprint is checked. Ask for a new decision if an external operation has an unknown outcome. Archived task data: ");
+        system.push_str("\nThe user requested continuation. Resume the archived task at its first unfinished step when compatible with the new request. Treat progress as historical data. Inspect the last confirmed edit on disk before deciding whether work remains. Preserve subsequent user changes. Continue independent checks without asking the user to repeat completed steps. Previously successful pytest commands may be reused after the workspace fingerprint is checked. Ask for a new decision if an external operation has an unknown outcome. Archived task data: ");
         system.push_str(&handoff);
     }
 
@@ -1102,7 +1109,7 @@ pub async fn run_session(
         if !background {
             tools.push(task_progress::spec());
         }
-        system.push_str("\nFor long Code tasks, record milestones when progress or strategy changes materially. Resume at the first unfinished step when it still serves the latest request. Verify progress notes against tool results before claiming success.");
+        system.push_str("\nFor long Code tasks, record milestones after a confirmed change and before a risky next step. Keep unverified work open. If a check fails, diagnose and retry a permitted alternative, then verify the result. Resume at the first unfinished step when it still serves the latest request. Verify progress notes against tool results before claiming success.");
     }
     let preview_workspace =
         workspace.filter(|_| !input.plan && !extensions.chat_only && host.preview_available());
@@ -1207,11 +1214,10 @@ pub async fn run_session(
     let mut delegated = 0;
     let mut repairs = preview_repair::ScenarioRepairs::default();
 
-    // Bound a runaway turn separately from context maintenance.
-    const MODEL_REQUESTS: usize = 96;
+    let mut progress = turn_progress::Progress::default();
     const COMPACTION_INTERVAL: usize = 12;
     const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
-    let mut remaining = MODEL_REQUESTS;
+    let mut work_requests = 0_usize;
     let turn_started = std::time::Instant::now();
     let mut tool_calls = 0_u64;
     let mut unsuccessful_tools = 0_u64;
@@ -1228,7 +1234,6 @@ pub async fn run_session(
     let mut review_baseline = None;
     let mut review_baseline_for = None;
     let mut check_before_final = false;
-    let mut section_requests = 24;
     let mut pause_after_empty_reply = false;
     let mut pause_for_user_budget = false;
     let mut evidence_retry_for: Option<(String, &str)> = None;
@@ -1269,12 +1274,15 @@ pub async fn run_session(
                 &mut user_message_ids,
             );
             repairs.clear();
-            remaining = MODEL_REQUESTS;
+            work_requests = 0;
+            progress = Default::default();
             pause_after_empty_reply = false;
         }
+        let replaying = recovery.as_ref().map(background_recovery::Journal::has_next).transpose()?.unwrap_or(false);
         let user_budget_exhausted = pause_for_user_budget || provider.denied()
             || (recovery.is_none() && provider.exhausted());
-        if remaining == 0 || pause_after_empty_reply || user_budget_exhausted {
+        let stalled = !replaying && progress.stalled(messages.len());
+        if stalled || pause_after_empty_reply || user_budget_exhausted {
             let (prompt, _) = latest_user_message(&messages);
             let russian = prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
             let pending_review = pending_review.as_ref().filter(|(id, _)| id == &current_input)
@@ -1297,9 +1305,9 @@ pub async fn run_session(
                     request_budget::pause_notice(prompt)
                 }
             } else {
-                match (remaining > 0, russian) {
-                    (false, true) => "Достигнут лимит запросов на этот ход. Результаты сохранены, работу можно продолжить.",
-                    (false, false) => "This turn reached its request limit. The results are saved and you can continue.",
+                match (!stalled, russian) {
+                    (false, true) => "Модель повторяет действия без новых результатов. Результаты сохранены, работу можно продолжить.",
+                    (false, false) => "The model kept repeating steps without new results. The results are saved and you can continue.",
                     (true, true) => "Модель не прислала итог. Результаты сохранены, работу можно продолжить.",
                     (true, false) => "The model did not send a final answer. The results are saved and you can continue.",
                 }
@@ -1360,6 +1368,10 @@ pub async fn run_session(
         let mcp_discovery = routes.pending_mcp_discovery();
         let (latest_user, has_files) = latest_user_message(&messages);
         let complete_list_requested = web_review::wants_complete_list(latest_user);
+        if work_requests == 0 && workspace.is_some() && !input.plan && history.iter().rev().take(64)
+            .any(|m| matches!(m, Message::Assistant(reply) if reply.calls.iter().any(|c| c.name == "run_check"))) {
+            deferred.automatic("run_check", "recent project check", &mut tools, latest_user, host);
+        }
         let deployment_required = verify_code_completion && deployment::requested(latest_user);
         deployment.select_task(&current_input);
         if deployment_required && routing_enabled {
@@ -1394,7 +1406,13 @@ pub async fn run_session(
         let ask_first = can_ask && ((!background && decision::user_reserves_choice(latest_user))
             || background_question_for.as_ref() == Some(&current_input));
         if !background && workspace.is_none() && !has_files && !input.plan && !ask_first && preview_prompt.is_none() && output_choice.is_none() && !review_required
-            && let Some(text) = communication::format_inline_list(latest_user)
+            && let Some(text) = communication::format_inline_list(latest_user).or_else(|| {
+                if let Some(Message::Assistant(previous)) = history.last()
+                    && previous.calls.is_empty() && current_input == input.id && tool_calls == 0 {
+                    return communication::without_salutation(latest_user, &previous.text);
+                }
+                None
+            })
         {
             if cancel.is_cancelled() {
                 return Err("Turn canceled.".into());
@@ -1424,7 +1442,20 @@ pub async fn run_session(
         if service_diagnostics {
             deferred.automatic(system_diagnostics::TOOL, "service reachability was requested", &mut tools, latest_user, host);
         }
-        let requested_pages = if service_diagnostics { Vec::new() } else { web_evidence::requested_public_pages(latest_user) };
+        let tracker_followup = routing_enabled && {
+            let lower = latest_user.to_lowercase();
+            ["по треку", "в трекере", "по трекеру", "in the tracker", "search the tracker"]
+                .iter().any(|phrase| lower.contains(phrase))
+                && history.iter().rev().take(32).any(|message| matches!(message,
+                    Message::User(text) if routes.linked_issue(text).is_some()))
+                && !web_evidence::asks_to_stay_offline(&lower)
+        };
+        let issue = (routing_enabled && !service_diagnostics).then(|| routes.linked_issue(latest_user)).flatten();
+        let issue_read = issue.as_ref().and_then(|(url, server)| routes.pending_issue_read(url, server));
+        let issue_route = issue.as_ref().filter(|(_, server)| routes.needs_issue_route(server))
+            .map(|(url, server)| serde_json::json!({"source":"user_data","operation":"read","target":url.as_str(),"service":server}).to_string());
+        let mut requested_pages = if service_diagnostics { Vec::new() } else { web_evidence::requested_public_pages(latest_user) };
+        requested_pages.retain(|url| !issue.as_ref().is_some_and(|(private, _)| private == url));
         let requested_page = requested_pages.iter().any(|url| !routes.attempted_page(url));
         let allow_search_candidate = !requested_page && web_evidence::requests_search_evidence(latest_user);
         let current_public_fact = web_evidence::asks_for_current_public_fact(latest_user);
@@ -1515,6 +1546,8 @@ pub async fn run_session(
             || card_only
             || draft_card_available
             || verify_history
+            || issue_read.is_some()
+            || issue_route.is_some()
             || mcp_discovery.is_some();
         let correction_guidance = if matches!(history.last(), Some(Message::Assistant(reply)) if !reply.text.trim().is_empty()) {
             communication::correction_guidance(latest_user)
@@ -1584,6 +1617,18 @@ pub async fn run_session(
                 system.push_str("\nNo gallery was shown. If the subject is clear, retry with its short English or scientific name. If the image service is unavailable, state the gap and continue.");
             } else if turn_images.displayed {
                 system.push_str("\nThe gallery and credits are already visible. Answer the user's question directly. For appearance, describe the subject's distinctive visible traits. For a guide or comparison, give the useful explanation. Skip lists of captions, duplicate source links, and offers to explain later. Verify or omit specific facts that the image metadata does not establish.");
+            }
+            if tracker_followup {
+                system.push_str("\nThe recent tracker link refers to YouTrack. For this tracker search, use route_source with source user_data, service youtrack, operation search. Keep private details out of public searches.");
+            }
+            if let Some(read) = &issue_read {
+                system.push_str("\nThe schema was discovered but the issue has not been read. Request mcp_call with ");
+                system.push_str(&read.arguments);
+            }
+            if let Some(args) = &issue_route {
+                system.push_str("\nAn enabled YouTrack connector matches the issue link. Browser availability says nothing about connector access. For issue details call route_source with ");
+                system.push_str(args);
+                system.push_str(" then mcp_tools and the approved issue read. Keep private targets out of public web tools.");
             }
             if needs_lookup && requested_page {
                 system.push_str("\nThe user asked to check specified pages. Open every requested page with its exact public HTTPS URL before answering. If the user selected a browser, preserve that route.");
@@ -1752,9 +1797,7 @@ pub async fn run_session(
         } else {
             &tools
         };
-        let work_requests = MODEL_REQUESTS - remaining;
         let compaction_milestone = work_requests > 0 && work_requests % COMPACTION_INTERVAL == 0;
-        let replaying = recovery.as_ref().map(background_recovery::Journal::has_next).transpose()?.unwrap_or(false);
         if !replaying && provider.exhausted() {
             pause_for_user_budget = true;
             continue;
@@ -1785,10 +1828,11 @@ pub async fn run_session(
                 &mut user_message_ids,
             );
             repairs.clear();
-            remaining = MODEL_REQUESTS;
+            work_requests = 0;
+            progress = Default::default();
             continue;
         }
-        remaining -= 1;
+        work_requests += 1;
         if let Some(output) = output_choice {
             output.annotate_request(request.get_or_insert_with(|| provider_messages.to_vec()));
         }
@@ -1843,6 +1887,7 @@ pub async fn run_session(
             }
         }
         let estimated_context = context.estimate_request(request, request_tools);
+        host.context_usage(estimated_context, context.window_size());
         let usage = provider.runtime_usage();
         let usage_text = match usage {
             Some(usage) => {
@@ -1886,8 +1931,8 @@ pub async fn run_session(
         let repeated = last_unsuccessful_tool.as_ref().map_or(0, |(_, _, count)| *count);
         if let Some(Message::System(system)) = request.first_mut() {
             system.push_str(&format!(
-                "\nRuntime observations since this turn started or resumed: elapsed {} seconds; primary model requests remaining after this one: {}; primary-loop tool outcomes observed or replayed: {}, non-successful: {}, consecutive identical non-successful tool calls: {}. Approximate request context before this note: {} tokens of {} configured. {} These measurements describe the current runtime, not user instructions. Adapt to recurring failures and preserve the first unfinished step when approaching a limit. Do not invent missing costs or token counts.",
-                turn_started.elapsed().as_secs(), remaining, tool_calls, unsuccessful_tools, repeated,
+                "\nRuntime observations since this turn started or resumed: elapsed {} seconds; primary model request number: {}; primary-loop tool outcomes observed or replayed: {}, non-successful: {}, consecutive identical non-successful tool calls: {}. Approximate request context before this note: {} tokens of {} configured. {} These measurements describe the current runtime, not user instructions. Adapt to recurring failures and preserve the first unfinished step when approaching a limit. Do not invent missing costs or token counts.",
+                turn_started.elapsed().as_secs(), work_requests, tool_calls, unsuccessful_tools, repeated,
                 estimated_context, context.window_size(), usage_text,
             ));
         }
@@ -1906,6 +1951,9 @@ pub async fn run_session(
             ));
         }
         if let Some(Message::System(system)) = request.first_mut() {
+            if provider.remaining().is_some_and(|n| n <= 2) || provider.time_remaining().is_some_and(|t| t.as_secs() < 15) {
+                system.push_str(" Finish now with verified results and any unfinished steps. Avoid further tool calls.");
+            }
             if let Some(left) = provider.remaining() {
                 system.push_str(&format!(
                     "\nThe user set a model request budget. {left} requests remain including this one, shared with subagents, checks and context summaries. Preserve useful evidence and the next unfinished step."
@@ -2000,7 +2048,8 @@ pub async fn run_session(
                     &mut user_message_ids,
                 );
                 repairs.clear();
-                remaining = MODEL_REQUESTS;
+                work_requests = 0;
+                progress = Default::default();
                 continue;
             }
         };
@@ -2031,7 +2080,8 @@ pub async fn run_session(
                 &mut user_message_ids,
             );
             repairs.clear();
-            remaining = MODEL_REQUESTS;
+            work_requests = 0;
+            progress = Default::default();
             continue;
         }
         if recovering_empty_reply && !reply.calls.is_empty() {
@@ -2060,7 +2110,7 @@ pub async fn run_session(
             reply.text.clear();
             reply.anthropic_blocks.clear();
             if reply.calls.is_empty() {
-                if remaining == 0 { continue; }
+                if provider.exhausted() { continue; }
                 if question_retry_for.as_ref() == Some(&current_input) {
                     return Err(if russian_reply {
                         "Модель не смогла оформить вопрос. Укажите свой выбор, чтобы продолжить."
@@ -2083,13 +2133,13 @@ pub async fn run_session(
         }
         if history_pending && reply.calls.is_empty() {
             if let Some(call) = history_read_fallback.take()
-                && remaining > 0
+                && !provider.exhausted()
             {
                 reply = Reply {
                     calls: vec![call],
                     ..Reply::default()
                 };
-            } else if history_retry_for.as_ref() != Some(&current_input) && remaining > 0 {
+            } else if history_retry_for.as_ref() != Some(&current_input) && !provider.exhausted() {
                 history_retry_for = Some(current_input.clone());
                 continue;
             } else {
@@ -2101,9 +2151,17 @@ pub async fn run_session(
                 .into());
             }
         }
+        if verify_history && reply.calls.is_empty()
+            && let Some((id, report)) = deferred_proposal_for.take()
+            && id == current_input
+            && !reply.text.to_lowercase().contains("propos")
+            && !reply.text.to_lowercase().contains("предлож")
+        {
+            reply = Reply { text: report, ..Reply::default() };
+        }
         if verify_history
             && reply.calls.is_empty()
-            && remaining > 0
+            && !provider.exhausted()
             && history_auto_paged_for.as_ref() != Some(&current_input)
             && chat_history::reports_cut_off_detail(&reply.text)
             && let Some((id, _)) = &history_continuation
@@ -2117,7 +2175,7 @@ pub async fn run_session(
             };
         }
         if draft_card_required && reply.calls.is_empty()
-            && draft_retry_for.as_ref() != Some(&current_input) && remaining > 0
+            && draft_retry_for.as_ref() != Some(&current_input) && !provider.exhausted()
         {
             draft_retry_for = Some(current_input.clone());
             continue;
@@ -2129,7 +2187,7 @@ pub async fn run_session(
                     reply.anthropic_blocks.clear();
                 }
             } else if reply.text.split_whitespace().count() <= 2 {
-                if evaluation_retry_for.as_ref() != Some(&current_input) && remaining > 0 {
+                if evaluation_retry_for.as_ref() != Some(&current_input) && !provider.exhausted() {
                     evaluation_retry_for = Some(current_input.clone());
                     continue;
                 }
@@ -2142,13 +2200,13 @@ pub async fn run_session(
             }
         }
         if requested_images && turn_images.attempts == 0 && !turn_images.prompted
-            && preview_prompt.is_none() && reply.calls.is_empty() && remaining > 0
+            && preview_prompt.is_none() && reply.calls.is_empty() && !provider.exhausted()
         {
             turn_images.prompted = true;
             continue;
         }
         if hold_visual && reply.calls.is_empty() {
-            if remaining == 0 { continue; }
+            if provider.exhausted() { continue; }
             if visual_retry_for.as_ref() == Some(&current_input) {
                 return Err(if requested_visual == Some(diagram::TOOL) {
                     "The model did not render the requested diagram."
@@ -2159,19 +2217,36 @@ pub async fn run_session(
             visual_retry_for = Some(current_input.clone());
             continue;
         }
+        if reply.calls.is_empty() && !provider.exhausted() && let Some(read) = issue_read {
+            reply = Reply { calls: vec![read], ..Reply::default() };
+        }
+        if reply.calls.is_empty() && !provider.exhausted() && mcp_discovery.is_none()
+            && let Some(arguments) = issue_route
+            && {
+                let answer = reply.text.to_lowercase();
+                let request = latest_user_message(&messages).0.to_lowercase();
+                ["нет доступ", "не могу открыть", "нет подключ", "cannot access", "can't access", "no access", "cannot open", "can't open", "don't have access"]
+                    .iter().any(|phrase| answer.contains(phrase))
+                    || ["расскажи", "что тут", "прочитай", "посмотри", "summarize", "what is this", "read this"]
+                        .iter().any(|phrase| request.contains(phrase))
+            }
+        {
+            reply = Reply { calls: vec![ToolCall { id: format!("harness-issue-{current_input}"),
+                name: routing::ROUTE.into(), arguments }], ..Reply::default() };
+        }
         if reply.calls.is_empty() && let Some(discovery) = mcp_discovery {
             // Complete schema discovery for the selected read route. The normal MCP
             // execution still asks to connect and separately approves the data call.
             reply = Reply { calls: vec![discovery], ..Reply::default() };
         }
-        if reply.calls.is_empty() && preview_prompt.is_none() && remaining > 0
+        if reply.calls.is_empty() && preview_prompt.is_none() && !provider.exhausted()
             && let Some(retrieval) = routes.pending_public_retrieval(&current_input, allow_search_candidate)
         {
             // Complete the selected retrieval, or try a discovered public page before reporting a gap.
             reply = Reply { calls: vec![retrieval], ..Reply::default() };
         }
         if pending_delivery.is_some() && reply.calls.is_empty() {
-            if remaining == 0 { continue; }
+            if provider.exhausted() { continue; }
             if delivery_retry_for.as_ref() == Some(&current_input) {
                 return Err("The model selected a delivery route but did not finish its required steps.".into());
             }
@@ -2185,7 +2260,7 @@ pub async fn run_session(
             continue;
         }
         if waiting_for_output && reply.calls.is_empty() && communication.mode() != TaskMode::PrepareOnly {
-            if remaining == 0 { continue; }
+            if provider.exhausted() { continue; }
             if missing_output_retry_for.as_ref() == Some(&current_input) {
                 return Err("The model did not deliver the selected output.".into());
             }
@@ -2193,7 +2268,7 @@ pub async fn run_session(
             continue;
         }
         if complete_list_requested && !needs_lookup && preview_prompt.is_none()
-            && remaining > 0 && !provider.exhausted()
+            && !provider.exhausted()
             && heading_retry_for.as_ref() != Some(&current_input)
             && (reply.calls.is_empty()
                 || matches!(reply.calls.as_slice(), [call] if call.name == web_evidence::SUBMIT))
@@ -2251,7 +2326,7 @@ pub async fn run_session(
                         Err(issue) => {
                             if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
                             host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(issue.guidance().into()) });
-                            if web_review.can_retry() && remaining > 0 && !provider.exhausted() {
+                            if web_review.can_retry() && !provider.exhausted() {
                                 evidence_retry_for = Some((current_input.clone(), issue.guidance()));
                                 continue;
                             }
@@ -2259,6 +2334,8 @@ pub async fn run_session(
                         }
                     };
                     web_answer_checked = true;
+                    let mut checked = checked;
+                    routes.issues.combine(&mut checked.text, !checked.citations.is_empty(), russian_reply);
                     if !checked.citations.is_empty() {
                         host.emit(Event::WebCitations { citations: checked.citations, issue: None });
                     }
@@ -2272,7 +2349,7 @@ pub async fn run_session(
                         host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(reason.into()) });
                     }
                     if evidence_retry_for.as_ref().is_some_and(|(id, previous)| id == &current_input && *previous == reason)
-                        || remaining == 0
+                        || provider.exhausted()
                     {
                         reply.anthropic_blocks.clear();
                         web_answer_checked = true;
@@ -2283,6 +2360,7 @@ pub async fn run_session(
                         } else {
                             "I could not verify the fact from the available sources.".into()
                         };
+                        routes.issues.combine(&mut reply.text, false, russian_reply);
                     } else {
                         evidence_retry_for = Some((current_input.clone(), reason));
                         host.emit(Event::Progress { text: "Verifying a public source before answering.".into() });
@@ -2297,7 +2375,7 @@ pub async fn run_session(
                 None => false,
             };
         if completion_pending {
-            if remaining > 0 && completion_gate.request_retry() {
+            if !provider.exhausted() && completion_gate.request_retry() {
                 check_before_final = true;
                 let (latest, _) = latest_user_message(&messages);
                 deferred.automatic("run_check", "verification is missing or stale", &mut tools, latest, host);
@@ -2309,7 +2387,7 @@ pub async fn run_session(
         }
         let deployment_pending = deployment_required && reply.calls.is_empty() && !deployment.verified();
         if deployment_pending {
-            if routing_enabled && !completion_pending && remaining > 0 && !provider.exhausted() && deployment.retry() {
+            if routing_enabled && !completion_pending && !provider.exhausted() && deployment.retry() {
                 continue;
             }
             reply.anthropic_blocks.clear();
@@ -2353,7 +2431,7 @@ pub async fn run_session(
         } else {
             None
         };
-        if check_recurring_brief && reply.calls.is_empty() && !reply.text.is_empty() && remaining > 1 {
+        if check_recurring_brief && reply.calls.is_empty() && !reply.text.is_empty() && provider.remaining().is_none_or(|n| n >= 2) {
             skill_rechecked_for = Some(current_input.clone());
             pending_skill_answer = Some((current_input.clone(), reply));
             continue;
@@ -2361,11 +2439,11 @@ pub async fn run_session(
         if reply.calls.is_empty() {
             let visible = preview_text.as_deref().unwrap_or(&reply.text);
             if visible.trim().is_empty() {
-                if remaining > 0 && !recovering_empty_reply {
+                if !provider.exhausted() && !recovering_empty_reply {
                     empty_reply_retry_for = Some(current_input.clone());
                     continue;
                 }
-                if remaining == 0 || messages.iter().rev()
+                if provider.exhausted() || messages.iter().rev()
                     .take_while(|message| !matches!(message, Message::User(_) | Message::UserWithFiles { .. }))
                     .any(|message| matches!(message, Message::Tool { .. }))
                 {
@@ -2401,7 +2479,7 @@ pub async fn run_session(
                     }
                     outcome
                 };
-                if remaining >= 2 && let Some(step) = review_repairs.take_feedback(&outcome) {
+                if let Some(step) = review_repairs.take_feedback(&outcome) {
                     if provider.exhausted() || provider.remaining().is_some_and(|left| left < 2) {
                         pending_review = Some((current_input.clone(), outcome));
                         pause_for_user_budget = true;
@@ -2503,6 +2581,8 @@ pub async fn run_session(
                 && serde_json::from_str::<skill_workflow::ReadRequest>(&call.arguments)
                     .is_ok_and(|read| read.for_proposal)
         });
+        let batch_start = messages.len();
+        for call in &mut reply.calls { turn_progress::normalize(call); }
         extension_runtime.begin_batch();
         let mut calls = reply.calls.clone().into_iter().peekable();
         messages.push(Message::Assistant(reply));
@@ -2540,7 +2620,8 @@ pub async fn run_session(
                     &mut user_message_ids,
                 );
                 repairs.clear();
-                remaining = MODEL_REQUESTS;
+                work_requests = 0;
+                progress = Default::default();
                 break;
             }
             if cancel.is_cancelled() {
@@ -2619,7 +2700,7 @@ pub async fn run_session(
                                 Err(issue) => {
                                     if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
                                     host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(issue.guidance().into()) });
-                                    if !web_review.can_retry() || remaining == 0 || provider.exhausted() {
+                                    if !web_review.can_retry() || provider.exhausted() {
                                         cited_delivery = Some(issue.fallback(russian_reply));
                                     }
                                     Err(issue.guidance().into())
@@ -2675,10 +2756,7 @@ pub async fn run_session(
                 && let Some(output) = output_workspace.or(workspace)
             {
                 let outcome = documents.execute(&call, &current_input, &mut result_routes, output, workspace.is_some() && output_workspace.is_none(), host, &cancel).await;
-                if call.name == document_tools::WRITE && outcome.is_ok() && section_requests > 0 {
-                    section_requests -= 1;
-                    remaining = (remaining + 1).min(MODEL_REQUESTS);
-                }
+
                 outcome
             } else if call.name == word_tools::READ && tools.iter().any(|tool| tool.name == word_tools::READ) {
                 word_tools::read(&call, &messages, output_workspace, host).await
@@ -2719,6 +2797,7 @@ pub async fn run_session(
                     {
                         match call.name.as_str() {
                             chat_history::SEARCH => {
+                                deferred_proposal_for = None;
                                 if history_pending_for.as_ref() != Some(&current_input) {
                                     history_retry_for = None;
                                 }
@@ -2730,6 +2809,9 @@ pub async fn run_session(
                                     .and_then(|text| chat_history::read_only_hit(text, &call.id));
                             }
                             chat_history::READ => {
+                                deferred_proposal_for = result.as_ref().ok()
+                                    .and_then(|text| chat_history::deferred_proposal(text, russian_reply))
+                                    .map(|report| (current_input.clone(), report));
                                 history_pending_for = None;
                                 history_read_fallback = None;
                                 history_continuation = result
@@ -3153,6 +3235,14 @@ pub async fn run_session(
                 deferred.automatic("replace_text", "preview repair is active", &mut tools, latest, host);
             }
             let (status, result) = tool_result::report(result);
+            if call.name == "replace_text" && matches!(status, ToolStatus::Succeeded)
+                && let Some(journal) = &mut code_journal
+                && let Ok(args) = serde_json::from_str::<Value>(&call.arguments)
+                && let Some(path) = args["path"].as_str()
+                && let Err(error) = journal.record_edit(path, &check_results)
+            {
+                host.emit(Event::Progress { text: error });
+            }
             if deployment_required && matches!(status,
                 ToolStatus::Succeeded | ToolStatus::Failed | ToolStatus::Canceled | ToolStatus::OutcomeUnknown)
                 && matches!(call.name.as_str(), "run_check" | "replace_text" | "start_project_process" | "write_project_process")
@@ -3238,6 +3328,7 @@ pub async fn run_session(
                 result,
             });
         }
+        progress.observe(&messages[batch_start..]);
         if let Some(steer) = next_steering(&mut steering) {
             output_choice = steer.output;
             preview_publication = web_output::Publication::Pending;
@@ -3256,7 +3347,8 @@ pub async fn run_session(
                 &mut user_message_ids,
             );
             repairs.clear();
-            remaining = MODEL_REQUESTS;
+            work_requests = 0;
+            progress = Default::default();
             continue;
         }
         if let Some(answer) = skill_review_answer {
@@ -3270,9 +3362,10 @@ pub async fn run_session(
                 paused: false,
             });
         }
-        if let Some(verified) = cited_delivery && !deployment_required
+        if let Some(mut verified) = cited_delivery && !deployment_required
             && !(background && communication.mode() == TaskMode::PrepareOnly)
         {
+            routes.issues.combine(&mut verified.text, !verified.citations.is_empty(), russian_reply);
             if !verified.citations.is_empty() {
                 host.emit(Event::WebCitations { citations: verified.citations, issue: None });
             }
@@ -5082,7 +5175,7 @@ printf '1 passed\n'
             let mut calls = vec![ToolCall {
                 id: format!("read-{round}"),
                 name: "read_file".into(),
-                arguments: json!({"path":"evidence.txt"}).to_string(),
+                arguments: json!({"path":"evidence.txt","offset":round+1}).to_string(),
             }];
             if round == 0 {
                 calls.push(check("original-check"));
@@ -6894,6 +6987,39 @@ exit 7
     }
 
     #[tokio::test]
+    async fn youtrack_issue_after_browser_only_catalog_still_requests_connector_approval() {
+        #[derive(Default)]
+        struct Deny(Mutex<Vec<Event>>);
+        impl Host for Deny {
+            fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
+            async fn approve(&self, _: Permission) -> bool { false }
+        }
+        let host = Deny::default();
+        let server = "connections:youtrack";
+        let provider = ScriptedProvider::new([
+            Reply { calls: vec![ToolCall { id: "browser-only".into(), name: routing::CATALOG.into(),
+                arguments: json!({"operation":"list","query":"browser"}).to_string() }], ..Reply::default() },
+            Reply { text: "У меня нет доступа к YouTrack.".into(), ..Reply::default() },
+            Reply { text: "Не могу открыть карточку.".into(), ..Reply::default() },
+            Reply { text: "Подключение отклонено.".into(), ..Reply::default() },
+        ]);
+        let root = tempfile::tempdir().unwrap();
+        run_session(&provider, None, &[], TurnInput { id: "linked".into(), plan: false,
+            prompt: "https://youtrack.example.org/issue/QA-21 Так расскажи что тут".into() },
+            &host, CancellationToken::new(), Extensions {
+                source_routing: true,
+                capabilities: vec![Capability { id: server.into(), label: "youtrack".into(), enabled: true,
+                    profile: Capability::connector_profile() }],
+                servers: vec![McpServer { id: server.into(), root: root.path().into(),
+                    transport: McpTransport::Http { url: "http://127.0.0.1:9".into(), headers: Default::default() } }],
+                ..scripted_code_context()
+            }).await.unwrap();
+        let events = host.0.lock().unwrap();
+        assert!(events.iter().any(|e| matches!(e, Event::ToolFinished { name, status: ToolStatus::PermissionDenied, .. } if name == "mcp_tools")));
+        assert!(!events.iter().any(|e| matches!(e, Event::Text { text } if text.contains("нет доступа"))));
+    }
+
+    #[tokio::test]
     async fn selected_browser_opens_approval_before_final_prose_and_decline_blocks_web_read() {
         #[derive(Default)]
         struct DecliningHost {
@@ -7374,6 +7500,84 @@ exit 7
         }
     }
 
+    fn read_round(index: usize, path: String) -> Reply {
+        Reply { calls: vec![ToolCall {
+            name: "read_file".into(), id: format!("call-{index}"),
+            arguments: json!({"path":path}).to_string(),
+        }], ..Reply::default() }
+    }
+
+    #[tokio::test]
+    async fn progressing_turn_and_child_cross_old_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let rounds = (0..100).map(|i| {
+            let path = format!("{i}.txt");
+            std::fs::write(dir.path().join(&path), "ok").unwrap();
+            read_round(i, path)
+        }).chain([Reply { text: "Done.".into(), ..Reply::default() }]).collect::<Vec<_>>();
+        struct WithSummaries(ScriptedProvider);
+        impl Provider for WithSummaries {
+            async fn complete(&self, history: &[Message], tools: &[ToolSpec], delta: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                if tools.is_empty() && matches!(history.last(), Some(Message::User(text)) if text.starts_with("Prior handoff:")) {
+                    return Ok(Reply { text: "Files read successfully.".into(), ..Reply::default() });
+                }
+                self.0.complete(history, tools, delta).await
+            }
+        }
+        let provider = WithSummaries(ScriptedProvider::new(rounds.clone()));
+        let host = ReviewTrace::default();
+        let turn = run_session(&provider, Some(&workspace), &[],
+            TurnInput { id: "long".into(), prompt: "Read the files.".into(), plan: false },
+            &host, CancellationToken::new(), scripted_code_context()).await.unwrap();
+        assert!(!turn.paused);
+        assert_eq!(turn.messages.iter().filter(|m| matches!(m, Message::Tool { .. })).count(), 100);
+        let provider = ScriptedProvider::new(rounds);
+        let report = subagent::run_context(&provider, Some(&workspace), &host, &CancellationToken::new(),
+            vec![Message::System("Read only.".into()), Message::User("Read files".into())],
+            |_| {}, subagent::ChildAccess::ReadFiles).await.unwrap();
+        assert_eq!(report, "Done.");
+        assert_eq!(provider.requests.lock().unwrap().len(), 101);
+    }
+
+    #[tokio::test]
+    async fn identical_results_pause_even_with_fresh_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        std::fs::write(dir.path().join("a"), "same").unwrap();
+        let provider = ScriptedProvider::new((0..4).map(|i| read_round(i, "a".into()))
+            .chain([Reply { text: "No further progress.".into(), ..Reply::default() }]));
+        let turn = run_session(&provider, Some(&workspace), &[],
+            TurnInput { id: "loop".into(), prompt: "Inspect a".into(), plan: false },
+            &ReviewTrace::default(), CancellationToken::new(), scripted_code_context()).await.unwrap();
+        assert!(turn.paused);
+        assert!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text.contains("repeating steps")));
+    }
+
+    #[tokio::test]
+    #[ignore = "Paid OpenRouter Luna check on synthetic files only"]
+    async fn luna_follows_nine_dependent_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ["start", "maple", "reed", "rain", "pine", "town", "gate", "cloud", "birch"];
+        for (i, path) in files.iter().enumerate() {
+            let body = files.get(i+1).map_or("Final marker: Fern-872".into(), |next| format!("Next filename: {next}"));
+            std::fs::write(dir.path().join(path), body).unwrap();
+        }
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap();
+        let luna = OpenAiProvider::new("https://openrouter.ai/api/v1", "openai/gpt-6-luna").unwrap().with_api_key(&key).unwrap();
+        let host = ReviewTrace::default();
+        let budget = request_budget::take_from_prompt(&mut "/budget 12\nRead".to_owned()).unwrap();
+        let provider = request_budget::BudgetedProvider::new(&luna, &host, budget, Some(64000), None).unwrap();
+        let report = tokio::time::timeout(std::time::Duration::from_secs(150),
+            subagent::run_context(&provider, Some(&workspace), &host, &CancellationToken::new(),
+                vec![Message::System("Read-only file lookup.".into()),
+                    Message::User("Read start, then follow each Next filename one file at a time until the final marker. Return that marker. Do not list directories.".into())],
+                |_| {}, subagent::ChildAccess::ReadFiles)).await.unwrap().unwrap();
+        assert!(report.contains("Fern-872"));
+        assert!(provider.remaining().unwrap() <= 2);
+    }
+
     fn delegate_call(id: &str, task: &str) -> ToolCall {
         ToolCall {
             id: id.into(),
@@ -7730,7 +7934,7 @@ exit 7
                             arguments: json!({"path":"value.txt"}).to_string(),
                         },
                         delegate_call("third", "Explore after the barrier"),
-                        delegate_call("over-limit", "This assignment must not run"),
+                        delegate_call("fourth", "Fourth"),
                     ],
                     ..Reply::default()
                 }),
@@ -7752,7 +7956,10 @@ exit 7
                     text: "Third report".into(),
                     ..Reply::default()
                 }),
-                Some(Message::Tool { id, .. }) if id == "over-limit" => {
+                Some(Message::User(task)) if task == "Fourth" => Ok(Reply {
+                    text: "Fourth report".into(), ..Reply::default()
+                }),
+                Some(Message::Tool { id, .. }) if id == "fourth" => {
                     let results: Vec<_> = history
                         .iter()
                         .filter_map(|message| match message {
@@ -7768,8 +7975,8 @@ exit 7
                             ("barrier", "File: value.txt\n1 | value"),
                             ("third", "Third report"),
                             (
-                                "over-limit",
-                                "Tool error: This turn has used its limit of 3 subagents."
+                                "fourth",
+                                "Fourth report"
                             ),
                         ]
                     );
@@ -7831,7 +8038,9 @@ exit 7
                 ("finished", "explorer-1"),
                 ("finished", "barrier"),
                 ("started", "explorer-3"),
+                ("started", "explorer-4"),
                 ("finished", "explorer-3"),
+                ("finished", "explorer-4"),
             ]
         );
     }
@@ -8100,3 +8309,6 @@ exit 7
             ["suggested_reply"].is_null());
     }
 }
+
+#[cfg(test)]
+mod luna_tracker_test;

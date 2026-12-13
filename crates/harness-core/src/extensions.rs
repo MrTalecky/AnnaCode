@@ -767,6 +767,13 @@ fn receipt_link(value: &Value, depth: usize) -> Result<Option<(usize, String)>, 
 
 fn serialize_tool_success(result: &CallToolResult) -> String {
     bounded_json(result).unwrap_or_else(|_| {
+        if let Ok(data) = serde_json::to_value(result) {
+            let mut issues = crate::issue_evidence::Issues::default();
+            issues.capture(&data, "");
+            if let Some(compact) = issues.compact().filter(|s| s.len() <= 32 * 1024) {
+                return compact;
+            }
+        }
         "The MCP tool reported success. Its output could not be displayed. Retrieve the result through a separate read if needed.".into()
     })
 }
@@ -984,6 +991,16 @@ fn bounded_json(value: &impl serde::Serialize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn youtrack_oversize_keeps_bounded_fields_only() {
+        let data = json!({"success":true,"payload":{"issue":{"idReadable":"QA-1","summary":"Major RC",
+            "watchers":["sensitive"],"description":"ж".repeat(40000)}}});
+        let result = CallToolResult::success(vec![ContentBlock::text(data.to_string())]);
+        let rendered = serialize_tool_success(&result);
+        assert!(rendered.len() < 32768 && rendered.contains("Major RC") && !rendered.contains("sensitive"));
+        assert!(rendered.contains("truncated"));
+    }
 
     #[test]
     fn external_action_uses_the_returned_comment_permalink_instead_of_an_issue_link() {

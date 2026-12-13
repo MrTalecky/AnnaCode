@@ -28,6 +28,8 @@ pub struct WorktreeDiff {
     pub workspace: PathBuf,
     pub base: Option<String>,
     pub branch: Option<String>,
+    pub target: Option<String>,
+    pub merged: Option<bool>,
     pub status: String,
     pub patch: String,
 }
@@ -176,7 +178,35 @@ impl Workspace {
     }
 
     pub async fn diff(&self) -> Result<WorktreeDiff, String> {
+        self.session_diff(false, None).await
+    }
+
+    pub async fn session_diff(&self, summary: bool, tracking: Option<(&str, &str, &str)>) -> Result<WorktreeDiff, String> {
         let cancel = CancellationToken::new();
+        let (head, branch) = tokio::try_join!(
+            self.command("git", &["rev-parse", "--verify", "HEAD"], &cancel),
+            self.command("git", &["symbolic-ref", "--quiet", "--short", "HEAD"], &cancel)
+        )?;
+        let base = head.success.then(|| head.text.trim().to_owned());
+        let branch = branch.success.then(|| branch.text.trim().to_owned());
+        let mut result = WorktreeDiff {
+            workspace: self.root.clone(), base, branch, status: String::new(), patch: String::new(),
+            target: None, merged: None,
+        };
+        if let (Some((expected, target, start)), Some(head)) = (tracking, result.base.as_deref()) {
+            if result.branch.as_deref() == Some(expected) && expected != target {
+                result.target = Some(target.to_owned());
+                let reference = format!("refs/heads/{target}");
+                if let Ok(check) = self.command("git", &["merge-base", "--is-ancestor", head, &reference], &cancel).await {
+                    if check.success {
+                        result.merged = Some(head != start);
+                    } else if check.status == "exit status: 1" {
+                        result.merged = Some(false);
+                    }
+                }
+            }
+        }
+        if summary { return Ok(result); }
         let status = self
             .command(
                 "git",
@@ -187,17 +217,9 @@ impl Workspace {
         if !status.success {
             return Err(status.text);
         }
-        let head = self
-            .command("git", &["rev-parse", "--verify", "HEAD"], &cancel)
-            .await?;
-        let base = head.success.then(|| head.text.trim().to_owned());
-        let branch = self
-            .command("git", &["symbolic-ref", "--quiet", "--short", "HEAD"], &cancel)
-            .await?;
-        let branch = branch.success.then(|| branch.text.trim().to_owned());
         let mut args = vec!["--no-pager", "-c", "core.quotepath=false", "diff",
             "--no-ext-diff", "--no-textconv", "--no-color", "--relative", "--src-prefix=a/", "--dst-prefix=b/"];
-        if let Some(base) = &base {
+        if let Some(base) = &result.base {
             args.push(base);
         }
         args.extend(["--", "."]);
@@ -206,11 +228,9 @@ impl Workspace {
             return Err(diff.text);
         }
         Ok(WorktreeDiff {
-            workspace: self.root.clone(),
-            base,
-            branch,
             status: status.text,
             patch: diff.text,
+            ..result
         })
     }
 

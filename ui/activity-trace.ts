@@ -119,6 +119,7 @@ export type TraceEntry = {
   startedAt: number;
   duration: number;
   outcome: TraceOutcome;
+  contextUsage?: { estimated: number; limit: number };
   outputTokens?: number;
   conditions?: ModelBudget;
   budget?: BudgetUsage;

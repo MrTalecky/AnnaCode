@@ -2,7 +2,7 @@ import { InlineName } from './inline-name';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useState, type ReactNode } from 'react';
 import type { ProjectPane } from './changes-panel';
-import { Activity, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
+import { Activity, FileDown, FolderSearch, GitFork, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
 import { ChatActionsMenu, type ChatAction, type ChatMenuData } from '../components';
 import { folderName, type Chat, type Mode, type ModeAttention, type View } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
@@ -53,7 +53,7 @@ export function CodeWorkspaceMenu({ label = 'Workspace panels', chat, panes, bus
       </Menu.CheckboxItem>}
       {chat.folder && ([
         { pane: 'git', title: 'Git changes', Icon: GitCompareArrows, shortcut: modifier + 'D' },
-        { pane: 'terminal', title: 'Terminal', Icon: Terminal, shortcut: 'Ctrl+`' },
+        { pane: 'terminal', title: 'Terminal', Icon: Terminal, shortcut: /Mac/i.test(navigator.userAgent) ? '⌃`' : 'Ctrl+`' },
         { pane: 'files', title: 'Project files', Icon: FolderOpen },
       ] as const).filter(({ pane }) => pane !== 'terminal' || !chat.archived).map(({ pane, title, Icon, ...option }) =>
         <Menu.CheckboxItem key={pane} className="chat-context-item" checked={panes.includes(pane)} onCheckedChange={() => onPane(pane)}>
@@ -69,17 +69,17 @@ export function CodeWorkspaceMenu({ label = 'Workspace panels', chat, panes, bus
       {onSplit && <Menu.Item className="chat-context-item" onSelect={onSplit}>
         <PanelsTopLeft size={15} aria-hidden="true" /><span>{splitOpen ? 'Change split session…' : 'Split-screen…'}</span>
       </Menu.Item>}
-      {onActivity && <Menu.Item className="chat-context-item" onSelect={onActivity}><Activity size={15} aria-hidden="true" />Task activity</Menu.Item>}
+      {onActivity && <Menu.Item className="chat-context-item" onSelect={onActivity}><Activity size={15} aria-hidden="true" /><span>Task activity</span></Menu.Item>}
       {onPlan && <Menu.CheckboxItem className="chat-context-item" disabled={busy} checked={!!chat.plan} onCheckedChange={onPlan}>
         <ListTodo size={15} aria-hidden="true" /><span>Plan mode</span>
         <Menu.ItemIndicator className="code-panel-checked"><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
       </Menu.CheckboxItem>}
       {(chat.folder || canExport || onIncognito) && <Menu.Separator className="chat-context-divider" />}
-      {chat.folder && <Menu.Item className="chat-context-item" onSelect={onRevealProject}>Show project in Finder</Menu.Item>}
+      {chat.folder && <Menu.Item className="chat-context-item" onSelect={onRevealProject}><FolderSearch size={15} aria-hidden="true" /><span>Show project in Finder</span></Menu.Item>}
       {chat.worktree && <Menu.Label className="code-panel-note" title={chat.worktree}>Git worktree</Menu.Label>}
-      {chat.folder && !chat.worktree && !chat.archived && !chat.entries.length && <Menu.Item className="chat-context-item" disabled={busy} onSelect={onWorktree}>Create Git worktree</Menu.Item>}
-      {canExport && <Menu.Item className="chat-context-item" disabled={exporting} onSelect={onExport}>Export conversation</Menu.Item>}
-      {onIncognito && <Menu.Item className="chat-context-item" onSelect={onIncognito}>Use incognito</Menu.Item>}
+      {chat.folder && !chat.worktree && !chat.archived && !chat.entries.length && <Menu.Item className="chat-context-item" disabled={busy} onSelect={onWorktree}><GitFork size={15} aria-hidden="true" /><span>Create Git worktree</span></Menu.Item>}
+      {canExport && <Menu.Item className="chat-context-item" disabled={exporting} onSelect={onExport}><FileDown size={15} aria-hidden="true" /><span>Export conversation</span></Menu.Item>}
+      {onIncognito && <Menu.Item className="chat-context-item" onSelect={onIncognito}><Ghost size={15} aria-hidden="true" /><span>Use incognito</span></Menu.Item>}
     </Menu.Content></Menu.Portal>
   </Menu.Root>;
 }

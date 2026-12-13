@@ -29,7 +29,7 @@ pub(super) fn take_from_prompt(prompt: &mut String) -> Result<Option<Budget>, St
         return Ok(None);
     }
     let invalid = || {
-        "Use /budget with a request limit (1–96), a time limit (1–86400 seconds), or both (for example /budget 600s or /budget 8 120s) on the first line. Put the task on the next line.".to_owned()
+        "Use /budget with a request limit (positive integer), a time limit (1–86400 seconds), or both (for example /budget 600s or /budget 8 120s) on the first line. Put the task on the next line.".to_owned()
     };
     let first = parts.next().ok_or_else(invalid)?;
     let (requests, time) = if first.ends_with('s') {
@@ -38,7 +38,7 @@ pub(super) fn take_from_prompt(prompt: &mut String) -> Result<Option<Budget>, St
         let count = first
             .parse::<u64>()
             .ok()
-            .filter(|n| (1..=96).contains(n))
+            .filter(|n| (1..=9_007_199_254_740_991).contains(n))
             .ok_or_else(invalid)?;
         (Some(count), parts.next())
     };
@@ -58,6 +58,7 @@ pub(super) fn take_from_prompt(prompt: &mut String) -> Result<Option<Budget>, St
 }
 
 pub(super) struct BudgetedProvider<'a, P, H> {
+    context_window: Option<u32>,
     inner: &'a P,
     host: &'a H,
     limit: Option<u64>,
@@ -88,6 +89,7 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
         inner: &'a P,
         host: &'a H,
         budget: Option<Budget>,
+        context_window: Option<u32>,
         recovery_directory: Option<&Path>,
     ) -> Result<Self, String> {
         let path = recovery_directory
@@ -136,6 +138,7 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
             _ => return Err("The time limit differs from the saved background budget.".into()),
         };
         Ok(Self {
+            context_window,
             inner,
             host,
             limit,
@@ -211,6 +214,8 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
 }
 
 impl<P: Provider, H: Host> Provider for BudgetedProvider<'_, P, H> {
+    fn context_window(&self) -> Option<u32> { self.context_window }
+
     fn runtime_usage(&self) -> Option<RuntimeUsage> {
         self.inner.runtime_usage()
     }

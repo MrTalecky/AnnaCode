@@ -5,11 +5,16 @@ use serde::{Deserialize, Serialize};
 use crate::workspace::{Check, CheckResults};
 
 const VERSION: u32 = 1;
+const MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Deserialize, Serialize)]
 struct Snapshot {
     version: u32,
     workspace: PathBuf,
+    #[serde(default)]
+    git_ref: Option<String>,
+    #[serde(default)]
+    last_edit: Option<String>,
     provider: String,
     task: String,
     original_request: String,
@@ -26,12 +31,34 @@ pub(crate) struct Journal {
 fn read(path: &Path) -> Option<Snapshot> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(512 * 1024).read_to_end(&mut bytes).ok()?;
+    std::fs::File::open(path).ok()?.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > MAX_BYTES { return None; }
     serde_json::from_slice::<Snapshot>(&bytes).ok().filter(|snapshot| snapshot.version == VERSION)
 }
 
+// A branch can advance during a task. Detached checkouts have only a commit identity.
+fn git_ref(workspace: &Path) -> Result<Option<String>, String> {
+    if !workspace.ancestors().any(|dir| dir.join(".git").exists()) {
+        return Ok(None);
+    }
+    let run = |args: &[&str]| {
+        std::process::Command::new("git").current_dir(workspace)
+            .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_COMMON_DIR")
+            .args(args).output().map_err(|error| error.to_string())
+    };
+    let mut result = run(&["symbolic-ref", "--quiet", "HEAD"])?;
+    if result.status.code() == Some(1) {
+        result = run(&["rev-parse", "--verify", "HEAD"])?;
+    }
+    if !result.status.success() {
+        return Err("Cannot verify the Git branch for Code recovery.".into());
+    }
+    Ok(Some(String::from_utf8(result.stdout).map_err(|e| e.to_string())?.trim().to_owned()))
+}
+
 pub fn can_resume(path: &Path, workspace: &Path, provider: &str) -> bool {
-    read(path).is_some_and(|snapshot| snapshot.workspace == workspace && snapshot.provider == provider)
+    read(path).is_some_and(|snapshot| snapshot.workspace == workspace && snapshot.provider == provider
+        && git_ref(workspace).is_ok_and(|current| current == snapshot.git_ref))
 }
 
 pub fn clear(path: &Path) -> Result<(), String> {
@@ -44,21 +71,31 @@ pub fn clear(path: &Path) -> Result<(), String> {
 
 impl Journal {
     pub fn open(path: PathBuf, workspace: &Path, provider: String, task: &str, request: &str, resume: bool) -> Result<Self, String> {
-        if resume && let Some(snapshot) = read(&path)
-            && snapshot.workspace == workspace && snapshot.provider == provider
-        {
+        let current = git_ref(workspace)?;
+        if resume && path.try_exists().map_err(|e| e.to_string())? {
+            let snapshot = read(&path).ok_or("Cannot read saved Code progress. Inspect the workspace before starting a new task.")?;
+            if snapshot.workspace != workspace || snapshot.provider != provider {
+                return Err("Resume in the original workspace with the original model and connection.".into());
+            }
+            if snapshot.git_ref != current {
+                return Err(format!("Saved Code progress belongs to {}. Check the original checkout before continuing.",
+                    snapshot.git_ref.as_deref().unwrap_or("a workspace without a recorded Git branch")));
+            }
             return Ok(Self { path, snapshot, resumed: true });
         }
-        clear(&path)?;
+        // Replace the previous task atomically before the first provider call.
+        // A crash before any tool result still needs a branch-bound request.
         let original_request = request.chars().take(6_000).collect();
-        Ok(Self {
+        let journal = Self {
             path,
             snapshot: Snapshot {
                 version: VERSION, workspace: workspace.into(), provider, task: task.into(),
-                original_request, progress: None, checks: Vec::new(),
+                git_ref: current, last_edit: None, original_request, progress: None, checks: Vec::new(),
             },
             resumed: false,
-        })
+        };
+        journal.persist()?;
+        Ok(journal)
     }
 
     pub fn resumed(&self) -> bool { self.resumed }
@@ -77,6 +114,7 @@ impl Journal {
     pub fn handoff(&self) -> Option<String> {
         self.resumed.then(|| {
             serde_json::json!({
+                "last_confirmed_edit": self.snapshot.last_edit,
                 "task_id": self.snapshot.task,
                 "original_request": self.snapshot.original_request,
                 "progress": self.snapshot.progress.as_deref().and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok()),
@@ -88,19 +126,28 @@ impl Journal {
         })
     }
 
+    pub fn record_edit(&mut self, path: &str, checks: &CheckResults) -> Result<(), String> {
+        self.snapshot.last_edit = Some(path.chars().take(1024).collect());
+        self.save(None, checks)
+    }
+
     pub fn save(&mut self, progress: Option<&str>, checks: &CheckResults) -> Result<(), String> {
         if let Some(progress) = progress {
             self.snapshot.progress = Some(progress.to_owned());
         }
         self.snapshot.checks = checks.snapshot();
-        if self.snapshot.progress.is_none() && self.snapshot.checks.is_empty() && !self.path.exists() {
-            return Ok(());
-        }
+        self.persist()
+    }
+
+    fn persist(&self) -> Result<(), String> {
         let write = || -> Result<(), Box<dyn std::error::Error>> {
             let directory = self.path.parent().ok_or("Code task journal has no storage directory.")?;
             std::fs::create_dir_all(directory)?;
             let mut file = tempfile::NamedTempFile::new_in(directory)?;
             serde_json::to_writer(&mut file, &self.snapshot)?;
+            if file.as_file().metadata()?.len() > MAX_BYTES as u64 {
+                return Err("Snapshot too large. The previous checkpoint is intact.".into());
+            }
             file.as_file().sync_all()?;
             file.persist(&self.path)?;
             #[cfg(unix)]
@@ -108,5 +155,48 @@ impl Journal {
             Ok(())
         };
         write().map_err(|error| format!("Could not save Code task progress: {error}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_journal_recovers_before_first_result_and_preserves_last_good_checkpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = root.join("task.json");
+        let open = |resume| Journal::open(path.clone(), root, "model".into(), "turn", "check files", resume);
+        drop(open(false).unwrap());
+        let mut restored = open(true).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&restored.handoff().unwrap()).unwrap();
+        assert_eq!(data["original_request"], "check files");
+        assert!(data["last_confirmed_edit"].is_null());
+        assert!(data["recorded_checks"].as_array().unwrap().is_empty());
+        let checks = CheckResults::default();
+        restored.record_edit("actual.rs", &checks).unwrap();
+        assert!(restored.save(Some(&"x".repeat(MAX_BYTES)), &checks).is_err());
+        assert!(open(true).unwrap().handoff().unwrap().contains("actual.rs"));
+    }
+
+    #[test]
+    fn code_journal_keeps_edit_and_refuses_a_different_branch() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let git = |args: &[&str]| assert!(std::process::Command::new("git")
+            .current_dir(root).args(args).status().unwrap().success());
+        git(&["init", "-q", "-b", "first"]);
+        let path = root.join("task.json");
+        let open = |resume| Journal::open(path.clone(), root, "model".into(), "turn", "edit", resume);
+        open(false).unwrap().record_edit("example.rs", &CheckResults::default()).unwrap();
+        git(&["symbolic-ref", "HEAD", "refs/heads/second"]);
+        assert!(!can_resume(&path, root, "model"));
+        assert!(open(true).is_err());
+        git(&["symbolic-ref", "HEAD", "refs/heads/first"]);
+        assert!(open(true).unwrap().handoff().unwrap().contains("example.rs"));
+        std::fs::write(&path, "{").unwrap();
+        assert!(open(true).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
     }
 }

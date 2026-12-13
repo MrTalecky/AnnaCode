@@ -195,6 +195,8 @@ const activityKeys = new WeakMap<object, string>();
 let traceDatabase: Promise<IDBDatabase> | undefined;
 let savedTraceKeys = new Set<string>();
 let saveQueue = Promise.resolve();
+let persistedChats: Chat[] | undefined;
+let persistedBody = '';
 
 function openTraceDatabase() {
   traceDatabase ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -299,6 +301,10 @@ export async function restoreChats(): Promise<{ chats: Chat[]; active: string }>
 
 export function storeChats(chats: Chat[], active: string) {
   const save = saveQueue.then(async () => {
+    if (persistedChats === chats) {
+      localStorage.setItem(key, persistedBody + JSON.stringify(active) + '}');
+      return;
+    }
     const traceStorage: Record<string, string> = {};
     const writes = new Map<string, { key: object; value: TraceEntry['steps'] | (string | undefined)[] }>();
     const snapshot: SavedWorkbench = {
@@ -338,7 +344,11 @@ export function storeChats(chats: Chat[], active: string) {
       await done;
     }
     // Keep the old snapshot readable until every new activity record is durable.
-    localStorage.setItem(key, JSON.stringify(snapshot));
+    // Preserve the single atomic snapshot and reuse its expensive immutable portion on navigation.
+    const body = JSON.stringify({ chats: snapshot.chats, traceStorage }).slice(0, -1) + ',"active":';
+    localStorage.setItem(key, body + JSON.stringify(active) + '}');
+    persistedBody = body;
+    persistedChats = chats;
     for (const [reference, { key }] of writes) {
       activityKeys.set(key, reference);
     }

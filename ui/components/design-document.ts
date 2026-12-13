@@ -121,3 +121,23 @@ export function renderDesign(body: string, rules: Rules) {
     '</style>'
   );
 }
+
+// Reopen the saved artifact independently of the editor DOM and snapshot cache.
+export async function verifySavedRender(file: Artifact, session: string, expected: string) {
+  async function reopen() {
+    const data = await previewArtifact(file);
+    if (data.kind !== 'interactive_app') throw Error('Cannot read the saved interactive app.');
+    if (await pageKey(file, session, data.content) !== expected)
+      throw Error('Saved version changed. Reload the design before checking again.');
+    return data.content;
+  }
+  const html = await designSnapshot(await reopen());
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  template.content.querySelectorAll('script,style,title,noscript,template').forEach(el => el.remove());
+  const text = template.content.textContent?.trim() ?? '';
+  const visuals = template.content.querySelectorAll('img,svg,canvas,input,button').length;
+  if (!text && !visuals) throw Error('The saved app rendered an empty page.');
+  await reopen();
+  return `Fresh render · ${text.length} text characters · ${visuals} visual or control elements`;
+}

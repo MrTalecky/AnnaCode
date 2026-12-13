@@ -775,7 +775,7 @@ fn encode_term(link: &mut String, term: &str) {
     }
 }
 
-fn asks_to_stay_offline(text: &str) -> bool {
+pub(crate) fn asks_to_stay_offline(text: &str) -> bool {
     [
         "без поиска",
         "без интернета",
@@ -826,6 +826,10 @@ pub(crate) fn requested_public_pages(prompt: &str) -> Vec<Url> {
     if !asks_to_read_public_page(prompt) {
         return Vec::new();
     }
+    linked_pages(prompt)
+}
+
+pub(crate) fn linked_pages(prompt: &str) -> Vec<Url> {
     let mut pages = Vec::new();
     for (start, _) in prompt
         .to_ascii_lowercase()

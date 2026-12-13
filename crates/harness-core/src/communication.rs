@@ -98,6 +98,55 @@ pub(crate) fn answer_guidance(prompt: &str, russian: bool) -> Option<AnswerGuida
     None
 }
 
+// The desktop preselects notes. Also protect callers passing raw workspace notes
+// on general how-to requests. Keep writing instructions and other sections intact.
+pub(crate) fn scope_notes(context: &mut String, prompt: &str) {
+    let Some((before, notes)) = context.split_once("My workspace memory notes:\n") else { return };
+    let query = prompt.trim().to_lowercase();
+    if !["как ", "how to ", "how do ", "how can "].iter().any(|prefix| query.starts_with(prefix)) {
+        return;
+    }
+    let words = |value: &str| value.split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+    let query_words = words(&query);
+    let family = |w: &str| matches!(w, "sister" | "brother" | "mother" | "father" | "daughter" | "son")
+        || ["сестр", "брат", "дочер", "сын", "матери", "отец", "отца"].iter().any(|stem| w.starts_with(stem));
+    let health = |w: &str| matches!(w, "surgery" | "diagnosis" | "medication" | "hospital")
+        || ["операци", "диагноз", "лекарств", "больниц"].iter().any(|stem| w.starts_with(stem));
+    let kept = notes.lines().filter(|line| {
+        let terms = words(line);
+        let related = terms.iter().any(|term| term.chars().count() >= 5
+            && query_words.iter().any(|q| q.chars().take(5).eq(term.chars().take(5))));
+        related || ((!terms.iter().any(|w| family(w)) || query_words.iter().any(|w| family(w)))
+            && (!terms.iter().any(|w| health(w)) || query_words.iter().any(|w| health(w))))
+    }).collect::<Vec<_>>().join("\n");
+    *context = if kept.is_empty() { before.trim_end().to_owned() }
+        else { format!("{before}My workspace memory notes:\n{kept}") };
+}
+
+// A single mechanical deletion is lossless. Leave compound edits, ambiguous
+// salutations and standing preference requests to the model.
+pub(crate) fn without_salutation(prompt: &str, previous: &str) -> Option<String> {
+    let normalized = prompt.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let request = normalized.strip_prefix("только для этого письма ").unwrap_or(&normalized);
+    let request = request.strip_suffix(". верни текст").unwrap_or(request);
+    if !matches!(request, "убери приветствие" | "убери приветствие и обращение" |
+        "удали приветствие" | "remove the greeting" | "omit the greeting") {
+        return None;
+    }
+    let (opening, body) = previous.trim().split_once(['!', '.', '\n'])?;
+    let opening = opening.trim().to_lowercase();
+    let greeting = |part: &str| matches!(part.trim(), "здравствуйте" | "привет" | "добрый день" |
+        "доброе утро" | "добрый вечер" | "hi" | "hello" | "good morning");
+    let name = |part: &str| part.trim().split_whitespace().count() == 1
+        && part.trim().chars().all(|c| c.is_alphabetic() || c == '-');
+    if greeting(&opening) || opening.split_once(',').is_some_and(|(a,b)|
+        greeting(a) && name(b) || name(a) && greeting(b)) {
+        return (!body.trim().is_empty()).then(|| body.trim().to_owned());
+    }
+    None
+}
+
 pub(crate) fn correction_guidance(prompt: &str) -> Option<&'static str> {
     let prompt = prompt.to_lowercase();
     let addresses_assistant = prompt.split(|ch: char| !ch.is_alphabetic())
@@ -516,6 +565,10 @@ mod tests {
         assert!(correction_guidance("Ты перепутал день. Встреча в пятницу.").is_some());
         assert!(correction_guidance("В результате ошибка. Пересчитай.").is_some());
         assert!(correction_guidance("Your number was wrong.").is_some());
+        assert_eq!(without_salutation("Убери приветствие", "Олег, привет! Жду к 15:00.").as_deref(), Some("Жду к 15:00."));
+        assert!(without_salutation("Убери приветствие и смени дату", "Привет! В среду.").is_none());
+        assert!(without_salutation("Remove the greeting", "Report ready. Send now.").is_none());
+        assert!(correction_guidance("Do not remove the greeting.").is_none());
         assert!(correction_guidance("Тесты падают с ошибкой. Почини.").is_none());
         assert!(correction_guidance("Только для этой реплики напиши проще.").is_none());
     }
@@ -553,4 +606,12 @@ mod tests {
         );
         assert!(short_condition("Зависит от обстоятельств.").is_none());
     }
+}
+
+
+#[test]
+fn general_advice_scopes_memory_without_losing_preferences() {
+    let mut notes = "Keep it brief.\n\nMy workspace memory notes:\nMy son plays cello.\nKnee surgery in May.\nI like songs.".to_string();
+    scope_notes(&mut notes, "How do I enjoy a walk?");
+    assert_eq!(notes, "Keep it brief.\n\nMy workspace memory notes:\nI like songs.");
 }

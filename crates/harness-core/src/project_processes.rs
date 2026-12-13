@@ -252,10 +252,18 @@ impl ProjectProcesses {
             .create(true)
             .truncate(false)
             .open(directory.join("lock"))?;
-        lock.try_lock().map_err(|error| match error {
-            fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
-            fs::TryLockError::Error(error) => error,
-        })?;
+        // A concurrent fork can retain the previous owner's file descriptor
+        // until exec. Never bypass a live worker or guard's exclusive lease.
+        for attempt in 0..=10 {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if attempt < 10 => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Err(io::ErrorKind::WouldBlock.into()),
+                Err(fs::TryLockError::Error(error)) => return Err(error),
+            }
+        }
         let mut records = BTreeMap::new();
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;

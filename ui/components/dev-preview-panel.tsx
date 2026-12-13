@@ -10,8 +10,8 @@ import { PreviewViewport, previewPickerSecret, previewSizes, type PreviewDevice,
 
 type Feedback = { element: PreviewElement; device: PreviewDevice; tabId: string; revision: number; url: string; png?: string };
 
-export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, sourceRevision, visible = true, canLaunchProfile, canSendFeedback, onSendFeedback, onRunning, onClose, onScreenshot }: {
-  sessionId: string; project: string; projectName: string; panelMenu?: ReactNode; sourceRevision?: string; visible?: boolean; canLaunchProfile: boolean; canSendFeedback: boolean; onSendFeedback: (text: string, image: ChatAttachment) => void;
+export function DevPreviewPanel({ parked, sessionId, project, projectName, panelMenu, sourceRevision, visible = true, canLaunchProfile, canSendFeedback, onSendFeedback, onRunning, onClose, onScreenshot }: {
+  parked?: boolean; sessionId: string; project: string; projectName: string; panelMenu?: ReactNode; sourceRevision?: string; visible?: boolean; canLaunchProfile: boolean; canSendFeedback: boolean; onSendFeedback: (text: string, image: ChatAttachment) => void;
   onRunning?: (running: boolean) => void;
   onClose: () => void; onScreenshot: (file: Artifact) => void;
 }) {
@@ -148,6 +148,7 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
   }
 
   useEffect(() => {
+    if (parked) return;
     let current = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -162,7 +163,7 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
     }
     void refresh();
     return () => { current = false; clearTimeout(timer); };
-  }, [sessionId]);
+  }, [sessionId, parked]);
 
   const phase = status?.phase;
   const hasStatus = status !== undefined;
@@ -223,7 +224,7 @@ export function DevPreviewPanel({ sessionId, project, projectName, panelMenu, so
     resetTabControls();
     navigation.select(id);
   }}>
-  <aside id="workspace-live-preview" hidden={!visible} className="changes-panel live-preview tab-reveal" aria-label="Live preview pane">
+  <aside id={parked ? undefined : "workspace-live-preview"} hidden={!visible} className="changes-panel live-preview tab-reveal" aria-label="Live preview pane">
     <header className="live-preview-tabbar" title={project}>
       <span className="live-preview-dot" data-phase={status?.phase} title={status?.phase ?? 'Local'} aria-hidden="true" />
       {running ? <>

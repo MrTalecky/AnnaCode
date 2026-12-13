@@ -175,6 +175,7 @@ try {
           }))}]};
           if(command==='list_artifacts')return window.fixtureArtifacts ?? {files:[],errors:[]};
           if(command==='branch_code_session') { window.branchedCode = args; return; }
+          if(command==='preview_artifact' && window.rejectRead && args.path==='offline-tally.webapp.html')throw Error('Saved file unreadable');
           if(command==='preview_artifact' && window.rebuilt && args.path==='offline-tally.webapp.html')return {kind:'interactive_app',content:'<script>/* rebuilt */</script>'};
           if(command==='preview_artifact' && args.path==='offline-tally.webapp.html')
             return {kind:'interactive_app',content:'<!-- annacode-web-source:'+btoa('export default function App() { return <button>Count</button> }')+' -->\n'+' '.repeat(120000)+'<button>Count</button>'};
@@ -226,7 +227,7 @@ try {
           }
           if(command==='detached_workspace')return JSON.parse(localStorage.getItem('test/dock-session'));
           if(command==='dock_workspace'){localStorage.setItem('test/dock-return',String(Date.now()));return;}
-          if(command==='dev_preview_status')return {url:origin+'/fixture-preview.html',phase:'running',logs:'Preview started in the session worktree.',error:null,report:window.previewReport??null};
+          if(command==='dev_preview_status')return {url:origin+'/fixture-preview.html'+(args.sessionId==='b'.repeat(32)?'?right':''),phase:'running',logs:'Preview started in the session worktree.',error:null,report:window.previewReport??null};
           if(command==='dev_preview_profile')return null;
           if(command==='check_dev_preview'){
             window.previewCheckedPath=args.path;
@@ -240,7 +241,7 @@ try {
               return '/tmp/branch-worktree';
             }
             if (command === 'worktree_diff') return {workspace:worktree ?? '/tmp/example',base:'123abcd',
-              branch:worktree ? 'codex/session-'+worktreeChatId : 'main',status:'',patch:''};
+              target:'main',merged:worktree ? !!window.merged : null,branch:worktree ? 'codex/session-'+worktreeChatId : 'main',status:'',patch:''};
             if (command === 'run_turn') {
               window.branchTurns = (window.branchTurns ?? 0) + 1;
               if (!worktree) throw new Error('The task reached the runner before the worktree existed');
@@ -250,7 +251,7 @@ try {
               return {status:'saved',question:null,prepared:false,paused:false};
             }
           }
-          if(command==='worktree_diff')return {workspace:'/tmp/worktree', base:'123abcd',status:' M src/main.ts',patch:'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -8 +8,2 @@\n-const old = 1;\n+const value = 2;\n+return value;\n@@ -15,0 +17 @@\n+return;\n'};
+          if(command==='worktree_diff')return {workspace:'/tmp/worktree', base:args.sessionId==='b'.repeat(32)?'456beef':'123abcd',status:' M src/main.ts',patch:'diff --git a/src/main.ts b/src/main.ts\n--- a/src/main.ts\n+++ b/src/main.ts\n@@ -8 +8,2 @@\n-const old = 1;\n+const value = 2;\n+return value;\n@@ -15,0 +17 @@\n+return;\n'};
           if(command==='live_browser_surface'){
             if(args.surface) window.browserFrame=args.surface.frame;
             return null;
@@ -396,6 +397,7 @@ try {
             }
             if ([ 'e'.repeat(32), 'f'.repeat(32) ].includes(args.sessionId)) {
               const {sessionId,request,connection,events}=args;
+              events.onmessage({type:'context_usage',estimated:sessionId.startsWith('e')?250:750,limit:1000});
               window.splitRequests ??= [];
               window.splitRequests.push({sessionId,prompt:request.prompt,model:connection.model,background:request.background});
               events.onmessage({type:'response_started'});
@@ -486,13 +488,35 @@ try {
           if(command==='browse_project' && args.path==='src/data.json')return {kind:'file',working_path:'/tmp/worktree',text:'{"price":42}'};
           if(command==='browse_project' && args.path==='src/report.md')return {kind:'file',working_path:'/tmp/worktree',text:'---\nname: sample\n---\n# Report\n\n| A | B |\n|---|---|\n| 1 | 2 |'};
           if(command==='browse_project') return args.path==='src/README.md' ? {kind:'file',working_path:'/tmp/worktree',text:window.documentText??'# Welcome'} : args.path==='src/main.ts' ? {kind:'file',working_path:'/tmp/worktree',text:window.codeText??'const result = 42;\r\n'} : {kind:'folder',entries:args.path ? [['Dockerfile.dev',false],['main.ts',false],['README.md',false],['data.json',false],['report.md',false],['report.html',false],['report.pdf',false],['very-long-source-file-name-that-should-stay-on-a-single-line.ts',false]] : [['src',true]]};
-          if(command==='start_console') { window.shellStarts=(window.shellStarts||0)+1; return; }
+          if(command==='start_console') { (window.shellOwners ??= []).push(args.sessionId); window.shellStarts=(window.shellStarts||0)+1; return; }
           if(command==='close_console') { window.shellCloses=(window.shellCloses||0)+1; return; }
           if(command==='resize_console') { window.shellRows=args.rows; return; }
           throw Error('Unexpected '+command);
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_SWITCH_QA) {
+        await page.evaluate(() => {
+          const saved=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+          const chats=Array.from({length:40},(_,i)=>({...saved.chats[0],id:'perf-'+i,title:'Bench '+i,mode:'chat',folder:null,worktree:undefined,updatedAt:Date.now()-i,
+            entries:Array.from({length:80},(_,j)=>({id:i+'-'+j,kind:j%2?'agent-message':'user',text:'Turn '+i+' '+j+' **summary** '+('A detailed reply. '.repeat(24))}))}));
+          sessionStorage.setItem('fixture/workbench-restore',JSON.stringify({active:chats[0].id,chats}));
+        });
+        await page.reload();
+        await page.locator('.sidebar').getByText('Bench 1',{exact:true}).first().waitFor();
+        const times=[];
+        for(let i=0;i<10;i++){
+          const n=1-i%2;
+          const row=page.locator('.sidebar').getByText('Bench '+n,{exact:true}).first();
+          await row.evaluate(el=>{window.start=performance.now();el.click()});
+          await page.locator('.transcript').getByText('Turn '+n+' 79 ',{exact:false}).first().waitFor({state:'attached'});
+          times.push(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-window.start))))));
+        }
+        await page.locator('.transcript').getByText('Turn 0 0 ',{exact:false}).first().waitFor({state:'attached'});
+        assert.ok(await page.locator('.transcript').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight < 4));
+        console.log(engine,times);
+        continue;
+      }
       if (process.env.ANNACODE_WORKTREE_QA === '1') {
         await page.evaluate(id => {
           const key = 'agent-harness/workbench/v1';
@@ -525,6 +549,11 @@ try {
         await page.reload();
         await branch.waitFor();
         assert.equal(await choice.count(),0);
+        await composer.getByText('Open',{exact:true}).waitFor();
+        await page.evaluate(()=>{window.merged=true});
+        await branch.click();
+        await composer.getByText('Merged',{exact:true}).waitFor();
+        await page.getByText('No Git changes.',{exact:true}).waitFor();
         console.log(engine+' worktree checkbox, error recovery, launch order and branch persistence passed');
         continue;
       }
@@ -814,6 +843,10 @@ try {
         await click('Send');
         const appFrame=page.frameLocator('iframe[title="Design canvas"]');
         await appFrame.getByText('Rendered app').waitFor();
+        await click('Verify render');
+        const verdict=page.locator('.ds-verification summary');
+        await verdict.filter({hasText:'Render checked'}).waitFor();
+        const original=await verdict.textContent();
         assert.equal(await appFrame.locator('script').count(),0);
         await page.locator('.ds-hit').click({position:{x:50,y:38}});
         await page.getByLabel('Element text').fill('New heading');
@@ -826,6 +859,16 @@ try {
         await appFrame.getByText('New heading').waitFor();
         await click('Send');
         await appFrame.getByText('Rebuilt heading').waitFor();
+        await verdict.filter({hasText:'Outdated'}).waitFor();
+        await click('Verify render');
+        await verdict.filter({hasText:'Render checked'}).waitFor();
+        assert.notEqual(await verdict.textContent(),original);
+        await page.evaluate(()=>{window.rejectRead=true});
+        await click('Verify render');
+        await verdict.filter({hasText:'Check failed'}).click();
+        await page.getByText(/Saved file unreadable/).waitFor();
+        await verdict.click();
+        await page.evaluate(()=>{window.rejectRead=false});
         assert.equal(await page.evaluate(()=>window.rebuilt.design),true);
         assert.equal(await page.getByText('Add edits to chat').count(),0);
         await page.locator('.chat-row[data-current] .chat-more').click();
@@ -960,12 +1003,20 @@ try {
           const secondary = {...primary,id:'b'.repeat(32),title:'Compare the release candidate',entries:[],prompt:''};
           saved.chats = [primary,secondary];
           localStorage.setItem(key,JSON.stringify(saved));
-          localStorage.setItem('annacode/open-session-split',JSON.stringify({primary:primary.id,secondary:secondary.id}));
+          localStorage.removeItem('annacode/open-session-split');
+          localStorage.setItem('agent-harness/sidebar-hidden','false');
           localStorage.setItem('annacode/open-project-panes',JSON.stringify({chatId:primary.id,panes:['files','git','terminal']}));
         });
         for (const theme of ['light','dark']) {
           await page.evaluate(theme => localStorage.setItem('agent-harness/theme',theme),theme);
           await page.reload();
+          await page.setViewportSize({width:1440,height:900});
+          if (theme === 'light') {
+            const row = page.locator('.chat-item[data-code-drag="'+ 'b'.repeat(32)+'"]');
+            await row.waitFor({timeout:5000});
+            await row.dragTo(page.locator('.workspace-dock'),{targetPosition:{x:320,y:220},timeout:5000});
+            await page.locator('.session-layout[data-split]').waitFor({timeout:5000});
+          }
           const divider = page.getByRole('separator',{name:'Resize Code sessions'});
           const dock = page.locator('.workspace-dock');
           const sessions = page.getByRole('main',{name:'Code Split-screen'});
@@ -978,16 +1029,46 @@ try {
               const switcher = dock.getByRole('navigation',{name:'Workspace panes'});
               for (const [label,pane] of [['Files','files'],['Terminal','terminal'],['Changes','git']]) {
                 await switcher.getByRole('button',{name:label,exact:true}).click();
-                assert.equal(await dock.locator(`[data-dock-pane=${pane}]`).isVisible(),true);
+                assert.equal(await dock.locator(`[data-dock-pane=${pane}]:visible`).isVisible(),true);
                 assert.equal(await dock.locator('.dock-tile:visible').count(),1);
               }
             } else {
               await dock.getByRole('button',{name:'Move Terminal'}).waitFor();
               assert.equal(await dock.locator('.dock-tile:visible').count(),3);
+              const left = sessions.locator('[data-slot=primary]');
+              const right = sessions.locator('[data-slot=secondary]');
+              await right.locator('.split-session-title').click();
+              await dock.locator('.git-context:visible').getByText('456beef',{exact:true}).waitFor();
+              const search = dock.getByRole('searchbox',{name:'Filter project files'});
+              await search.fill('right-only');
+              await left.getByRole('textbox',{name:'Task',exact:true}).focus();
+              await dock.locator('.git-context:visible').getByText('123abcd',{exact:true}).waitFor();
+              assert.equal(await search.inputValue(),'');
+              await right.locator('.split-session-title').click();
+              assert.equal(await search.inputValue(),'right-only');
+              await search.fill('');
+              const previewButton = page.getByRole('button',{name:'Toggle preview',exact:true});
+              await previewButton.click();
+              const address = dock.getByRole('textbox',{name:'Preview address'});
+              await address.waitFor();
+              assert.match(await address.inputValue(),/right/);
+              await address.fill('right draft');
+              await left.locator('.split-session-title').click();
+              await address.waitFor();
+              assert.doesNotMatch(await address.inputValue(),/right/);
+              await right.locator('.split-session-title').click();
+              assert.equal(await address.inputValue(),'right draft');
+              await previewButton.click();
+              await address.waitFor({state:'hidden'});
+              assert.deepEqual((await page.evaluate(()=>window.shellOwners)).sort(),
+                [await left.getAttribute('data-session-pane'),await right.getAttribute('data-session-pane')].sort());
             }
             const [chatBox,dockBox] = await Promise.all([sessions.boundingBox(),dock.boundingBox()]);
+            await sessions.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished.catch(()=>{}))));
+            const [left,right] = await sessions.locator('.session-slot').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect()));
             assert.ok(width === 740 ? chatBox.y + chatBox.height <= dockBox.y + 1
-              : chatBox.x + chatBox.width <= dockBox.x + 1, 'dock must not cover conversations');
+              : left.right <= dockBox.x + 1 && right.left >= dockBox.x + dockBox.width - 1, 'dock must not cover conversations');
+            assert.equal(await sessions.locator('.context-meter').count(),2);
             const fields = await sessions.getByRole('textbox',{name:'Task',exact:true}).all();
             assert.equal(fields.length,2);
             for (const field of fields) {
@@ -2370,9 +2451,10 @@ try {
         const chat = state.chats.find(chat => chat.id === state.active);
         chat.mode = 'code';
         chat.entries.findLast(entry => entry.kind === 'trace').outcome = 'running';
-        localStorage.setItem(key, JSON.stringify(state));
+        sessionStorage.setItem('fixture/workbench-restore', JSON.stringify(state));
       });
       await page.reload();
+      await page.locator('.turn-resume-actions').getByText(/Last successful step/).last().waitFor();
       await continueTurn.click();
       await page.getByText('Resumed from the saved evidence.',{exact:true}).waitFor();
       await continueTurn.waitFor({state:'hidden'});
@@ -2445,6 +2527,7 @@ try {
       assert.equal(await animatedInput.inputValue(), 'Live dictated words continue here');
       await motionPage.close();
 
+      await page.getByRole('group',{name:'Workspace mode'}).getByRole('button',{name:'Chat mode',exact:true}).click();
       await nav.getByRole('button',{name:'Projects',exact:true}).click();
       const main=page.getByRole('main');
       await main.getByRole('heading',{name:'Projects',exact:true}).waitFor();
@@ -2555,6 +2638,8 @@ try {
       await alpha.getByRole('button',{name:'Send',exact:true}).click();
       await beta.getByRole('button',{name:'Send',exact:true}).click();
       await beta.getByText('Review Beta operation').waitFor();
+      assert.match(await alpha.locator('.context-meter').getAttribute('title'),/25%/);
+      assert.match(await beta.locator('.context-meter').getAttribute('title'),/75%/);
       assert.equal(await alpha.getByText('Review Beta operation').count(),0);
       await beta.getByRole('button',{name:/Allow once/}).click();
       assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:'f'.repeat(32),id:77,allow:true,forSession:false});

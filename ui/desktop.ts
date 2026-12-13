@@ -170,6 +170,7 @@ export type AgentEvent =
   | ({ type: 'budget_paused' } & BudgetPause)
   | { type: 'chat_card'; card: ChatCard; caption?: VisualCaption }
   | { type: 'response_started' }
+  | { type: 'context_usage'; estimated: number; limit: number }
   | { type: 'turn_usage'; output_tokens: number }
   | { type: 'output_selected'; output: OutputChoice }
   | { type: 'input_steered'; id: string }
@@ -209,7 +210,7 @@ export type WebSearchAttempt = { provider: string; status: ToolStatus; detail: s
 export type ConnectorSuggestion = { id: string; label: string; operation: 'search' | 'read' | 'write'; purpose?: string };
 
 export type Permission = { id: number; title: string; details: string };
-export type WorktreeDiff = { workspace: string; base: string | null; branch?: string | null; status: string; patch: string };
+export type WorktreeDiff = { summary?: boolean; workspace: string; base: string | null; branch?: string | null; target?: string | null; merged?: boolean | null; status: string; patch: string };
 export type DiffSource = { first_line: number; lines: string[] };
 export type WorktreeReview = { base: string; files: string[]; patch: string; applied_files: string[] };
 export type CloudProvider = 'openai' | 'anthropic';
@@ -273,8 +274,8 @@ export function openWorkspace(sessionId: string) {
   return invoke<string | null>('open_workspace', { sessionId });
 }
 
-export function worktreeDiff(sessionId: string) {
-  return invoke<WorktreeDiff>('worktree_diff', { sessionId });
+export function worktreeDiff(sessionId: string, summary = false) {
+  return invoke<WorktreeDiff>('worktree_diff', { sessionId, summary });
 }
 
 export function readDiffSource(sessionId: string, anchor: DiffLineAnchor) {

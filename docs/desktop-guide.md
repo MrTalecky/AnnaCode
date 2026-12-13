@@ -44,7 +44,11 @@ Deleting a conversation removes its messages and draft. Its project and generate
 
 ## Split-screen in Code
 
-Open **Workspace panels → Split-screen…** and choose a second Code session. It can belong to another project. Each pane has its own conversation and composer. Drag the divider to resize the panes. Use the controls in the second session’s header to swap or close the split.
+On wide windows (1180 px and up), an open workspace panel sits between both sessions and follows the active session. Click either conversation or focus its composer with the keyboard. The highlighted header and the panel title identify the active session. The panel layout is shared, while file filters, project terminals and preview addresses stay with their respective sessions. Switching sessions resets a subagent comparison to the project diff. Dropping another session replaces the right pane. At narrow widths the sessions can stack vertically.
+
+In Code, the ring beside the model shows the estimated size of the last model request relative to its context window. Hover to see the estimate and limit. An empty ring before the first measurement means the estimate is unavailable. Unsent drafts are excluded.
+
+Drag another Code session from the sidebar onto the highlighted right edge, or open **Workspace panels → Split-screen…** and choose a second Code session. It can belong to another project. Each pane has its own conversation and composer. Drag the divider to resize the panes. Use the controls in the second session’s header to swap or close the split.
 
 ## Browser on macOS
 
@@ -115,7 +119,7 @@ The selected model summarizes the earlier goal, decisions, tool findings and unf
 
 ## Model budgets
 
-Put `/budget 8` on the first line of a task to allow up to eight model requests. Put the task on the next line. Use `/budget 8 120s` to also set a 120-second window for starting model requests. Supported values are 1–96 requests and 1–86400 seconds.
+Put `/budget 8` on the first line of a task to allow up to eight model requests. Put the task on the next line. Use `/budget 8 120s` to also set a 120-second window for starting model requests. Use a positive whole number of requests and 1–86400 seconds. Without a budget, work can continue past 96 requests. Repeated identical batches with unchanged results can pause a turn. Stop cancels active work. Long runs may incur additional provider charges.
 
 The budget covers the main agent, subagents, independent review and context summaries within the same turn. When time runs out, requests and tool work already underway can finish. At a budget pause, conversation history retains the task and recorded tool results. Continue with a new message and add a new budget if needed.
 
@@ -151,7 +155,7 @@ Desktop includes assembly guides for XLSX and PPTX and an outline guide for new 
 
 The package can declare MCP servers in `.mcp.json` or the manifest's `mcpServers` entry. Supported transports are stdio and Streamable HTTP. AnnaCode shows the destination when it requests permission to connect, then shows the tool and arguments before a call. Connections last for the turn. Disabling a package closes its active extension connections and removes its skills and servers from future turns. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [Claude Code manifest](https://code.claude.com/docs/en/plugins/manifest-reference)
 
-In Code, attach the root of a Git repository with at least one commit. Before the first request, check **Use Git worktree** above the composer. Sending creates a separate checkout and a local session branch from the project’s committed HEAD. The branch name appears above the composer. Worktree creation errors leave the draft available for retry. The toolbar also offers **Create Git worktree** to prepare the checkout before sending. Existing sessions with detached HEAD show the current commit. Local uncommitted changes stay in the original folder. Changes and previews use the session checkout, while project memory is shared.
+In Code, attach the root of a Git repository with at least one commit. Before the first request, check **Use Git worktree** above the composer. Sending creates a separate checkout and a local session branch from the project’s committed HEAD. Click the branch above the composer to view local changes. For new worktrees, purple **Open** means the session is at the starting commit or its tip is outside the original local branch. Green **Merged** means the tip changed since creation and is reachable from that branch. These indicators describe committed history only. Uncommitted edits can still exist, and squash merges may appear open. Refresh Git changes after an external merge. A neutral branch has no confirmed comparison target. Worktree creation errors leave the draft available for retry. The toolbar also offers **Create Git worktree** to prepare the checkout before sending. Existing sessions with detached HEAD show the current commit. Local uncommitted changes stay in the original folder. Changes and previews use the session checkout, while project memory is shared.
 
 To set a Code session aside, choose **Archive session** from its menu. Open **Archived sessions** in the Code sidebar to read it or choose **Restore session** to continue. The Git worktree, staged and unstaged changes, and untracked files stay on disk. Any queued messages stay paused until you resume them.
 
@@ -169,7 +173,7 @@ Read evidence.txt and report its exact contents.
 
 Import and enable the package, attach a project, and expand **Plugins → demo-review**. Choose **Use agent**, then send the task in the composer. The agent uses the current model, its definition, and the task. Its file access is read-only within the current workspace. Use `tools: []` for text-only tasks. The trace shows the run and its report. Clear the agent chip to return to the usual assistant.
 
-Built-in Explorers investigate with read-only tools, including in Plan mode. In Build mode, attach a Git repository root with a commit and ask the model to delegate independent edits in one batch. Each Editor starts from the same committed HEAD in a separate temporary worktree and can modify existing text files. Consecutive delegation calls run concurrently, up to three subagents per turn. The trace shows each job and its report as it arrives. The parent receives the results in call order once the batch finishes.
+Built-in Explorers investigate with read-only tools, including in Plan mode. In Build mode, attach a Git repository root with a commit and ask the model to delegate independent edits in one batch. Each Editor starts from the same committed HEAD in a separate temporary worktree and can modify existing text files. Consecutive delegation calls run concurrently, without a fixed per-turn count. Subagents can make multiple requests and tool calls until they finish, encounter a repeated loop, or reach a shared user budget. Each compacts its own context. The trace shows each job and its report as it arrives. The parent receives the results in call order once the batch finishes.
 
 Open **Review patch** in a subagent trace or choose its patch from **Changes** in the top toolbar. The right panel shows the Git diff and the files you can apply. Acceptance writes the selected files' changes to the project working tree. Git rejects the entire selection if any patch conflicts. Staged changes stay staged. The app saves the review in the conversation and removes the temporary checkout after the subagent exits. Changes outside committed HEAD stay in the original working tree.
 
@@ -250,3 +254,9 @@ In **Settings → Experiments**, inspect the demonstration or a previous run. Th
 5. Only a new candidate from the latest run that matches every expected answer is eligible. Review it carefully before applying. It affects future requests in this Code chat for its current workspace. **Restore previous** restores a prior instruction. **Use default instruction** clears the override and its rollback history. Deleting the chat clears its override.
 
 Reports and logs are stored under the app data directory in `optimization/runs`. They can include synthetic prompts, anonymous categories and model responses. Removing a chat does not delete these independent reports.
+
+### Verify a saved interactive design
+
+In the Design editor, select **Verify render** for a saved interactive app. AnnaCode opens the file again, compares its SHA-256 with the editor version, renders it in a fresh macOS webview and checks the file again. Expand the result to see the revision, time, hash and render evidence. This checks that the saved page renders content. It cannot confirm visual quality or button behavior.
+
+Pending edits mark the previous result **Outdated**. Send edits to chat and wait for the updated app before running another check. If the file changed on disk, expand the failed check and select **Reload saved file**. Each design keeps its last 40 checks locally.

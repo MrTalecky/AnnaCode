@@ -15,8 +15,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './arc/tabs/tabs';
 export type ProjectPane = "git" | "files" | "terminal";
 export type ReviewChoice = { id: string; title: string };
 
-export function ChangesPanel({ panes, preview, sideChat, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, initialFile, fileRequest, onFileRequest, onDetach, onDock, onSelect, onClose, onCloseTerminal, onCloseSideChat, onRefresh }: {
-  panes?: ProjectPane[]; preview?: ReactNode; sideChat?: ReactNode; project: string; workspace: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
+export function ChangesPanel({ hidden, ownerName, panes, preview, sideChat, project, workspace, consoleAvailable, sessionId, selection, choices, state, discussion, initialFile, fileRequest, onFileRequest, onDetach, onDock, onSelect, onClose, onCloseTerminal, onCloseSideChat, onRefresh }: {
+  hidden?: boolean; ownerName?: string; panes?: ProjectPane[]; preview?: ReactNode; sideChat?: ReactNode; project: string; workspace: string; consoleAvailable: boolean; sessionId: string; selection: string; choices: ReviewChoice[]; state: LiveChat;
   discussion?: DiffDiscussion; initialFile?: string; fileRequest?: { path: string; range?: SourceRange }; onFileRequest?: (request: { path: string }) => void;
   onDetach?: () => void; onDock?: () => void;
   onCloseTerminal?: () => void; onCloseSideChat?: () => void;
@@ -50,7 +50,7 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
   useEffect(() => { setTab("changes"); }, [selection]);
   const [terminalSession, setTerminalSession] = useState<string>();
   const close = useRef<HTMLButtonElement>(null);
-  useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (!ownerName) close.current?.focus({ preventScroll: true }); }, []);
 
   const files = (panes ? panes.includes("files") : tab === "files") &&
     <ProjectFiles select={openFile} key={JSON.stringify([sessionId, workspace])} sessionId={sessionId} project={project} workspace={workspace} selected={path}/>;
@@ -82,7 +82,7 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
         {state.diffError ? <p className="activity-error" role="alert">{state.diffError}</p>
           : state.diff?.status ? <DiffTabs patch={state.diff.patch} diff={state.diff} files={<pre className="patch">{state.diff.status}</pre>}
             onAdd={discussion?.readOnly ? undefined : discussion?.onAdd} />
-          : <p className="subtle" role="status">{state.diff ? 'No Git changes.' : 'Loading project changes…'}</p>}
+          : <p className="subtle" role="status">{state.diff && !state.diff.summary ? 'No Git changes.' : 'Loading project changes…'}</p>}
       </div>
 
     </>}
@@ -104,10 +104,10 @@ export function ChangesPanel({ panes, preview, sideChat, project, workspace, con
     {discussion && <LineComments sessionId={sessionId} discussion={{...discussion, comments: discussion.comments.filter(comment =>
       comment.anchor.workspace === workspace && comment.anchor.path === path && !comment.anchor.base)}}/>}
   </aside>;
-  return <aside id="workspace-changes" className="changes-panel" aria-label="Changes">
+  return <aside hidden={hidden} id={hidden ? undefined : "workspace-changes"} className="changes-panel" aria-label="Changes">
     {(onDock || !panes || panes.length > 0) && <header className="changes-heading">
       <GitCompareArrows size={16} aria-hidden="true"/>
-      <h2>{panes ? 'Workspace' : 'Changes'}</h2>
+      <h2 title={ownerName}>{ownerName || (panes ? 'Workspace' : 'Changes')}</h2>
       {onDetach && <Button variant="ghost" size="sm" aria-label="Detach workspace" title="Open workspace in a separate window" onClick={onDetach}>
         <PictureInPicture2 size={16} aria-hidden="true"/>
       </Button>}

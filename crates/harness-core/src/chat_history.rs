@@ -19,7 +19,11 @@ pub(crate) fn requires_original(prompt: &str) -> bool {
         "проверь исходное сообщение",
         "что мы решили",
         "что я утвердил",
-        "я утвердил ли",
+        "утвердил ли я",
+        "какую дату утвердили",
+        "что согласовали",
+        "что мы согласовали",
+        "what was agreed",
     ]
     .iter()
     .any(|phrase| prompt.contains(phrase))
@@ -109,6 +113,36 @@ pub(crate) fn read_only_hit(result: &str, id: &str) -> Option<ToolCall> {
     })
 }
 
+// Only author-labelled originals can establish who made a proposal.
+pub(crate) fn deferred_proposal(result: &str, russian: bool) -> Option<String> {
+    let data: serde_json::Value = serde_json::from_str(result).ok()?;
+    let [first, second] = data["matches"].as_array()?.as_slice() else { return None };
+    let proposal = &first["message"];
+    let response = &second["message"];
+    if proposal["author"] != "assistant" || response["author"] != "user"
+        || proposal["chat_id"] != response["chat_id"] || !data["next_offset"].is_null() {
+        return None;
+    }
+    let text = proposal["text"].as_str()?;
+    let answer = response["text"].as_str()?;
+    let lower = answer.to_lowercase();
+    if text.len() > 500 || answer.len() > 500
+        || !["i propose ", "i suggest ", "предлагаю "].iter().any(|cue| text.to_lowercase().starts_with(cue))
+        || !(lower.contains("discuss") && lower.contains("later") || lower.contains("обсудим") && lower.contains("позже"))
+        || ["approved", "confirm", "утвержд", "подтвержд"].iter().any(|cue| lower.contains(cue)) {
+        return None;
+    }
+    let link = second["link"].as_str()?;
+    // The excerpts are untrusted text, never live Markdown.
+    let quote = |value: &str| value.replace(['\n', '\r'], " ").replace('\\', "\\\\").replace('[', "\\[").replace('<', "&lt;").replace('`', "\\`");
+    let (text, answer) = (quote(text), quote(answer));
+    Some(if russian {
+        format!("Предложение ассистента — «{text}». [Ваш ответ]({link}) — «{answer}». В этом фрагменте нет явного подтверждения детали.")
+    } else {
+        format!("The assistant proposed “{text}” [Your reply]({link}) was “{answer}” This exchange contains no explicit approval of the detail.")
+    })
+}
+
 pub(crate) fn reports_cut_off_detail(text: &str) -> bool {
     let text = text.to_lowercase();
     [
@@ -118,6 +152,10 @@ pub(crate) fn reports_cut_off_detail(text: &str) -> bool {
         "limit is cut off",
         "value was cut off",
         "value is truncated",
+        "the text ends at",
+        "the message ends at",
+        "текст обрывается",
+        "сообщение обрывается",
         "число обрывается",
         "значение обрывается",
         "значение обрезано",
@@ -388,6 +426,18 @@ fn search_chat_id(value: &str) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::{Event, Permission};
+
+    #[test]
+    fn original_authors_and_incomplete_pages() {
+        let original = |author| json!({"matches":[
+            {"message":{"author":"assistant","text":"I suggest June."}},
+            {"link":"chat-history://a/b","message":{"author":author,"text":"Discuss later."}}
+        ]}).to_string();
+        assert!(deferred_proposal(&original("user"), false).is_some());
+        assert!(deferred_proposal(&original("assistant"), false).is_none());
+        assert!(reports_cut_off_detail("The message ends at the amount."));
+        assert!(!reports_cut_off_detail("The amount is 30."));
+    }
 
     struct LocalHistory;
 

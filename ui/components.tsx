@@ -111,7 +111,9 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
       setRenaming(false);
     }} /> : <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
-        <button className="chat-item" type="button" aria-current={selected ? 'page' : undefined} title={chat.title} onClick={onSelect}>
+        <button data-code-drag={chat.mode === 'code' && !chat.archived ? chat.id : undefined}
+          draggable={chat.mode === 'code' && !chat.archived && !selected}
+          className="chat-item" type="button" aria-current={selected ? 'page' : undefined} title={chat.title} onClick={onSelect}>
           <span className="session-dot" data-state={dot} title={activity} role={activity ? 'img' : undefined}
             aria-label={activity} aria-hidden={activity ? undefined : true} />
           <span className="chat-item-text"><strong>{chat.title}</strong></span>
@@ -571,7 +573,7 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
   if (entry.kind === 'agent-message') {
     return <article data-message-id={entry.id} tabIndex={-1} className="message agent" aria-label="Agent update">
       <HistorySourceDetails source={historySource} />
-      <MarkdownReply text={entry.text} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} />
+      <MarkdownReply message={entry} text={entry.text} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} />
     </article>;
   }
   if (entry.kind === 'artifact' || entry.kind === 'browser-page' || entry.kind === 'external-action' || entry.kind === 'workspace-switch') return null;
@@ -606,7 +608,7 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
   return <article data-message-id={entry.id} tabIndex={-1} className={'message ' + entry.kind} aria-label={entry.kind === 'user' ? 'You' : 'Agent'}>
     {entry.kind === 'agent' ? <>
       <HistorySourceDetails source={historySource} />
-      <MarkdownReply text={entry.text} streaming={streaming} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
+      <MarkdownReply message={entry} text={entry.text} streaming={streaming} onHistoryLink={onHistoryLink} onProjectLink={onProjectLink} artifactDelivery={entry.artifactDelivery} artifactCards={artifactCards} />
       {replyActions && <ReplyActions onSideQuestion={onSideQuestion} text={entry.text} onRepeat={onRepeat} />}
     </> : <>
       <div className="user-message-body">
@@ -619,9 +621,9 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
           {entry.output && <ChatContextChip kind={entry.output} />}
         </div>}
         {entry.text && (design && (entry.text.length>480 || entry.text.split('\n').length>8) ?
-          <><div className="ds-brief" data-expanded={expanded}><MarkdownReply text={entry.text} user onProjectLink={onProjectLink}/></div>
+          <><div className="ds-brief" data-expanded={expanded}><MarkdownReply message={entry} text={entry.text} user onProjectLink={onProjectLink}/></div>
           <button className="ds-expand" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Show less':'Show more'}</button></>
-          : <MarkdownReply text={entry.text} user onProjectLink={onProjectLink} />)}
+          : <MarkdownReply message={entry} text={entry.text} user onProjectLink={onProjectLink} />)}
       </div>
       {(hasTime || entry.text.trim()) && <div className="reply-actions message-actions" role="group" aria-label="Message actions">
         {hasTime && <time dateTime={messageTime.toISOString()} title={messageTime.toLocaleString()}>

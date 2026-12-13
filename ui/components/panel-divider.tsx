@@ -45,6 +45,12 @@ export function PanelDivider({ side }: { side: keyof typeof panels }) {
   }
   function sizeAt(element: HTMLElement, x: number) {
     const container = element.parentElement!.getBoundingClientRect();
+    if (side === 'right' && element.parentElement?.dataset.middle && getComputedStyle(element).position === 'relative') {
+      const dock = element.parentElement.querySelector(':scope > .workspace-dock')!.getBoundingClientRect();
+      const session = element.parentElement.querySelector(':scope > .session-layout')!.getBoundingClientRect();
+      const share = (session.right - dock.right) / (session.width - dock.width);
+      return dock.width + (x - center(element)) / Math.max(.3, share);
+    }
     return side === 'right' ? container.right - x : x - container.left;
   }
   function center(element: HTMLElement) {

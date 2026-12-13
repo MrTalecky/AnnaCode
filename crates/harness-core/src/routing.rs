@@ -330,6 +330,9 @@ pub(crate) struct RouteRuntime {
     browser_pins: HashMap<(String, Operation), (String, Source)>,
     pending_public_access: BTreeMap<String, &'static str>,
     pending_mcp_discovery: BTreeMap<String, String>,
+    issue_reader: Option<(String, String, String, String)>,
+    issue_attempted: bool,
+    pub(crate) issues: crate::issue_evidence::Issues,
     pub(crate) lookup_attempted: bool,
     pub(crate) built_in_public_attempted: bool,
     pub(crate) empty_public_search: bool,
@@ -397,6 +400,9 @@ impl RouteRuntime {
             browser_pins: HashMap::new(),
             pending_public_access: BTreeMap::new(),
             pending_mcp_discovery: BTreeMap::new(),
+            issue_reader: None,
+            issue_attempted: false,
+            issues: Default::default(),
             lookup_attempted: false,
             built_in_public_attempted: false,
             empty_public_search: false,
@@ -590,6 +596,12 @@ impl RouteRuntime {
                 decision: decision(&request, None, RouteAccess::PermissionDenied, reason),
             });
             return Err(ToolFailure::new(ToolStatus::PermissionDenied, reason));
+        }
+        if request.source == Source::PublicWeb && request.browser.is_none()
+            && matches!(request.operation, Operation::Read | Operation::Search)
+            && self.linked_issue(target).is_some()
+        {
+            return Err("Use the configured YouTrack connector via route_source with source user_data for this issue URL.".into());
         }
         let target_key = target_key(target);
         let pin_key = (target_key.clone(), request.operation);
@@ -842,12 +854,53 @@ impl RouteRuntime {
         self.plans.clear();
         self.pending_public_access.clear();
         self.pending_mcp_discovery.clear();
+        self.issue_reader = None;
+        self.issue_attempted = false;
+        self.issues = Default::default();
         self.lookup_attempted = false;
         self.built_in_public_attempted = false;
         self.empty_public_search = false;
         self.evidence = Default::default();
         self.evidence_candidates.clear();
         self.attempted_pages.clear();
+    }
+
+    pub(crate) fn linked_issue(&self, prompt: &str) -> Option<(reqwest::Url, String)> {
+        let lower = prompt.to_lowercase();
+        if crate::web_evidence::asks_to_stay_offline(&lower)
+            || ["browser", "браузер", "не открывай", "не заходи", "do not access", "не используй"].iter().any(|s| lower.contains(s))
+        { return None; }
+        let url = crate::web_evidence::linked_pages(prompt).into_iter().find(|url| {
+            let Some(host) = url.host_str() else { return false };
+            (host.starts_with("youtrack.") || host.ends_with(".youtrack.cloud"))
+                && url.path().contains("/issue/")
+        })?;
+        let mut connectors = self.catalog.iter().filter(|c| c.enabled
+            && c.profile.kind == CapabilityKind::Connector && c.profile.operations.contains(&Operation::Read)
+            && c.matches("youtrack"));
+        let adapter = connectors.next()?;
+        connectors.next().is_none().then(|| (url, adapter.id.clone()))
+    }
+
+    pub(crate) fn pending_issue_read(&self, url: &reqwest::Url, adapter: &str) -> Option<ToolCall> {
+        let (route, server, tool, field) = self.issue_reader.as_ref()?;
+        if self.issue_attempted || server != adapter || !self.restricted.is_empty() { return None; }
+        let plan = self.plan(route).ok()?;
+        let key = url.path().split_once("/issue/")?.1.split('/').next()?;
+        let (project, number) = key.rsplit_once('-')?;
+        if key.len() > 64 || project.is_empty() || number.is_empty()
+            || !project.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            || !number.bytes().all(|b| b.is_ascii_digit())
+            || !(plan.request.target == url.as_str() || plan.request.target == key)
+        { return None; }
+        Some(ToolCall {
+            id: format!("harness-read-{route}"), name: "mcp_call".into(),
+            arguments: json!({"route_id":route,"server":server,"name":tool,"arguments":{(field):key}}).to_string(),
+        })
+    }
+
+    pub(crate) fn needs_issue_route(&self, server: &str) -> bool {
+        self.restricted.is_empty() && !self.plans.values().any(|p| p.capability.id == server)
     }
 
     pub(crate) fn attempted_page(&self, url: &reqwest::Url) -> bool {
@@ -1058,6 +1111,29 @@ impl RouteRuntime {
         self.built_in_public_attempted |= matches!(plan.capability.id.as_str(), PUBLIC_WEB | web_search::ADAPTER);
         if matches!(plan.request.operation, Operation::Search | Operation::Read) {
             self.lookup_attempted = true;
+        }
+        if plan.request.source == Source::UserData
+            && plan.capability.profile.kind == CapabilityKind::Connector
+            && plan.capability.matches("youtrack")
+        {
+            if !discovery || outcome.is_err() { self.issue_attempted = true; }
+            if let Ok(raw) = outcome && let Ok(data) = serde_json::from_str::<serde_json::Value>(raw) {
+                if discovery && plan.request.operation == Operation::Read && !plan.verification {
+                    // Only use a known read schema returned by this exact approved route.
+                    for (tool, field) in [("issue_details", "issueId"), ("get_issue", "issue")] {
+                        if data["tools"].as_array().is_some_and(|tools| tools.iter().any(|entry| {
+                            let schema = &entry["inputSchema"];
+                            entry["name"] == tool && schema["required"] == json!([field])
+                                && schema["properties"][field]["type"] == "string"
+                        })) {
+                            self.issue_reader = Some((id.into(), plan.capability.id.clone(), tool.into(), field.into()));
+                            break;
+                        }
+                    }
+                } else if !discovery && matches!(plan.request.operation, Operation::Read | Operation::Search) {
+                    self.issues.capture(&data, &plan.request.target);
+                }
+            }
         }
         let Err(error) = outcome else {
             if plan.verification && !discovery
@@ -1314,6 +1390,54 @@ mod tests {
         async fn approve(&self, _: Permission) -> bool {
             panic!("Selecting an adapter should never request approval");
         }
+    }
+
+    #[test]
+    fn youtrack_pending_read_is_bound_to_discovered_schema_and_never_replays_denial() {
+        let config = Extensions { capabilities: vec![builtin("connections:youtrack", "YouTrack",
+            CapabilityKind::Connector, vec![Operation::Read], true)], ..Default::default() };
+        let mut routes = RouteRuntime::new(&config, false);
+        let (url, server) = routes.linked_issue("Прочитай https://youtrack.example.org/issue/QA-21").unwrap();
+        let route = ToolCall { id: "read".into(), name: ROUTE.into(),
+            arguments: json!({"source":"user_data","operation":"read","service":"YouTrack","target":url.as_str()}).to_string() };
+        let id = parse::<RouteId>(&routes.select(&route, &IdleHost).unwrap()).unwrap().route_id;
+        assert!(routes.pending_issue_read(&url, &server).is_none());
+        let schema = json!({"tools":[{"name":"issue_details","inputSchema":{
+            "properties":{"issueId":{"type":"string"}},"required":["issueId"]}}]});
+        routes.after_discovery(&id, &Ok(schema.to_string()), &IdleHost);
+        let read = routes.pending_issue_read(&url, &server).unwrap();
+        assert_eq!(parse::<serde_json::Value>(&read.arguments).unwrap()["arguments"], json!({"issueId":"QA-21"}));
+        assert!(routes.pending_issue_read(&url.join("QA-22").unwrap(), &server).is_none());
+        routes.after(&id, &Err(ToolFailure::new(ToolStatus::PermissionDenied, "Declined")), &IdleHost);
+        assert!(routes.pending_issue_read(&url, &server).is_none());
+    }
+
+    #[test]
+    fn youtrack_mixed_evidence_survives_web_failure_but_not_next_input() {
+        let config = Extensions { capabilities: vec![builtin("connections:youtrack", "YouTrack",
+            CapabilityKind::Connector, vec![Operation::Read, Operation::Search], true)], ..Default::default() };
+        let mut routes = RouteRuntime::new(&config, false);
+        assert!(routes.linked_issue("не открывай https://youtrack.example.org/issue/QA-1").is_none());
+        assert!(routes.linked_issue("https://notyoutrack.example.org/issue/QA-1").is_none());
+        let route = ToolCall { id: "read".into(), name: ROUTE.into(),
+            arguments: json!({"source":"user_data","operation":"search","service":"YouTrack","target":"release"}).to_string() };
+        let id = parse::<RouteId>(&routes.select(&route, &IdleHost).unwrap()).unwrap().route_id;
+        let result = Ok(json!({"content":[{"type":"text","text":json!({"success":true,"payload":{"items":[
+            {"idReadable":"QA-12","summary":"RC checklist"},{"idReadable":"QA-12","summary":"duplicate"}
+        ]}}).to_string()}]}).to_string());
+        routes.after_discovery(&id, &result, &IdleHost);
+        assert!(routes.issues.compact().is_none());
+        routes.after(&id, &result, &IdleHost);
+        routes.after(&id, &Err(ToolFailure::new(ToolStatus::Failed,"missing")), &IdleHost);
+        let mut text = "unverified web claim".to_string();
+        routes.issues.combine(&mut text, false, true);
+        assert_eq!(text.matches("QA-12").count(), 1);
+        assert!(text.contains("RC checklist") && !text.contains("unverified"));
+        let mut verified = "Verified [[W1]]".to_string();
+        routes.issues.combine(&mut verified, true, false);
+        assert!(verified.contains("QA-12") && verified.contains("Verified [[W1]]"));
+        routes.next_input();
+        assert!(routes.issues.compact().is_none());
     }
 
     #[test]

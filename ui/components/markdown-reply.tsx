@@ -115,7 +115,28 @@ const components: Components = {
   th: ({ children, align, style }) => <th scope="col" style={{ ...style, textAlign: align === 'char' ? style?.textAlign : align ?? style?.textAlign }}>{children}</th>,
 };
 const plugins = [remarkGfm];
-const MarkdownBody = memo(ReactMarkdown);
+// Cache only immutable parsed elements. Links resolve against the current
+// provider on mount. Weak keys release the tree when its message is removed.
+let cachedCharacters = 0;
+let parsed = new WeakMap<object, { text: string; history: boolean; user: boolean; tree: ReactNode }>();
+const MarkdownBody = memo(function MarkdownBody({ message, text, history, user }: {
+  message?: object; text: string; history: boolean; user: boolean;
+}) {
+  const prior = message && parsed.get(message);
+  if (prior && prior.text === text && prior.history === history && prior.user === user) return prior.tree;
+  const tree = ReactMarkdown({ children: text, remarkPlugins: plugins, components,
+    urlTransform: history ? historyUrlTransform : defaultUrlTransform,
+    skipHtml: !user, disallowedElements: user ? undefined : hiddenReplyElements, unwrapDisallowed: true });
+  if (message && text.length <= 64000) {
+    if (cachedCharacters + text.length > 500000) {
+      parsed = new WeakMap();
+      cachedCharacters = 0;
+    }
+    cachedCharacters += text.length;
+    parsed.set(message, { text, history, user, tree });
+  }
+  return tree;
+});
 const hiddenReplyElements = ['img'];
 
 function historyUrlTransform(url: string) {
@@ -155,16 +176,14 @@ function projectSourceRange(href?: string): SourceRange | undefined {
   if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start) return [start, end];
 }
 
-export const MarkdownReply = memo(function MarkdownReply({ text, onHistoryLink, artifactDelivery, artifactCards, onProjectLink, user = false, streaming = false }: {
-  text: string; onHistoryLink?: (anchor: HistoryAnchor) => boolean;
+export const MarkdownReply = memo(function MarkdownReply({ message, text, onHistoryLink, artifactDelivery, artifactCards, onProjectLink, user = false, streaming = false }: {
+  message?: object; text: string; onHistoryLink?: (anchor: HistoryAnchor) => boolean;
   artifactDelivery?: ArtifactDelivery; artifactCards?: Artifact[]; user?: boolean; onProjectLink?: (path: string, range?: SourceRange) => void; streaming?: boolean;
 }) {
   const ink = useStreamInk(text, streaming);
   return <div ref={ink} data-ink-reveal={streaming && supportsStreamInk || undefined} className={user ? 'assistant-markdown user-markdown' : 'assistant-markdown'} data-streaming={streaming || undefined}>
     <MarkdownContext.Provider value={{ artifactDelivery, artifactCards, onHistoryLink, onProjectLink, user }}>
-      <MarkdownBody remarkPlugins={plugins} components={components}
-        urlTransform={onHistoryLink ? historyUrlTransform : defaultUrlTransform}
-        skipHtml={!user} disallowedElements={user ? undefined : hiddenReplyElements} unwrapDisallowed>{text}</MarkdownBody>
+      <MarkdownBody message={streaming ? undefined : message} text={text} history={!!onHistoryLink} user={user} />
     </MarkdownContext.Provider>
   </div>;
 });

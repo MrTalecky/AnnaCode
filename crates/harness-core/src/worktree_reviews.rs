@@ -51,7 +51,9 @@ impl ReviewStore {
         let (turn, agent) = id.split_once('-').ok_or("Invalid review ID.")?;
         if turn.len() != 32
             || !turn.bytes().all(|byte| byte.is_ascii_hexdigit())
-            || !matches!(agent, "1" | "2" | "3")
+            || agent.starts_with('0')
+            || !agent.bytes().all(|byte| byte.is_ascii_digit())
+            || agent.parse::<usize>().is_err()
         {
             return Err("Invalid review ID.".into());
         }
@@ -303,5 +305,15 @@ impl Drop for IsolatedWorktree {
             .args(["worktree", "remove", "--force", "--"])
             .arg(self.path());
         let _ = output(remove);
+    }
+}
+
+#[test]
+fn review_ids_accept_later_editors_and_reject_noncanonical_paths() {
+    let store = ReviewStore::new(PathBuf::from("reviews"));
+    let path = |agent: &str| store.path(&format!("{}-{agent}", "a".repeat(32)));
+    assert!(path("4").is_ok() && path("256").is_ok());
+    for invalid in ["", "0", "01", "+4", "../1", "-1", "3/4"] {
+        assert!(path(invalid).is_err());
     }
 }

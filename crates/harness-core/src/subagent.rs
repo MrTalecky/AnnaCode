@@ -17,9 +17,6 @@ const DELEGATE_CODE: &str = "delegate_code";
 pub(super) fn handles(name: &str) -> bool {
     matches!(name, DELEGATE | DELEGATE_CODE)
 }
-pub(super) const MAX_SUBAGENTS: u8 = 3;
-const MAX_MODEL_REQUESTS: u8 = 4;
-const MAX_TOOL_CALLS: usize = 8;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -28,7 +25,7 @@ pub enum SubagentEvent {
         text: String,
     },
     ModelRequested {
-        round: u8,
+        round: usize,
     },
     ToolStarted {
         id: String,
@@ -115,7 +112,7 @@ pub(super) async fn run_batch(
     host: &impl Host,
     cancel: &CancellationToken,
     calls: impl IntoIterator<Item = ToolCall>,
-    delegated: &mut u8,
+    delegated: &mut usize,
 ) -> Result<Vec<Message>, String> {
     let calls: Vec<_> = calls.into_iter().collect();
     let base = match (workspace, reviews) {
@@ -187,13 +184,10 @@ pub(super) async fn run_batch(
 fn prepare(
     host: &impl Host,
     call: &ToolCall,
-    delegated: &mut u8,
+    delegated: &mut usize,
     turn: Option<&str>,
     base: &Result<String, String>,
 ) -> Result<Job, String> {
-    if *delegated >= MAX_SUBAGENTS {
-        return Err("This turn has used its limit of 3 subagents.".into());
-    }
     let editing = call.name == DELEGATE_CODE;
     if editing {
         base.as_ref().map_err(Clone::clone)?;
@@ -400,16 +394,29 @@ pub(crate) async fn run_context(
     if access == ChildAccess::Edit {
         tools.push(replace_text_tool("Replace one exact, unique string in an existing file in your worktree. Read the file first."));
     }
-    let mut calls_used = 0;
-    for round in 1..=MAX_MODEL_REQUESTS {
+    // Child checkpoints are private. Never publish them as parent handoffs.
+    struct PrivateContext;
+    impl Host for PrivateContext {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool { false }
+    }
+    let mut context = crate::context::Context::new(provider.context_window(), None, &[], 0);
+    let mut progress = crate::turn_progress::Progress::default();
+    let mut round = 0;
+    loop {
+        round += 1;
+        if progress.stalled(messages.len()) {
+            return Err("Subagent stopped after repeated identical calls and results. Change the approach before retrying.".into());
+        }
         if cancel.is_cancelled() {
             return Err("Turn canceled.".into());
         }
+        let projected = context.prepare(provider, &messages, &tools, &PrivateContext, cancel, false).await?;
         emit(SubagentEvent::ModelRequested { round });
         let reply = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err("Turn canceled.".into()),
-            result = provider.complete_streaming(&messages, &tools, |delta| {
+            result = provider.complete_streaming(projected.as_deref().unwrap_or(&messages), &tools, |delta| {
                 if let ProviderDelta::Reasoning(text) = delta {
                     emit(SubagentEvent::Reasoning { text: text.into() });
                 }
@@ -423,17 +430,9 @@ pub(crate) async fn run_context(
             if report.is_empty() {
                 return Err("The subagent returned an empty report.".into());
             }
-            let mut chars = report.chars();
-            let mut bounded: String = chars.by_ref().take(6_000).collect();
-            if chars.next().is_some() {
-                bounded.push_str("\n[Subagent report truncated]");
-            }
-            return Ok(bounded);
+            return Ok(report.to_owned());
         }
-        if calls_used + reply.calls.len() > MAX_TOOL_CALLS {
-            return Err("The subagent reached its limit of 8 tool calls.".into());
-        }
-        calls_used += reply.calls.len();
+        let batch_start = messages.len();
         let calls = reply.calls.clone();
         messages.push(Message::Assistant(reply));
         for call in calls {
@@ -470,6 +469,6 @@ pub(crate) async fn run_context(
                 result,
             });
         }
+        progress.observe(&messages[batch_start..]);
     }
-    Err("The subagent reached its limit of 4 model requests.".into())
 }

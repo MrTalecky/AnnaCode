@@ -19,7 +19,7 @@ export function PauseSettings({ draft, russian: ru, onClose, onSave, allowRemove
   const [requests, setRequests] = useState(String(draft?.requests ?? ''));
   const valid = (value: string, max: number) => !value || (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= max);
   const validTime = valid(seconds, 86400);
-  const validRequests = valid(requests, 96);
+  const validRequests = valid(requests, Number.MAX_SAFE_INTEGER);
   const apply = (budget?: ModelBudget) => { onSave(budget); onClose(); };
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent title={ru ? 'Когда сделать паузу?' : 'When should the agent pause?'}
@@ -43,7 +43,7 @@ export function PauseSettings({ draft, russian: ru, onClose, onSave, allowRemove
           </label>
           <label>{ru ? 'Запросы к модели' : 'Model requests'}
             <input inputMode="numeric" value={requests} onChange={event => setRequests(event.target.value)} aria-invalid={!validRequests}/>
-            <small>{ru ? 'От 1 до 96. Если задать оба условия, сработает первое.' : '1 to 96. With both conditions set, the first one reached pauses the task.'}</small>
+            <small>{ru ? 'Целое число от 1. Если задать оба условия, сработает первое.' : 'Enter a positive integer. With both conditions set, the first one reached pauses the task.'}</small>
           </label>
           <Button type="submit" disabled={!(seconds || requests) || !validRequests || !validTime}>{ru ? 'Применить' : 'Apply'}</Button>
         </form>}

@@ -1,5 +1,5 @@
 import { MissingFileCard } from './missing-file-card';
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowDown, SquareArrowOutUpRight, BookOpen, Brain, CircleCheck, CircleX, CirclePause, FileText, FolderOpen, Globe, Paintbrush, PenLine, Shield, Terminal, Wrench } from 'lucide-react';
 import { liveTurnPhase } from '../activity-phases';
 import { folderName, type Entry, type LiveChat } from '../sessions';
@@ -47,6 +47,7 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [running]);
+  const rounds = trace?.steps.findLast(step => step.kind === 'model')?.round ?? 0;
   const seconds = Math.max(0, Math.round((trace?.duration ?? 0) / 1000));
   const elapsedSeconds = Math.max(0, Math.round((now - (trace?.startedAt ?? now)) / 1000));
   const duration = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
@@ -75,6 +76,7 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
           {trace.workspace && <span title={trace.workspace} aria-label={`Working directory: ${trace.workspace}`}>
             <FolderOpen size={13} aria-hidden="true" />{folderName(trace.workspace)}
           </span>}
+          {rounds > 1 && <span title="Primary model requests, excluding subagents and summaries">×{rounds}</span>}
           {running && <span title="Elapsed time">{elapsedSeconds}s</span>}
           {typeof trace.outputTokens === 'number' && <span title={trace.outputTokens.toLocaleString() + ' output tokens'}>
             <ArrowDown size={12} aria-hidden="true" />{tokenCount.format(trace.outputTokens)} tokens
@@ -140,11 +142,40 @@ function missingProjectFile(trace: TraceEntry) {
   }
 }
 
-export function TurnEntries({ code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
+export function TurnEntries({ deferHistory, code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { deferHistory?: boolean; live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
+  // Paint recent complete turns first. Restoring scroll or jumping to a
+  // search result needs the whole document on the first layout.
+  const [cut, setCut] = useState(() => {
+    if (!deferHistory || entries.length < 48) return 0;
+    let prompts = 0;
+    for (let i = entries.length - 1; i > 0; i--) {
+      if (entries[i].kind === 'user' && ++prompts === 8) return i;
+    }
+    return 0;
+  });
+  const marker = useRef<HTMLSpanElement>(null);
+  const position = useRef<{ element: HTMLElement; bottom: number } | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!cut) {
+      const prior = position.current;
+      if (prior) prior.element.scrollTop = prior.element.scrollHeight - prior.bottom;
+      position.current = undefined;
+      return;
+    }
+    const element = marker.current?.closest<HTMLElement>('.transcript');
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (element) position.current = { element, bottom: element.scrollHeight - element.scrollTop };
+        setCut(0);
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [cut]);
   const journalPrefix = useId();
   const [openRequest, setOpenRequest] = useState<{ id: string; running: boolean }>();
   const output: ReactNode[] = [];
   let turn: Entry[] = [];
+  const lastRun = entries.findLast(entry => entry.kind === 'trace');
   const latestPrompt = entries.findLast(entry => entry.kind === 'user');
   const latestTrace = entries.findLast(entry => entry.kind === 'trace' && entry.outcome !== 'failed' && entry.outcome !== 'canceled');
   function flush() {
@@ -224,9 +255,13 @@ export function TurnEntries({ code, entries, insights, onSearchFile, render, onP
     }
     if ((trace?.outcome === 'paused' && !trace.budgetPause) || (code && trace?.outcome === 'interrupted')) {
       const label = russian ? 'Продолжить с этого места' : 'Continue from here';
+      const confirmed = trace.steps.findLast(step => step.kind === 'tool' && step.status === 'succeeded');
+      const unknown = trace.steps.some(step => step.kind === 'tool' && step.status === 'outcome_unknown');
       output.push(<div key={'paused-' + trace.id} className="turn-resume-actions">
+        {code && confirmed?.kind === 'tool' && <small>{russian ? 'Последний успешный шаг' : 'Last successful step'} · <code>{confirmed.name}</code></small>}
+        {code && unknown && <small role="status">{russian ? 'Результат операции неизвестен. Проверьте его перед повтором.' : 'Operation outcome unknown. Check the destination before retrying.'}</small>}
         {journalLink}
-        {trace === latestTrace && onContinue && <Button variant="secondary" onClick={() => onContinue(label)}>{label}</Button>}
+        {trace === lastRun && (!latestPrompt || turn.includes(latestPrompt)) && onContinue && <Button variant="secondary" onClick={() => onContinue(label)}>{label}</Button>}
       </div>);
     }
     if (changes && !showedChanges) output.push(changes);
@@ -244,7 +279,8 @@ export function TurnEntries({ code, entries, insights, onSearchFile, render, onP
     }
     turn = [];
   }
-  for (const entry of entries) {
+  if (cut) output.push(<span hidden key="history-anchor" ref={marker} />);
+  for (const entry of cut ? entries.slice(cut) : entries) {
     if (entry.kind === 'user') flush();
     turn.push(entry);
   }

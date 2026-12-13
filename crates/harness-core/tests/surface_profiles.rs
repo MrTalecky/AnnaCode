@@ -1752,3 +1752,39 @@ async fn unfinished_review_survives_a_handoff_that_drops_the_next_step() {
     assert!(!result.paused);
     assert!(matches!(result.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("Receipt confirmed")));
 }
+
+#[tokio::test]
+#[ignore = "requires local Ollama with qwen3:4b-instruct"]
+async fn local_youtrack_reads_issue_on_first_turn() {
+    let provider = OpenAiProvider::new("http://127.0.0.1:11434/v1", "qwen3:4b-instruct").unwrap();
+    let host = Trace::default();
+    let id = "connections:youtrack";
+    let extensions = Extensions {
+        source_routing: true,
+        defer_builtin_tools: true,
+        context_window: Some(32_768),
+        capabilities: vec![Capability {
+            id: id.into(), label: "youtrack".into(), enabled: true,
+            profile: Capability::connector_profile(),
+        }],
+        servers: vec![McpServer {
+            id: id.into(),
+            root: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+            transport: McpTransport::Stdio {
+                command: "python3".into(), args: vec!["issue_tracker.py".into()],
+                env: Default::default(),
+            },
+        }],
+        ..Extensions::default()
+    };
+    let turn = run_session(&provider, None, &[], TurnInput {
+        id: "tracker".into(), plan: false,
+        prompt: "https://youtrack.example.org/issue/QA-21 Так расскажи что тут".into(),
+    }, &host, CancellationToken::new(), extensions).await.unwrap();
+    for e in host.0.lock().unwrap().iter() {
+        if let Event::ToolFinished { name, status, .. } = e {
+            eprintln!("{name}: {status:?}");
+        }
+    }
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("Orion-719")));
+}

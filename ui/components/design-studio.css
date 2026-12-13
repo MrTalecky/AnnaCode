@@ -1421,3 +1421,19 @@
 .ds-work .session[data-empty] .composer-actions .send:hover:not(:disabled) {
   background: var(--accent-strong);
 }
+.ds-verification { display: flex; align-items: center; gap: 4px; font-size: var(--text-xs); }
+.ds-verification summary { cursor: pointer; color: var(--text-secondary); }
+.ds-verification section {
+  position: absolute;
+  top: 100%;
+  right: 12px;
+  width: min(390px, 94%);
+  max-height: 45vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 8px 26px #0002;
+}

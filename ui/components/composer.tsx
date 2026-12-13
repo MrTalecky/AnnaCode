@@ -2,7 +2,7 @@ import { pauseLabel, readBudget, type ModelBudget } from '../budget';
 import { BudgetPauseCard, PauseSettings } from './turn-budget';
 import { SkillGlyph } from './skill-glyph';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Activity, SendHorizontal, CornerDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
+import { Activity, FileOutput, Monitor, SendHorizontal, CornerDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GitMerge, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { AttachmentTile } from './attachment-tile';
 import { ChatContextChip } from './chat-context-chip';
@@ -131,7 +131,7 @@ function ComposerActivity({ entries, live, transcript }: { entries: Chat['entrie
   </div>;
 }
 
-export function Composer({ transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
+export function Composer({ transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onBranch, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
   chat: Chat; live: LiveChat; transcript: RefObject<HTMLDivElement | null>; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -141,6 +141,7 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
   onSourceSettings: (tab: 'assistant' | 'models', trigger?: HTMLElement) => void;
   onManagePlugins: () => void;
   projectName?: string;
+  onBranch?: () => void;
   onWorktreeChange?: (checked: boolean) => void;
   codeHome?: boolean;
   focusOnMount?: boolean;
@@ -470,14 +471,18 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
             disabled={live.running ? live.status === 'Stopping' : blocked || (!capturing && (waveform || (!chat.prompt.trim() && (!!question || !files.length))))}>
             {designStart ? <><SendHorizontal size={14} />Send</> : chat.design && !live.running ? <CornerDownLeft size={17}/> : <SendGlyph busy={live.running} />}
           </Button>;
-  const modelControls = <div className="composer-config-model">
-        <ComposerModelMenu home={home} chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
-          onSelect={onModel} onSettings={onModelSettings} />
+  const code = chat.mode === 'code';
+  const usage = latestTrace?.contextUsage;
+  const percent = usage?.limit ? Math.min(100, 100 * usage.estimated / usage.limit) : 0;
+  const contextLabel = usage
+    ? `Last request · estimated ${usage.estimated.toLocaleString()} of ${usage.limit.toLocaleString()} tokens (${Math.round(percent)}%)`
+    : 'Context estimate available after the next model request';
+  const permissionControls = <>
         {!incognito && !chat.connection.chatOnly && <DropdownMenu.Root open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen}>
           <DropdownMenu.Trigger asChild><Button ref={permissionTrigger} className="composer-permission" data-risk={chat.bypassPermissions || undefined} type="button" variant={chat.plan ? 'secondary' : 'ghost'} size="sm"
             aria-label={`Permission mode: ${chat.plan ? 'Plan' : chat.bypassPermissions ? 'Bypass permissions' : 'Manual'}`} disabled={disabled || live.running}
             onClick={event => { if (event.detail === 0) setPermissionMenuOpen(value => !value); }}>
-            {chat.design && !chat.plan && !chat.bypassPermissions ? 'Manual' : chat.plan ? <ListTodo size={15} aria-hidden="true" /> : <Shield size={15} aria-hidden="true" />}
+            {(chat.design || code) && !chat.plan && !chat.bypassPermissions ? 'Manual' : chat.plan ? <ListTodo size={15} aria-hidden="true" /> : <Shield size={15} aria-hidden="true" />}
             {(chat.plan || chat.bypassPermissions) && <span>{chat.plan ? 'Plan' : 'Bypass'}</span>}<ChevronDown size={11} aria-hidden="true" />
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="end" sideOffset={8}>
@@ -521,20 +526,154 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
             </div>
           </DialogContent>
         </Dialog>
+      </>;
+  const modelControls = <div className="composer-config-model">
+        <ComposerModelMenu home={home} chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
+          onSelect={onModel} onSettings={onModelSettings} />
+        {code ? <span className="context-meter" role="img" tabIndex={0} aria-label={contextLabel} title={contextLabel}>
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" strokeWidth="2.5" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" stroke="var(--border)" />
+            <circle cx="10" cy="10" r="8" stroke="var(--accent-strong)" transform="rotate(-90 10 10)"
+              pathLength="100" strokeDasharray={percent + ' 100'} />
+          </svg>
+        </span> : permissionControls}
       </div>;
 
   const git = live.diff?.workspace === (chat.worktree ?? chat.folder) ? live.diff : undefined;
   const branch = git?.branch || (git?.base && git.branch === null ? 'Detached · ' + git.base.slice(0, 8) : undefined);
 
-  return <form data-chat-home={home || undefined} ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
+  const outputControl = <>
+      {!incognito && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) && !question &&
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild><button type="button" className="composer-config-button"
+            title={chat.output ? outputLabels[chat.output] : 'Output format'} aria-label={`Output format: ${chat.output ? outputLabels[chat.output] : 'Auto'}`}
+            disabled={disabled || choosingFiles}>
+            {code && <FileOutput className="compact-output" size={15} aria-hidden="true" />}
+            {chat.output ? outputLabels[chat.output] : 'Output'}
+            <ChevronDown size={13} aria-hidden="true" />
+          </button></DropdownMenu.Trigger>
+          <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="start" sideOffset={6} collisionPadding={8}>
+            {outputOptions}
+          </DropdownMenu.Content></DropdownMenu.Portal>
+        </DropdownMenu.Root>}
+  </>;
+  const actions = (
+      <div className="composer-actions">
+        <div className="composer-left">
+          {code && permissionControls}
+          <DropdownMenu.Root open={actionsOpen} onOpenChange={setActionsOpen}>
+            <DropdownMenu.Trigger asChild><Button ref={actionTrigger} type="button" variant="ghost" size="sm" className="composer-add"
+              aria-label="Composer actions" title="Composer actions"><Plus size={18} aria-hidden="true" /></Button></DropdownMenu.Trigger>
+            <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" data-home={home || undefined} side={home ? "bottom" : "top"} align="start" sideOffset={8} collisionPadding={8}
+              onCloseAutoFocus={event => {
+                if (!leavingMenu.current) return;
+                leavingMenu.current = false;
+                event.preventDefault();
+              }}>
+              {!incognito && <><DropdownMenu.Item className="chat-context-item" disabled={disabled || choosingFiles || files.length >= attachmentLimit}
+                onSelect={() => void addAttachments(() => pickAttachments(chat.id, remaining, documents))}>
+                <Paperclip size={15} aria-hidden="true" />Attach files…
+              </DropdownMenu.Item>
+              {home || chat.design ? <>
+                <DropdownMenu.Sub>
+                  <DropdownMenu.SubTrigger className="chat-context-item chat-sub-trigger">
+                    <FolderOpen size={15} />Add to project<ChevronRight size={14} />
+                  </DropdownMenu.SubTrigger>
+                  <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu" collisionPadding={8}>
+                    <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles}
+                      onSelect={() => onProject?.('choose-project')}>Choose project</DropdownMenu.Item>
+                    <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles}
+                      onSelect={() => onProject?.('create-project')}>New project…</DropdownMenu.Item>
+                  </DropdownMenu.SubContent></DropdownMenu.Portal>
+                </DropdownMenu.Sub>
+                <DropdownMenu.Separator className="chat-context-divider" />
+                {!chat.design && !chat.connection.chatOnly && <DropdownMenu.Sub>
+                  <DropdownMenu.SubTrigger disabled={disabled || choosingFiles} className="chat-context-item chat-sub-trigger">
+                    <Sparkles size={15} />Output format<ChevronRight size={14} />
+                  </DropdownMenu.SubTrigger>
+                  <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu" collisionPadding={8}>
+                    {outputOptions}
+                  </DropdownMenu.SubContent></DropdownMenu.Portal>
+                </DropdownMenu.Sub>}
+              </> : <>
+              <DropdownMenu.Separator className="chat-context-divider" />
+              <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles} onSelect={() => onProject?.('create-project')}>
+                <FolderPlus size={15} aria-hidden="true" />New project…
+              </DropdownMenu.Item>
+              </>}
+              {!chat.connection.chatOnly && !!skills.length && <DropdownMenu.Sub>
+                <DropdownMenu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={disabled || live.running}>
+                  <SkillGlyph /><span>Skills</span><ChevronRight size={14} aria-hidden="true" />
+                </DropdownMenu.SubTrigger>
+                <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu composer-skill-menu" collisionPadding={8} sideOffset={4}>
+                  {skills.map(skill => <DropdownMenu.Item key={`${skill.folder}:${skill.id}`} className="chat-context-item"
+                    onSelect={() => onUseSkill(skill)}>
+                    <SkillGlyph />
+                    <span>{skill.name}</span>
+                  </DropdownMenu.Item>)}
+                </DropdownMenu.SubContent></DropdownMenu.Portal>
+              </DropdownMenu.Sub>}
+              <DropdownMenu.Separator className="chat-context-divider" />
+              <ComposerSourcesMenu plugins={plugins} catalogError={pluginsError} busy={disabled || live.running}
+                chatOnly={!!chat.connection.chatOnly} preferences={sources} onPreferences={onSourcePreferences}
+                onConnectorChange={(folder, serverId, enabled) => setPlugins(items => items?.map(plugin =>
+                  plugin.folder === folder ? { ...plugin, servers: plugin.servers.map(server =>
+                    server.id === serverId ? { ...server, enabled } : server) } : plugin))}
+                onManagePlugins={() => { leavingMenu.current = true; onManagePlugins(); }}
+                onSettings={tab => { leavingMenu.current = true; onSourceSettings(tab, actionTrigger.current ?? undefined); }} />
+              <DropdownMenu.Separator className="chat-context-divider" />
+              </>}
+              <DropdownMenu.Item className="chat-context-item" disabled={blocked || waveform || !!question || !!activeBudget}
+                onSelect={() => { leavingMenu.current = true; setPauseOpen(true); }}>
+                <Clock3 size={15} aria-hidden="true" />{russianBudget ? 'Пауза в работе агента…' : 'Pause agent work…'}
+              </DropdownMenu.Item>
+              {!incognito && <DropdownMenu.Item className="chat-context-item" onSelect={onComposerSettings}>
+                <Keyboard size={15} aria-hidden="true" />Composer settings
+              </DropdownMenu.Item>}
+            </DropdownMenu.Content></DropdownMenu.Portal>
+          </DropdownMenu.Root>
+          {(activeBudget || chat.budget) && <button type="button" className="composer-config-button budget-trigger" disabled={!!activeBudget || blocked || waveform || !!question}
+            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, russianBudget)}</button>}
+          {pauseOpen && <PauseSettings russian={russianBudget} draft={chat.budget} allowRemove onSave={onBudget}
+            onClose={() => { setPauseOpen(false); actionTrigger.current?.focus(); }}/>}
+
+        </div>
+        <div className="composer-right">
+          {home && !chat.design && !code && modelControls}
+          {voice.phase === 'listening' && <Button type="button" variant="ghost" size="sm"
+            aria-label="Discard dictation" title="Discard dictation (Esc)" onClick={() => { voice.cancel(); editor.current?.focus(); }}>
+            <X size={15} aria-hidden="true" />
+          </Button>}
+          <Button type="button" variant={waveform ? 'secondary' : 'ghost'} size="sm" aria-pressed={waveform} aria-label={voiceLabel} title={voiceLabel}
+            onClick={() => {
+              if (voice.phase === 'listening') void voice.finish();
+              else if (waveform) voice.cancel();
+              else { void voice.start(); editor.current?.focus(); }
+            }}>
+            {voice.phase === 'listening' ? <Square size={14} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+          </Button>
+          {!chat.design && !code && sendButton}
+        </div>
+        {code && outputControl}
+        {code && modelControls}
+        {chat.design && modelControls}
+        {designStart && sendButton}
+      </div>
+  );
+  return <form data-code-input={code || undefined} data-chat-home={home || undefined} ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
     if (event.key === 'Escape' && waveform) { event.preventDefault(); voice.cancel(); editor.current?.focus(); }
   }}>
-    {((codeHome && projectButton) || (chat.mode === 'code' && (branch || chat.worktree || onWorktreeChange))) &&
+    {((code && projectButton) || (chat.mode === 'code' && (branch || chat.worktree || onWorktreeChange))) &&
       <div className="code-composer-context" role="group" aria-label="Project context">
-        {codeHome && projectButton}
-        {branch && <span className="code-worktree-indicator" title={branch + '\n' + git?.workspace}>
-          <GitBranch size={13} aria-hidden="true" /><span>{branch}</span>
-        </span>}
+        <span className="code-local"><Monitor size={14} aria-hidden="true" />Local</span>
+        {projectButton}
+        {branch && <button type="button" className="code-worktree-indicator" onClick={onBranch}
+          data-state={git?.merged == null ? undefined : git.merged ? 'merged' : 'open'}
+          title={branch + (git?.target ? ' → ' + git.target : '') + '\n' + git?.workspace + '\nShow local Git changes'}>
+          {git?.merged ? <GitMerge size={14} aria-hidden="true" /> : <GitBranch size={14} aria-hidden="true" />}
+          <span>{branch}</span>
+          {git?.merged != null && <strong>{git.merged ? 'Merged' : 'Open'}</strong>}
+        </button>}
         {chat.worktree && <span className="code-worktree-indicator" title={chat.worktree}>Worktree</span>}
         {onWorktreeChange && <label className="code-worktree-choice">
           <input type="checkbox" checked={!!chat.useWorktree} disabled={disabled || live.running}
@@ -679,119 +818,12 @@ export function Composer({ transcript, projectName, chat, codeHome, live, disabl
         {voice.phase === 'downloading' && <progress className={styles.progress} aria-label="Voice model download" max={1} value={voice.progress} />}
       </div>}
       {voice.error && <div className={styles.error} role="alert">{voice.error}</div>}
-      <div className="composer-actions">
-        <div className="composer-left">
-          <DropdownMenu.Root open={actionsOpen} onOpenChange={setActionsOpen}>
-            <DropdownMenu.Trigger asChild><Button ref={actionTrigger} type="button" variant="ghost" size="sm" className="composer-add"
-              aria-label="Composer actions" title="Composer actions"><Plus size={18} aria-hidden="true" /></Button></DropdownMenu.Trigger>
-            <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" data-home={home || undefined} side={home ? "bottom" : "top"} align="start" sideOffset={8} collisionPadding={8}
-              onCloseAutoFocus={event => {
-                if (!leavingMenu.current) return;
-                leavingMenu.current = false;
-                event.preventDefault();
-              }}>
-              {!incognito && <><DropdownMenu.Item className="chat-context-item" disabled={disabled || choosingFiles || files.length >= attachmentLimit}
-                onSelect={() => void addAttachments(() => pickAttachments(chat.id, remaining, documents))}>
-                <Paperclip size={15} aria-hidden="true" />Attach files…
-              </DropdownMenu.Item>
-              {home || chat.design ? <>
-                <DropdownMenu.Sub>
-                  <DropdownMenu.SubTrigger className="chat-context-item chat-sub-trigger">
-                    <FolderOpen size={15} />Add to project<ChevronRight size={14} />
-                  </DropdownMenu.SubTrigger>
-                  <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu" collisionPadding={8}>
-                    <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles}
-                      onSelect={() => onProject?.('choose-project')}>Choose project</DropdownMenu.Item>
-                    <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles}
-                      onSelect={() => onProject?.('create-project')}>New project…</DropdownMenu.Item>
-                  </DropdownMenu.SubContent></DropdownMenu.Portal>
-                </DropdownMenu.Sub>
-                <DropdownMenu.Separator className="chat-context-divider" />
-                {!chat.design && !chat.connection.chatOnly && <DropdownMenu.Sub>
-                  <DropdownMenu.SubTrigger disabled={disabled || choosingFiles} className="chat-context-item chat-sub-trigger">
-                    <Sparkles size={15} />Output format<ChevronRight size={14} />
-                  </DropdownMenu.SubTrigger>
-                  <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu" collisionPadding={8}>
-                    {outputOptions}
-                  </DropdownMenu.SubContent></DropdownMenu.Portal>
-                </DropdownMenu.Sub>}
-              </> : <>
-              <DropdownMenu.Separator className="chat-context-divider" />
-              <DropdownMenu.Item className="chat-context-item" disabled={disabled || live.running || choosingFiles} onSelect={() => onProject?.('create-project')}>
-                <FolderPlus size={15} aria-hidden="true" />New project…
-              </DropdownMenu.Item>
-              </>}
-              {!chat.connection.chatOnly && !!skills.length && <DropdownMenu.Sub>
-                <DropdownMenu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={disabled || live.running}>
-                  <SkillGlyph /><span>Skills</span><ChevronRight size={14} aria-hidden="true" />
-                </DropdownMenu.SubTrigger>
-                <DropdownMenu.Portal><DropdownMenu.SubContent className="chat-context chat-submenu composer-skill-menu" collisionPadding={8} sideOffset={4}>
-                  {skills.map(skill => <DropdownMenu.Item key={`${skill.folder}:${skill.id}`} className="chat-context-item"
-                    onSelect={() => onUseSkill(skill)}>
-                    <SkillGlyph />
-                    <span>{skill.name}</span>
-                  </DropdownMenu.Item>)}
-                </DropdownMenu.SubContent></DropdownMenu.Portal>
-              </DropdownMenu.Sub>}
-              <DropdownMenu.Separator className="chat-context-divider" />
-              <ComposerSourcesMenu plugins={plugins} catalogError={pluginsError} busy={disabled || live.running}
-                chatOnly={!!chat.connection.chatOnly} preferences={sources} onPreferences={onSourcePreferences}
-                onConnectorChange={(folder, serverId, enabled) => setPlugins(items => items?.map(plugin =>
-                  plugin.folder === folder ? { ...plugin, servers: plugin.servers.map(server =>
-                    server.id === serverId ? { ...server, enabled } : server) } : plugin))}
-                onManagePlugins={() => { leavingMenu.current = true; onManagePlugins(); }}
-                onSettings={tab => { leavingMenu.current = true; onSourceSettings(tab, actionTrigger.current ?? undefined); }} />
-              <DropdownMenu.Separator className="chat-context-divider" />
-              </>}
-              <DropdownMenu.Item className="chat-context-item" disabled={blocked || waveform || !!question || !!activeBudget}
-                onSelect={() => { leavingMenu.current = true; setPauseOpen(true); }}>
-                <Clock3 size={15} aria-hidden="true" />{russianBudget ? 'Пауза в работе агента…' : 'Pause agent work…'}
-              </DropdownMenu.Item>
-              {!incognito && <DropdownMenu.Item className="chat-context-item" onSelect={onComposerSettings}>
-                <Keyboard size={15} aria-hidden="true" />Composer settings
-              </DropdownMenu.Item>}
-            </DropdownMenu.Content></DropdownMenu.Portal>
-          </DropdownMenu.Root>
-          {(activeBudget || chat.budget) && <button type="button" className="composer-config-button budget-trigger" disabled={!!activeBudget || blocked || waveform || !!question}
-            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, russianBudget)}</button>}
-          {pauseOpen && <PauseSettings russian={russianBudget} draft={chat.budget} allowRemove onSave={onBudget}
-            onClose={() => { setPauseOpen(false); actionTrigger.current?.focus(); }}/>}
-
-        </div>
-        <div className="composer-right">
-          {home && !chat.design && modelControls}
-          {voice.phase === 'listening' && <Button type="button" variant="ghost" size="sm"
-            aria-label="Discard dictation" title="Discard dictation (Esc)" onClick={() => { voice.cancel(); editor.current?.focus(); }}>
-            <X size={15} aria-hidden="true" />
-          </Button>}
-          <Button type="button" variant={waveform ? 'secondary' : 'ghost'} size="sm" aria-pressed={waveform} aria-label={voiceLabel} title={voiceLabel}
-            onClick={() => {
-              if (voice.phase === 'listening') void voice.finish();
-              else if (waveform) voice.cancel();
-              else { void voice.start(); editor.current?.focus(); }
-            }}>
-            {voice.phase === 'listening' ? <Square size={14} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
-          </Button>
-          {!chat.design && sendButton}
-        </div>
-        {chat.design && modelControls}
-        {designStart && sendButton}
-      </div>
+      {code ? <div className="code-send">{sendButton}</div> : actions}
     </div>
-    {!chat.design && (!home || chat.output) && <div className="composer-config" role="group" aria-label="Session setup">
-      {!home && !codeHome && projectButton}
-      {!incognito && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) && !question &&
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild><button type="button" className="composer-config-button"
-            aria-label={`Output format: ${chat.output ? outputLabels[chat.output] : 'Auto'}`}
-            disabled={disabled || choosingFiles}>
-            {chat.output ? outputLabels[chat.output] : 'Output'}
-            <ChevronDown size={13} aria-hidden="true" />
-          </button></DropdownMenu.Trigger>
-          <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" side="top" align="start" sideOffset={6} collisionPadding={8}>
-            {outputOptions}
-          </DropdownMenu.Content></DropdownMenu.Portal>
-        </DropdownMenu.Root>}
+    {code && actions}
+    {!code && !chat.design && (!home || chat.output) && <div className="composer-config" role="group" aria-label="Session setup">
+      {!home && !code && projectButton}
+      {outputControl}
       {!home && modelControls}
     </div>}
     {showStarterPrompts && !starter && !display && !files.length && !waveform && !chat.skill && !live.running &&

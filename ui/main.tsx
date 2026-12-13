@@ -268,15 +268,31 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const restorePosition = useRef<number | undefined>(undefined);
   const lastActive = useRef<Partial<Record<Mode, string>>>({});
   const incognito = privateChat !== null;
-  const chat = privateChat ?? chats.find(item => item.id === active) ?? chats[0];
+  const primaryChat = privateChat ?? chats.find(item => item.id === active) ?? chats[0];
+  const splitChat = !incognito && view === 'session' && primaryChat.mode === 'code' && !primaryChat.archived && splitPair?.primary === primaryChat.id
+    ? chats.find(item => item.id === splitPair.secondary && item.mode === 'code' && !item.archived) : undefined;
+  const splitId = splitChat?.id;
+  const [focusedPane, setFocusedPane] = useState<string | undefined>(() => changes?.chatId ?? devPreviewChat ?? previewTab?.chatId);
+  const chat = splitChat && focusedPane === splitId ? splitChat : primaryChat;
   const sessionVisible = incognito || view === 'session';
   const inProjectConversation = !incognito && view === 'projects' && !!selectedProject
     && chat.folder === selectedProject && projectActivity[selectedProject]?.rootChatId === chat.id;
   const state = live[chat.id] ?? ready;
-  const splitChat = !incognito && view === 'session' && chat.mode === 'code' && !chat.archived && splitPair?.primary === chat.id
-    ? chats.find(item => item.id === splitPair.secondary && item.mode === 'code' && !item.archived) : undefined;
-  const splitId = splitChat?.id;
-  const splitPickerPrimary = !incognito && view === 'session' && splitPickerFor === chat.id ? chat : undefined;
+  const [parkedDock, setParkedDock] = useState<{ chatId: string; panes: ProjectPane[]; preview: boolean } | null>(null);
+  const splitTabs = useRef(new Map<string, string>());
+  function activatePane(target: Chat) {
+    if (!splitChat || target.id === chat.id) return;
+    if (previewTab?.chatId === chat.id) splitTabs.current.set(chat.id, previewTab.id);
+    else splitTabs.current.delete(chat.id);
+    const tab = splitTabs.current.get(target.id);
+    setPreviewTab(tab ? { chatId: target.id, id: tab } : undefined);
+    setFocusedPane(target.id);
+    setParkedDock(hasProjectDock ? { chatId: chat.id, panes: projectPanes, preview: hasDevPreview } : null);
+    setChanges(previous => previous?.chatId === chat.id ? { ...previous, chatId: target.id, reviewId: '' } : previous);
+    setDevPreviewChat(current => current === chat.id ? target.id : current);
+    setSideOpen(current => current === chat.id ? target.id : current);
+  }
+  const splitPickerPrimary = !incognito && view === 'session' && splitPickerFor === primaryChat.id ? primaryChat : undefined;
   const configuredChat = incognito ? chat : chats.find(item => item.id === settingsSession) ?? chat;
   const savedPreview = !chat.design && !incognito && (view === 'session' || inProjectConversation) ? chat.artifactPreview : undefined;
   const preview = (localPreview && (!localPreview.chatId || localPreview.chatId === chat.id) ? localPreview : undefined)
@@ -304,10 +320,16 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const changesOpen = (chat.mode === "code" || !previewPanelOpen) && !incognito && view === 'session' && !!chat.folder && changes?.chatId === chat.id;
   const restoreGit = changesOpen && changes?.panes.includes('git') && !changes.reviewId;
   useEffect(() => {
-    if (restoreGit || (view === 'session' && chat.mode === 'code' && chat.folder)) void refreshDiff(chat.id);
+    if (restoreGit || (view === 'session' && chat.mode === 'code' && chat.folder)) {
+      const refresh = () => void refreshDiff(chat.id, !restoreGit);
+      refresh();
+      window.addEventListener('focus', refresh);
+      return () => window.removeEventListener('focus', refresh);
+    }
   }, [restoreGit, view, chat.id, chat.mode, chat.folder, chat.worktree]);
   useEffect(() => {
-    if (splitChat?.folder) void refreshDiff(splitChat.id);
+    const other = splitId === chat.id ? primaryChat : splitChat;
+    if (other?.folder) void refreshDiff(other.id, true);
   }, [splitId, splitChat?.folder, splitChat?.worktree]);
   const reviewChoices: ReviewChoice[] = changesOpen ? chat.entries.flatMap(entry => entry.kind === 'trace'
     ? entry.steps.flatMap(step => step.kind === 'subagent' && step.reviewId
@@ -345,7 +367,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     setProjectActivity(items => ({...items, [folder]: {...items[folder], archived:action === 'archive'}}));
     if (action === 'archive' && selectedProject === folder) navigate('projects');
   }
-  const historyLocation = { chatId: chat.id, view, project: selectedProject, connector: selectedConnector };
+  const historyLocation = { chatId: primaryChat.id, view, project: selectedProject, connector: selectedConnector };
   const exists = (location: Location) => chats.some(item => item.id === location.chatId);
   const canBack = navigation.back.some(exists);
   const canForward = navigation.forward.some(exists);
@@ -360,7 +382,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   useLayoutEffect(() => {
     visibleSession.current = !incognito && (view === 'session' || inProjectConversation) ? chat.id : undefined;
-    visibleSplitSession.current = splitId;
+    visibleSplitSession.current = splitChat && (chat.id === splitId ? primaryChat.id : splitId);
     visibleCodeSession.current = canPreview ? chat.id : undefined;
   }, [canPreview, chat.id, incognito, inProjectConversation, splitId, view]);
 
@@ -372,8 +394,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   }, [splitPair]);
 
   useEffect(() => {
-    if (incognito || view !== 'session' || !(chat.unreadResult || splitChat?.unreadResult)) return;
-    setChats(items => items.map(item => item.unreadResult && (item.id === chat.id || item.id === splitId)
+    if (incognito || view !== 'session' || !(primaryChat.unreadResult || splitChat?.unreadResult)) return;
+    setChats(items => items.map(item => item.unreadResult && (item.id === primaryChat.id || item.id === splitId)
       ? { ...item, unreadResult: undefined } : item));
   }, [chat.id, chat.unreadResult, incognito, splitChat?.unreadResult, splitId, view]);
 
@@ -475,7 +497,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   useLayoutEffect(() => {
     const element = transcript.current;
     if (!element) return;
-    if (messageJump && messageJump.chatId === chat.id && (view === 'session' || inProjectConversation)) {
+    if (messageJump && messageJump.chatId === primaryChat.id && (view === 'session' || inProjectConversation)) {
       const selector = '[data-message-id="' + CSS.escape(messageJump.messageId) + '"]';
       const message = element.querySelector<HTMLElement>(selector)
         ?? element.closest('.session')?.querySelector<HTMLElement>('.composer-decision' + selector);
@@ -494,7 +516,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const above = isAboveLatest(element);
     followLatest.current = !above;
     setShowLatest(above);
-  }, [chat.id, chat.entries, chat.queued, question, view, inProjectConversation, sidebarHidden, messageJump]);
+  }, [primaryChat.id, primaryChat.entries, primaryChat.queued, questions[primaryChat.id], view, inProjectConversation, sidebarHidden, messageJump]);
 
   const splitQuestion = splitId ? questions[splitId] : undefined;
   useLayoutEffect(() => {
@@ -751,9 +773,14 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     });
   }
 
+  const [dragSession, setDragSession] = useState<string>();
+  const [dropRevision, setDropRevision] = useState(0);
   function openSplit(secondary: string) {
+    const chat = primaryChat;
     if (incognito || view !== 'session' || chat.mode !== 'code' || chat.archived || chat.id === secondary
       || !chats.some(item => item.id === secondary && item.mode === 'code' && !item.archived)) return;
+    activatePane(primaryChat);
+    setFocusedPane(undefined);
     setSplitPair({ primary: chat.id, secondary });
     setSplitPickerFor(undefined);
     focusSessionInput(secondary);
@@ -761,11 +788,18 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   function closeSplit(keep: Chat) {
     setSplitPair(undefined);
-    if (keep.id !== chat.id) select(keep.id, keep.mode);
+    activatePane(keep);
+    setFocusedPane(undefined);
+    setParkedDock(null);
+    if (keep.id !== primaryChat.id) setActive(keep.id);
     focusSessionInput(keep.id);
   }
 
   function showLocation(location: Location) {
+    setFocusedPane(undefined);
+    setParkedDock(null);
+    splitTabs.current.clear();
+    const chat = primaryChat;
     if (view === 'session' && transcript.current) {
       if (followLatest.current) scrollPositions.current.delete(chat.id);
       else scrollPositions.current.set(chat.id, transcript.current.scrollTop);
@@ -816,7 +850,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (incognito || !target) return false;
     const source = findHistorySource(target, anchor.messageId);
     if (!source) return false;
-    if (target.id !== splitId) select(target.id, target.mode);
+    if (splitChat && (target.id === splitId || target.id === primaryChat.id)) activatePane(target);
+    else select(target.id, target.mode);
     setHistorySource(source);
     setMessageJump(anchor);
     return true;
@@ -1130,7 +1165,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   function showTaskActivity() {
     window.requestAnimationFrame(() => {
-      const row = Array.from(transcript.current?.querySelectorAll<HTMLButtonElement>('.finished-activity > button') ?? []).at(-1);
+      const row = Array.from((chat.id === splitId ? splitTranscript : transcript).current?.querySelectorAll<HTMLButtonElement>('.finished-activity > button') ?? []).at(-1);
       if (!row) return;
       if (row.getAttribute('aria-expanded') === 'false') row.click();
       row.focus({ preventScroll: true });
@@ -1142,7 +1177,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (chat.mode !== "code") { setDevPreviewChat(undefined); dismissArtifactPreview(); setPreviewTab(undefined); }
     if (!changesOpen) changesTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setChanges(previous => ({ chatId: chat.id, reviewId, panes: [...new Set<ProjectPane>([...(previous?.chatId === chat.id ? previous.panes : []), 'git'])] }));
-    if (!reviewId) void refreshDiff(chat.id);
+    if (!reviewId && restoreGit) void refreshDiff(chat.id);
   }
 
   function openProjectLink(target: Chat, path: string, range?: SourceRange) {
@@ -1154,7 +1189,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   }
 
   function showProjectLink(target: Chat, path: string, range?: SourceRange) {
-    if (target.id !== chat.id) {
+    if (splitChat && (target.id === splitId || target.id === primaryChat.id)) activatePane(target);
+    else if (target.id !== chat.id) {
       setSplitPair({ primary: target.id, secondary: chat.id });
       select(target.id, target.mode);
     }
@@ -1171,11 +1207,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       const panes = current.includes(pane) ? current.filter(value => value !== pane) : [...current, pane];
       return panes.length ? { chatId: chat.id, reviewId: previous?.chatId === chat.id ? previous.reviewId : '', panes } : null;
     });
-    if (pane === 'git' && !changes?.panes.includes('git')) void refreshDiff(chat.id);
+
   }
 
   function closeChanges() {
     setChanges(null);
+    setParkedDock(null);
     setFileRequest(undefined);
     const trigger = changesTrigger.current;
     changesTrigger.current = null;
@@ -1183,14 +1220,14 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     else document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"]')?.focus({ preventScroll: true });
   }
 
-  async function refreshDiff(chatId: string) {
+  async function refreshDiff(chatId: string, summary = false) {
     const request = (requestOrder.current.get(chatId) ?? 0) + 1;
     requestOrder.current.set(chatId, request);
     try {
-      const diff = await worktreeDiff(chatId);
-      if (requestOrder.current.get(chatId) === request) updateLive(chatId, { diff, diffError: null });
+      const diff = await worktreeDiff(chatId, summary);
+      if (requestOrder.current.get(chatId) === request) updateLive(chatId, { diff: { ...diff, summary }, diffError: null });
     } catch (error) {
-      if (requestOrder.current.get(chatId) === request) updateLive(chatId, { diffError: String(error) });
+      if (requestOrder.current.get(chatId) === request) updateLive(chatId, { diff: null, diffError: String(error) });
     }
   }
 
@@ -1286,7 +1323,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const question = questions[chat.id];
     const incognito = privateId.current === chat.id;
     const sideCommand = text.trim().match(/^\/(?:btw|side)(?:\s+([\s\S]+))?$/u);
-    if (sideCommand && chat.id === active && canSideChat && !chat.attachments?.length) {
+    if (sideCommand && chat.id === visibleSession.current && canSideChat && !chat.attachments?.length) {
       if (sideCommand[1]) updateSideThread(chat.id, current => ({ ...current, draft: sideCommand[1] }));
       setSideOpen(chat.id);
       updateChat(chat.id, { prompt: '' });
@@ -1538,7 +1575,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       }
     }
     if (chatId === (privateChat?.id ?? active)) followLatest.current = true;
-    if (chatId === visibleSplitSession.current) splitFollowLatest.current = true;
+    if (chatId === splitId) splitFollowLatest.current = true;
     const updatedAt = Date.now();
     const selected = incognito || connection.chatOnly ? undefined : chat.skill;
     const extension = selected ? { name: selected.name, kind: selected.kind } : undefined;
@@ -1746,6 +1783,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           break;
         case 'output_selected':
           record({ id: id(), kind: 'output-selected', output: event.output, at: elapsed() });
+          break;
+        case 'context_usage':
+          trace = { ...trace, contextUsage: { estimated: event.estimated, limit: event.limit } };
+          updateTrace(trace.steps);
           break;
         case 'turn_usage':
           trace = { ...trace, outputTokens: event.output_tokens };
@@ -2157,16 +2198,19 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     onExport: () => void saveConversation(), onIncognito: offerIncognito,
   };
 
-      const dockPreview = previewPanelOpen ? <div className="changes-panel preview-stack">
-        {(recentPages.length > 0 || sessionWebTabs.length > 0 || hasArtifactPreview && hasDevPreview) && <PreviewTabs pages={recentPages} web={sessionWebTabs}
+  function renderPreview(chat: Chat, current: boolean) {
+    const state = live[chat.id] ?? ready;
+    const showDev = current ? hasDevPreview : parkedDock?.preview && hasDevPreview;
+    return (current ? previewPanelOpen : showDev) ? <div className="changes-panel preview-stack">
+        {current && (recentPages.length > 0 || sessionWebTabs.length > 0 || hasArtifactPreview && hasDevPreview) && <PreviewTabs pages={recentPages} web={sessionWebTabs}
           selected={activeWebTab?.id ?? browserPage?.id ?? (devPreviewOpen ? 'live' : 'artifact')}
           artifact={hasArtifactPreview && preview ? folderName(preview.file.path) : undefined} live={hasDevPreview}
           onNew={canBrowse ? () => addBrowserTab() : undefined} onClose={closeBrowserTab}
           onSelect={tab => setPreviewTab(tab === 'artifact' ? undefined : { chatId: chat.id, id: tab })} />}
-      {hasArtifactPreview && preview && <ArtifactPanel key={preview.revision} visible={previewOpen} focusOnOpen={preview.focus}
+      {current && hasArtifactPreview && preview && <ArtifactPanel key={preview.revision} visible={previewOpen} focusOnOpen={preview.focus && !splitChat}
         file={preview.file} updates={preview.updates} onClose={closePreview} onRefine={refineDesign}
         onHandoff={preview.file.project.startsWith('chat:') ? undefined : handoffDesign} />}
-      {hasDevPreview && chat.folder && <DevPreviewPanel key={chat.worktree ?? chat.id} visible={devPreviewOpen} sessionId={chat.id} project={chat.folder} sourceRevision={state.previewRevision}
+      {showDev && chat.folder && <DevPreviewPanel key={chat.worktree ?? chat.id} parked={!current} visible={current && devPreviewOpen} sessionId={chat.id} project={chat.folder} sourceRevision={state.previewRevision}
         projectName={projectActivity[chat.folder]?.name || folderName(chat.folder)}
         onRunning={previewActive => { if (state.previewActive !== previewActive) updateLive(chat.id, { previewActive }); }}
         panelMenu={<CodeWorkspaceMenu {...codePanels} label="Preview panels" />}
@@ -2177,12 +2221,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           setDevPreviewChat(undefined);
           document.querySelector<HTMLElement>('.workspace-toolbar [aria-label="Workspace panels"]')?.focus({ preventScroll: true });
         }} onScreenshot={file => previewFile({ ...file, project: chat.worktree ?? file.project })} />}
-        {browserPage && <BrowserPagePanel key={browserPage.id} page={browserPage} sessionId={chat.id} focusOnOpen={!!previewTab?.focus}
+        {current && browserPage && <BrowserPagePanel key={browserPage.id} page={browserPage} sessionId={chat.id} focusOnOpen={!!previewTab?.focus}
           onLive={canBrowse ? () => addBrowserTab(browserPage.url) : undefined} onClose={() => {
           setPreviewTab(undefined);
           window.requestAnimationFrame(() => document.getElementById(`browser-card-${browserPage.id}`)?.focus());
         }} />}
-        {activeWebTab && <LiveBrowserPanel key={activeWebTab.id} tab={activeWebTab} focusAddress={!!previewTab?.focus}
+        {current && activeWebTab && <LiveBrowserPanel key={activeWebTab.id} tab={activeWebTab} focusAddress={!!previewTab?.focus}
           onTabStatus={status => updateBrowserTab(activeWebTab.id, status)} onNewTab={addBrowserTab}
           onClose={() => {
             setPreviewTab(undefined);
@@ -2190,10 +2234,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           }} />}
       </div> : null;
 
+  }
+  const dockPreview = renderPreview(chat, true);
   const combinedDock = chat.mode === 'code' && !!chat.folder && sessionVisible && !incognito;
   const hasProjectDock = !dockAway && (changesOpen || combinedDock && previewPanelOpen);
   const closeSidePane = () => animatePanels(() => setSideOpen(undefined));
-  const sidePane = sideChatOpen ? <SideChat key={chat.id} thread={sideThreads[chat.id] ?? emptySideThread}
+  const sidePane = sideChatOpen ? <SideChat autoFocus={!splitChat} key={chat.id} thread={sideThreads[chat.id] ?? emptySideThread}
     onDraft={draft => updateSideThread(chat.id, current => ({ ...current, draft }))}
     onAsk={() => void askSideQuestion()} onClose={hasProjectDock ? undefined : closeSidePane}/> : null;
   function renderSession(chat: Chat, primary: boolean, projectIntro?: string) {
@@ -2226,9 +2272,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             }
           }}>
             {!empty ? (
-              <div className="activity-lane tab-reveal" key={chat.id}>
+              <div className="activity-lane" key={chat.id}>
                 {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
-                <TurnEntries live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
+                <TurnEntries deferHistory={primary && followLatest.current && !messageJump && !splitChat} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
                   onSwitchWorkspace={chat.mode === 'code' && !incognito && !chat.archived && !state.running && !picking && !question
                     ? async (folder, draft) => {
                       if (folder === (chat.worktree ?? chat.folder)) return;
@@ -2251,11 +2297,11 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                   onContinue={!incognito && !chat.archived && !state.running && !question && !workspaceHasTurn(chat) ? text => {
                     void submitTurn(chat, { id: id(), text }, 'continue');
                   } : undefined}
-                  onChanges={primary && chat.folder && !incognito ? () => openChanges() : undefined}
+                  onChanges={chat.folder && !incognito ? () => openChanges() : undefined}
                   onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? (path, range) => openProjectLink(chat, path, range) : undefined}
                   render={entry => entry.kind === 'browser-page' ? <BrowserPageCard key={entry.id} page={entry} sessionId={chat.id}
-                  selected={primary && entry.id === browserPage?.id} onOpen={() => {
-                    if (!primary) closeSplit(chat);
+                  selected={entry.id === browserPage?.id} onOpen={() => {
+                    activatePane(chat);
                     if (closedPageTabs.has(entry.id)) setClosedPageTabs(previous => {
                       const next = new Set(previous);
                       next.delete(entry.id);
@@ -2274,16 +2320,16 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                     {savedVisual === entry.id && !reduceMotion && <Suspense fallback={null}><div className="artifact-save-motion" inert aria-hidden="true">
                       <SavedFolder intro draggable={false} size={.4} variant="solid" items={[{ title: entry.file.path.split('/').at(-1) }]} />
                     </div></Suspense>}
-                    {chat.design && !incognito && /\.html?$/i.test(entry.file.path) ? <DesignCard file={entry.file} count={entry.turnId ? transcriptDesign.counts.get(entry.turnId) : undefined}/> : <ArtifactCard compact file={entry.file} onPreview={file => previewFile(file, primary)}
+                    {chat.design && !incognito && /\.html?$/i.test(entry.file.path) ? <DesignCard file={entry.file} count={entry.turnId ? transcriptDesign.counts.get(entry.turnId) : undefined}/> : <ArtifactCard compact file={entry.file} onPreview={file => previewFile(file, true)}
                       selected={previewOpen && preview?.file.project === entry.file.project && preview.file.path === entry.file.path} />}
                   </div> : <ActivityEntry design={chat.design} code={chat.mode === "code"} sessionId={chat.id} key={entry.id} entry={entry} status={state.status} streaming={state.streamingReply === entry.id} pending={!chat.archived && entry.id === question?.id}
-                  onSideQuestion={primary && canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
+                  onSideQuestion={canSideChat && (entry.kind === 'agent' || entry.kind === 'user' || entry.kind === 'chat-card') ? () => {
                     const text = entry.kind === 'chat-card' ? cardMarkdown(entry.card, entry.caption) : entry.text;
                     const anchor = { id: entry.id, role: entry.kind === 'user' ? 'You' : 'Agent', text: Array.from(text).slice(0, 800).join('') };
                     updateSideThread(chat.id, current => ({ ...current, anchor }));
                     setSideOpen(chat.id);
-                  } : undefined} replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(chat, replies.get(entry.id)!) : undefined} onReview={primary && chat.folder && !incognito ? openChanges : undefined}
-                  onPreview={incognito ? undefined : file => previewFile(file, primary)} onHistoryLink={incognito ? undefined : openHistoryMessage}
+                  } : undefined} replyActions={replies.has(entry.id)} onRepeat={!chat.archived && replies.get(entry.id) && !question ? () => repeatRequest(chat, replies.get(entry.id)!) : undefined} onReview={chat.folder && !incognito ? openChanges : undefined}
+                  onPreview={incognito ? undefined : file => previewFile(file, true)} onHistoryLink={incognito ? undefined : openHistoryMessage}
                   onProjectLink={!incognito && chat.mode === 'code' && chat.folder ? (path, range) => openProjectLink(chat, path, range) : undefined}
                   historySource={historySource?.chat_id === chat.id && historySource.message_id === entry.id ? historySource : undefined}
                   onVisualFollowUp={chat.archived ? undefined : text => {
@@ -2305,7 +2351,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                     append(chat.id, { id: artifactId, kind: 'artifact', file });
                     setSavedVisual(artifactId);
                     setArtifactRevision(revision => revision + 1);
-                    previewFile(file, primary);
+                    previewFile(file, true);
                     return file;
                   }}
                   onReviewConnector={connector => navigate('plugins', chat.id, undefined, connector)}
@@ -2373,6 +2419,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             onClick={() => chatMenuAction(chat.id, 'restore')}>Restore session</Button>
         </div> : <Composer transcript={sessionTranscript} key={chat.id} focusOnMount={primary && !splitChat} chat={chat} codeHome={codeHome} live={state} disabled={loadingCatalog || picking || creating.current.has(chat.id)} storageError={!incognito && storageError} incognito={incognito}
           connections={incognito ? [] : chats}
+          onBranch={() => openChanges()}
           onWorktreeChange={chat.mode === 'code' && chat.folder && !chat.worktree && !chat.entries.length && !chat.connection.chatOnly
             ? useWorktree => { setMenuError(''); updateChat(chat.id, { useWorktree }); } : undefined}
           onProject={incognito ? undefined : action => chatMenuAction(chat.id, action)} onComposerSettings={() => openSettings('composer', undefined, chat.id)}
@@ -2410,13 +2457,36 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   return (
     <ReducedWorkspaceMotion.Provider value={!!reduceMotion}>
     <MotionConfig reducedMotion={workspacePreferences.motion === 'reduced' ? 'always' : 'user'}>
-    <div className="workbench" onDragOver={event => {
+    <div className="workbench" data-middle={splitChat && workspacePanelOpen || undefined}
+      onDragStart={event => {
+        const source = (event.target as HTMLElement).closest<HTMLElement>('[data-code-drag]');
+        if (!source) return;
+        const id = source.dataset.codeDrag;
+        if (!id || id === primaryChat.id || !sessionVisible || chat.mode !== 'code' || chat.archived) return event.preventDefault();
+        event.dataTransfer.setData('application/x-annacode-session', id);
+        event.dataTransfer.effectAllowed = 'move';
+        setDragSession(id);
+      }}
+      onDragEnd={() => setDragSession(undefined)}
+      onDragOver={event => {
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'none';
     }} onDrop={event => {
       if (event.dataTransfer.types.includes('Files')) event.preventDefault();
     }} data-code-session={(sessionVisible && chat.mode === "code") || undefined} data-sidebar-hidden={sidebarHidden || incognito || undefined} data-incognito={incognito || undefined} data-changes-open={showRightPanel || undefined} data-preview-open={previewOpen || undefined} data-dev-preview-open={devPreviewOpen || undefined} data-browser-open={browserOpen || undefined}>
+      {dragSession && <div className="session-drop" onDragOver={event => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        event.currentTarget.dataset.over = 'true';
+      }} onDragLeave={event => delete event.currentTarget.dataset.over}
+        onDrop={event => {
+          event.preventDefault();
+          setDragSession(undefined);
+          if (event.dataTransfer.getData('application/x-annacode-session') !== dragSession) return;
+          setDropRevision(n => n + 1);
+          openSplit(dragSession);
+        }}><span>{splitChat ? 'Replace right session' : 'Open in Split-screen'}</span></div>}
       {!sidebarHidden && !incognito && <PanelDivider side="left"/>}
       {showRightPanel && <PanelDivider side="right"/>}
       {incognito ? <header className="incognito-toolbar">
@@ -2430,7 +2500,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             aria-pressed={devPreviewOpen} onClick={toggleDevPreview}><Play size={16} aria-hidden="true" />
             {devPreviewOpen && state.previewActive && <span className="code-preview-indicator" title="Development server running" />}
           </Button>}
-          <CodeWorkspaceMenu {...codePanels} onSplit={chat.archived ? undefined : () => setSplitPickerFor(chat.id)} splitOpen={!!splitChat} />
+          <CodeWorkspaceMenu {...codePanels} onSplit={chat.archived ? undefined : () => setSplitPickerFor(primaryChat.id)} splitOpen={!!splitChat} />
         </>} view={view} sidebarHidden={sidebarHidden} canBack={canBack} canForward={canForward}
         busy={state.running || picking} canExport={canExport} exporting={exporting} changesOpen={changesOpen} attention={attention}
         browserOpen={browserOpen} onBrowser={canBrowse ? toggleBrowser : undefined}
@@ -2439,7 +2509,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         onRevealProject={revealCurrentProject} onExport={codePanels.onExport}
         onIncognito={offerIncognito} />
       <Sidebar activity={projectActivity} onProjectAction={manageProject} onNewProject={() => setCatalogProjectOpen('code')} onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden}
-        onSelect={chatId => chatId === splitId ? focusSessionInput(chatId) : select(chatId, chat.mode)}
+        onSelect={chatId => splitChat && (chatId === splitId || chatId === primaryChat.id) ? focusSessionInput(chatId) : select(chatId, chat.mode)}
         onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
         onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}
         onSettings={() => openSettings('appearance')} updateNotice={updates.phase === 'available' ? `Update available · ${updates.available}` : updates.phase === 'installed' ? 'Update ready to apply' : undefined}
@@ -2482,8 +2552,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           }}
           onDeactivate={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))} />
       ) : chat.design && !incognito ? <Studio key={'design:'+chat.id} chat={chat} back={()=>navigate('design')} change={patch=>updateChat(chat.id,patch)}
-        attach={()=>chatMenuAction(chat.id,'choose-project')} preview={file=>previewFile(file,false)}>{renderSession(chat,true)}</Studio> : <SessionLayout primary={{ chat, project: chat.folder ? projectActivity[chat.folder]?.name || folderName(chat.folder) : undefined,
-          content: renderSession(chat, true) }}
+        attach={()=>chatMenuAction(chat.id,'choose-project')} preview={file=>previewFile(file,false)}>{renderSession(chat,true)}</Studio> : <SessionLayout dropRevision={dropRevision} activeId={chat.id} onActivate={activatePane}
+        primary={{ chat: primaryChat, project: primaryChat.folder ? projectActivity[primaryChat.folder]?.name || folderName(primaryChat.folder) : undefined,
+          content: renderSession(primaryChat, true) }}
         secondary={splitChat ? { chat: splitChat, project: splitChat.folder ? projectActivity[splitChat.folder]?.name || folderName(splitChat.folder) : undefined,
           content: renderSession(splitChat, false) } : undefined} onClose={closeSplit} />}
       {menuError && <p className="activity-error incognito-error" role="alert">{menuError}</p>}
@@ -2526,15 +2597,19 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           Return workspace
         </Button>
       </div>}
-      {workspacePanelOpen && <div className="changes-panel workspace-dock">
+      {(workspacePanelOpen || (splitChat && parkedDock)) && <div className="changes-panel workspace-dock" hidden={!workspacePanelOpen} data-owner={chat.id}>
       {(!combinedDock || dockAway) && dockPreview}
       {!hasProjectDock && sidePane}
-      {hasProjectDock && <ChangesPanel preview={combinedDock ? dockPreview : undefined} sideChat={sidePane}
-        fileRequest={fileRequest?.chatId === chat.id ? fileRequest : undefined} onFileRequest={consumeFileRequest}
+      {(splitChat ? [primaryChat, splitChat] : [primaryChat]).map(owner => {
+        const current = owner.id === chat.id;
+        if (current ? !hasProjectDock : owner.id !== parkedDock?.chatId || !owner.folder || owner.id === detached) return null;
+        return <ChangesPanel hidden={!current} ownerName={splitChat ? owner.title : undefined}
+        preview={current ? (combinedDock ? dockPreview : undefined) : renderPreview(owner, false)} sideChat={current ? sidePane : undefined}
+        fileRequest={current && fileRequest?.chatId === owner.id ? fileRequest : undefined} onFileRequest={consumeFileRequest}
         onCloseSideChat={closeSidePane} onCloseTerminal={() => animatePanels(() => toggleProjectPane('terminal'))}
         onDetach={changesOpen && chat.mode === 'code' && isTauri() && !detached ? () => void detachDock() : undefined}
-        panes={chat.mode === "code" ? (changesOpen ? changes?.panes : []) : undefined} key={chat.id} project={chat.folder!} workspace={(chat.worktree ?? chat.folder)!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={chat.id} selection={selectedReview} choices={reviewChoices} state={state}
-        discussion={chat.mode === 'code' ? {
+        panes={chat.mode === "code" ? (current ? projectPanes : parkedDock?.panes) : undefined} key={owner.id} project={owner.folder!} workspace={(owner.worktree ?? owner.folder)!} consoleAvailable={chat.mode === "code" && !chat.archived} sessionId={owner.id} selection={current ? selectedReview : ""} choices={current ? reviewChoices : []} state={live[owner.id] ?? ready}
+        discussion={current && chat.mode === 'code' ? {
           comments: chat.diffComments ?? [],
           readOnly: !!chat.archived,
           canSend: canSendDiffComment(chat),
@@ -2546,7 +2621,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           })),
           onSend: comment => sendDiffComment(chat, comment),
         } : undefined}
-        onSelect={openChanges} onClose={() => animatePanels(closeChanges)} onRefresh={() => void refreshDiff(chat.id)} />}
+        onSelect={openChanges} onClose={() => animatePanels(closeChanges)} onRefresh={() => void refreshDiff(owner.id)} />;
+      })}
       </div>}
       {chatAction && actionChat && (chatAction.action === 'new-group'
         ? <GroupDialog key={'group:'+actionChat.id} groups={groups} onClose={() => setChatAction(null)} onCreate={name => {

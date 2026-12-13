@@ -60,7 +60,9 @@ export function SessionSplitPicker({ primary, chats, activity, onSelect, onClose
 
 type Pane = { chat: Chat; project?: string; content: ReactNode };
 
-export function SessionLayout({ primary, secondary, onClose }: {
+export function SessionLayout({ primary, secondary, onClose, dropRevision, activeId, onActivate }: {
+  activeId: string; onActivate: (chat: Chat) => void;
+  dropRevision?: number;
   primary: Pane; secondary?: Pane; onClose: (keep: Chat) => void;
 }) {
   const box = useRef<HTMLElement>(null);
@@ -83,6 +85,22 @@ export function SessionLayout({ primary, secondary, onClose }: {
     try { localStorage.setItem(layoutKey, JSON.stringify(next)); } catch { /* Keep layout in memory. */ }
   }
 
+  const previousDrop = useRef(dropRevision);
+  useLayoutEffect(() => {
+    const parent = box.current?.parentElement;
+    if (!parent || !secondary) return;
+    parent.style.setProperty('--first-track', layout.ratio + 'fr');
+    parent.style.setProperty('--second-track', (100 - layout.ratio) + 'fr');
+    if (previousDrop.current === dropRevision) return;
+    previousDrop.current = dropRevision;
+    if (layout.swapped) apply({ ...layout, swapped: false });
+    if (document.documentElement.dataset.motion !== 'reduced' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      box.current?.querySelector('[data-slot=secondary]')?.animate([
+        { transform: 'translateX(24px)', opacity: 0 }, { transform: 'translateX(0)', opacity: 1 }
+      ], { duration: 220, easing: 'cubic-bezier(.23,1,.32,1)' });
+    }
+  }, [dropRevision, layout, secondary?.chat.id]);
+
   function resize(value: number) {
     apply({ ...layout, ratio: Math.min(max, Math.max(min, Math.round(value))) });
   }
@@ -96,6 +114,10 @@ export function SessionLayout({ primary, secondary, onClose }: {
     data-split={!!secondary || undefined} data-stacked={stacked || undefined} data-swapped={layout.swapped || undefined}
     data-dragging={dragging || undefined} style={{ '--split-first': `${layout.ratio}fr`, '--split-second': `${100 - layout.ratio}fr` } as CSSProperties}>
     {panes.map(({ index, ...pane }) => <div key={index} className="session-slot"
+      data-active={secondary && activeId === pane.chat.id || undefined}
+      onPointerDownCapture={() => onActivate(pane.chat)}
+      onClickCapture={() => onActivate(pane.chat)}
+      onFocusCapture={() => onActivate(pane.chat)}
       data-session-pane={pane.chat.id} data-slot={index === 0 ? 'primary' : 'secondary'}
       role={secondary ? 'region' : undefined} aria-label={secondary ? `Code session ${pane.chat.title}${pane.project ? ', ' + pane.project : ''}` : undefined}>
       {secondary && <header className="split-session-heading">
@@ -143,6 +165,11 @@ export function SessionLayout({ primary, secondary, onClose }: {
       }} onPointerMove={event => {
         if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
         const area = box.current?.getBoundingClientRect();
+        const center = box.current?.parentElement?.querySelector(':scope > .workspace-dock');
+        if (area && center && center.getBoundingClientRect().right < area.right - 1 && !stacked) {
+          resize(100 * (event.clientX - area.left) / (area.width - center.clientWidth));
+          return;
+        }
         if (area) resize(100 * (stacked ? (event.clientY - area.top) / area.height : (event.clientX - area.left) / area.width));
       }} onKeyDown={event => {
         const previous = stacked ? 'ArrowUp' : 'ArrowLeft';

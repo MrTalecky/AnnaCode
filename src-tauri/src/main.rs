@@ -64,6 +64,8 @@ struct Session {
     workspace: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worktree: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch_origin: Option<(String, String, String)>,
     #[serde(default)]
     archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +116,13 @@ fn is_zero(number: &usize) -> bool {
 }
 
 impl Session {
+    fn ensure_resumable(&self) -> Result<(), String> {
+        if !self.pending_mcp_calls.is_empty() || !self.uncertain_source_writes.is_empty() {
+            return Err("An external operation has an unknown outcome. Check the destination first and send a specific follow-up instead of retrying automatically.".into());
+        }
+        Ok(())
+    }
+
     fn ensure_unarchived(&self) -> Result<(), String> {
         if self.archived {
             return Err("Restore this archived Code session before continuing work.".into());
@@ -376,6 +385,10 @@ struct DesktopHost<'a> {
 }
 
 impl Host for DesktopHost<'_> {
+    fn context_usage(&self, estimated: usize, limit: usize) {
+        self.emit(Event::ContextUsage { estimated, limit });
+    }
+
     fn system_diagnostics_available(&self) -> bool {
         cfg!(target_os = "macos") && self.session.is_some_and(|(state, _)| !state.worker)
     }
@@ -829,11 +842,17 @@ impl AppState {
         if path.exists() {
             return Err("A worktree already exists at the session's checkout path.".into());
         }
+        let target = std::process::Command::new("git").current_dir(&project)
+            .args(["symbolic-ref", "--quiet", "--short", "HEAD"]).output().ok()
+            .filter(|out| out.status.success()).and_then(|out| String::from_utf8(out.stdout).ok());
         let base = harness_core::create_session_worktree(&project, &path)?;
+        session.branch_origin = target.map(|name| (format!("codex/session-{session_id}"), name.trim().to_owned(), base.clone()));
         session.approval.grants.lock().expect("approval grants").clear();
         session.worktree = Some(path.clone());
         if let Err(error) = self.save(&store) {
-            store.sessions.get_mut(session_id).expect("existing session").worktree = None;
+            let session = store.sessions.get_mut(session_id).expect("existing session");
+            session.worktree = None;
+            session.branch_origin = None;
             let rollback = harness_core::rollback_session_worktree(&project, &path, &base);
             return Err(match rollback {
                 Ok(()) => error,
@@ -997,6 +1016,7 @@ impl AppState {
             branched_from: Some(source.into()),
             workspace: original.workspace.clone(),
             worktree: original.worktree.clone(),
+            branch_origin: original.branch_origin.clone(),
             history: original.history.clone(),
             user_message_ids: original.user_message_ids.clone(),
             project_history_start: original.project_history_start,
@@ -1352,6 +1372,10 @@ async fn execute_turn(
                 .is_none_or(|(endpoint, _)| endpoint != &identity.0)
         {
             return Err("Answer the pending question at the original model endpoint, or start a new session.".into());
+        }
+        // A pending question cannot establish the outcome of an external write.
+        if resume_code_journal {
+            session.ensure_resumable()?;
         }
         let recoverable = resume_code_journal && code_journal.as_ref().zip(workspace.as_ref())
             .is_some_and(|((path, provider), workspace)| harness_core::can_resume_code_task(path, workspace.path(), provider));
@@ -1852,16 +1876,15 @@ fn cancel_turn(state: State<'_, AppState>, session_id: String, incognito: Option
 async fn worktree_diff(
     state: State<'_, AppState>,
     session_id: String,
+    summary: Option<bool>,
 ) -> Result<WorktreeDiff, String> {
-    let path = state
-        .store
-        .lock()
-        .expect("session state")
-        .sessions
-        .get(&session_id)
-        .and_then(|session| session.working_path().map(Path::to_path_buf))
-        .ok_or("Open a workspace folder first.")?;
-    library::open_project_directory(&path)?.diff().await
+    let (path, origin) = {
+        let store = state.store.lock().expect("session state");
+        let session = store.sessions.get(&session_id).ok_or("Session unavailable.")?;
+        (session.working_path().ok_or("Open a workspace folder first.")?.to_owned(), session.branch_origin.clone())
+    };
+    let tracking = origin.as_ref().map(|(branch, target, start)| (branch.as_str(), target.as_str(), start.as_str()));
+    library::open_project_directory(&path)?.session_diff(summary.unwrap_or(false), tracking).await
 }
 
 #[tauri::command]
@@ -2289,7 +2312,7 @@ mod tests {
             ).await.unwrap();
             assert!(turn.messages.iter().any(|message| matches!(
                 message, Message::Tool { id, result } if id == "replace_text" && result.contains("Updated value.txt")
-            )));
+            )), "{}", serde_json::to_string(&turn.messages).unwrap());
             assert_eq!(host.0.lock().unwrap().len(), 1);
         };
         tokio::join!(edit(one.clone(), "session one"), edit(two.clone(), "session two"));
@@ -2339,6 +2362,17 @@ mod tests {
             assert_eq!(save(&one, "export const value = 2;\n", "export const value = 4;\n").unwrap(),
                 attachments::ProjectSave::Conflict { current: Some("export const value = 3;\n".into()) });
         }
+        let origin = reloaded.store.lock().unwrap().sessions[&first].branch_origin.clone().unwrap();
+        let tracking = Some((origin.0.as_str(), origin.1.as_str(), origin.2.as_str()));
+        let checkout = Workspace::open(&one).unwrap();
+        assert_eq!(checkout.session_diff(true, tracking).await.unwrap().merged, Some(false));
+        let commit = std::process::Command::new("git").current_dir(&one)
+            .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                "commit", "-qam", "Session change"]).status().unwrap();
+        assert!(commit.success());
+        assert_eq!(checkout.session_diff(true, tracking).await.unwrap().merged, Some(false));
+        git(&["update-ref", &format!("refs/heads/{}", origin.1), &origin.0]);
+        assert_eq!(checkout.session_diff(true, tracking).await.unwrap().merged, Some(true));
         assert!(!repo.join(source).exists());
         assert_eq!(std::fs::read_to_string(one.join(source)).unwrap(), "export const value = 3;\n");
         assert_eq!(std::fs::read_to_string(two.join(source)).unwrap(), "export const value = 1;\n");
@@ -2358,7 +2392,9 @@ mod tests {
         state.set_source_write_state("origin", &target, Some(pending.clone())).unwrap();
         let restored = AppState::load(path.clone()).unwrap();
         assert_eq!(restored.store.lock().unwrap().sessions["origin"].uncertain_source_writes.get(&target), Some(&pending));
+        assert!(restored.store.lock().unwrap().sessions["origin"].ensure_resumable().is_err());
         restored.set_source_write_state("origin", &target, None).unwrap();
+        assert!(restored.store.lock().unwrap().sessions["origin"].ensure_resumable().is_ok());
         assert!(AppState::load(path).unwrap().store.lock().unwrap().sessions["origin"].uncertain_source_writes.is_empty());
     }
 
@@ -2526,6 +2562,8 @@ mod tests {
             let store = state.store.lock().unwrap();
             let key = ("connector".to_owned(), "publish".to_owned());
             assert!(store.sessions["origin"].pending_mcp_calls.contains(&key));
+            assert!(store.sessions["origin"].ensure_resumable().is_err());
+            assert!(store.sessions["other"].ensure_resumable().is_ok());
             assert!(store.sessions["other"].pending_mcp_calls.is_empty());
         }
         state

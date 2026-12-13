@@ -16,8 +16,8 @@ function SideQuote({ anchor }: { anchor: SideAnchor }) {
   </blockquote>;
 }
 
-export function SideChat({ thread, onDraft, onAsk, onClose }: {
-  thread: SideThread; onDraft: (value: string) => void; onAsk: () => void; onClose?: () => void;
+export function SideChat({ autoFocus = true, thread, onDraft, onAsk, onClose }: {
+  autoFocus?: boolean; thread: SideThread; onDraft: (value: string) => void; onAsk: () => void; onClose?: () => void;
 }) {
   const transcript = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -41,7 +41,7 @@ export function SideChat({ thread, onDraft, onAsk, onClose }: {
     </div>
     <form className="side-chat-form" onSubmit={event => { event.preventDefault(); onAsk(); }}>
       {thread.anchor && <SideQuote anchor={thread.anchor} />}
-      <textarea aria-label="Side question" autoFocus placeholder="Ask a side question…" rows={2}
+      <textarea aria-label="Side question" autoFocus={autoFocus} placeholder="Ask a side question…" rows={2}
         maxLength={4000} value={thread.draft} onChange={event => onDraft(event.currentTarget.value)}
         onPaste={event => {
           const text = linksFromClipboard(event.clipboardData);

@@ -185,7 +185,8 @@ export function ProjectTerminal({ sessionId }: { sessionId: string }) {
     invoke('start_console', {id,sessionId,cols:terminal.cols,rows:terminal.rows,output}).then(() => {
       ready = true;
       if (!active) { void close(); return; }
-      fit.fit(); void invoke('resize_console',{id,cols:terminal.cols,rows:terminal.rows}).catch(report); terminal.focus();
+      fit.fit(); void invoke('resize_console',{id,cols:terminal.cols,rows:terminal.rows}).catch(report);
+      if (target.current && !target.current.closest('[hidden], [data-middle]')) terminal.focus();
     }).catch(report);
     const observer = new ResizeObserver(() => { if (target.current?.clientWidth) fit.fit(); }); observer.observe(target.current);
     const appearance = new MutationObserver(() => {

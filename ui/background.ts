@@ -14,6 +14,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   const entries: Entry[] = [];
   const steps: TraceStep[] = [];
   const files = new Set<string>();
+  let contextUsage: TraceEntry['contextUsage'];
   let outputTokens: number | undefined;
   let workspace: string | undefined;
   let budget: BudgetUsage | undefined;
@@ -32,6 +33,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
         entries.push({ id, kind: 'task-start', mode: event.mode, text: event.text, assumption: event.assumption });
         steps.push({ id, kind: 'task-start', mode: event.mode, reason: event.reason, assumption: event.assumption, stopBefore: event.stop_before, at: 0 });
         break;
+      case 'context_usage': contextUsage = { estimated: event.estimated, limit: event.limit }; break;
       case 'turn_usage': outputTokens = event.output_tokens; break;
       case 'model_budget': budget = { limit: event.limit, remaining: event.remaining }; break;
       case 'budget_paused': budgetPause = { reason: event.reason, next_step: event.next_step }; break;
@@ -59,7 +61,7 @@ export function applyBackground(chat: Chat, job: BackgroundUpdate, visible: bool
   if (job.answer) entries.push({ id: traceId + '-answer', kind: 'agent', text: job.answer, complete: true, replyTo: job.id, at });
   if (job.question) entries.push({ ...job.question, kind: 'decision' });
   const trace: TraceEntry = { id: traceId, kind: 'trace', startedAt: at, duration: Date.now() - at, conditions: previous?.conditions ?? readBudget(job.prompt),
-    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : job.paused ? 'paused' : 'complete', steps, outputTokens, workspace, budget, budgetPause, progress };
+    outcome: !job.done ? 'running' : job.error ? 'failed' : job.question ? 'waiting' : job.paused ? 'paused' : 'complete', steps, outputTokens, contextUsage, workspace, budget, budgetPause, progress };
   const auditId = codeAuditId(job.id);
   const oldAudit = chat.entries.find(entry => entry.id === auditId);
   const existing = new Set(chat.entries.map(e => e.id));

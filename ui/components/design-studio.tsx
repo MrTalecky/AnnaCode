@@ -1,7 +1,7 @@
 import { DesignCover } from './design-cover';
 import { PanelDivider } from './panel-divider';
 import { DesignBoard, type Board } from './design-board';
-import { layoutFor, editRequest, editable, renderDesign, type Layout, type Rules } from './design-document';
+import { verifySavedRender, layoutFor, editRequest, editable, renderDesign, type Layout, type Rules } from './design-document';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { Sources, SystemEditor, newSystem, type System } from './design-system';
 import {
@@ -130,7 +130,16 @@ export function DesignCard({ file, count = 1 }: { file: Artifact; count?: number
     </div>
   );
 }
+type RenderCheck = {
+  identity: string;
+  revision: string;
+  hash: string;
+  at: number;
+  error?: boolean;
+  evidence: string;
+};
 type Project = {
+  checks?: RenderCheck[];
   kind: string;
   system?: System;
   marks: Mark[];
@@ -807,7 +816,10 @@ export function Studio({
           />
         ) : file ? (
           <Page
-            key={file.path}
+            key={JSON.stringify([file.project, file.path])}
+            checks={p.checks ?? []}
+            record={check => set(current => ({ ...current, checks: [check, ...(current.checks ?? [])].slice(0, 40) }))}
+            version={recentPages.findLast(e => e.kind === 'artifact' && e.file.path === file.path && e.file.project === file.project)?.id ?? file.path}
             file={file}
             session={chat.id}
             onCopy={(copy) => {
@@ -946,6 +958,9 @@ function FileInfo({ file, open }: { file: Artifact; open: (file: Artifact) => vo
 }
 
 type PageProps = {
+  checks: RenderCheck[];
+  record: (check: RenderCheck) => void;
+  version: string;
   file: Artifact;
   session: string;
   onCopy: (file: Artifact) => void;
@@ -964,6 +979,7 @@ function Page(props: PageProps) {
   useEffect(() => {
     let active = true;
     fail('');
+    load(undefined);
     layoutFor(file, session)
       .then((result) => {
         if (active) load(result);
@@ -974,7 +990,7 @@ function Page(props: PageProps) {
     return () => {
       active = false;
     };
-  }, [file.path, file.project, revision, session, refresh]);
+  }, [file.path, file.project, revision, session, refresh, props.version]);
   if (error)
     return (
       <section className="ds-unavailable">
@@ -986,7 +1002,44 @@ function Page(props: PageProps) {
   if (!layout) return <p role="status">Rendering design…</p>;
   return <Editor key={layout.storage} {...props} layout={layout} reload={() => reload((v) => v + 1)} />;
 }
+function Verification({ file, session, version, checks, record, storage, dirty, reload }:
+  Pick<PageProps, 'file' | 'session' | 'version' | 'checks' | 'record'> & { storage: string; dirty: boolean; reload: () => void }) {
+  const [busy, checking] = useState(false);
+  const identity = JSON.stringify([session, file.project, file.path]);
+  const hash = JSON.parse(storage.slice('page:'.length))[3] as string;
+  const history = checks.filter(check => check.identity === identity);
+  const last = history[0];
+  const stale = dirty || (last && (last.hash !== hash || last.revision !== version));
+  async function check() {
+    checking(true);
+    const item = { identity, revision: version, hash, at: Date.now() };
+    try {
+      const evidence = await verifySavedRender(file, session, storage);
+      record({ ...item, evidence });
+    } catch (reason) {
+      record({ ...item, error: true, evidence: String(reason).slice(0, 500) });
+    } finally { checking(false); }
+  }
+  return <div className="ds-verification">
+    <button disabled={busy || dirty} onClick={check} title={dirty ? 'Send edits to chat before checking the saved version' : 'Reopen and render the saved file'}>
+      {busy ? 'Checking…' : 'Verify render'}
+    </button>
+    {last && <details>
+      <summary>{stale ? 'Outdated' : last.error ? 'Check failed' : 'Render checked'} · {last.hash.slice(0, 8)}</summary>
+      <section aria-label="Verification trace">
+        <strong>{file.path}</strong>
+        {history.map((item, index) => <p key={item.at}>
+          {index || stale ? 'Outdated · ' : ''}{new Date(item.at).toLocaleString()} · {item.error ? 'Failed' : 'Rendered'}
+          <br />Revision {item.revision} · SHA-256 {item.hash}<br />{item.evidence}
+        </p>)}
+        <button onClick={reload}>Reload saved file</button>
+      </section>
+    </details>}
+  </div>;
+}
+
 function Editor({
+  checks, record, version,
   file,
   session,
   onCopy,
@@ -1192,6 +1245,7 @@ function Editor({
               <Play />
             </button>
           )}
+          {app && <Verification {...{file, session, version, checks, record, storage, reload}} dirty={Object.keys(rules).length > 0} />}
           <Choice
             label="Zoom"
             value={String(zoom)}
