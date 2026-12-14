@@ -32,3 +32,9 @@ Click the microphone beside Send to dictate directly into the message field. The
 Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
 
 [![A structured answer with a table](https://annacode.dev/images/v0110/anna-answers-light-preview.webp)](https://annacode.dev/images/v0110/anna-answers-light-retina.png)
+
+## Answer a question
+
+When you see **Needs your input**, select it to return to the pending question. Review the recommendation and alternatives, or type your own answer. Choose **Next** for each remaining question, then **Send**. On a Mac, ⌘ Return confirms the current answer when the card has focus. Closing the card defers the question. **Skip** is available only for optional decisions that allow a reversible default.
+
+Menus and settings stay in English. The model is asked to use the language of your latest substantive request. Question controls use local language detection independently of dictation. Short or mixed-language requests can be ambiguous. Unsupported labels appear in English.

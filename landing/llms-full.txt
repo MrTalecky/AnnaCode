@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.17/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.19/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -84,6 +84,12 @@ Enter sends messages by default and Shift+Enter adds a line. Open **Composer set
 
 [![A structured answer with a table](https://annacode.dev/images/v0110/anna-answers-light-preview.webp)](https://annacode.dev/images/v0110/anna-answers-light-retina.png)
 
+## Answer a question
+
+When you see **Needs your input**, select it to return to the pending question. Review the recommendation and alternatives, or type your own answer. Choose **Next** for each remaining question, then **Send**. On a Mac, ⌘ Return confirms the current answer when the card has focus. Closing the card defers the question. **Skip** is available only for optional decisions that allow a reversible default.
+
+Menus and settings stay in English. The model is asked to use the language of your latest substantive request. Question controls use local language detection independently of dictation. Short or mixed-language requests can be ambiguous. Unsupported labels appear in English.
+
 ---
 
 # Code, permissions and review
@@ -123,6 +129,12 @@ The budget covers the main agent, subagents, independent review and context summ
 ## Long sessions and conflicting edits
 
 In the project editor, **Check again** refreshes a conflicting file without discarding the draft. In long conversations, **Show earlier messages** reveals older turns in batches. The conversation rail still jumps directly to earlier prompts.
+
+## Inspect a session
+
+Click the ring beside the model to open **Session usage**. In Split-screen, click either conversation to follow that session. Context estimates describe the latest request. Output tokens sum the turns that reported them. Tool counts include recorded subagent calls. Use **Show steps** on a paused or failed turn to inspect the underlying operations.
+
+In **Agents**, **Unavailable** means that usage was not reported. **Partial** shows the sum for reporting agents and the fraction covered. A reported zero remains visible. Prices are estimates.
 
 ---
 
@@ -195,7 +207,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.17/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.19/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -211,7 +223,7 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.17**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.19**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
 ## Quick start
 

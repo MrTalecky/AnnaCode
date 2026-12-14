@@ -35,3 +35,9 @@ The budget covers the main agent, subagents, independent review and context summ
 ## Long sessions and conflicting edits
 
 In the project editor, **Check again** refreshes a conflicting file without discarding the draft. In long conversations, **Show earlier messages** reveals older turns in batches. The conversation rail still jumps directly to earlier prompts.
+
+## Inspect a session
+
+Click the ring beside the model to open **Session usage**. In Split-screen, click either conversation to follow that session. Context estimates describe the latest request. Output tokens sum the turns that reported them. Tool counts include recorded subagent calls. Use **Show steps** on a paused or failed turn to inspect the underlying operations.
+
+In **Agents**, **Unavailable** means that usage was not reported. **Partial** shows the sum for reporting agents and the fraction covered. A reported zero remains visible. Prices are estimates.
