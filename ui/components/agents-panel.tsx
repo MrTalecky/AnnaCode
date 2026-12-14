@@ -24,10 +24,11 @@ export function sessionAgents(chat: Chat, running: boolean) {
 }
 
 const compact = new Intl.NumberFormat('en', {notation: 'compact', maximumFractionDigits: 1});
-const money = (v?: number | null) => v == null ? '—' : '≈$' + v.toFixed(2);
-const tokens = (v?: number | null) => v == null ? '—' : compact.format(v).toLowerCase();
+const money = (v?: number | null) => v == null ? '' : '≈$' + v.toFixed(2);
+const tokens = (v?: number | null) => v == null ? '' : compact.format(v).toLowerCase();
 function clock(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
+  if (s >= 3600) return Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm';
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 
@@ -56,8 +57,8 @@ function AnnaBot({ index }: { index: number }) {
   </svg>;
 }
 
-export function AgentProgress({ rows, title, onOpen, fallback }: {
-  rows: Row[]; title: string; onOpen: () => void; fallback: React.ReactNode;
+export function AgentProgress({ russian, rows, title, onOpen, fallback }: {
+  russian: boolean; rows: Row[]; title: string; onOpen: () => void; fallback: React.ReactNode;
 }) {
   const [hidden, hide] = useState('');
   const current = rows.filter(row => row.group === rows[0].group && row.liveTurn);
@@ -66,7 +67,7 @@ export function AgentProgress({ rows, title, onOpen, fallback }: {
   const percent = Math.round(done / current.length * 100);
   const active = current.find(row => row.active);
   const remaining = current.length - done;
-  const status = active ? 'Now: ' + active.step.title : remaining ? remaining + ' unsuccessful' : 'Tasks complete';
+  const status = active ? (russian ? 'Сейчас · ' : 'Now: ') + active.step.title : remaining ? (russian ? 'Не выполнено · ' + remaining : remaining + ' unsuccessful') : (russian ? 'Задачи выполнены' : 'Tasks complete');
   return <div className="agent-progress">
     <button type="button" className="agent-progress-open" onClick={onOpen}
       aria-label={`Open Agents · ${done} of ${current.length} successful`} title={title + ' · ' + status}>
@@ -75,7 +76,7 @@ export function AgentProgress({ rows, title, onOpen, fallback }: {
         <i style={{ transform: `scaleX(${done / current.length})` }} />
         {current.length <= 12 && current.slice(1).map((row, i) =>
           <span key={row.key} style={{left: (i+1)*100/current.length+'%'}} />)}
-        <b>Tasks {done}/{current.length}</b>
+        <b>{russian ? 'Задачи' : 'Tasks'} {done}/{current.length}</b>
       </span>
       <span>{percent}%</span>
       <span className="agent-now" role="status">{status}</span>
@@ -97,8 +98,8 @@ function Summary({row}:{row:Row}) {
     <span className="agent-info">
       <strong>{step.title}</strong>
       <span><b>{role}</b> {step.model}</span>
-      <span className="agent-data"><span>{tools.length ? done+'/'+tools.length+(tools.length===1?' tool':' tools') : '—'}{active && !!tools.length && ' · '+toolLabel(tools[tools.length-1].name)}</span>
-        <span>{step.contextPercent!=null && 'ctx '+step.contextPercent+'% · '}{tokens(step.tokens)} {money(step.cost)} {duration===undefined?'—':clock(duration)}</span>
+      <span className="agent-data"><span>{tools.length ? done+'/'+tools.length+(tools.length===1?' tool':' tools') : 'No tools'}{active && !!tools.length && ' · '+toolLabel(tools[tools.length-1].name)}</span>
+        <span>{[step.contextPercent != null && 'ctx '+step.contextPercent+'%', tokens(step.tokens), money(step.cost), duration !== undefined && clock(duration)].filter(Boolean).join(' · ')}</span>
       </span>
       <span className="agent-rail"><i style={{width:(success?100:active && tools.length?100*done/tools.length:0)+'%'}}/></span>
     </span>
@@ -138,8 +139,15 @@ export function AgentsPanel({ title, rows, session, turn, onClose, onReview }: {
   const running = rows.filter(row => row.active);
   const history = rows.filter(row => !row.active);
   const [collapsed, collapse] = useState(false);
-  const sum = (field: 'tokens' | 'cost') => rows.length && rows.every(r=>r.step[field]!=null)
-    ? rows.reduce((total,r)=>total+(r.step[field] ?? 0),0) : undefined;
+  function metric(field: 'tokens' | 'cost') {
+    const values = rows.flatMap(({step}) => step[field] == null ? [] : [step[field]]);
+    if (!values.length) return <strong className="metric-missing" title="No usage reported for this metric">Unavailable</strong>;
+    const total = values.reduce((a,b) => a+b,0);
+    const partial = values.length < rows.length;
+    return <strong title={values.length + ' of ' + rows.length + ' agents reported ' + field}>
+      {field === 'cost' ? money(total) : tokens(total)}{partial && <small>Partial · {values.length}/{rows.length}</small>}
+    </strong>;
+  }
   const times = new Map<string, [number, number]>();
   for (const {group,start,step,active} of rows) {
     const end = active ? Date.now() : start + ((step.finishedAt ?? step.at)-step.at);
@@ -164,8 +172,8 @@ export function AgentsPanel({ title, rows, session, turn, onClose, onReview }: {
       {!!rows.length && <>
         <h3 title={title}>{title}</h3>
         <div className="agent-stats">
-          <span>Cost<strong>{money(sum('cost'))}</strong></span>
-          <span>Tokens<strong>{tokens(sum('tokens'))}</strong></span>
+          <span>Cost{metric('cost')}</span>
+          <span>Tokens{metric('tokens')}</span>
           <span>Time<strong>{clock(elapsed)}</strong></span>
         </div>
         <Button size="sm" variant="ghost" aria-expanded={!collapsed} onClick={()=>collapse(!collapsed)}>{collapsed?'Expand':'Collapse'}</Button>

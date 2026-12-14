@@ -316,10 +316,12 @@ try {
           if(command==='run_turn') {
             if(args.request.prompt==='Agents fixture'){
               window.agentRequest=args;
+              args.events.onmessage({type:'context_usage',estimated:375,limit:1000});
+              args.events.onmessage({type:'turn_usage',output_tokens:42});
               for (let i=1;i<=4;i++) {
                 const id='explorer-'+i;
                 args.events.onmessage({type:'subagent_started',id,parent_call_id:id,title:'Explore '+i,task:'Read marker '+i});
-                args.events.onmessage({type:'subagent_activity',id,event:{type:'usage',tokens:1000,cost:0.02,context_percent:3}});
+
                 args.events.onmessage({type:'subagent_activity',id,event:{type:'tool_started',id:'read',name:'read_file',input:'{}'}});
               }
               await new Promise(resolve=>{window.finishAgents=resolve});
@@ -600,6 +602,14 @@ try {
         await page.getByRole('menuitemcheckbox',{name:'Agents',exact:true}).click();
         const panel = page.getByRole('complementary',{name:'Agents'});
         await panel.getByText('4 running').waitFor();
+        assert.equal(await panel.locator('.metric-missing').count(),2);
+        const report = (i,cost) => page.evaluate(([i,cost])=>window.agentRequest.events.onmessage({
+          type:'subagent_activity',id:'explorer-'+i,event:{type:'usage',tokens:1000,cost,context_percent:3}
+        }),[i,cost]);
+        await report(1,0);
+        await panel.locator('.agent-stats strong').filter({hasText:'≈$0.00'}).waitFor();
+        assert.equal(await panel.getByText('Partial · 1/4').count(),2);
+        for (let i=2;i<=4;i++) await report(i,i===4 ? 0.04 : 0.02);
         await panel.getByText('≈$0.08',{exact:true}).waitFor();
         await panel.getByText('Collapse',{exact:true}).click();
         await panel.getByText('Expand',{exact:true}).click();
@@ -612,6 +622,17 @@ try {
         assert.equal((await progress.boundingBox()).width,(await field.boundingBox()).width);
         assert.ok((await progress.locator('.agent-track').boundingBox()).height<=15);
         assert.match(await alphaInput.getAttribute('placeholder'),/↵ to queue · ⌘↵ to send now/);
+        const stopBox = await alpha.locator('.code-send .send').boundingBox();
+        assert.equal(stopBox.width,stopBox.height);
+        await alpha.locator('.context-meter').click();
+        const usagePanel = page.getByRole('complementary',{name:'Session usage'});
+        await usagePanel.getByText('38% used').waitFor();
+        await usagePanel.getByText('42',{exact:true}).waitFor();
+        assert.match(await usagePanel.getByText('read_file').locator('..').innerText(),/4/);
+        await betaInput.focus();
+        await usagePanel.getByText('Beta session',{exact:true}).waitFor();
+        assert.equal(await usagePanel.getByText('read_file').count(),0);
+        await usagePanel.getByLabel('Close session usage').click();
         await alphaInput.fill('For later');
         await alphaInput.press('Enter');
         const queue=alpha.getByRole('region',{name:'Queued messages'});
@@ -656,6 +677,23 @@ try {
         await page.getByRole('menuitemcheckbox',{name:'Agents',exact:true}).click();
         await panel.getByText('Finished · 4').waitFor();
         await panel.getByText('0 running').waitFor();
+        await page.evaluate(()=>{
+          const state=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+          const chat=state.chats.find(item=>item.id===state.active);
+          chat.entries.push({id:'long',kind:'agent-message',text:'Long session history.\n\n'.repeat(90)});
+          sessionStorage.setItem('fixture/split-state',JSON.stringify({active:chat.id,chats:[chat]}));
+          sessionStorage.setItem('fixture/questions',JSON.stringify({[chat.id]:{
+            id:'decision-fixture',prompt:'Which format?',recommendation:0,
+            options:[{label:'Markdown',detail:'Editable'},{label:'PDF',detail:'Print ready'}]
+          }}));
+        });
+        await page.reload();
+        const pending = page.locator('.composer-decision');
+        await pending.getByLabel('Reply later').click();
+        await page.locator('.transcript').first().evaluate(el=>el.scrollTop=0);
+        await page.getByRole('button',{name:'Needs your input'}).click();
+        await pending.getByRole('button',{name:'Markdown',exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
         console.log(engine,'Agents passed');
         continue;
       }
@@ -1568,7 +1606,7 @@ try {
       console.log(engine+': Experiments, local insight, opt-out and explicit approval passed');
 
       await page.getByText('Не удалось выполнить операцию по пути «missing.md».',{exact:true}).waitFor();
-      const journalLink=page.getByRole('link',{name:'Открыть журнал действий'});
+      const journalLink=page.getByRole('link',{name:'Показать шаги'});
       const journalId=(await journalLink.getAttribute('href')).slice(1);
       await journalLink.click();
       const journal=page.locator(`[id=${JSON.stringify(journalId)}]`);
@@ -2592,7 +2630,9 @@ try {
       const decision=page.getByRole('region',{name:'Which test environment should we use?'});
       const firstChoice=decision.getByRole('button',{name:'Separate worktree',exact:true});
       await firstChoice.waitFor();
-      assert.equal(await decision.getByText('Recommended').count(),0);
+      if(process.env.AGENT_CAPTURE) await decision.screenshot({path:'/tmp/anna19-decision-'+engine+'.png'});
+      await decision.getByText('(Recommended)',{exact:true}).waitFor();
+      assert.equal(await firstChoice.getAttribute('aria-pressed'),'true');
       assert.equal(await decision.getByRole('button',{name:'Skip'}).count(),0);
       await firstChoice.press('ArrowDown');
       assert.equal(await decision.getByRole('button',{name:'Shared test server'}).evaluate(el=>el===document.activeElement),true);
@@ -2606,6 +2646,11 @@ try {
       await custom.fill('');
       assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
       await firstChoice.press('3');
+      assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
+      await decision.getByRole('button',{name:'Send',exact:true}).waitFor();
+      assert.equal(await decision.locator('footer button').getAttribute('title'),'⌘ Return');
+      await decision.getByRole('button',{name:'Plan only',exact:true}).click();
+      await page.keyboard.press('Meta+Enter');
       await page.getByText('Choice received.').waitFor();
       await decision.waitFor({state:'hidden'});
       await page.evaluate(()=>window.finishDecision());
@@ -2626,6 +2671,7 @@ try {
       await batch.getByRole('textbox').fill('Unfinished');
       await batch.getByRole('button',{name:'Next question'}).click();
       await batch.getByRole('button',{name:'Second',exact:true}).click();
+      await batch.press('Control+Enter');
       await batch.getByText('1 of 2').waitFor();
       assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
       assert.equal(await batch.getByRole('textbox').inputValue(),'Unfinished');
@@ -2636,6 +2682,24 @@ try {
       assert.equal(await page.evaluate(()=>window.sentDecision.prompt),'1. Markdown\n2. Second');
       await page.evaluate(()=>window.finishDecision());
       await batch.waitFor({state:'hidden'});
+      await page.evaluate(()=>{
+        const state=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+        sessionStorage.setItem('fixture/questions',JSON.stringify({[state.active]:{
+          id:'decision-fixture',prompt:'Keep the draft?',recommendation:1,can_skip:true,
+          options:[{label:'Discard',detail:'Remove the draft.'},{label:'Keep',detail:'The draft is saved locally.'}]
+        }}));
+      });
+      await page.reload();
+      const offer=page.locator('.composer-decision[data-proposal]');
+      await offer.getByText('The draft is saved locally.').waitFor();
+      await offer.getByLabel('Reply later').click();
+      assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
+      await offer.getByLabel('Show options').click();
+      await offer.press('Meta+Enter');
+      await page.waitForFunction(()=>window.sentDecision);
+      assert.equal(await page.evaluate(()=>window.sentDecision.prompt),'2. Keep');
+      await page.evaluate(()=>window.finishDecision());
+      await offer.waitFor({state:'hidden'});
       await page.addInitScript(() => {
         if (window !== window.top || sessionStorage.getItem('sidebar-fixture-ready')) return;
         sessionStorage.setItem('sidebar-fixture-ready', 'true');
@@ -2742,7 +2806,7 @@ try {
       });
       assert.ok(savedSteps.some(step => step.kind === 'tool' && step.result === 'Saved evidence fixture'));
       const pausedActions = page.locator('.turn-resume-actions').last();
-      const pausedJournalLink = pausedActions.getByRole('link',{name:'Open activity log'});
+      const pausedJournalLink = pausedActions.getByRole('link',{name:'Show steps'});
       const pausedJournalId = (await pausedJournalLink.getAttribute('href')).slice(1);
       await pausedJournalLink.click();
       const pausedJournal = page.locator(`[id=${JSON.stringify(pausedJournalId)}]`);
@@ -2773,18 +2837,18 @@ try {
 
       await dictationInput.fill('Проверь бюджет');
       await page.getByRole('button',{name:'Composer actions'}).click();
-      await page.getByRole('menuitem',{name:'Пауза в работе агента…'}).click();
-      const requestLimit = page.getByLabel('Запросы к модели',{exact:false});
+      await page.getByRole('menuitem',{name:'Pause agent work…'}).click();
+      const requestLimit = page.getByLabel('Model requests',{exact:false});
       assert.equal(await requestLimit.count(),0);
-      await page.getByRole('button',{name:'Свои условия'}).click();
+      await page.getByRole('button',{name:'Custom conditions'}).click();
       await requestLimit.fill('97');
-      assert.ok(await page.getByRole('button',{name:'Применить'}).isEnabled());
+      assert.ok(await page.getByRole('button',{name:'Apply'}).isEnabled());
       await requestLimit.fill('0');
-      assert.ok(await page.getByRole('button',{name:'Применить'}).isDisabled());
+      assert.ok(await page.getByRole('button',{name:'Apply'}).isDisabled());
       await requestLimit.fill('1');
-      await page.getByRole('button',{name:'Применить'}).click();
-      await page.getByRole('button',{name:'Свои условия'}).click();
-      await page.getByRole('button',{name:'Пауза через 10 мин'}).click();
+      await page.getByRole('button',{name:'Apply'}).click();
+      await page.getByRole('button',{name:'Custom conditions'}).click();
+      await page.getByRole('button',{name:'Pause after 10 min'}).click();
       await dictationInput.press('Enter');
       const budgetUpdate = 'Отчёт собран. Сверяю его с критериями.';
       const progressLine = page.locator('[data-live-turn-phase] .rb-thought-line__breath, .composer-agent-status span').filter({hasText:budgetUpdate,visible:true});

@@ -1,7 +1,8 @@
+import { chatCopy, chatStatus, TraceRussian } from '../chat-language';
 import { useCopyFeedback } from './arc/lib/use-copy-feedback';
 import { MissingFileCard } from './missing-file-card';
 import { useLayoutEffect, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDown, SquareArrowOutUpRight, BookOpen, Brain, CircleCheck, CircleX, CirclePause, FileText, FolderOpen, Globe, Paintbrush, PenLine, Shield, Terminal, Wrench } from 'lucide-react';
+import { ListTree, ArrowDown, SquareArrowOutUpRight, BookOpen, Brain, CircleCheck, CircleX, CirclePause, FileText, FolderOpen, Globe, Paintbrush, PenLine, Shield, Terminal, Wrench } from 'lucide-react';
 import { liveTurnPhase } from '../activity-phases';
 import { folderName, type Entry, type LiveChat } from '../sessions';
 import { rejectedDestination, fileAction, isEmptyReplyError, traceExtension, type TraceEntry, type TraceStep } from '../activity-trace';
@@ -39,7 +40,7 @@ function FileConflict({ path, draft, russian, journal }: {
   </section>;
 }
 
-function Activity({ code, entries, render, onProjectLink, journalId, openRequest, continuing, live }: { live?: LiveChat; continuing?: string; journalId: string; openRequest?: object; code?: boolean; entries: Entry[]; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
+function Activity({ russian, code, entries, render, onProjectLink, journalId, openRequest, continuing, live }: { russian: boolean; live?: LiveChat; continuing?: string; journalId: string; openRequest?: object; code?: boolean; entries: Entry[]; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   const trace = entries.findLast(entry => entry.kind === 'trace');
   const steps = useMemo(() => entries.flatMap(entry => entry.kind === 'trace' ? entry.steps : []), [entries]);
   const running = trace?.outcome === 'running';
@@ -61,8 +62,12 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
   useEffect(() => {
     if (!openRequest) return;
     setOpen(true);
-    journal.current?.scrollIntoView({ block: 'center' });
-    journal.current?.querySelector('button')?.focus({ preventScroll: true });
+    const frame = requestAnimationFrame(() => {
+      const reduced = document.documentElement.dataset.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+      journal.current?.querySelector('button')?.focus({ preventScroll: true });
+      journal.current?.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [openRequest]);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -81,7 +86,8 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
     : outcome === 'canceled' || outcome === 'interrupted' ? 'Work stopped'
     : settled && seconds > 0 ? `Worked for ${duration}` : settled ? 'Work complete' : 'Activity';
   const FinishedIcon = settled && verdict !== "failed" && verdict !== "blocked" ? CircleCheck : failed || verdict === "failed" ? CircleX : outcome ? CirclePause : Brain;
-  const { action, approval, writing, label } = liveTurnPhase(live ?? { status: '', permission: null }, running ? trace : undefined, continuing);
+  const { action, approval, writing, label: rawLabel } = liveTurnPhase(live ?? { status: '', permission: null }, running ? trace : undefined, continuing);
+  const label = chatStatus(rawLabel, russian);
   const Icon = approval ? Shield : !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
     : action.icon === 'docs' ? BookOpen : action.icon === 'edit' ? PenLine : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
   const emblem = <span className="anna-thinking" aria-hidden="true" />;
@@ -93,7 +99,7 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
             : <ThoughtLine working label={label} glyph={!approval && !action ? emblem : <Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
                 style={{ '--tl-font': 'var(--text-base)' } as CSSProperties}/>}
         </span> : <span className="agent-current-phase" key={finishedLabel} data-outcome={outcome}>
-          <FinishedIcon size={15} aria-hidden="true" />{settled && verdict ? (verdict === 'passed' ? 'Independent review passed' : verdict === 'failed' ? 'Review found issues' : 'Review needs evidence') : finishedLabel}{settled && verdict === 'passed' && review?.kind === 'subagent' && review.verification?.evidence.includes('Successful command from the same workspace version') && tests && <small className="subtle"> · {tests} tests passed</small>}
+          <FinishedIcon size={15} aria-hidden="true" />{chatStatus(settled && verdict ? (verdict === 'passed' ? 'Independent review passed' : verdict === 'failed' ? 'Review found issues' : 'Review needs evidence') : finishedLabel, russian)}{settled && verdict === 'passed' && review?.kind === 'subagent' && review.verification?.evidence.includes('Successful command from the same workspace version') && tests && <small className="subtle"> · {tests} tests passed</small>}
         </span>}
         {code && trace && (running || !verdict) && <span className="code-turn-metrics">
           {trace.workspace && <span title={trace.workspace} aria-label={`Working directory: ${trace.workspace}`}>
@@ -102,12 +108,12 @@ function Activity({ code, entries, render, onProjectLink, journalId, openRequest
           {rounds > 1 && <span title="Primary model requests, excluding subagents and summaries">×{rounds}</span>}
           {running && <span title="Elapsed time">{elapsedSeconds}s</span>}
           {typeof trace.outputTokens === 'number' && <span title={trace.outputTokens.toLocaleString() + ' output tokens'}>
-            <ArrowDown size={12} aria-hidden="true" />{tokenCount.format(trace.outputTokens)} tokens
+            <ArrowDown size={12} aria-hidden="true" />{tokenCount.format(trace.outputTokens)} {russian ? 'ток.' : 'tokens'}
           </span>}
         </span>}
         {!code && running && elapsedSeconds >= 15 && <span className="code-turn-metrics" title="Elapsed time">{elapsedSeconds}s</span>}
       </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>{open && entries.map(render)}</TraceCollapsibleContent>
+      <TraceCollapsibleContent>{open && <TraceRussian.Provider value={russian}>{entries.map(render)}</TraceRussian.Provider>}</TraceCollapsibleContent>
     </TraceCollapsible>
     {!open && readSkills.length > 0 && <div className="activity-skill-context" role="group" aria-label="Skills read during this turn">
       {readSkills.slice(0, 3).map(name => <ChatContextChip key={name} kind="skill" name={name} />)}
@@ -242,9 +248,10 @@ export function TurnEntries({ revealAll, deferHistory, code, entries, insights, 
     const steps = activities.flatMap(entry => entry.kind === 'trace' ? entry.steps : []);
     const prompt = turn[0]?.kind === 'user' ? turn[0].text : '';
     const journalId = `${journalPrefix}-${turn[0].id}`;
-    const russian = /[А-Яа-яЁё]/u.test(prompt);
+    const copy = chatCopy(turn);
+    const russian = copy.lang === 'ru';
     const budgetNotice = trace?.outcome === 'paused' && trace.budgetPause ? turn.findLast(entry => entry.kind === 'agent') : undefined;
-    const activity = activities.length > 0 && <Activity key={'activity-' + turn[0].id + (running ? '-live' : '-settled')} code={code}
+    const activity = activities.length > 0 && <Activity russian={russian} key={'activity-' + turn[0].id + (running ? '-live' : '-settled')} code={code}
       entries={activities} live={trace?.outcome === 'running' ? live : undefined} render={render} onProjectLink={onProjectLink} journalId={journalId}
       openRequest={openRequest?.id === journalId && openRequest.running === running ? openRequest : undefined}
       continuing={interim}/>;
@@ -252,7 +259,7 @@ export function TurnEntries({ revealAll, deferHistory, code, entries, insights, 
     const journalLink = <a className="turn-journal-link" href={`#${journalId}`} onClick={event => {
       event.preventDefault();
       setOpenRequest({ id: journalId, running });
-    }}>{russian ? 'Открыть журнал действий' : 'Open activity log'}</a>;
+    }}><ListTree size={14} aria-hidden="true"/>{copy.steps}</a>;
 
     function renderFailure(id: string, details?: string) {
       return <div key={id} className="turn-failure">
@@ -294,7 +301,7 @@ export function TurnEntries({ revealAll, deferHistory, code, entries, insights, 
             {activities.length > 0 && journalLink}
           </>}
         </div>);
-      } else if (!folded.has(entry)) output.push(render(entry));
+      } else if (!folded.has(entry)) output.push(<TraceRussian.Provider key={entry.id} value={russian}>{render(entry)}</TraceRussian.Provider>);
       else if (entry === activities[0]) output.push(activity);
     }
     let hasConflict = false;
@@ -336,7 +343,7 @@ export function TurnEntries({ revealAll, deferHistory, code, entries, insights, 
     turn = [];
   }
   if (cut) output.push(<span hidden={!paged} key="history-anchor" ref={marker}>
-    {paged && <button className="history-earlier" type="button" onClick={() => showEarlier(false)}>Show earlier messages</button>}
+    {paged && <button className="history-earlier" type="button" onClick={() => showEarlier(false)}>{chatCopy(entries).lang === 'ru' ? 'Показать предыдущие сообщения' : 'Show earlier messages'}</button>}
   </span>);
   for (const entry of cut ? entries.slice(cut) : entries) {
     if (entry.kind === 'user') flush();

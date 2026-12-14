@@ -1,3 +1,5 @@
+import { chatCopy } from './chat-language';
+import { SessionContext } from './components/session-context';
 import { rejectedDestination } from './activity-trace';
 import {DesignCard,DesignHome,Studio,initDesign,designBrief,designTranscript} from './components/design-studio';
 import { listProjectAttachments } from './desktop';
@@ -237,6 +239,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (changes) localStorage.setItem('annacode/open-project-panes', JSON.stringify(changes));
     else localStorage.removeItem('annacode/open-project-panes');
   }, [changes]);
+  const [contextVisible, setContextVisible] = useState(false);
   const [agentsVisible, setAgentsVisible] = useState(false);
   const [sideOpen, setSideOpen] = useState<string>();
   const [sideThreads, setSideThreads] = useState<Record<string, SideThread>>({});
@@ -2196,7 +2199,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const agentsOpen = agentsVisible && sessionVisible && chat.mode === 'code' && !incognito;
   const agentRows = chat.mode === 'code' && (agentsOpen || state.running) ? sessionAgents(chat, state.running) : [];
   const toggleAgents = () => animatePanels(() => setAgentsVisible(value => !value));
-  const workspacePanelOpen = agentsOpen || (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
+  const contextOpen = contextVisible && sessionVisible && chat.mode === 'code' && !incognito;
+  const workspacePanelOpen = contextOpen || agentsOpen || (!dockAway && changesOpen) || previewPanelOpen || sideChatOpen;
   const showRightPanel = workspacePanelOpen;
   async function detachDock() {
     if (!changesOpen || !chat.folder || !changes || dockTransfer.current) return;
@@ -2289,6 +2293,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   function renderSession(chat: Chat, primary: boolean, projectIntro?: string) {
     const state = live[chat.id] ?? ready;
     const question = questions[chat.id];
+    const copy = chatCopy(chat.entries, question?.prompt);
     const recoveredQuestion: Entry | null = question && !chat.entries.some(entry => entry.id === question.id)
       ? { ...question, kind: 'decision' } : null;
     const incognito = privateChat?.id === chat.id;
@@ -2412,10 +2417,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                         ? { ...step, saved: true } : step) } : item),
                   }))} />} />
                 {team.length > 1 && <div className="agent-tree">
-                  <strong>{team.length} agents launched</strong>
+                  <strong>{copy.lang === 'ru' ? 'Запущено агентов · ' + team.length : team.length + ' agents launched'}</strong>
                   <ul>{team.map(({key,step}) => <li key={key}>{step.title}</li>)}</ul>
                 </div>}
-                <ApprovalDialog permission={state.permission} onDecide={(allow, forSession) => void decision(chat.id, allow, forSession)} />
+                <ApprovalDialog copy={copy} permission={state.permission} onDecide={(allow, forSession) => void decision(chat.id, allow, forSession)} />
                 {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived} />}
               </div>
             ) : (
@@ -2454,7 +2459,15 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             )}
           </div>
           {!incognito && <TranscriptRail entries={chat.entries} transcript={sessionTranscript} />}
-          {(primary ? showLatest : showSplitLatest) && <Button className="jump-latest" type="button" size="sm" variant="secondary" aria-label="Jump to latest message"
+          {(primary ? showLatest : showSplitLatest) && question && !state.running && !chat.archived ?
+            <Button className="jump-latest needs-jump" type="button" size="sm" variant="secondary" onClick={() => {
+              const panel = sessionTranscript.current?.closest('.session')?.querySelector<HTMLElement>('.composer-decision');
+              panel?.querySelector<HTMLButtonElement>('.decision-close[aria-expanded=false]')?.click();
+              panel?.focus({preventScroll:true});
+              panel?.scrollTo({top:0, behavior:reduceMotion?'instant':'smooth'});
+              sessionTranscript.current?.scrollTo({top:sessionTranscript.current.scrollHeight,behavior:reduceMotion?'instant':'smooth'});
+            }}>{copy.needed} <ArrowDown size={14}/></Button>
+          : (primary ? showLatest : showSplitLatest) && <Button className="jump-latest" type="button" size="sm" variant="secondary" aria-label="Jump to latest message"
             title="Jump to latest message" onClick={() => {
               const element = sessionTranscript.current;
               if (!element) return;
@@ -2480,6 +2493,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           preferences={composerPreferences} onDraft={(prompt, consumedSuggestion) => updateChat(chat.id, consumedSuggestion ? { prompt, consumedSuggestion } : { prompt })}
           showStarterPrompts={showStarterPrompts} onStarter={starter => updateChat(chat.id, { starter })} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
           onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={(text, immediate) => sendDraft(chat, text, immediate)}
+          onContext={() => { activatePane(chat); animatePanels(() => setContextVisible(v => !v)); }}
           team={team} onOpenAgents={() => { activatePane(chat); animatePanels(() => setAgentsVisible(true)); }}
           onBudget={budget => updateChat(chat.id, { budget })}
           onBudgetResume={!question && !state.running && !workspaceHasTurn(chat) ? async (text, budget) => {
@@ -2653,6 +2667,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         </Button>
       </div>}
       {(workspacePanelOpen || (splitChat && parkedDock)) && <div className="changes-panel workspace-dock" hidden={!workspacePanelOpen} data-owner={chat.id}>
+      {contextOpen && <SessionContext chat={chat} live={state} onClose={() => animatePanels(() => setContextVisible(false))}/>}
       {agentsOpen && <AgentsPanel title={chat.title} key={chat.id} session={chat.id} rows={agentRows}
         turn={activeTurns.current.get(chat.id)} onClose={toggleAgents} onReview={openChanges}/>}
       {(!combinedDock || dockAway) && dockPreview}

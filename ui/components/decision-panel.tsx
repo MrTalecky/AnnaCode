@@ -1,27 +1,30 @@
-import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react';
+import type { ChatCopy } from '../chat-language';
+import { ChevronDown, ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react';
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { AgentDecision, DecisionAnswer } from '../desktop';
 import { Button } from './arc/button/button';
 
-export function DecisionPanel({ question, disabled, sending, onChoose }: {
-  question: AgentDecision; disabled: boolean; sending: boolean;
+export function DecisionPanel({ copy, question, disabled, sending, onChoose }: {
+  copy: ChatCopy; question: AgentDecision; disabled: boolean; sending: boolean;
   onChoose: (choice: DecisionAnswer) => void;
 }) {
   const pages = [question, ...(question.followups ?? [])];
   const [expanded, setExpanded] = useState(true);
   const [page, setPage] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number | string>>({});
+  const [confirmed, setConfirmed] = useState<Record<number, number | string>>({});
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const heading = useId();
   const panel = useRef<HTMLElement>(null);
   const current = pages[page];
-  const answer = answers[page];
+  const answer = answers[page] ?? current.recommendation;
   const draft = drafts[page] ?? '';
-  const ru = /[а-яё]/i.test(current.prompt);
-  const later = ru ? 'Ответить позже' : 'Reply later';
-  const reopen = ru ? 'Показать варианты' : 'Show options';
-  const other = ru ? 'Свой вариант' : 'Something else';
+  const {later, reopen, other} = copy;
   const multiple = pages.length > 1;
+
+  const proposal = !multiple && question.can_skip && current.options.length === 2;
+  const next = multiple && pages.some((_, i) => i !== page && (confirmed[i] === undefined || answers[i] !== confirmed[i]));
+  const shortcut = /Mac/.test(navigator.userAgent) ? '⌘ Return' : 'Ctrl + Enter';
 
   function move(index: number) {
     setPage(index);
@@ -34,8 +37,8 @@ export function DecisionPanel({ question, disabled, sending, onChoose }: {
     if (!multiple) return onChoose(typeof value === 'number' ? value : { text: value });
     const updated = { ...answers, [page]: value };
     setAnswers(updated);
-    if (typeof value === 'number') setDrafts({ ...drafts, [page]: '' });
-    const missing = pages.findIndex((_, i) => !String(updated[i] ?? '').trim());
+    setConfirmed({...confirmed,[page]:value});
+    const missing = pages.findIndex((_, i) => i !== page && (confirmed[i] === undefined || updated[i] !== confirmed[i]));
     if (missing !== -1) return move(missing);
     onChoose({ text: pages.map((item, i) => {
       const result = updated[i];
@@ -44,7 +47,15 @@ export function DecisionPanel({ question, disabled, sending, onChoose }: {
   }
 
   function keys(event: KeyboardEvent<HTMLElement>) {
-    if (!expanded || disabled || event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (!expanded || disabled || event.nativeEvent.isComposing || event.altKey || event.repeat) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        respond(answer);
+      }
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       setExpanded(false);
@@ -52,6 +63,7 @@ export function DecisionPanel({ question, disabled, sending, onChoose }: {
       return;
     }
     if (event.target instanceof HTMLInputElement || event.shiftKey) return;
+    if (proposal) return;
     const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.decision-row'));
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -60,55 +72,74 @@ export function DecisionPanel({ question, disabled, sending, onChoose }: {
       rows[next % rows.length]?.focus();
     } else if (/^[1-4]$/.test(event.key) && !event.repeat) {
       event.preventDefault();
-      rows[Number(event.key) - 1]?.click();
+      const index = Number(event.key) - 1;
+      if (current.options[index]) rows[index]?.click();
     }
   }
 
   return <section ref={panel} className="composer-decision" aria-labelledby={heading} data-message-id={question.id}
-    data-expanded={expanded} aria-busy={sending} tabIndex={0} onKeyDown={keys}>
+    data-proposal={proposal || undefined} data-expanded={expanded} aria-busy={sending} tabIndex={0} onKeyDown={keys}>
+    {expanded && !proposal && <div className="decision-status">{copy.needed}</div>}
+    {expanded && proposal && <p className="proposal-detail">{current.options[current.recommendation].detail}</p>}
     <header>
       <h2 id={heading} aria-live="polite">{current.prompt}</h2>
       {expanded && multiple && <div className="decision-pages">
-        <button type="button" disabled={!page || disabled} aria-label={ru ? 'Назад' : 'Previous question'} onClick={() => move(page - 1)}><ChevronLeft size={14}/></button>
-        <span>{page + 1} {ru ? 'из' : 'of'} {pages.length}</span>
-        <button type="button" disabled={page === pages.length - 1 || disabled} aria-label={ru ? 'Далее' : 'Next question'} onClick={() => move(page + 1)}><ChevronRight size={14}/></button>
+        <button type="button" disabled={!page || disabled} aria-label={copy.back} onClick={() => move(page - 1)}><ChevronLeft size={14}/></button>
+        <span>{page + 1} {copy.of} {pages.length}</span>
+        <button type="button" disabled={page === pages.length - 1 || disabled} aria-label={copy.forward} onClick={() => move(page + 1)}><ChevronRight size={14}/></button>
       </div>}
       <button type="button" className="decision-close" aria-label={expanded ? later : reopen} title={expanded ? later : reopen}
         aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? <X size={17}/> : <ChevronDown size={17}/>}
       </button>
     </header>
-    {expanded && <>
+    {expanded && (proposal ? <footer>
+      {[current.recommendation, 1-current.recommendation].map((index,i) =>
+        <Button type="button" key={index} variant={i ? 'secondary' : 'primary'} size="sm"
+          aria-keyshortcuts={i ? undefined : 'Meta+Enter Control+Enter'}
+          title={current.options[index].detail + (i ? '' : ' · ' + shortcut)} disabled={disabled} onClick={() => respond(index)}>
+          {current.options[index].label}
+        </Button>)}
+      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => onChoose('skip')}>{copy.skip}</Button>
+    </footer> : <>
       {current.options.map((option, index) => <button key={page + '-' + index} type="button" className="decision-row"
-        aria-keyshortcuts={String(index + 1)} disabled={disabled} data-selected={answer === index || undefined}
-        title={option.detail} aria-describedby={option.detail ? heading + '-' + index : undefined} onClick={() => respond(index)}>
-        <kbd aria-hidden="true">{index + 1}</kbd>
-        <span>{option.label}</span>
-        <ArrowRight size={16} aria-hidden="true"/>
-        {option.detail && <span hidden id={heading + '-' + index}>{option.detail}</span>}
+        aria-keyshortcuts={String(index + 1)} disabled={disabled} aria-pressed={answer === index}
+        aria-label={option.label} aria-describedby={heading + '-' + index}
+        onClick={event => {
+          event.currentTarget.focus({preventScroll:true});
+          setAnswers({...answers,[page]:index});
+        }}>
+        <span className="decision-radio" aria-hidden="true"/>
+        <span>{option.label}<span id={heading + '-' + index}>
+          {index === current.recommendation && <em> ({copy.recommended})</em>}
+          <span className="decision-detail">{option.detail}</span>
+        </span></span>
       </button>)}
+      <label className="decision-other">
+        <Pencil size={15} aria-hidden="true"/>
+        <input aria-label={other} placeholder={other} disabled={disabled} value={draft}
+          onFocus={() => setAnswers({...answers,[page]:draft})}
+          onChange={event => {
+            const text = event.currentTarget.value;
+            setDrafts({ ...drafts, [page]: text });
+            setAnswers({...answers,[page]:text});
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!event.repeat) respond(draft);
+            }
+          }}/>
+      </label>
       <footer>
-        <label><span><Pencil size={14} aria-hidden="true"/></span>
-          <input aria-label={other} placeholder={other} disabled={disabled} value={draft}
-            onChange={event => {
-              setDrafts({ ...drafts, [page]: event.currentTarget.value });
-              const updated = { ...answers };
-              delete updated[page];
-              setAnswers(updated);
-            }}
-            onKeyDown={event => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                if (!event.nativeEvent.isComposing && !event.repeat) respond(draft);
-              }
-            }}/>
-        </label>
-        {draft.trim() ? <Button type="button" size="sm" disabled={disabled} onClick={() => respond(draft)}>
-          {multiple && pages.some((_, i) => i !== page && answers[i] === undefined) ? (ru ? 'Далее' : 'Continue') : (ru ? 'Отправить' : 'Send')} <ArrowRight size={14}/>
-        </Button> : !multiple && question.can_skip && <Button type="button" size="sm" variant="secondary" disabled={disabled}
-          title={ru ? 'Использовать обратимый вариант по умолчанию' : 'Use a reversible default'}
-          onClick={() => onChoose('skip')}>{ru ? 'Пропустить' : 'Skip'}</Button>}
+        {!multiple && question.can_skip && <Button type="button" size="sm" variant="secondary" disabled={disabled}
+          onClick={() => onChoose('skip')}>{copy.skip}</Button>}
+        <Button type="button" size="sm" disabled={disabled || (typeof answer === 'string' && !answer.trim())}
+          title={shortcut} aria-keyshortcuts="Control+Enter Meta+Enter" onClick={() => respond(answer)}>
+          {next ? (copy.next) : (copy.send)}
+        </Button>
       </footer>
-    </>}
+    </>)}
   </section>;
 }

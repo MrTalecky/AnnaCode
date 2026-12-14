@@ -1,3 +1,4 @@
+import { chatCopy, chatStatus } from '../chat-language';
 import { pauseLabel, readBudget, type ModelBudget } from '../budget';
 import { BudgetPauseCard, PauseSettings } from './turn-budget';
 import { AgentProgress, type sessionAgents } from './agents-panel';
@@ -123,8 +124,9 @@ function ComposerActivity({ entries, live, transcript }: { entries: Chat['entrie
   }, [transcript, trace?.id, trace?.outcome]);
   const lastUpdate = entries.slice(entries.findLastIndex(entry => entry.kind === 'user') + 1)
     .findLast(entry => entry.kind === 'agent-message' || entry.kind === 'task-start');
-  const { label, approval, action, writing } = liveTurnPhase(live, trace?.outcome === 'running' ? trace : undefined, lastUpdate?.text);
+  const { label: rawLabel, approval, action, writing } = liveTurnPhase(live, trace?.outcome === 'running' ? trace : undefined, lastUpdate?.text);
   if (journalVisible) return null;
+  const label = chatStatus(rawLabel, chatCopy(entries).lang === 'ru');
   const Icon = approval ? Shield : action?.icon === 'terminal' ? Terminal : writing ? PenLine : Activity;
   return <div className="composer-agent-status" role="status" aria-label="Agent status">
     <Icon size={15} aria-hidden="true" />
@@ -132,7 +134,7 @@ function ComposerActivity({ entries, live, transcript }: { entries: Chat['entrie
   </div>;
 }
 
-export function Composer({ team, onOpenAgents, transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onBranch, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
+export function Composer({ onContext, team, onOpenAgents, transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onBranch, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
   chat: Chat; live: LiveChat; transcript: RefObject<HTMLDivElement | null>; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -154,6 +156,7 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
   onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string, immediate?: boolean) => void;
   onBudget: (budget?: ModelBudget) => void; onBudgetResume?: (text: string, budget: ModelBudget) => Promise<boolean>;
+  onContext: () => void;
   onAnswer: (questionId: string, choice: DecisionAnswer) => void;
   onSendNow: () => void; onQueued: (input: QueuedMessage, edit: boolean) => void; onStop: () => void; onModelSettings: (trigger?: HTMLElement) => void;
 }) {
@@ -295,11 +298,12 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
     };
   }, []);
 
+  const copy = chatCopy(chat.entries, question?.prompt);
   const modifier = /Mac/.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
   const canSteer = live.running && !question && !blocked && !chat.budget && !live.steeringId && live.status !== 'Stopping';
   const busyHint = live.running && !question && !blocked
-    ? canSteer && preferences.enterSends ? `↵ to queue · ${modifier}↵ to send now`
-      : `${preferences.enterSends ? '' : modifier}↵ to queue${canSteer ? ' · then choose Send now' : ''}`
+    ? canSteer && preferences.enterSends ? `↵ ${copy.queueHint} · ${modifier}↵ ${copy.sendHint}`
+      : `${preferences.enterSends ? '' : modifier}↵ ${copy.queueHint}${canSteer ? ' · ' + copy.sendNow : ''}`
     : undefined;
 
   function submit(event: FormEvent, immediate = false) {
@@ -444,7 +448,7 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
   const latestTrace = chat.entries.findLast(entry => entry.kind === 'trace');
   const lastUser = chat.entries.findLast(entry => entry.kind === 'user');
   const latestPrompt = lastUser?.text ?? '';
-  const russianBudget = /[А-Яа-яЁё]/u.test(chat.prompt.trim() || latestPrompt);
+  const russianBudget = copy.lang === 'ru';
   const pause = latestTrace?.kind === 'trace' && latestTrace.outcome === 'paused' ? latestTrace.budgetPause : undefined;
   const conditions = latestTrace?.conditions ?? readBudget(latestPrompt) ?? lastUser?.budget;
   const activeBudget = live.running ? conditions : undefined;
@@ -542,13 +546,13 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
   const modelControls = <div className="composer-config-model">
         <ComposerModelMenu home={home} chat={chat} connections={connections} busy={disabled || live.running || choosingFiles}
           onSelect={onModel} onSettings={onModelSettings} />
-        {code ? <span className="context-meter" role="img" tabIndex={0} aria-label={contextLabel} title={contextLabel}>
+        {code ? <button type="button" className="context-meter" onClick={onContext} aria-label={'Session usage · ' + contextLabel} title={'Session usage · ' + contextLabel}>
           <svg width="18" height="18" viewBox="0 0 20 20" fill="none" strokeWidth="2.5" aria-hidden="true">
             <circle cx="10" cy="10" r="8" stroke="var(--border)" />
             <circle cx="10" cy="10" r="8" stroke="var(--accent-strong)" transform="rotate(-90 10 10)"
               pathLength="100" strokeDasharray={percent + ' 100'} />
           </svg>
-        </span> : permissionControls}
+        </button> : permissionControls}
       </div>;
 
   const git = live.diff?.workspace === (chat.worktree ?? chat.folder) ? live.diff : undefined;
@@ -637,7 +641,7 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
               </>}
               <DropdownMenu.Item className="chat-context-item" disabled={blocked || waveform || !!question || !!activeBudget}
                 onSelect={() => { leavingMenu.current = true; setPauseOpen(true); }}>
-                <Clock3 size={15} aria-hidden="true" />{russianBudget ? 'Пауза в работе агента…' : 'Pause agent work…'}
+                <Clock3 size={15} aria-hidden="true" />Pause agent work…
               </DropdownMenu.Item>
               {!incognito && <DropdownMenu.Item className="chat-context-item" onSelect={onComposerSettings}>
                 <Keyboard size={15} aria-hidden="true" />Composer settings
@@ -645,8 +649,8 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
             </DropdownMenu.Content></DropdownMenu.Portal>
           </DropdownMenu.Root>
           {(activeBudget || chat.budget) && <button type="button" className="composer-config-button budget-trigger" disabled={!!activeBudget || blocked || waveform || !!question}
-            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, russianBudget)}</button>}
-          {pauseOpen && <PauseSettings russian={russianBudget} draft={chat.budget} allowRemove onSave={onBudget}
+            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, false)}</button>}
+          {pauseOpen && <PauseSettings russian={false} draft={chat.budget} allowRemove onSave={onBudget}
             onClose={() => { setPauseOpen(false); actionTrigger.current?.focus(); }}/>}
 
         </div>
@@ -695,12 +699,12 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
       </div>}
     {!!chat.queued?.length && <section className="composer-queue" aria-label="Queued messages">
       <header className="composer-queue-heading">
-        <span><Clock3 size={14} aria-hidden="true" />{chat.queued.length} queued</span>
-        <span className="composer-queue-status" role="status">{live.steeringId ? 'Sending at the next step…'
-          : question && !live.running ? 'Waiting for your answer'
-          : chat.queuePaused ? 'Paused' : live.running ? 'After this response' : ''}</span>
+        <span><Clock3 size={14} aria-hidden="true" />{russianBudget ? 'В очереди · ' + chat.queued.length : chat.queued.length + ' queued'}</span>
+        <span className="composer-queue-status" role="status">{live.steeringId ? (russianBudget ? 'Отправка на следующем шаге…' : 'Sending at the next step…')
+          : question && !live.running ? copy.needed
+          : chat.queuePaused ? (russianBudget ? 'Пауза' : 'Paused') : live.running ? (russianBudget ? 'После ответа' : 'After this response') : ''}</span>
         <Button type="button" size="sm" variant="secondary" disabled={blocked || !!question || !!live.steeringId || live.status === 'Stopping' || !!(live.running && chat.queued?.[0]?.budget)} onClick={onSendNow}>
-          <ArrowUpRight size={14} aria-hidden="true" />Send now
+          <ArrowUpRight size={14} aria-hidden="true" />{copy.sendNow}
         </Button>
       </header>
       <ol className="composer-queue-list">
@@ -721,7 +725,7 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
       </ol>
     </section>}
     {storageError && <p className="persistence-error" role="status">Could not save your chats on this device.</p>}
-    {question && <DecisionPanel key={question.id} question={question} disabled={blocked || live.running || waveform}
+    {question && <DecisionPanel copy={copy} key={question.id} question={question} disabled={blocked || live.running || waveform}
       sending={live.running} onChoose={choice => onAnswer(question.id, choice)} />}
     {pause && latestTrace?.kind === 'trace' && !live.running && !question && <BudgetPauseCard key={latestTrace.id} conditions={conditions ?? (latestTrace.budget ? { requests: latestTrace.budget.limit } : { seconds: 600 })} pause={pause} russian={russianBudget}
       disabled={blocked || waveform || !chat.connection.model.trim()}
@@ -729,7 +733,7 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
         ? 'Продолжи актуальное поручение с первого незавершённого шага.'
         : 'Continue the current task from its first unfinished step.', budget))}
       onDetails={() => openBudgetDetails(latestTrace.id)} />}
-    {live.running && <AgentProgress rows={team} title={chat.title} onOpen={onOpenAgents}
+    {live.running && <AgentProgress russian={russianBudget} rows={team} title={chat.title} onOpen={onOpenAgents}
       fallback={<ComposerActivity entries={chat.entries} live={live} transcript={transcript} />} />}
     <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}
       onDragOver={event => {
@@ -788,7 +792,7 @@ export function Composer({ team, onOpenAgents, transcript, projectName, chat, co
           aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
           aria-activedescendant={mention && !choosingFiles && activeFile >= 0 ? `${projectFilesId}-${activeFile}` : templates.length ? `${templatesId}-${activeTemplate}` : undefined} data-suggested={suggestion ? '' : undefined} readOnly={capturing}
           aria-description={busyHint}
-          placeholder={waveform ? 'Your words appear here…' : busyHint ?? suggestion ?? (question ? 'Reply to the agent…' : chat.mode === 'code' ? 'Ask about your code or describe a change…' : designStart ? 'Describe what you want to create…' : chat.design ? 'Reply' : home ? 'How can I help today?' : 'Ask anything…')}
+          placeholder={waveform ? 'Your words appear here…' : busyHint ?? suggestion ?? (question ? (russianBudget ? 'Ответьте агенту…' : 'Reply to the agent…') : russianBudget ? (code ? 'Задайте вопрос о коде или опишите изменения…' : 'Введите сообщение…') : chat.mode === 'code' ? 'Ask about your code or describe a change…' : designStart ? 'Describe what you want to create…' : chat.design ? 'Reply' : home ? 'How can I help today?' : 'Ask anything…')}
           autoFocus={focusOnMount && chat.entries.length === 0} rows={1}
           onScroll={event => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop; }}
           onFocus={event => setCaret(event.currentTarget.selectionStart)}

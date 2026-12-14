@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { TraceRussian, type ChatCopy } from './chat-language';
 import { SidebarFilterOptions } from './components/filter-options';
 import { CodeAuditCard } from './components/code-audit-card';
 import { InlineName } from './components/inline-name';
@@ -532,6 +534,7 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
   onQuizProgress?: (value: QuizProgress) => void;
   onSaveVisual?: (title: string, html: string) => Promise<Artifact>;
 }) {
+  const ru = useContext(TraceRussian);
   const [expanded,expand]=useState(false);
   if (entry.kind === 'code-audit') return <CodeAuditCard entry={entry} />;
   if (entry.kind === 'trace') return <ThoughtTrace code={code} trace={entry} status={status} onReview={onReview} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
@@ -545,11 +548,11 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
     return <article className="connector-suggestion" aria-label={`Connector suggestion for ${label}`}>
       <span className="connector-icon"><Plug size={17} aria-hidden="true" /></span>
       <div className="connector-suggestion-copy">
-        <div className="connector-heading"><strong>{label}</strong> <span className="connector-status" data-state="off">Disabled</span></div>
+        <div className="connector-heading"><strong>{label}</strong> <span className="connector-status" data-state="off">{ru ? 'Отключено' : 'Disabled'}</span></div>
         <p>{purpose || `${verb} data in ${label} after enabling the connector.`}</p>
         <div className="connector-suggestion-actions">
-          {onReviewConnector && <Button size="sm" onClick={() => onReviewConnector(id)}>Review connector <ChevronRight size={13} aria-hidden="true"/></Button>}
-          {onDismissConnector && <Button size="sm" variant="ghost" onClick={() => onDismissConnector(entry.id)}>Dismiss</Button>}
+          {onReviewConnector && <Button size="sm" onClick={() => onReviewConnector(id)}>{ru ? 'Проверить подключение' : 'Review connector'} <ChevronRight size={13} aria-hidden="true"/></Button>}
+          {onDismissConnector && <Button size="sm" variant="ghost" onClick={() => onDismissConnector(entry.id)}>{ru ? 'Скрыть' : 'Dismiss'}</Button>}
         </div>
       </div>
     </article>;
@@ -561,7 +564,7 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
         <ol className="decision-options">
           {entry.options.map((option, index) => <li key={index}>
             <strong>{option.label}</strong>
-            {index === entry.recommendation && <Badge size="sm" tone="info">Recommended</Badge>}
+            {index === entry.recommendation && <Badge size="sm" tone="info">{ru ? 'Рекомендуется' : 'Recommended'}</Badge>}
             <p>{option.detail}</p>
           </li>)}
         </ol>
@@ -584,6 +587,10 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
     const oldStreamError = text === 'error decoding response body';
     const streamError = /^The (model response|model provider|request to the model provider) |^Could not connect to the model provider\./.test(text);
     const title = limit ? 'Turn request limit reached' : empty ? 'No reply was produced' : oldStreamError ? 'The model response was interrupted.' : text.split('\n')[0].slice(0, 160) || 'Turn failed';
+    if (ru) return <Alert className="turn-error" tone="danger" title={limit ? 'Достигнут лимит запросов' : empty ? 'Нет ответа от модели' : oldStreamError ? 'Ответ прерван' : 'Ошибка выполнения'}>
+      {limit ? 'Перед продолжением проверьте последний шаг.' : empty ? 'Попросите подвести промежуточный итог.' : oldStreamError ? 'Соединение прервано. Повторите запрос.' : null}
+      <details><summary>Подробности</summary><pre>{text}</pre></details>
+    </Alert>;
     return <Alert className="turn-error" tone="danger" title={title}>{limit
       ? 'Open activity to review the last operation before continuing.'
       : empty ? 'Ask for a summary of the work so far.'
@@ -638,8 +645,8 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
   </article>;
 }
 
-export function ApprovalDialog({ permission, onDecide }: {
-  permission: Permission | null; onDecide: (allow: boolean, forSession?: boolean) => void;
+export function ApprovalDialog({ copy, permission, onDecide }: {
+  copy: ChatCopy; permission: Permission | null; onDecide: (allow: boolean, forSession?: boolean) => void;
 }) {
   if (!permission) return null;
   const connector = permission.title.startsWith('Call MCP tool ')
@@ -663,20 +670,20 @@ export function ApprovalDialog({ permission, onDecide }: {
       <strong>{permission.title}</strong>
     </header>
     {connector ? <dl className="inline-approval-command">
-      <dt>Connector</dt><dd><code>{connector[1]}</code></dd>
-      <dt>Destination</dt><dd><code>{connector[2]}</code></dd>
-      <dt>Arguments</dt><dd><code>{connector[3]}</code></dd>
+      <dt>{copy.lang === 'ru' ? 'Коннектор' : 'Connector'}</dt><dd><code>{connector[1]}</code></dd>
+      <dt>{copy.lang === 'ru' ? 'Назначение' : 'Destination'}</dt><dd><code>{connector[2]}</code></dd>
+      <dt>{copy.lang === 'ru' ? 'Аргументы' : 'Arguments'}</dt><dd><code>{connector[3]}</code></dd>
     </dl> : command ? <dl className="inline-approval-command">
-      <dt>Directory</dt><dd><code>{command[1]}</code></dd>
-      <dt>Executable</dt><dd><code>{command[2]}</code></dd>
-      <dt>Arguments</dt><dd><code>{command[3]}</code></dd>
-      {command[4] && <><dt>Preview</dt><dd><code>{command[4]}</code></dd></>}
+      <dt>{copy.lang === 'ru' ? 'Каталог' : 'Directory'}</dt><dd><code>{command[1]}</code></dd>
+      <dt>{copy.lang === 'ru' ? 'Программа' : 'Executable'}</dt><dd><code>{command[2]}</code></dd>
+      <dt>{copy.lang === 'ru' ? 'Аргументы' : 'Arguments'}</dt><dd><code>{command[3]}</code></dd>
+      {command[4] && <><dt>{copy.lang === 'ru' ? 'Предпросмотр' : 'Preview'}</dt><dd><code>{command[4]}</code></dd></>}
     </dl> : <pre className="permission-details">{permission.details}</pre>}
     <footer className="inline-approval-actions">
-      <Button type="button" size="sm" variant="ghost" onClick={() => onDecide(false)}>Deny <kbd aria-hidden="true">Esc</kbd></Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => onDecide(false)}>{copy.deny} <kbd aria-hidden="true">Esc</kbd></Button>
       <div>
-        <Button type="button" size="sm" variant="secondary" title="Allow repeats of this exact action in this session" onClick={() => onDecide(true, true)}>Allow for session <kbd aria-hidden="true">⌘ ↵</kbd></Button>
-        <Button type="button" size="sm" onClick={() => onDecide(true)}>Allow once <kbd aria-hidden="true">↵</kbd></Button>
+        <Button type="button" size="sm" variant="secondary" title="Allow repeats of this exact action in this session" onClick={() => onDecide(true, true)}>{copy.session} <kbd aria-hidden="true">⌘ ↵</kbd></Button>
+        <Button type="button" size="sm" onClick={() => onDecide(true)}>{copy.once} <kbd aria-hidden="true">↵</kbd></Button>
       </div>
     </footer>
   </section>;

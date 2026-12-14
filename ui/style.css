@@ -1378,12 +1378,11 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .composer-decision {
   max-height: 55dvh;
   overflow: auto;
-  padding: 5px;
+  padding: 0;
   margin-bottom: 6px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: 17px;
-  background: var(--surface-raised);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 6%);
+  background: color-mix(in srgb, var(--surface-muted) 46%, var(--surface-raised));
   color: var(--foreground);
   container-type: inline-size;
 }
@@ -1401,20 +1400,25 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .composer-decision header button:hover:enabled { background: var(--surface-muted); }
 .composer-decision button:disabled { opacity: .45; cursor: default; }
 .decision-pages { gap: 0; white-space: nowrap; color: var(--text-secondary); font-size: .9rem; }
-.decision-row { position: relative; width: 100%; padding: 10px; min-height: 46px; text-align: left; font: inherit; overflow-wrap: anywhere; }
-.decision-row::after { content: ''; position: absolute; inset: auto 10px 0; border-bottom: 1px solid var(--border); }
-.decision-row:is(:hover,:focus-visible,[data-selected]) { background: var(--surface-muted); }
-.decision-row:is(:hover,:focus-visible,[data-selected])::after,
-.decision-row:has(+ .decision-row:is(:hover,:focus-visible,[data-selected]))::after { visibility: hidden; }
-.decision-row > svg { margin-left: auto; flex: none; opacity: 0; }
-.decision-row:is(:hover,:focus-visible,[data-selected]) > svg { opacity: 1; }
-.decision-row kbd, .composer-decision footer label > span {
-  display: grid; place-items: center; flex: none; width: 25px; height: 25px; border-radius: 8px;
-  color: var(--text-secondary); background: color-mix(in srgb, var(--foreground) 7%, transparent); font: inherit;
-}
-.composer-decision footer { min-height: 46px; padding: 6px 10px; }
-.composer-decision footer label { flex: 1; min-width: 0; }
-.composer-decision footer input { min-width: 0; width: 100%; color: inherit; background: transparent; border: 0; font: inherit; padding: 6px 0; }
+.composer-decision header { background:var(--surface-muted); padding:9px 10px 9px 16px; }
+.composer-decision h2 { line-height:1.45; font-family:inherit; font-size:1rem; font-weight:500; }
+.decision-status { display:flex; align-items:center; gap:8px; margin:10px 14px; padding:3px 9px; width:fit-content; color:var(--foreground); font-size:var(--text-sm); background:color-mix(in srgb,var(--accent) 10%,transparent); border-radius:20px; }
+.decision-status::before,.needs-jump::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--accent); }
+.transcript-shell .needs-jump { width:auto; padding:0 12px; gap:7px; border-radius:10px; white-space:nowrap; }
+.needs-jump::before { background:#568be0; }
+.decision-row,.decision-other { display:flex; gap:12px; align-items:flex-start; width:100%; padding:13px 16px; text-align:left; font:inherit; overflow-wrap:anywhere; border-radius:0; border-bottom:1px solid var(--border); }
+.decision-row:hover,.decision-row[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 5%,transparent); }
+.decision-radio { flex:none; width:17px; height:17px; margin-top:2px; border-radius:50%; border:1px solid var(--border-strong); }
+.decision-row[aria-pressed=true] .decision-radio { border:5px solid var(--accent); }
+.decision-row em { font-style:normal; color:var(--accent-strong); }
+.decision-detail,.proposal-detail { display:block; margin-top:5px; line-height:1.55; color:var(--text-secondary); font-size:var(--text-sm); }
+.decision-other { align-items:center; color:var(--text-secondary); }
+.decision-other input { flex:1; min-width:0; color:var(--foreground); background:transparent; border:0; font:inherit; padding:3px; }
+.composer-decision footer { flex-wrap:wrap; justify-content:flex-end; padding:10px 14px; }
+.composer-decision footer button { white-space:normal; height:auto; min-height:32px; overflow-wrap:anywhere; }
+.composer-decision[data-proposal] header { background:transparent; }
+.proposal-detail { margin:16px 16px 0; }
+.composer-decision[data-proposal] footer { justify-content:flex-start; }
 .composer-decision :is(input,button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @container (max-width: 350px) {
   .composer-decision header { flex-wrap: wrap; gap: 2px; }
@@ -3048,7 +3052,9 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
   gap: 12px;
 }
 
-.turn-journal-link { color: var(--info); font-size: var(--text-sm); text-underline-offset: .18em; }
+.turn-journal-link { display:inline-flex; gap:5px; align-items:center; vertical-align:middle; padding:4px 9px; color:var(--info); background:color-mix(in srgb,var(--info) 8%,transparent); border-radius:var(--radius-control); font-size:var(--text-sm); text-decoration:none; }
+.turn-journal-link:hover { background:color-mix(in srgb,var(--info) 15%,transparent); }
+.turn-metadata { scroll-margin-block-start:18px; }
 
 .turn-interim-label { color: var(--text-secondary); font-size: var(--text-sm); font-weight: 550; margin-block-end: 4px; }
 
@@ -3786,13 +3792,13 @@ button.code-worktree-indicator:hover { border-color: currentColor; }
   color: var(--text-secondary); background: var(--surface-muted); border-radius: 6px; font-size: var(--text-xs);
 }
 [data-code-input] .composer { border-radius: 11px; box-shadow: none; padding: 3px 38px 3px 8px; }
-[data-code-input] .code-send { position: absolute; right: 5px; bottom: 5px; }
-[data-code-input] .code-send .send { width: 28px; height: 28px; padding: 0; border-radius: 7px; }
+[data-code-input] .code-send { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: flex; }
+[data-code-input] .code-send .send { min-width: 30px; width: 30px; height: 30px; padding: 0; border-radius: 7px; }
 [data-code-input] .code-send .send:disabled { background: transparent; color: var(--text-secondary); border: none; }
 [data-code-input] .composer-actions { gap: 3px; justify-content: flex-start; flex-wrap: wrap; padding-top: 6px; }
 [data-code-input] :is(.composer-left,.composer-right) { gap: 2px; }
 [data-code-input] .composer-actions button { min-height: 28px; padding-inline: 5px; font-size: var(--text-sm); }
-.context-meter { display: grid; place-items: center; width: 24px; height: 28px; flex: none; border-radius: 6px; }
+.context-meter { cursor:pointer; padding:0; border:0; background:transparent; display: grid; place-items: center; width: 24px; height: 28px; flex: none; border-radius: 6px; }
 @container (max-width: 460px) {
   [data-code-input] .composer-actions > .composer-config-button { font-size: 0; gap: 0; }
   [data-code-input] .composer-actions .composer-config-model { max-width: 47%; }
@@ -4032,3 +4038,20 @@ button.code-worktree-indicator:hover { border-color: currentColor; }
   font-size: 12px;
 }
 .history-earlier:hover { background: var(--surface-hover); }
+
+[data-code-input] .composer .composer-field { display:block; padding-block:max(5px,calc(24px - .5lh)); }
+.context-meter:hover { background:var(--hover); }
+.agent-stats .metric-missing,.agent-stats small { display:block; color:var(--text-secondary); font-size:12px; font-weight:450; }
+.usage-body section { margin-top:16px; padding-top:10px; border-top:1px solid var(--border); }
+.usage-body p { display:flex; align-items:center; gap:8px; margin:10px 0; overflow-wrap:anywhere; }
+.usage-body svg { flex:none; }
+.usage-body p :is(span,strong:last-child) { margin-left:auto; font-variant-numeric:tabular-nums; }
+.usage-body small,.usage-body code { font-size:var(--text-sm); color:var(--text-secondary); }
+.usage-body meter { width:100%; display:block; height:9px; margin-bottom:8px; }
+.usage-body meter::-webkit-meter-bar { background:var(--surface-muted); border:0; }
+.usage-body meter::-webkit-meter-optimum-value { background:var(--accent); border-radius:8px; }
+@keyframes reveal-steps { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=reduced]) .agent-scroll summary svg { transition:transform 155ms ease-out; }
+  :root:not([data-motion=reduced]) :is(.agent-scroll > div:not([hidden]),.agent-scroll details[open] > :not(summary),.finished-activity > [data-slot=trace-collapsible-content],.composer-decision[data-expanded=true]) { animation:reveal-steps 175ms cubic-bezier(.2,.8,.25,1); }
+}

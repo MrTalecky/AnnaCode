@@ -301,3 +301,9 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 In the Design editor, select **Verify render** for a saved interactive app. AnnaCode opens the file again, compares its SHA-256 with the editor version, renders it in a fresh macOS webview and checks the file again. Expand the result to see the revision, time, hash and render evidence. This checks that the saved page renders content. It cannot confirm visual quality or button behavior.
 
 Pending edits mark the previous result **Outdated**. Send edits to chat and wait for the updated app before running another check. If the file changed on disk, expand the failed check and select **Reload saved file**. Each design keeps its last 40 checks locally.
+
+## Session usage and questions
+
+Click the ring beside the model in Code to inspect the focused session. The estimate describes the latest request. Output tokens sum the turns that reported them. Tool counts include recorded subagent calls. Agents shows **Unavailable** when usage is absent and **Partial** with the reporting fraction when only some agents reported it.
+
+Menus stay in English. In conversation, prompts follow the user's language. Local question controls use language hints from the conversation and fall back to English. Choose an option or type an answer, then confirm with **Next** or **Send** (⌘ Return on Mac). The close button defers the question. **Skip** permits a reversible default only when offered. **Show steps** opens the corresponding turn.

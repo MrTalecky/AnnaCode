@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { chatStatus, TraceRussian } from '../chat-language';
 import { Trace, TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from "./shadcn/trace";
 import { Marker, MarkerContent } from "./shadcn/marker";
 import ReasoningStatus from './react-bits/ThoughtLine';
@@ -402,6 +404,7 @@ export function ThoughtTrace({ code, trace, status, onReview, onPreview, onScena
   const compacting = running && status === 'Compacting context' && latest?.kind === 'context'
     && latest.steps.some(step => step.kind === 'context' && !step.result);
   const activePhase = thinking || compacting || activeAction ? latest : undefined;
+  const ru = useContext(TraceRussian);
   const separateStatus = running
     ? !activePhase && (notice || (status === 'Responding' ? undefined : 'Preparing response…'))
     : trace.outcome !== 'complete' && trace.outcome !== 'running' && latest?.kind !== 'response' ? outcomes[trace.outcome] : undefined;
@@ -417,17 +420,18 @@ export function ThoughtTrace({ code, trace, status, onReview, onPreview, onScena
         : actionIcons[action?.icon ?? summary?.icon ?? 'tool'];
       const duration = Math.max(0, (working ? elapsed : phase.end ?? trace.duration) - phase.at);
       const context = steps.find(step => step.kind === 'context');
-      const label = kind === 'reasoning' ? working ? thinkingLabel(duration) : `Thought for ${formatDuration(duration)}`
+      const rawLabel = kind === 'reasoning' ? working ? thinkingLabel(duration) : `Thought for ${formatDuration(duration)}`
         : kind === 'context' ? working ? 'Compacting context…' : context?.result ? 'summary' in context.result
           ? 'Context automatically compacted' : 'Context compaction skipped' : 'Context compaction interrupted'
         : kind === 'actions' ? live && notice ? notice : action?.live ?? summary?.label
         : trace.outcome === 'complete' || trace.outcome === 'running' ? 'Response activity' : outcomes[trace.outcome];
+      const label = chatStatus(rawLabel ?? '', ru);
       const usingBrowser = working && action?.icon === 'browser';
       const browserDuration = steps.reduce((total, step) => step.kind === 'tool' && step.browserAt !== undefined && step.finishedAt !== undefined
         ? total + Math.max(0, step.finishedAt - step.browserAt) : total, 0);
       return <TraceCollapsible className="thought-trace" key={phase.id} defaultOpen={code && kind === "actions" && steps.some(step => step.kind === "tool" && !!step.fileAction)} data-phase={kind} data-action={action?.icon}>
         <TraceCollapsibleTrigger className="thought-line" data-working={working || undefined}>
-          {kind === 'context' ? <Marker render={<span/>} variant="separator"><MarkerContent>{label}</MarkerContent></Marker> : kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel="Thought for" working={working} glyph={<Brain size={16}/>} color="var(--text-secondary)" glyphColor="var(--text-secondary)" elapsed={duration / 1000} collapsible={false}/> : <>
+          {kind === 'context' ? <Marker render={<span/>} variant="separator"><MarkerContent>{label}</MarkerContent></Marker> : kind === 'reasoning' ? <ReasoningStatus label={working ? label : 'Thinking…'} doneLabel={ru ? 'Обдумывание' : 'Thought for'} working={working} glyph={<Brain size={16}/>} color="var(--text-secondary)" glyphColor="var(--text-secondary)" elapsed={duration / 1000} collapsible={false}/> : <>
           {usingBrowser ? <span className="thought-browser-icon" aria-hidden="true"><Globe size={16} /></span> : <Icon size={16} aria-hidden="true" />}
           <span className="thought-label" role={live ? 'status' : undefined}>
             {label}
@@ -444,7 +448,7 @@ export function ThoughtTrace({ code, trace, status, onReview, onPreview, onScena
       </TraceCollapsible>;
     })}
     {separateStatus && <div className="thought-line" data-working={running && !notice || undefined}>
-      <Activity size={16} aria-hidden="true" /><span className="thought-label" role={running ? 'status' : undefined}>{separateStatus}</span>
+      <Activity size={16} aria-hidden="true" /><span className="thought-label" role={running ? 'status' : undefined}>{chatStatus(separateStatus, ru)}</span>
     </div>}
   </Trace>;
 }

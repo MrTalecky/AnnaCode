@@ -251,7 +251,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
         </SettingRow>
         <SettingRow title="Dictation language">
           <Select label="Dictation language" value={composer.language}
-            options={[{ value: 'auto', label: 'Auto' }, { value: 'ru', label: 'Русский' }, { value: 'en', label: 'English' }]}
+            options={[{ value: 'auto', label: 'Auto' }, { value: 'ru', label: 'Russian' }, { value: 'en', label: 'English' }]}
             onValueChange={value => onComposer({ ...composer, language: value as DictationLanguage })} />
         </SettingRow>
       </>;
