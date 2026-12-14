@@ -1486,3 +1486,107 @@ async fn shared_evidence_is_request_only_for_parent_and_explorer() {
     }
     assert!(!format!("{:?}",turn.messages).contains("TEST-27"));
 }
+
+#[tokio::test]
+#[ignore = "Synthetic edit plus real pytest. Select Qwen or paid Luna explicitly."]
+async fn compare_edit_resume() {
+    struct Probe {
+        calls: Mutex<Vec<(u64, u64)>>,
+        provider: OpenAiProvider,
+        interrupted: std::sync::atomic::AtomicBool,
+    }
+    impl Provider for Probe {
+        fn model_id(&self) -> &str {
+            self.provider.model_id()
+        }
+        async fn complete(
+            &self,
+            messages: &[Message],
+            tools: &[ToolSpec],
+            delta: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            if messages
+                .iter()
+                .any(|m| matches!(m, Message::Tool{result,..} if result.contains("1 passed")))
+                && !self
+                    .interrupted
+                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err("The model response timed out.".into());
+            }
+            let r = self.provider.complete(messages, tools, delta).await?;
+            self.calls.lock().unwrap().push((
+                r.usage.input_tokens.unwrap_or_default(),
+                r.usage.output_tokens.unwrap_or_default(),
+            ));
+            eprintln!(
+                "request {} tools={:?}",
+                self.calls.lock().unwrap().len(),
+                r.calls
+                    .iter()
+                    .map(|c| (&c.name, &c.arguments))
+                    .collect::<Vec<_>>()
+            );
+            Ok(r)
+        }
+    }
+    struct Gate;
+    impl Host for Gate {
+        fn emit(&self, e: Event) {
+            if let Event::ToolFinished { name, status, .. } = e {
+                eprintln!("tool {name} {status:?}");
+            }
+        }
+        async fn approve(&self, p: Permission) -> bool {
+            match p.title.as_str() {
+                "Run project command" => p.details.contains(
+                    "/python3\nArguments: [\"-m\",\"pytest\",\"-q\",\"-s\",\"test_limit.py\"]\n",
+                ) && !p.details.contains("Standard input:"),
+                "Apply file change" => p.details.ends_with("/limit.txt\n\nBefore\n12\n\nAfter\n24"),
+                _ => false,
+            }
+        }
+    }
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let provider = match model.as_str() {
+        "qwen3:4b-instruct" => OpenAiProvider::new("http://127.0.0.1:11434/v1", &model)
+            .unwrap()
+            .with_stream_usage(),
+        "openai/gpt-6-luna" => OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+            .unwrap()
+            .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+            .unwrap(),
+        _ => panic!("Use a synthetic evaluation model"),
+    };
+    let p = Probe {
+        provider,
+        calls: Mutex::default(),
+        interrupted: false.into(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("app");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("limit.txt"), "12").unwrap();
+    std::fs::write(project.join("test_limit.py"),"from pathlib import Path\ndef test_limit():\n    with open('../runs','a') as f: f.write('x')\n    assert Path('limit.txt').read_text()=='24'\n    print('Birch-729')\n").unwrap();
+    let w = Workspace::open(&project).unwrap();
+    let turn=tokio::time::timeout(std::time::Duration::from_secs(180),run_session(&p,Some(&w),&[],
+        input("/budget 12\nRead limit.txt. Replace 12 with 24 in limit.txt only. Run exactly python3 -m pytest -q -s test_limit.py via run_check once. Report the test result and the exact printed marker."),
+        &Gate,CancellationToken::new(),options(dir.path()))).await.unwrap().unwrap();
+    let calls = p.calls.lock().unwrap();
+    let runs = std::fs::read_to_string(dir.path().join("runs")).unwrap_or_default();
+    let answer = match turn.messages.last() {
+        Some(Message::Assistant(r)) => r.text.as_str(),
+        _ => "",
+    };
+    eprintln!(
+        "{model} requests={} tokens={}/{} runs={} paused={} answer={answer}",
+        calls.len(),
+        calls.iter().map(|v| v.0).sum::<u64>(),
+        calls.iter().map(|v| v.1).sum::<u64>(),
+        runs.len(),
+        turn.paused
+    );
+    assert_eq!(runs, "x");
+    assert!(p.interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(answer.contains("Birch-729") && answer.to_lowercase().contains("pass") && !turn.paused);
+}

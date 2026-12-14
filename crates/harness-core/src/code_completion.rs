@@ -182,7 +182,7 @@ impl Gate {
         if !self.requires_evidence() || !self.accepts(workspace,call) {
             return;
         }
-        let reused = output.starts_with("[Reused a successful pytest run");
+        let reused = output.starts_with(crate::workspace::REUSED_PYTEST);
         if (status == ToolStatus::PermissionDenied || reused) && !self.needs_check(workspace) {
             return;
         }
@@ -268,6 +268,7 @@ impl Gate {
 
 pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
     let Some(kind) = verification_command(call) else { return false; };
+    let output = output.strip_prefix(crate::workspace::REUSED_PYTEST).unwrap_or(output);
     if !output.starts_with("exit status: 0\n") { return false; }
     if kind == CheckKind::Unittest {
         return unittest_passed(output);
@@ -533,6 +534,11 @@ mod tests {
         gate.select_task("initial handoff");
         assert!(gate.confirmed(&workspace));
 
+        gate.select_task("resume");
+        let before = gate.before_check(&workspace, &check);
+        let receipt = format!("{}exit status: 0\n1 passed", crate::workspace::REUSED_PYTEST);
+        gate.checked(&workspace, &check, before, ToolStatus::Succeeded, &receipt);
+        assert!(gate.confirmed(&workspace));
         gate.select_task("new acceptance criteria");
         assert!(gate.needs_check(&workspace));
         let before = gate.before_check(&workspace, &check);

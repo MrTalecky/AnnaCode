@@ -65,6 +65,8 @@ fn inputs(
                 "--cached",
                 "--others",
                 "--exclude-standard",
+                // Only untracked generated Python bytecode. Tracked inputs still count.
+                "--exclude=**/__pycache__/*.pyc",
                 "--",
                 ".",
             ],
@@ -244,6 +246,13 @@ mod tests {
         let token = CancellationToken::new();
         let snap = || capture(&root, &token).unwrap();
         let first = snap();
+        fs::create_dir(root.join("__pycache__")).unwrap();
+        let bytecode = root.join("__pycache__/test_demo.pyc");
+        fs::write(&bytecode, "generated").unwrap();
+        assert_eq!(first.version, snap().version);
+        git(&["add", "-f", "__pycache__/test_demo.pyc"]);
+        assert_ne!(first.version, snap().version);
+        git(&["rm", "-q", "-f", "__pycache__/test_demo.pyc"]);
         fs::File::create(root.join("bin/large"))
             .unwrap()
             .set_len(160 * 1024 * 1024)

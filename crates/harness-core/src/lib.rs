@@ -1287,6 +1287,7 @@ pub async fn run_session(
     let mut work_requests = 0_usize;
     let mut repairing_input = false;
     let mut adaptive = guided_start;
+    let mut next_code_tool = None;
     let mut language_retry = false;
     let mut repairing_language = false;
     let mut oversized_retry = false;
@@ -1962,10 +1963,21 @@ pub async fn run_session(
         if policy.mode == HarnessMode::Auto && last_unsuccessful_tool.is_some() {
             adaptive = true;
         }
+        let next_step = next_code_tool.take().filter(|(id, _)| id == &current_input);
+        let exact_check = (adaptive && verify_code_completion && !background && !parallel_turn
+            && !input.plan && !replaying && !recovering_timeout && completion_gate.has_edits()
+            && (matches!(next_step, Some((_, "run_check"))) || repairing_input))
+            .then(|| guided::exact_check(latest_user_message(&messages).0)).flatten();
         let focused = if adaptive && work_requests == 0 && !background && !parallel_turn
             && !replaying && !extensions.resume_code_journal && !input.plan && !has_files
             && output_choice.is_none() && !waiting_for_output && !communication.needs_start()
-        { guided::first_step(latest_user_message(&messages).0, request_tools) } else { None };
+        { guided::first_step(latest_user_message(&messages).0, request_tools) } else if let Some((_, name)) = next_step
+            && !recovering_timeout && !replaying && !communication.needs_start()
+            && request_tools.iter().any(|t| t.name == name)
+        {
+            Some(request_tools.iter().filter(|t| t.name == name || matches!(t.name,
+                "load_tools" | "ask_user" | "record_task_progress")).cloned().collect())
+        } else { None };
         let request_tools = if repairing_language { &[][..] } else { focused.as_deref().unwrap_or(request_tools) };
         // A recovery request can finish the answer or inspect files. It cannot
         // replay a command, edit, connector or delegated action, even in Bypass.
@@ -2220,6 +2232,13 @@ pub async fn run_session(
                 text.push_str(&serde_json::json!([step.title,step.blocker]).to_string());
             }
         }
+        if let Some(expected) = &exact_check
+            && request_tools.iter().any(|t| t.name == "run_check")
+            && let Some(Message::Tool { result, .. }) = request.last_mut()
+        {
+            // Request-only reminder adjacent to the edit. Preserve the original journal.
+            result.push_str(&format!("\nRequested run_check arguments (verify against the user request): {expected}"));
+        }
         let request = request.as_slice();
         if let Some(output) = output_choice
             && output_reported_for.as_ref() != Some(&current_input)
@@ -2382,10 +2401,16 @@ pub async fn run_session(
                     }
                 }
                 if generated && !background && policy.mode != HarnessMode::Standard {
-                    for call in &mut reply.calls { turn_progress::normalize(call); }
+                    for call in &mut reply.calls {
+                        turn_progress::normalize(call);
+                        if let Some(expected) = &exact_check {
+                            guided::normalize_flags(call, expected);
+                        }
+                    }
                 }
                 if generated && !background && policy.mode != HarnessMode::Standard && !request_tools.is_empty()
-                    && !reply.calls.is_empty() && guided::invalid(&reply, request_tools) {
+                    && !reply.calls.is_empty() && (guided::invalid(&reply, request_tools)
+                        || exact_check.as_ref().is_some_and(|expected| guided::mismatched_check(&reply, expected))) {
                     if repairing_input {
                         return Err("The model repeated an invalid tool call. No actions from this batch ran. Check the model's tool support.".into());
                     }
@@ -3639,7 +3664,7 @@ pub async fn run_session(
                     Err(failure) => completion_gate.checked(workspace, &call, before, failure.status, &failure.detail),
                 }
                 let unchanged = version_before.is_some() && version_before == version_after;
-                if unchanged && let Ok(output) = &result && output.starts_with("exit status: 0\n")
+                if unchanged && let Ok(output) = &result && output.strip_prefix(workspace::REUSED_PYTEST).unwrap_or(output).starts_with("exit status: 0\n")
                     && before.is_some()
                 {
                     completion_gate.record_command_receipt(workspace, version_before.clone());
@@ -3701,6 +3726,18 @@ pub async fn run_session(
                 && matches!(call.name.as_str(), "run_check" | "replace_text" | "start_project_process" | "write_project_process")
             {
                 deployment.invalidate();
+            }
+            // One-request focus only. Never expand the dispatcher's allowed set.
+            next_code_tool = None;
+            if adaptive && verify_code_completion && !input.plan && !background && !parallel_turn
+                && status == ToolStatus::Succeeded && !repairs.pending()
+                && !extensions.resume_code_journal && current_input == input.id
+            {
+                let prompt = latest_user_message(&messages).0;
+                if let Some(name) = guided::after_action(prompt, &call.name, completion_gate.has_edits()) {
+                    deferred.automatic(name, "next requested Code action", &mut tools, prompt, host);
+                    next_code_tool = Some((current_input.clone(), name));
+                }
             }
             progress.inspection(&call.name, status != ToolStatus::Succeeded);
             tool_calls = tool_calls.saturating_add(1);

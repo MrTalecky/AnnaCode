@@ -1261,12 +1261,16 @@ async fn check_snapshot(root: &Path, executable: &Path, runner: &Path) -> Option
     }).await.ok().flatten()
 }
 
+pub(super) const REUSED_PYTEST: &str = "[Reused a successful pytest run from this task. No new process was started.]\n";
+
 impl CheckResults {
     pub(super) fn restore(input: &str, receipts: Vec<(Check, u64, String)>) -> Self {
         Self {
             input: input.into(),
-            passed: receipts.into_iter().take(8).map(|(check, fingerprint, output)|
-                (check, (fingerprint, output))).collect(),
+            passed: receipts.into_iter().take(8).map(|(mut check, fingerprint, output)| {
+                check.timeout_seconds = None;
+                (check, (fingerprint, output))
+            }).collect(),
         }
     }
 
@@ -1288,9 +1292,10 @@ impl CheckResults {
             self.input = input.to_owned();
             self.passed.clear();
         }
-        let check: Check = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
+        let mut check: Check = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
         let executable = resolve_project_command(&check.executable, &check.args)?;
-        let timeout = check.timeout_seconds.unwrap_or(60);
+        // A different wait limit does not invalidate a completed pytest result.
+        let timeout = check.timeout_seconds.take().unwrap_or(60);
         if !(1..=3600).contains(&timeout) {
             return Err("Use a command timeout from 1 to 3600 seconds.".into());
         }
@@ -1305,7 +1310,7 @@ impl CheckResults {
             if cancel.is_cancelled() {
                 return Err(ToolFailure::canceled());
             }
-            return Ok(format!("[Reused a successful pytest run from this task. No new process was started.]\n{output}"));
+            return Ok(format!("{REUSED_PYTEST}{output}"));
         }
 
         let display = serde_json::to_string(&check.args).map_err(|error| error.to_string())?;
@@ -1564,6 +1569,9 @@ mod tests {
         let mut results = CheckResults::default();
         let original = results.run(&workspace, &call, &host, &cancel, "input", false).await.unwrap();
         assert_eq!(original, "exit status: 0\n24 passed\n");
+        let mut results = CheckResults::restore("input", results.snapshot());
+        let mut call = call;
+        call.arguments = serde_json::json!({"executable":"env", "args":[runner, "-m", "pytest", "-q"], "timeout_seconds":90}).to_string();
         let repeat = results.run(&workspace, &call, &host, &cancel, "input", true).await.unwrap();
         assert!(repeat.starts_with("[Reused a successful pytest run"));
         assert!(repeat.ends_with(&original));

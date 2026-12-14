@@ -62,6 +62,111 @@ impl ModelPolicy {
     }
 }
 
+pub(crate) fn after_action(prompt: &str, action: &str, edited: bool) -> Option<&'static str> {
+    let lower = prompt.to_lowercase();
+    if [
+        "do not ",
+        "don't ",
+        "never ",
+        "не замен",
+        "не запуск",
+        "не меня",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+        || !["replace ", "замени "].iter().any(|s| lower.contains(s))
+        || !["run_check", "pytest"].iter().any(|s| lower.contains(s))
+    {
+        return None;
+    }
+    match action {
+        "read_file" if !edited => Some("replace_text"),
+        "replace_text" => Some("run_check"),
+        _ => None,
+    }
+}
+
+// Only simple, explicitly delimited argv. Never infer shell syntax or synthesize missing arguments.
+pub(crate) fn exact_check(prompt: &str) -> Option<serde_json::Value> {
+    let markers = ["run exactly ", "запусти точно ", "выполни точно "];
+    let mut commands = prompt.lines().filter_map(|line| {
+        let lower = line.to_lowercase();
+        let marker = markers.iter().find_map(|m| {
+            lower
+                .split_once(m)
+                .map(|(prefix, _)| prefix.len() + m.len())
+        })?;
+        let rest = line.get(marker..)?.trim();
+        if let Some(quoted) = rest.strip_prefix('`') {
+            return quoted.split_once('`').map(|(command, _)| command);
+        }
+        Some(rest.split(" via ").next()?.trim_end_matches('.'))
+    });
+    let command = commands.next()?;
+    if commands.next().is_some()
+        || command.len() > 256
+        || !command
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " ./_:-=".contains(c))
+    {
+        return None;
+    }
+    let mut parts = command.split_whitespace();
+    let executable = parts.next()?;
+    let args: Vec<_> = parts.collect();
+    if !matches!(
+        executable,
+        "python" | "python3" | "pytest" | "cargo" | "go" | "npm" | "pnpm"
+    ) || args.is_empty()
+    {
+        return None;
+    }
+    Some(serde_json::json!({"executable":executable,"args":args}))
+}
+
+// Small models sometimes include the separator space inside a flag string.
+// Only accept this correction when the entire argv then matches the user's
+// explicit command. Leave paths, values, missing tokens and stdin untouched.
+pub(crate) fn normalize_flags(call: &mut crate::ToolCall, expected: &serde_json::Value) {
+    if call.name != "run_check" {
+        return;
+    }
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&call.arguments) else {
+        return;
+    };
+    if value["executable"] != expected["executable"] || !value["stdin"].is_null() {
+        return;
+    }
+    let Some(args) = value["args"].as_array_mut() else {
+        return;
+    };
+    for arg in args {
+        if let Some(raw) = arg.as_str() {
+            let flag = raw.trim_matches(' ');
+            if flag.starts_with('-') && flag != raw {
+                *arg = serde_json::Value::String(flag.to_owned());
+            }
+        }
+    }
+    if value["args"] == expected["args"] {
+        call.arguments = value.to_string();
+    }
+}
+
+pub(crate) fn mismatched_check(reply: &Reply, expected: &serde_json::Value) -> bool {
+    reply.calls.iter().any(|call| {
+        if call.name != "run_check" {
+            return false;
+        }
+        let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else {
+            return true;
+        };
+        args["executable"] != expected["executable"]
+            || args["args"] != expected["args"]
+            || !args["stdin"].is_null()
+    })
+}
+
 pub(crate) fn multi_step(prompt: &str) -> bool {
     let lower = prompt.to_lowercase();
     prompt.lines().filter(|l| !l.trim().is_empty()).count() >= 3
@@ -101,7 +206,8 @@ pub(crate) fn focus(request: &mut [Message], repair: Option<&str>, failed: bool,
     } else {
         s.push_str(match last.as_deref(){
         Some("load_tools")=>"Use the loaded schema directly.",
-        Some("replace_text")=>"Verify this edit against the requested test before declaring success.",
+        Some("read_file")=>"Use the file content without line numbers. For a requested replacement use replace_text with exact before and after text. Read each test row independently. PASS followed by a name means that test passed. SKIP followed by a name means that test was skipped. Do not read the same content again.",
+        Some("replace_text")=>"Verify this edit with run_check if requested. Copy the exact executable and every argument in order as separate strings, including flags. Omit stdin unless explicitly required.",
         Some("run_check")=>"Check actual test names, failures and skips. Repair or state the remaining gap.",
         Some(_)=>"Use the evidence already gathered. Check missing facts only.",
         None=>"Start with the relevant source. Use the matching connector for a service link. Read before editing.",
@@ -280,4 +386,45 @@ fn public_query_uses_only_explicit_text() {
     ] {
         assert!(public_query(prompt).is_none());
     }
+}
+
+#[test]
+fn explicit_check_preserves_flags_and_does_not_infer_shell_commands() {
+    let prompt =
+        "Replace the setting. Run exactly python3 -m pytest -q -s sample.py via run_check.";
+    assert_eq!(
+        after_action(prompt, "read_file", false),
+        Some("replace_text")
+    );
+    assert_eq!(
+        after_action(prompt, "replace_text", true),
+        Some("run_check")
+    );
+    assert_eq!(
+        after_action("Do not replace files or run pytest", "read_file", false),
+        None
+    );
+    assert!(exact_check("Run exactly pytest && echo ok").is_none());
+    assert!(exact_check("Run exactly pytest one.py\nRun exactly pytest two.py").is_none());
+    let args = exact_check(prompt).unwrap();
+    assert_eq!(
+        args["args"],
+        serde_json::json!(["-m", "pytest", "-q", "-s", "sample.py"])
+    );
+    let mut reply = Reply {
+        calls: vec![crate::ToolCall {
+            name: "run_check".into(),
+            id: "check".into(),
+            arguments: args.to_string(),
+        }],
+        ..Default::default()
+    };
+    reply.calls[0].arguments = reply.calls[0].arguments.replace("-q", " -q");
+    normalize_flags(&mut reply.calls[0], &args);
+    assert!(!mismatched_check(&reply, &args));
+    reply.calls[0].arguments = reply.calls[0].arguments.replace("sample.py", " sample.py");
+    normalize_flags(&mut reply.calls[0], &args);
+    assert!(mismatched_check(&reply, &args));
+    reply.calls[0].arguments = r#"{"executable":"python3","args":["-q","-s"]}"#.into();
+    assert!(mismatched_check(&reply, &args));
 }
