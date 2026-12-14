@@ -4,6 +4,7 @@ use crate::{ToolCall, ToolStatus, Workspace, workspace::Check};
 
 #[derive(Default)]
 pub(crate) struct Gate {
+    pub contract: crate::code_contract::Contract,
     paths: BTreeSet<String>,
     receipt: Option<u64>,
     python_test_command: Option<String>,
@@ -33,6 +34,14 @@ enum State {
     Unverified,
 }
 
+pub(super) fn checks_excluded(prompt:&str)->bool {
+    ["no tests", "skip tests", "do not run tests", "don't run tests",
+            "не запускай тест", "без тест", "не прогоняй тест", "тесты не запускай",
+            "не запускай провер", "не запускай команд", "не запускай ничего", "ничего не запускай",
+            "do not run commands","do not run checks","without running","don't run commands"]
+            .iter().any(|term| prompt.contains(term))
+}
+
 impl Gate {
     pub fn select_task(&mut self, task: &str) {
         if self.task.as_deref() == Some(task) {
@@ -49,11 +58,8 @@ impl Gate {
     pub fn require_checks(&mut self, prompt: &str) {
         let original = prompt;
         let prompt = prompt.to_lowercase();
-        let excluded = ["no tests", "skip tests", "do not run tests", "don't run tests",
-            "не запускай тест", "без тест", "не прогоняй тест", "тесты не запускай",
-            "не запускай провер", "не запускай команд", "не запускай ничего", "ничего не запускай",
-            "do not run commands","do not run checks","without running","don't run commands"]
-            .iter().any(|term| prompt.contains(term));
+        let excluded = checks_excluded(&prompt);
+        self.contract = crate::code_contract::Contract::new(crate::code_contract::Spec::from_request(original));
         self.require_race = !excluded && prompt.contains("go test") && prompt.split_whitespace().any(|arg| arg.trim_matches('`') == "-race");
         self.require_tests = !excluded && (self.require_race || ["regression test", "регресс-тест",
             "регрессионный тест", "регрессионные тест", "прогони затронутые тест", "run tests", "run the tests", "запусти тест", "прогони тест",
@@ -72,7 +78,7 @@ impl Gate {
 
     pub fn set_baseline(&mut self, head:Option<String>) {self.original_head=head;}
 
-    pub fn requires_evidence(&self)->bool { self.has_edits() || (self.explicit_run && self.require_tests) || self.require_revision }
+    pub fn requires_evidence(&self)->bool { self.contract.spec.exact() || self.has_edits() || (self.explicit_run && self.require_tests) || self.require_revision }
 
     pub fn requires_review(&self)->bool { self.require_probe }
 
@@ -81,6 +87,7 @@ impl Gate {
     }
 
     fn accepts(&self, workspace:&Workspace, call: &ToolCall) -> bool {
+        if !self.contract.accepts(call) {return false;}
         if self.require_container && environment(call)!="docker" {return false;}
         if !matching_context(workspace,call){return false;}
         let Some(kind) = verification_command(call) else { return false };
@@ -100,6 +107,7 @@ impl Gate {
         let path = serde_json::from_str::<serde_json::Value>(&call.arguments)
             .ok().and_then(|value| value["path"].as_str().map(str::to_owned));
         if let Some(path) = path {
+            self.contract.changed();
             self.paths.insert(path);
             self.receipt = None;
             self.python_test_command = None;
@@ -108,6 +116,7 @@ impl Gate {
     }
 
     pub fn command_changed(&mut self) {
+        self.contract.changed();
         self.command_edits = true;
         self.receipt = None;
         self.python_test_command = None;
@@ -165,7 +174,7 @@ impl Gate {
             None
         };
         self.observe_managed_changes(version.as_deref());
-        self.needs_check(workspace)
+        self.contract.missing() || self.needs_check(workspace)
             || (self.require_revision && crate::code_journal::head(workspace.path()).is_none_or(|h|Some(h)==self.original_head))
             || ((self.command_edits || self.command_receipt.is_some()) && self.command_receipt.as_deref().is_none_or(|receipt| {
                 version.as_deref() != Some(receipt)
@@ -232,6 +241,9 @@ impl Gate {
     }
 
     pub fn final_notice(&self, russian: bool) -> &'static str {
+        if self.contract.missing() {
+            return if russian {"Не подтверждены все запрошенные команды на текущей версии. Другие проверки не заменяют их."} else {"Not all requested commands were verified on this revision. Other checks cannot substitute for them."};
+        }
         if self.managed_version == Some(None) {
             return if russian {
                 "Состояние файлов после команды не удалось сверить. Результат команды остаётся неподтверждённым."

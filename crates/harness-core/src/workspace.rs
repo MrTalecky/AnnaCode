@@ -56,6 +56,20 @@ pub(super) struct ReviewSnapshot {
 }
 
 impl ReviewSnapshot {
+    // A compact resume-safe baseline. Include pre-existing uncommitted changes.
+    pub(super) fn outside_version(&self, spec: &crate::code_contract::Spec) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for (path, digest) in &self.files {
+            if path.to_str().is_some_and(|p| spec.permits(p)) { continue; }
+            let bytes = path.as_os_str().as_encoded_bytes();
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+            hash.update(digest);
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     pub fn changes_from(&self, before: &Self) -> serde_json::Value {
         let paths = self.files.keys().chain(before.files.keys()).collect::<std::collections::BTreeSet<_>>();
         let mut changed_files = Vec::new();

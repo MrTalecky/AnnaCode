@@ -323,3 +323,19 @@ For code-dependent evidence choose **Use clean HEAD** before publishing. Changes
 ### Optional app statistics
 
 In **Settings → Privacy**, enable **App statistics** to count foreground turns by mode and outcome. Open **Local counts** to see the totals. Counts exclude incognito and background runs. Turning statistics off clears the local totals. This feature starts off. Local-only builds never send these counts. Builds with sharing support explicitly identify the destination and request separate consent. The counters exclude message text, file paths, commands, account identifiers and model names.
+
+## Code task contracts
+
+Give Code a concrete outcome and list the checks that would prove it. For example, in a Python project with an existing parser test, send these three lines together.
+
+~~~text
+Reject an empty identifier without changing valid input.
+Edit only src/parser.py
+Run `python3 -m pytest tests/test_parser.py`
+~~~
+
+Use a standalone `Edit only` line with comma-separated relative file names. Code checks direct text replacements before editing and compares the review snapshot at delivery with the starting state, including across `/resume`. A separate process can still change files. Review any unexpected changes yourself. AnnaCode never rolls them back automatically.
+
+For a supported check, put the command in backticks on its own Run line, or write “Run exactly python3 -m pytest tests/test_parser.py via run_check”. A different passing command cannot satisfy this check. Edits invalidate previous results. A resumed task can require another run when no valid receipt survives. These checks do not grant permission to execute commands.
+
+The contract keeps a short goal, up to eight criteria and eight simple commands. It does not interpret arbitrary shell quoting, pipelines or every natural-language restriction. Describe expected output and recovery behavior explicitly for review. During repetitive work, Code prompts the agent to change approach and can pause for a blocker. Read the missing checks before resuming.

@@ -23,6 +23,8 @@ struct Snapshot {
     provider: String,
     task: String,
     original_request: String,
+    #[serde(default)]
+    contract: Option<crate::code_contract::Spec>,
     progress: Option<String>,
     #[serde(default)]
     head: Option<String>,
@@ -328,6 +330,7 @@ impl Journal {
                 last_edit: None,
                 reports: Vec::new(),
                 original_request,
+                contract: Some(crate::code_contract::Spec::from_request(request)),
                 progress: None,
                 checks: Vec::new(),
             },
@@ -378,6 +381,15 @@ impl Journal {
             "historical_command":self.snapshot.last_command,
             "first_open_step":self.progress().and_then(crate::task_progress::open_step).map(|s|s.title),
         }).to_string()
+    }
+
+    pub fn store_contract(&mut self, spec: &crate::code_contract::Spec) -> Result<(), String> {
+        self.snapshot.contract = Some(spec.clone());
+        self.persist()
+    }
+
+    pub fn contract(&self) -> crate::code_contract::Spec {
+        self.snapshot.contract.clone().unwrap_or_else(|| crate::code_contract::Spec::from_request(self.request()))
     }
 
     pub fn request(&self) -> &str {

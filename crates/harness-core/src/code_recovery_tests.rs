@@ -2016,3 +2016,65 @@ async fn unfinished_stream_pauses_code_without_automatic_replay() {
     assert!(dir.path().join("journal.json").is_file());
     assert!(!host.0.lock().unwrap().iter().any(|e| matches!(e, Event::ModelPhase { phase:"retrying" })));
 }
+
+#[test]
+fn resume_keeps_requirements_beyond_request_excerpt() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("task.json");
+    let prompt = format!("Fix the parser\n{}\nEdit only src/a.rs\nRun `python3 -m pytest parser.py`", "x".repeat(6500));
+    code_journal::Journal::open(path.clone(), dir.path(), "model".into(), "task", &prompt, false).unwrap();
+    let j = code_journal::Journal::open(path, dir.path(), "model".into(), "task", "/resume", true).unwrap();
+    assert!(j.contract().exact());
+    assert!(!j.contract().permits("src/b.rs"));
+}
+
+#[tokio::test]
+async fn scoped_turn_rejects_unrelated_edit_before_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("app");
+    std::fs::create_dir(&project).unwrap();
+    let file = project.join("outside.txt");
+    std::fs::write(&file, "original").unwrap();
+    let workspace = Workspace::open(&project).unwrap();
+    let provider = ScriptedProvider::new([
+        Reply { calls: vec![ToolCall { id:"discover".into(), name:"load_tools".into(),
+            arguments: json!({"names":["replace_text"]}).to_string() }], ..Reply::default() },
+        Reply { calls: vec![ToolCall { id:"edit".into(), name:"replace_text".into(),
+            arguments: json!({"path":"outside.txt","before":"original","after":"unexpected"}).to_string() }], ..Reply::default() },
+        Reply { text:"No files changed.".into(), ..Reply::default() },
+    ]);
+    let turn = run_session(&provider, Some(&workspace), &[], input("Edit only inside.txt"),
+        &ReviewTrace::default(), CancellationToken::new(), options(root.path())).await.unwrap();
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
+    assert!(format!("{:?}",turn.messages).contains("edit-only list"));
+}
+
+#[tokio::test]
+async fn passing_unrelated_test_cannot_complete_requested_check() {
+    struct Allow;
+    impl Host for Allow {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool { p.title == "Run project command" }
+    }
+    for target in ["other", "requested"] {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("app");
+        std::fs::create_dir(&project).unwrap();
+        let w = Workspace::open(&project).unwrap();
+        std::fs::write(project.join("example.py"),
+            "import unittest\nclass Case(unittest.TestCase):\n    def requested(self): pass\n    def other(self): pass\n").unwrap();
+        let provider = ScriptedProvider::new([
+            Reply { calls: vec![ToolCall { id:"discover".into(), name:"load_tools".into(),
+                arguments: json!({"names":["run_check"]}).to_string() }], ..Reply::default() },
+            Reply { calls: vec![ToolCall { id:"check".into(), name:"run_check".into(),
+                arguments: json!({"executable":"python3","args":["-m","unittest",format!("example.Case.{target}")],"timeout_seconds":30}).to_string() }], ..Reply::default() },
+            Reply { text:"Verified.".into(), ..Reply::default() },
+            Reply { text:"Verified.".into(), ..Reply::default() },
+        ]);
+        let turn = run_session(&provider, Some(&w), &[], input("Check behavior. Run exactly python3 -m unittest example.Case.requested via run_check once."),
+            &Allow, CancellationToken::new(), options(root.path())).await.unwrap();
+        assert!(format!("{:?}",turn.messages).contains("Ran 1 test"), "{:?}", turn.messages);
+        assert_eq!(turn.paused, target != "requested", "{:?}", turn.messages.last());
+        assert_eq!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text=="Verified."), target=="requested");
+    }
+}
