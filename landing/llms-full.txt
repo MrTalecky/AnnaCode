@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.26/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.27/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -89,6 +89,14 @@ Enter sends messages by default and Shift+Enter adds a line. Open **Composer set
 When you see **Needs your input**, select it to return to the pending question. Review the recommendation and alternatives, or type your own answer. Choose **Next** for each remaining question, then **Send**. On a Mac, ⌘ Return confirms the current answer when the card has focus. Closing the card defers the question. **Skip** is available only for optional decisions that allow a reversible default.
 
 Menus and settings stay in English. The model is asked to use the language of your latest substantive request. Question controls use local language detection independently of dictation. Short or mixed-language requests can be ambiguous. Unsupported labels appear in English.
+
+## Partial web results
+
+For a request such as “Find examples of learning dashboards with practice exercises”, AnnaCode can return a partial selection when only some pages open. If a draft repeatedly mixes cited examples with unsupported prose, AnnaCode can submit the separately cited lines for another evidence check. Only supported results are shown as findings. When that fails, you may see links to pages the reader opened, marked as unverified leads. A link alone does not establish that the product matches your request.
+
+Requests for a complete list still need coverage of the full list. A search quota or a page denying anonymous access does not prove that no results exist.
+
+When the saved trace includes web errors, Markdown export includes a short **Web diagnostics** section. It counts failed and skipped search attempts, page reads, access denials and citation issues. These counters do not include queries, page contents, rejected drafts or URLs. The conversation itself may still contain private information. Review it before sharing.
 
 ---
 
@@ -148,7 +156,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.26/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.27/docs/desktop-guide.md#code-task-contracts)
 
 ---
 
@@ -221,7 +229,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.26/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.27/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -237,7 +245,7 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.26**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.27**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
 ## Quick start
 
