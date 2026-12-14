@@ -41,3 +41,17 @@ In the project editor, **Check again** refreshes a conflicting file without disc
 Click the ring beside the model to open **Session usage**. In Split-screen, click either conversation to follow that session. Context estimates describe the latest request. Output tokens sum the turns that reported them. Tool counts include recorded subagent calls. Use **Show steps** on a paused or failed turn to inspect the underlying operations.
 
 In **Agents**, **Unavailable** means that usage was not reported. **Partial** shows the sum for reporting agents and the fraction covered. A reported zero remains visible. Prices are estimates.
+
+## Keep a task on scope
+
+Give Code a concrete outcome. List allowed files and a supported test on separate lines.
+
+~~~text
+Reject an empty identifier without changing valid input.
+Edit only src/parser.py
+Run `python3 -m pytest tests/test_parser.py`
+~~~
+
+Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
+
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.26/docs/desktop-guide.md#code-task-contracts)
