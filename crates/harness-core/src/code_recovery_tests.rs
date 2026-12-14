@@ -1458,3 +1458,31 @@ fn unchanged_alternating_reads_redirect_until_evidence_changes() {
         assert_eq!(progress.revisiting(), id == 3);
     }
 }
+
+#[tokio::test]
+async fn shared_evidence_is_request_only_for_parent_and_explorer() {
+    struct Memory;
+    impl Host for Memory {
+        fn emit(&self, _:Event) {}
+        async fn approve(&self, _:Permission)->bool {false}
+        async fn recalled_facts(&self, query:&str)->String {
+            assert!(query.contains("report"));
+            "\nShared evidence TEST-27".into()
+        }
+    }
+    let root=tempfile::tempdir().unwrap();
+    let workspace=Workspace::open(root.path()).unwrap();
+    let model=ScriptedProvider::new([
+        Reply { calls:vec![delegate_call("find","Find report")], ..Reply::default() },
+        Reply { text:"Read the note.".into(), ..Reply::default() },
+        Reply { text:"Found the note.".into(), ..Reply::default() },
+    ]);
+    let turn=run_session(&model,Some(&workspace),&[],input("Find the report"),&Memory,
+        CancellationToken::new(),scripted_code_context()).await.unwrap();
+    let requests=model.requests.lock().unwrap();
+    assert_eq!(requests.len(),3);
+    for (messages,_) in requests.iter() {
+        assert!(matches!(messages.first(),Some(Message::System(text)) if text.matches("TEST-27").count()==1));
+    }
+    assert!(!format!("{:?}",turn.messages).contains("TEST-27"));
+}

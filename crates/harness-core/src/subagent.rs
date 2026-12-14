@@ -481,6 +481,12 @@ pub(crate) async fn run_context(
         if guided {
             crate::guided::focus(projected.get_or_insert_with(||messages.clone()),repair.then_some(crate::guided::REPAIR),false,!tools.is_empty());
         }
+        let facts = host.recalled_facts(crate::latest_user_message(&messages).0).await;
+        if !facts.is_empty() {
+            if let Some(Message::System(text)) = projected.get_or_insert_with(|| messages.clone()).first_mut() {
+                text.push_str(&facts);
+            }
+        }
         if progress.redirect() || progress.revisiting() {
             if let Some(Message::System(text)) = projected.get_or_insert_with(|| messages.clone()).first_mut() {
                 text.push_str("\nReturn to the delegated task. Reuse earlier observations, check only missing evidence or report a concrete blocker.");

@@ -617,6 +617,7 @@ export type ProjectMemoryEntry = {
 export type ProjectMemory = {
   enabled: boolean;
   entries: ProjectMemoryEntry[];
+  proposals?: (ProjectMemoryEntry & {base:number|null})[];
   entry_limit: number;
   pending: boolean;
   error: string | null;
@@ -658,7 +659,7 @@ export function saveProjectContext(project: string, instructions: string, memory
 export function setProjectMemory(project: string, enabled: boolean) {
   return invoke<ProjectContext>('set_project_memory', { project, enabled });
 }
-export function editProjectMemory(project: string, entryId: string, revision: number, change: { kind: 'edit'; text: string } | { kind: 'remove' } | { kind: 'merge'; topic: string; text: string; base_topic: string; base_text: string }) {
+export function editProjectMemory(project: string, entryId: string, revision: number, change: { kind: 'review'; text: string|null } | { kind: 'edit'; text: string } | { kind: 'remove' } | { kind: 'merge'; topic: string; text: string; base_topic: string; base_text: string }) {
   return invoke<ProjectContext>('edit_project_memory', { project, entryId, revision, change });
 }
 

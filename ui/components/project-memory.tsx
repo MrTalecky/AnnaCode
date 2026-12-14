@@ -1,3 +1,4 @@
+import { SharedMemory } from './shared-memory';
 import { ArrowUpRight, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { findHistorySource, historyAuthor, type HistoryAnchor } from '../chat-history';
@@ -31,14 +32,30 @@ export function ProjectMemoryPanel({ project, memory, chats, saving, onChange, o
         onCheckedChange={enabled => void onChange(() => setProjectMemory(project, enabled))} />
     </div>
     <p className="subtle">{memory.enabled
-      ? 'Save decisions and results from completed conversations and use them in this project.'
+      ? 'Review suggestions from completed conversations before using them here.'
       : 'Updates are paused and saved entries are excluded from model context.'}</p>
     <p className="subtle">{memory.entries.length} of {memory.entry_limit} entries saved.
       {memory.enabled && atCapacity && (memory.entries.every(entry => entry.edited)
         ? ' All saved entries have manual edits. New automatic entries need available space.'
-        : ' A new entry replaces the oldest entry without manual edits.')}</p>
+        : ' Remove an entry to make room.')}</p>
     {memory.pending && memory.enabled && <p className="subtle" role="status">Updating project memory…</p>}
     {memory.error && memory.enabled && !memory.pending && <p className="activity-error" role="status">{memory.error}</p>}
+    {memory.enabled && !!memory.proposals?.length && <div className="knowledge">
+      <h4>Review suggestions · {memory.proposals.length}</h4>
+      {memory.proposals.map(e=>{
+        const chat = chats.find(c=>c.id===e.chat_id);
+        const old = memory.entries.find(note=>note.id===e.id);
+        const review = (text:string|null)=>onChange(()=>editProjectMemory(project,e.id,e.revision,{kind:'review',text}));
+        return <form key={e.revision} onSubmit={event=>{event.preventDefault(); void review(String(new FormData(event.currentTarget).get('text')));}}>
+          <strong>{e.topic}</strong><span>Local project · {e.base===null?'New':'Update'} · {e.kind==='decision'?'User quote':'Unverified result'}</span>
+          {chat ? <Button type="button" variant="ghost" size="sm" onClick={()=>onChat(chat)}>{chat.title}</Button>:<span>Source unavailable</span>}
+          {old && <p className="subtle">Current · {old.text}</p>}
+          <textarea aria-label={'Suggestion for '+e.topic} name="text" required defaultValue={e.text} maxLength={768}/>
+          <div className="project-hub-actions"><Button size="sm" type="submit" disabled={saving || !chat || (atCapacity && !old)}>Save locally</Button>
+          <Button size="sm" type="button" variant="ghost" disabled={saving} onClick={()=>void review(null)}>Reject</Button></div>
+        </form>;
+      })}
+    </div>}
     {memory.entries.length > 0 && <ul className="project-memory-entries">
       {[...memory.entries].reverse().map(entry => {
         const source = chats.find(chat => chat.id === entry.chat_id);
@@ -104,5 +121,6 @@ export function ProjectMemoryPanel({ project, memory, chats, saving, onChange, o
       onClick={() => void onChange(() => learnProjectHistory(project, previous.slice(0, 24).map(chat => chat.id), modelConnection(recent)))}>
       Learn from past chats
     </Button>}
+    {memory.enabled && <SharedMemory key={project} entries={memory.entries} project={project}/>}
   </section>;
 }

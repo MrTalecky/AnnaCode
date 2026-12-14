@@ -308,6 +308,12 @@ Click the ring beside the model in Code to inspect the focused session. The esti
 
 Menus stay in English. In conversation, prompts follow the user's language. Local question controls use language hints from the conversation and fall back to English. Choose an option or type an answer, then confirm with **Next** or **Send** (⌘ Return on Mac). The close button defers the question. **Skip** permits a reversible default only when offered. **Show steps** opens the corresponding turn.
 
+### Project memory review
+
+Open **Project settings → Memory**. A completed conversation can produce suggestions. Check the original conversation, compare any proposed change with the current note, edit the wording and choose **Save locally** or **Reject**. Suggestions are excluded from model context until saved. Existing saved notes remain available.
+
+[Optional shared memory](../memory-service/README.md) requires a private server and a per-user configuration. Use **New fact** or copy a local note, check the audience, provide a source and confirm. In a linked project try `/recall Reporting`. Matching evidence can go to the selected model provider. **Hide from chat** affects only you. **Revoke** removes the published record for future retrieval. Earlier replies and local copies remain.
+
 ### Optional app statistics
 
 In **Settings → Privacy**, enable **App statistics** to count foreground turns by mode and outcome. Open **Local counts** to see the totals. Counts exclude incognito and background runs. Turning statistics off clears the local totals. This feature starts off. Local-only builds never send these counts. Builds with sharing support explicitly identify the destination and request separate consent. The counters exclude message text, file paths, commands, account identifiers and model names.

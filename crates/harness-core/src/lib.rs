@@ -470,6 +470,10 @@ pub struct Permission {
 }
 
 pub trait Host: Send + Sync {
+    fn recalled_facts(&self, _query: &str) -> impl Future<Output = String> + Send {
+        std::future::ready(String::new())
+    }
+
     fn register_subagent(&self, _id: &str, _token: CancellationToken) {}
 
     fn system_diagnostics_available(&self) -> bool { false }
@@ -2199,6 +2203,8 @@ pub async fn run_session(
             }
         }
         if let Some(Message::System(text)) = request.first_mut() {
+            // Project only onto this request. Never checkpoint raw shared facts.
+            text.push_str(&host.recalled_facts(latest_user_message(&messages).0).await);
             if progress.revisiting() {
                 text.push_str("\nThese reads returned unchanged results. Return to the original goal, reuse observations and check only distinct missing evidence.");
             }

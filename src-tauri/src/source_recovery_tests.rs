@@ -46,6 +46,7 @@ fn extensions(directory: &Path, pause_write: bool) -> Extensions {
 
 fn host(state: &AppState) -> DesktopHost<'_> {
     DesktopHost {
+        shared_project: None,
         bypass_permissions: true,
         events: Channel::new(|_| Ok(())),
         approval: Arc::new(Approval::default()),

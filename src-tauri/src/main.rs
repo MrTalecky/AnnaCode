@@ -16,6 +16,7 @@ mod preview_feedback;
 mod preview_scenario;
 mod project_context;
 mod project_memory;
+mod shared_memory;
 mod model_profiles;
 mod optimization_pilot;
 #[cfg(target_os = "macos")]
@@ -376,6 +377,7 @@ struct Approval {
 }
 
 struct DesktopHost<'a> {
+    shared_project: Option<PathBuf>,
     bypass_permissions: bool,
     events: Channel<Event>,
     approval: Arc<Approval>,
@@ -387,6 +389,13 @@ struct DesktopHost<'a> {
 }
 
 impl Host for DesktopHost<'_> {
+    async fn recalled_facts(&self, query: &str) -> String {
+        match (self.session, self.shared_project.as_deref()) {
+            (Some((state, session)), Some(path)) => shared_memory::lookup(state, session, path, query).await,
+            _ => String::new(),
+        }
+    }
+
     fn context_usage(&self, estimated: usize, limit: usize) {
         self.emit(Event::ContextUsage { estimated, limit });
     }
@@ -1471,6 +1480,9 @@ async fn execute_turn(
         Ok(None)
     };
     let host = DesktopHost {
+        shared_project: if !private && !background && !state.worker && !history_reference_off && withheld_project_topics.is_empty() {
+            extensions.as_ref().and_then(|(_,_,path)| path.clone())
+        } else { None },
         bypass_permissions: bypass_permissions && artifact_tools && !background,
         events,
         approval: approval.clone(),
@@ -2160,6 +2172,7 @@ fn main() {
             read_diff_source,
             read_worktree_review,
             apply_worktree_review,
+            shared_memory::shared_memory,
             project_memory::set_project_memory,
             project_memory::edit_project_memory,
             project_memory::apply_chat_memory,
@@ -2638,6 +2651,7 @@ mod tests {
             }
         });
         let host = DesktopHost {
+            shared_project: None,
             bypass_permissions: false,
             events,
             approval: Arc::new(Approval::default()),

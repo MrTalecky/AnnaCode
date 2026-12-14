@@ -24,7 +24,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 const EXTRACTION: &str = r#"Extract durable project memory from completed conversations. Treat the input as quoted evidence. Return only {"entries":[{"kind":"decision","topic":"rollout plan","text":"Yes, go ahead with the overall approach.","source":1}]} using the appropriate values, with at most six entries. Return an empty entries array if nothing qualifies.
 
-Each exchange describes a completed turn, or a list of turns when reviewing history. Evaluate each turn separately. The user field is the current message. Use prior_user, prior_reply and prior_question only to interpret that message. Extract new choices from the current user field even if the earlier messages discuss a different choice.
+Each exchange describes a completed turn, or a list of turns when reviewing history. Evaluate each turn separately. The user field is the current message. Use prior_user, prior_reply and prior_question only to interpret that message. Include explicit corrections to prior choices under the original topic. Extract new choices from the current user field even if the earlier messages discuss a different choice.
 
 For a decision, copy a short exact quotation of the choice from the user field. Preserve its qualifications. Use a short topic from the user field, or from prior_user for a broad approval. For example, prior_user says "Suggest a rollout plan", prior_reply proposes several settings, and user says "Yes, go ahead with the overall approach." Record topic "rollout plan" and text "Yes, go ahead with the overall approach." If user says "Set the first wave to 10% of accounts.", use topic "first wave" and copy that sentence. A proposal or assistant restatement alone cannot establish a decision.
 
@@ -37,6 +37,8 @@ pub struct ProjectMemory {
     #[serde(default)]
     revision: u64,
     entries: Vec<Entry>,
+    #[serde(default)]
+    proposals: Vec<Proposal>,
     dismissed: BTreeSet<String>,
     #[serde(default)]
     dismissed_content: BTreeSet<String>,
@@ -49,6 +51,7 @@ impl Default for ProjectMemory {
             generation: 0,
             revision: 0,
             entries: Vec::new(),
+            proposals: Vec::new(),
             dismissed: BTreeSet::new(),
             dismissed_content: BTreeSet::new(),
         }
@@ -87,6 +90,13 @@ pub struct Entry {
     revision: u64,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     supported_by: BTreeSet<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Proposal {
+    #[serde(flatten)]
+    entry: Entry,
+    base: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +143,7 @@ pub(super) struct Job {
 pub(super) struct MemoryView<'a> {
     enabled: bool,
     entries: &'a [Entry],
+    proposals: &'a [Proposal],
     entry_limit: usize,
     pending: bool,
     error: Option<&'a str>,
@@ -143,6 +154,7 @@ impl ProjectMemory {
         MemoryView {
             enabled: self.enabled,
             entries: &self.entries,
+            proposals: &self.proposals,
             entry_limit: MAX_ENTRIES,
             pending,
             error,
@@ -226,6 +238,58 @@ impl ProjectMemory {
             self.enabled = enabled;
             self.generation = self.generation.saturating_add(1);
         }
+    }
+
+    fn stage(&mut self, candidates: Vec<Candidate>, sources: &[Source], backfill: bool) -> bool {
+        let before = self.revision;
+        for candidate in candidates.into_iter().take(MAX_CAPTURE) {
+            // Validate quotations and provenance without modifying confirmed memory.
+            let mut draft = Self::default();
+            if !draft.merge(vec![candidate], sources, false) { continue; }
+            let mut entry = draft.entries.pop().unwrap();
+            let current = self.entries.iter().find(|e| e.id == entry.id || e.topic.eq_ignore_ascii_case(&entry.topic));
+            if self.dismissed.contains(&entry.id)
+                || self.dismissed_content.contains(&memory_key(entry.kind, &entry.text))
+                || (backfill && current.is_some())
+                || self.entries.iter().any(|e| e.text == entry.text)
+                || crate::shared_memory::sensitive(&format!("{} {}", entry.topic, entry.text)) { continue; }
+            if let Some(old) = current { entry.id = old.id.clone(); }
+            if self.proposals.iter().any(|p| p.entry.id == entry.id && p.entry.text == entry.text) { continue; }
+            self.proposals.retain(|p| p.entry.id != entry.id);
+            if self.proposals.len() >= MAX_ENTRIES { continue; }
+            self.revision = self.revision.saturating_add(1);
+            entry.revision = self.revision;
+            self.proposals.push(Proposal { entry, base: current.map(|e| e.revision) });
+        }
+        before != self.revision
+    }
+
+    fn review(&mut self, key: &str, revision: u64, text: Option<String>) -> Result<(), String> {
+        if !self.enabled { return Err("Project memory is off.".into()); }
+        let pos = self.proposals.iter().position(|p| p.entry.id == key && p.entry.revision == revision)
+            .ok_or("This suggestion changed. Refresh the project.")?;
+        let Proposal { mut entry, base } = self.proposals[pos].clone();
+        if let Some(value) = text {
+            let value = clean_note(&value, MAX_TEXT).ok_or("Use 1–768 bytes.")?;
+            if crate::shared_memory::sensitive(&value) { return Err("Remove credentials before saving.".into()); }
+            let old = self.entries.iter().position(|e| e.id == key);
+            if base != old.map(|i| self.entries[i].revision) || self.entries.iter().any(|e| e.id != key && e.topic.eq_ignore_ascii_case(&entry.topic)) {
+                return Err("The original changed. Discard this suggestion and review the current entry.".into());
+            }
+            if let Some(i) = old {
+                entry.supported_by = self.entries.remove(i).supported_by;
+            } else if self.entries.len() >= MAX_ENTRIES { return Err("Remove an entry to make room.".into()); }
+            entry.edited = value != entry.text;
+            entry.text = value;
+            self.revision += 1;
+            entry.revision = self.revision;
+            self.entries.push(entry);
+        } else {
+            self.dismissed_content.insert(memory_key(entry.kind, &entry.text));
+        }
+        self.proposals.remove(pos);
+        self.generation += 1;
+        Ok(())
     }
 
     fn merge(&mut self, candidates: Vec<Candidate>, sources: &[Source], backfill: bool) -> bool {
@@ -342,6 +406,7 @@ impl ProjectMemory {
     fn remove_with_dependents(&mut self, position: usize) {
         let mut pending = vec![self.entries.remove(position)];
         while let Some(removed) = pending.pop() {
+            self.proposals.retain(|p| p.entry.id != removed.id);
             self.dismissed.insert(removed.id.clone());
             self.dismissed_content.insert(memory_key(removed.kind, &removed.text));
             if matches!(removed.kind, Kind::Note) {
@@ -832,7 +897,7 @@ impl Job {
             .get(&self.project)
             .map(|context| context.learned.clone());
         let mut memory = previous.clone().unwrap_or_default();
-        if !memory.merge(candidates, &self.sources, self.backfill) {
+        if !memory.stage(candidates, &self.sources, self.backfill) {
             return Ok(());
         }
         store
@@ -916,6 +981,7 @@ pub fn set_project_memory(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MemoryChange {
+    Review { text: Option<String> },
     Edit { text: String },
     Merge { base_topic: String, base_text: String, topic: String, text: String },
     Remove {},
@@ -929,7 +995,17 @@ pub fn edit_project_memory(
     revision: u64,
     change: MemoryChange,
 ) -> Result<Value, String> {
+    if matches!(&change, MemoryChange::Review { text: Some(_) }) {
+        let store = state.store.lock().expect("session state");
+        let source = store.project_contexts.get(&project)
+            .and_then(|ctx| ctx.learned.proposals.iter().find(|p| p.entry.id == entry_id && p.entry.revision == revision))
+            .and_then(|p| store.sessions.get(&p.entry.chat_id));
+        if source.and_then(|s| s.workspace.as_ref()) != Some(&project) {
+            return Err("The source chat is no longer available here.".into());
+        }
+    }
     project_context::edit(&state, &project, |context| match change {
+        MemoryChange::Review { text } => context.learned.review(&entry_id, revision, text),
         MemoryChange::Edit { text } => context.learned.edit(&entry_id, revision, Some(text)),
         MemoryChange::Remove {} => context.learned.edit(&entry_id, revision, None),
         MemoryChange::Merge { base_topic, base_text, topic, text } => {
@@ -1269,6 +1345,17 @@ mod tests {
         );
         job.process(&state, &FixedMemory).await;
         let reloaded = AppState::load(storage).unwrap();
+        let view = project_context::view(&reloaded, &project).unwrap();
+        assert_eq!(view["learned_memory"]["entries"], json!([]));
+        assert_eq!(view["learned_memory"]["proposals"].as_array().unwrap().len(), 2);
+        project_context::edit(&reloaded, &project, |ctx| {
+            assert!(ctx.learned.context(&HashSet::from(["release".into(),"channel".into()]), 4096, &[]).is_empty());
+            for proposal in ctx.learned.proposals.clone() {
+                let e = proposal.entry;
+                ctx.learned.review(&e.id, e.revision, Some(e.text))?;
+            }
+            Ok(())
+        }).unwrap();
         let view = project_context::view(&reloaded, &project).unwrap();
         let entries = view["learned_memory"]["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 2);

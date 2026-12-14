@@ -1205,6 +1205,52 @@ try {
         console.log(engine+' Design passed');
         continue;
       }
+      if (process.env.ANNACODE_MEMORY_QA) {
+        await page.evaluate(()=>{
+          const base = window.__TAURI_INTERNALS__.invoke;
+          const local = {enabled:true,entries:[],entry_limit:40,proposals:[{id:'one',revision:1,base:null,kind:'decision',
+            topic:'Release channel',text:'Use beta',chat_id:'a'.repeat(32)}]};
+          const shared = {user:'Alice',product:'Example',version:'21',repo:'web',sources:['issues'],publish:['personal/Alice','team/QA'],facts:[]};
+          window.__TAURI_INTERNALS__.invoke=async(command,args)=>{
+            if (command==='shared_memory') {
+              const action=args.action;
+              if(action.op==='create') shared.facts=[{...action,id:'note',revision:1,history:[],author:'Alice',repo:'web'}];
+              if(action.op==='revoke') shared.facts=[];
+              if(action.op==='mute') shared.facts[0].muted=action.muted;
+              return shared;
+            }
+            if(command==='edit_project_memory') {
+              local.entries.push({...local.proposals.pop(),text:args.change.text});
+              return {...await base('get_project_context',args),learned_memory:local};
+            }
+            const result=await base(command,args);
+            return command==='get_project_context'?{...result,learned_memory:local}:result;
+          };
+        });
+        const group=page.getByRole('region',{name:'Code project example'});
+        await group.getByRole('button',{name:'Manage project example'}).evaluate(button=>button.click());
+        await page.getByRole('menuitem',{name:'Settings'}).click();
+        const dialog=page.getByRole('dialog',{name:'Project settings'});
+        const press=async name=>dialog.getByRole('button',{name,exact:true}).click();
+        await press('Memory');
+        await dialog.getByLabel('Suggestion for Release channel').fill('Use canary');
+        await press('Save locally');
+        await dialog.getByText('Use canary',{exact:true}).waitFor();
+        await dialog.getByLabel('Prepare a copy for publication').selectOption('one');
+        await dialog.getByRole('combobox',{name:'Audience'}).selectOption('team/QA');
+        await dialog.getByLabel('Folder',{exact:true}).fill('Delivery');
+        await dialog.getByLabel('Source document, issue or run').fill('TEST-1');
+        await press('Publish fact');
+        await dialog.getByLabel(/Share these fields/).check();
+        await press('Publish fact');
+        await press('Hide from chat');
+        await press('Use in chat');
+        await press('Revoke');
+        await press('Confirm revocation');
+        await dialog.getByText(/team\/QA/).waitFor({state:'hidden'});
+        console.log(engine+' memory review and sharing passed');
+        continue;
+      }
       if (process.env.ANNACODE_MODEL_POLICY_QA) {
         const dialog=page.getByRole('dialog',{name:'Settings'});
         const openPolicy=async()=>{

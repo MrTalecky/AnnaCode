@@ -4055,3 +4055,10 @@ button.code-worktree-indicator:hover { border-color: currentColor; }
   :root:not([data-motion=reduced]) .agent-scroll summary svg { transition:transform 155ms ease-out; }
   :root:not([data-motion=reduced]) :is(.agent-scroll > div:not([hidden]),.agent-scroll details[open] > :not(summary),.finished-activity > [data-slot=trace-collapsible-content],.composer-decision[data-expanded=true]) { animation:reveal-steps 175ms cubic-bezier(.2,.8,.25,1); }
 }
+
+.knowledge { margin-top: var(--space-4); border-top: 1px solid var(--border); padding-top: var(--space-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.knowledge form { display: grid; gap: var(--space-2); padding-block: var(--space-3); }
+.knowledge :is(select, input:not([type=checkbox]), textarea) { display: block; width: 100%; min-width: 0; padding: 7px; margin-block: 4px; background: var(--surface-muted); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-control); }
+.knowledge label { min-width: 0; }
+.knowledge summary { cursor: pointer; }
+.knowledge .confirm { display:flex; gap: var(--space-2); align-items: start; }
