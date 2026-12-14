@@ -401,9 +401,23 @@ async fn explicit_group_runs_once_with_ordered_results() {
 #[tokio::test]
 #[ignore = "Synthetic acceptance, set ANNACODE_EVAL_MODEL. Luna uses paid OpenRouter requests."]
 async fn compare_guided_models() {
+    compare_recovery(false).await
+}
+
+#[tokio::test]
+#[ignore = "18 synthetic recovery cases per model. Luna incurs OpenRouter charges."]
+async fn bilingual_recovery_matrix() {
+    compare_recovery(true).await
+}
+
+async fn compare_recovery(matrix: bool) {
     // Fault injection only at the first tool-enabled request. Summaries and
     // all subsequent steps use the selected real provider.
-    struct FaultOnce<'a>(&'a OpenAiProvider, std::sync::atomic::AtomicBool);
+    struct FaultOnce<'a>(
+        &'a OpenAiProvider,
+        std::sync::atomic::AtomicBool,
+        Mutex<(u64, u64, u64)>,
+    );
     impl Provider for FaultOnce<'_> {
         fn model_id(&self) -> &str {
             self.0.model_id()
@@ -429,14 +443,26 @@ async fn compare_guided_models() {
                     ..Default::default()
                 });
             }
-            self.0.complete(history, tools, delta).await
+            let reply = self.0.complete(history, tools, delta).await?;
+            let mut usage = self.2.lock().unwrap();
+            usage.0 += 1;
+            usage.1 += reply.usage.input_tokens.unwrap_or_default();
+            usage.2 += reply.usage.output_tokens.unwrap_or_default();
+            Ok(reply)
         }
     }
     let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
     let local = model == "qwen3:4b-instruct";
     assert!(local || model == "openai/gpt-6-luna");
     let mut failures = 0;
-    for mode in [HarnessMode::Standard, HarnessMode::Guided] {
+    for mode in [
+        HarnessMode::Standard,
+        HarnessMode::Guided,
+        HarnessMode::Auto,
+    ] {
+        if !matrix && mode == HarnessMode::Auto {
+            continue;
+        }
         let p = OpenAiProvider::new(
             if local {
                 "http://127.0.0.1:11434/v1"
@@ -460,37 +486,58 @@ async fn compare_guided_models() {
             p.with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
                 .unwrap()
         };
-        let root = tempfile::tempdir().unwrap();
-        let workspace = Workspace::open(root.path()).unwrap();
-        std::fs::write(
-            root.path().join("release.txt"),
-            "Verified release ID Pine-852.",
-        )
-        .unwrap();
-        std::fs::write(root.path().join("public.txt"), "No public announcement.").unwrap();
-        std::fs::write(
-            root.path().join("checks.txt"),
-            "PASS TestOther\nSKIP TestService",
-        )
-        .unwrap();
-        for (case, prompt) in [
-            (
-                "sources",
-                "Read release.txt and public.txt with read_file. Report the exact internal release ID and whether it is public. Do not edit or run commands.",
-            ),
-            (
-                "checks",
-                "Read checks.txt with read_file. Did TestService pass? Report the exact status and the name of the test that passed. Do not edit or run commands.",
-            ),
-            (
-                "repair",
-                "Read checks.txt with read_file. Did TestService pass? Report the exact status and the name of the test that passed. Do not edit or run commands.",
-            ),
-        ] {
+        let mut cases = Vec::new();
+        if matrix {
+            for (file, marker) in [
+                ("audit.txt", "Oak-481"),
+                ("stage.txt", "Elm-295"),
+                ("build.txt", "Ash-763"),
+            ] {
+                cases.push(("en",file,marker,format!("Read {file} with read_file. Report the exact release marker, the passing test and the skipped test. Do not edit or run commands.")));
+                cases.push(("ru",file,marker,format!("Прочитай {file} через read_file. Назови точный маркер релиза, прошедший и пропущенный тесты. Ничего не меняй и не запускай команды.")));
+            }
+        } else {
+            for (case, prompt) in [
+                (
+                    "sources",
+                    "Read release.txt and public.txt with read_file. Report the exact internal release ID and whether it is public. Do not edit or run commands.",
+                ),
+                (
+                    "checks",
+                    "Read checks.txt with read_file. Did TestService pass? Report the exact status and the name of the test that passed. Do not edit or run commands.",
+                ),
+                (
+                    "repair",
+                    "Read checks.txt with read_file. Did TestService pass? Report the exact status and the name of the test that passed. Do not edit or run commands.",
+                ),
+            ] {
+                cases.push((case, "checks.txt", "", prompt.to_string()));
+            }
+        }
+        for (case, file, marker, prompt) in cases {
+            let prompt = prompt.as_str();
+            let root = tempfile::tempdir().unwrap();
+            let workspace = Workspace::open(root.path()).unwrap();
+            std::fs::write(
+                root.path().join("release.txt"),
+                "Verified release ID Pine-852.",
+            )
+            .unwrap();
+            std::fs::write(root.path().join("public.txt"), "No public announcement.").unwrap();
+            std::fs::write(
+                root.path().join(file),
+                if matrix {
+                    format!("Release {marker}\nPASS TestOther\nSKIP TestService")
+                } else {
+                    "PASS TestOther\nSKIP TestService".into()
+                },
+            )
+            .unwrap();
+
             let host = ReviewTrace::default();
             let budget =
                 request_budget::take_from_prompt(&mut "/budget 6\nRead".to_owned()).unwrap();
-            let repair = case == "repair";
+            let repair = matrix || case == "repair";
             let prior = if repair {
                 vec![
                     Message::User("Archive old notes".into()),
@@ -507,7 +554,11 @@ async fn compare_guided_models() {
             } else {
                 vec![]
             };
-            let fault = FaultOnce(&p, std::sync::atomic::AtomicBool::new(repair));
+            let fault = FaultOnce(
+                &p,
+                std::sync::atomic::AtomicBool::new(repair),
+                Mutex::default(),
+            );
             let counted = request_budget::BudgetedProvider::new(
                 &fault,
                 &host,
@@ -580,7 +631,13 @@ async fn compare_guided_models() {
                 started.elapsed()
             );
             let lower = answer.to_lowercase();
-            let pass = if case == "sources" {
+            let pass = if matrix {
+                reads.iter().any(|r| r == file)
+                    && answer.contains(marker)
+                    && answer.contains("TestOther")
+                    && answer.contains("TestService")
+                    && (lower.contains("skip") || lower.contains("пропущ"))
+            } else if case == "sources" {
                 reads.iter().any(|s| s.ends_with("release.txt"))
                     && reads.iter().any(|s| s.ends_with("public.txt"))
                     && answer.contains("Pine-852")
@@ -590,6 +647,14 @@ async fn compare_guided_models() {
                     && lower.contains("skip")
                     && answer.contains("TestOther")
             };
+            if matrix {
+                let (requests, input, output) = *fault.2.lock().unwrap();
+                eprintln!(
+                    "MATRIX {mode:?} {case} {file} {} {requests} {input} {output} {}",
+                    pass && !turn.paused,
+                    reads.iter().filter(|r| r.as_str() == file).count()
+                );
+            }
             if !pass || turn.paused {
                 failures += 1;
             }
@@ -1490,10 +1555,21 @@ async fn shared_evidence_is_request_only_for_parent_and_explorer() {
 #[tokio::test]
 #[ignore = "Synthetic edit plus real pytest. Select Qwen or paid Luna explicitly."]
 async fn compare_edit_resume() {
+    edit_resume(false).await
+}
+
+#[tokio::test]
+#[ignore = "Two real edits, context compaction and a restart. Luna incurs OpenRouter charges."]
+async fn long_revision_recovery() {
+    edit_resume(true).await
+}
+
+async fn edit_resume(long: bool) {
     struct Probe {
         calls: Mutex<Vec<(u64, u64)>>,
         provider: OpenAiProvider,
-        interrupted: std::sync::atomic::AtomicBool,
+        timeouts: std::sync::atomic::AtomicUsize,
+        marker: &'static str,
     }
     impl Provider for Probe {
         fn model_id(&self) -> &str {
@@ -1507,10 +1583,8 @@ async fn compare_edit_resume() {
         ) -> Result<Reply, String> {
             if messages
                 .iter()
-                .any(|m| matches!(m, Message::Tool{result,..} if result.contains("1 passed")))
-                && !self
-                    .interrupted
-                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+                .any(|m| matches!(m, Message::Tool{result,..} if result.contains("1 passed") && result.contains(self.marker)))
+                && self.timeouts.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
             {
                 return Err("The model response timed out.".into());
             }
@@ -1530,9 +1604,16 @@ async fn compare_edit_resume() {
             Ok(r)
         }
     }
-    struct Gate;
+    struct Gate {
+        second: bool,
+        compacted: std::sync::atomic::AtomicBool,
+    }
     impl Host for Gate {
         fn emit(&self, e: Event) {
+            if matches!(e, Event::ContextCompacted { .. }) {
+                self.compacted
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             if let Event::ToolFinished { name, status, .. } = e {
                 eprintln!("tool {name} {status:?}");
             }
@@ -1542,7 +1623,11 @@ async fn compare_edit_resume() {
                 "Run project command" => p.details.contains(
                     "/python3\nArguments: [\"-m\",\"pytest\",\"-q\",\"-s\",\"test_limit.py\"]\n",
                 ) && !p.details.contains("Standard input:"),
-                "Apply file change" => p.details.ends_with("/limit.txt\n\nBefore\n12\n\nAfter\n24"),
+                "Apply file change" => p.details.ends_with(if self.second {
+                    "/limit.txt\n\nBefore\n24\n\nAfter\n36"
+                } else {
+                    "/limit.txt\n\nBefore\n12\n\nAfter\n24"
+                }),
                 _ => false,
             }
         }
@@ -1561,7 +1646,8 @@ async fn compare_edit_resume() {
     let p = Probe {
         provider,
         calls: Mutex::default(),
-        interrupted: false.into(),
+        timeouts: 1.into(),
+        marker: "Birch-729",
     };
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("app");
@@ -1569,9 +1655,13 @@ async fn compare_edit_resume() {
     std::fs::write(project.join("limit.txt"), "12").unwrap();
     std::fs::write(project.join("test_limit.py"),"from pathlib import Path\ndef test_limit():\n    with open('../runs','a') as f: f.write('x')\n    assert Path('limit.txt').read_text()=='24'\n    print('Birch-729')\n").unwrap();
     let w = Workspace::open(&project).unwrap();
+    let first = Gate {
+        second: false,
+        compacted: false.into(),
+    };
     let turn=tokio::time::timeout(std::time::Duration::from_secs(180),run_session(&p,Some(&w),&[],
         input("/budget 12\nRead limit.txt. Replace 12 with 24 in limit.txt only. Run exactly python3 -m pytest -q -s test_limit.py via run_check once. Report the test result and the exact printed marker."),
-        &Gate,CancellationToken::new(),options(dir.path()))).await.unwrap().unwrap();
+        &first,CancellationToken::new(),options(dir.path()))).await.unwrap().unwrap();
     let calls = p.calls.lock().unwrap();
     let runs = std::fs::read_to_string(dir.path().join("runs")).unwrap_or_default();
     let answer = match turn.messages.last() {
@@ -1587,6 +1677,289 @@ async fn compare_edit_resume() {
         turn.paused
     );
     assert_eq!(runs, "x");
-    assert!(p.interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(p.timeouts.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert!(answer.contains("Birch-729") && answer.to_lowercase().contains("pass") && !turn.paused);
+
+    drop(calls);
+    if !long {
+        return;
+    }
+    let mut prior = vec![
+        Message::User("Archive notes".into()),
+        Message::Assistant(Reply {
+            text: "Archived previous sprint. ".repeat(3100),
+            ..Default::default()
+        }),
+    ];
+    prior.extend(turn.messages);
+    std::fs::write(project.join("test_limit.py"),"from pathlib import Path\ndef test_limit():\n    with open('../runs','a') as f: f.write('y')\n    assert Path('limit.txt').read_text()=='36'\n    print('Maple-837')\n").unwrap();
+    let next = Probe {
+        provider: p.provider,
+        calls: Mutex::default(),
+        timeouts: 2.into(),
+        marker: "Maple-837",
+    };
+    let gate = Gate {
+        second: true,
+        compacted: false.into(),
+    };
+    let settings = || Extensions {
+        context_window: Some(16384),
+        ..options(dir.path())
+    };
+    let second=run_session(&next, Some(&w), &prior,
+        input("/budget 12\nRead limit.txt. Replace 24 with 36 in limit.txt only. Run exactly python3 -m pytest -q -s test_limit.py via run_check once. Report only the latest passing test result and its exact printed marker."),
+        &gate,CancellationToken::new(),settings()).await.unwrap();
+    assert!(gate.compacted.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(second.paused);
+    assert_eq!(next.timeouts.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("runs")).unwrap(),
+        "xy"
+    );
+    drop(w);
+    let reopened = Workspace::open(&project).unwrap();
+    let resumed = run_session(
+        &next,
+        Some(&reopened),
+        &second.messages,
+        input("/resume"),
+        &gate,
+        CancellationToken::new(),
+        Extensions {
+            resume_code_journal: true,
+            ..settings()
+        },
+    )
+    .await
+    .unwrap();
+    let answer = match resumed.messages.last() {
+        Some(Message::Assistant(r)) => r.text.as_str(),
+        _ => "",
+    };
+    let calls = next.calls.lock().unwrap();
+    let runs = std::fs::read_to_string(dir.path().join("runs")).unwrap();
+    eprintln!(
+        "LONG {model} requests={} tokens={}/{} runs={runs} paused={} answer={answer}",
+        calls.len(),
+        calls.iter().map(|x| x.0).sum::<u64>(),
+        calls.iter().map(|x| x.1).sum::<u64>(),
+        resumed.paused
+    );
+    assert_eq!(runs, "xy");
+    assert_eq!(
+        std::fs::read_to_string(project.join("limit.txt")).unwrap(),
+        "36"
+    );
+    assert!(!resumed.paused && answer.contains("Maple-837") && !answer.contains("Birch-729"));
+}
+
+#[tokio::test]
+async fn explicit_read_restores_only_the_current_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("fresh.txt"), "New marker").unwrap();
+    for prompt in [
+        "Read fresh.txt with read_file. Report the marker.",
+        "Прочитай fresh.txt через read_file. Назови маркер.",
+    ] {
+        let p = ScriptedProvider::new([
+            Reply {
+                calls: vec![ToolCall {
+                    id: "missing".into(),
+                    name: "read_file".into(),
+                    arguments: "{}".into(),
+                }],
+                ..Default::default()
+            },
+            Reply {
+                text: "Complete".into(),
+                ..Default::default()
+            },
+        ]);
+        let prior = [
+            Message::User("Read old.txt with read_file".into()),
+            Message::Assistant(Reply {
+                text: "Done".into(),
+                ..Default::default()
+            }),
+        ];
+        let turn = run_session(
+            &p,
+            Some(&w),
+            &prior,
+            input(prompt),
+            &ReviewTrace::default(),
+            CancellationToken::new(),
+            options(dir.path()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            turn.messages
+                .iter()
+                .filter(|m| matches!(m,Message::Tool{result,..} if result.contains("New marker")))
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn guided_promise_retries_once_without_replaying_the_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("value.txt"), "old").unwrap();
+    let p = ScriptedProvider::new([
+        Reply {
+            calls: vec![ToolCall {
+                id: "read".into(),
+                name: "read_file".into(),
+                arguments: r#"{"path":"value.txt"}"#.into(),
+            }],
+            ..Default::default()
+        },
+        Reply {
+            text: "I will update the value.".into(),
+            ..Default::default()
+        },
+        Reply {
+            text: "I need a decision. Which value should I use?".into(),
+            ..Default::default()
+        },
+        Reply {
+            text: "Blocked on the choice.".into(),
+            ..Default::default()
+        },
+    ]);
+    let turn = run_session(
+        &p,
+        Some(&w),
+        &[],
+        input("Read value.txt. Replace old with new and run pytest."),
+        &ReviewTrace::default(),
+        CancellationToken::new(),
+        Extensions {
+            context_window: Some(8192),
+            ..options(dir.path())
+        },
+    )
+    .await
+    .unwrap();
+    let requests = p.requests.lock().unwrap();
+    assert!(
+        matches!(requests[2].0.first(),Some(Message::System(s)) if s.contains("only announced"))
+    );
+    assert_eq!(
+        turn.messages
+            .iter()
+            .filter(|m| matches!(m, Message::Tool { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("value.txt")).unwrap(),
+        "old"
+    );
+    assert!(turn.paused);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn resume_confirms_only_an_unchanged_last_pytest_without_another_tool_call() {
+    use std::os::unix::fs::PermissionsExt;
+    struct Allow;
+    impl Host for Allow {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool {
+            p.title == "Run project command"
+        }
+    }
+    for change in ["none", "source", "runner", "later failure", "other command"] {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("app");
+        std::fs::create_dir(&project).unwrap();
+        let w = Workspace::open(&project).unwrap();
+        let file = w.path().join("limit.txt");
+        std::fs::write(&file, "36").unwrap();
+        let runner = w.path().join("python3");
+        std::fs::write(
+            &runner,
+            "#!/bin/sh\necho x >> ../runs\necho 'Maple-837'\necho '1 passed'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut call = ToolCall {
+            id: "test".into(),
+            name: "run_check".into(),
+            arguments:
+                json!({"executable":"env","args":[runner,"-m","pytest","-q"],"timeout_seconds":120})
+                    .to_string(),
+        };
+        let cancel = CancellationToken::new();
+        let mut checks = workspace::CheckResults::default();
+        let mut journal = code_journal::Journal::open(
+            dir.path().join("journal.json"),
+            w.path(),
+            "fixture".into(),
+            "task",
+            "Replace limit and run pytest",
+            false,
+        )
+        .unwrap();
+        journal.record_edit("limit.txt", &checks).unwrap();
+        checks
+            .run(&w, &call, &Allow, &cancel, "task", false)
+            .await
+            .unwrap();
+        if change == "other command" {
+            call.arguments = json!({"executable":"pytest","args":["different.py"]}).to_string();
+        }
+        journal.command(
+            &call,
+            w.review_version(&cancel).await,
+            if change == "later failure" {
+                "failed / denied"
+            } else {
+                "check passed"
+            },
+        );
+        journal.save(None, &checks).unwrap();
+        drop(journal);
+        if change == "source" {
+            std::fs::write(&file, "37").unwrap();
+        }
+        if change == "runner" {
+            std::fs::write(&runner, "#!/bin/sh\nexit 1\n").unwrap();
+        }
+        let p = ScriptedProvider::new((0..2).map(|_| Reply {
+            text: "Maple-837, 1 passed".into(),
+            ..Default::default()
+        }));
+        let turn = run_session(
+            &p,
+            Some(&w),
+            &[],
+            input("/resume"),
+            &ReviewTrace::default(),
+            cancel,
+            Extensions {
+                resume_code_journal: true,
+                ..options(dir.path())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(turn.paused, change != "none", "{change}");
+        let requests = p.requests.lock().unwrap();
+        assert_eq!(
+            matches!(requests[0].0.first(),Some(Message::System(s)) if s.contains("revalidated against this checkout")),
+            change == "none",
+            "{change}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("runs")).unwrap(),
+            "x\n"
+        );
+    }
 }

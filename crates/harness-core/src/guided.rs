@@ -428,3 +428,142 @@ fn explicit_check_preserves_flags_and_does_not_infer_shell_commands() {
     reply.calls[0].arguments = r#"{"executable":"python3","args":["-q","-s"]}"#.into();
     assert!(mismatched_check(&reply, &args));
 }
+
+// Recover only a literal operand in a direct user instruction. Never search
+// the workspace, inspect tool output, or borrow a path from another turn.
+pub(crate) fn supply_read_path(reply: &mut Reply, prompt: &str) -> bool {
+    let [call] = reply.calls.as_mut_slice() else {
+        return false;
+    };
+    if call.name != "read_file"
+        || !reply.anthropic_blocks.is_empty()
+        || !serde_json::from_str::<serde_json::Value>(&call.arguments)
+            .is_ok_and(|v| v.as_object().is_some_and(|o| o.is_empty()))
+    {
+        return false;
+    }
+    let mut words = prompt.split_whitespace();
+    if !matches!(
+        words.next().unwrap_or_default().to_lowercase().as_str(),
+        "read" | "прочитай" | "прочти"
+    ) {
+        return false;
+    }
+    let Some(path) = words.next() else {
+        return false;
+    };
+    if matches!(words.clone().next(), Some("or" | "или")) {
+        if reply.text.trim().is_empty() {
+            reply.calls.clear();
+            reply.text = if prompt.to_ascii_lowercase().starts_with("read ") {
+                "Which of the files should I read?"
+            } else {
+                "Какой из файлов прочитать?"
+            }
+            .into();
+        }
+        return false;
+    }
+    let ends_sentence = path.ends_with('.');
+    let path = path.strip_suffix('.').unwrap_or(path);
+    let path = path
+        .strip_prefix('`')
+        .and_then(|s| s.strip_suffix('`'))
+        .unwrap_or(path);
+    if path.len() > 256
+        || !path.split('/').all(|segment| {
+            !segment.is_empty()
+                && !segment.starts_with('.')
+                && segment
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "._-".contains(c))
+        })
+        || !path
+            .rsplit('/')
+            .next()
+            .is_some_and(|s| s.contains('.') && !s.ends_with('.'))
+    {
+        return false;
+    }
+    let direct = ends_sentence
+        || matches!(words.clone().next(), Some("and" | "и"))
+        || matches!(
+            (words.clone().next(), words.clone().nth(1)),
+            (Some("with" | "через"), Some("read_file." | "read_file"))
+        );
+    if !direct
+        || words.any(|w| {
+            w.trim_end_matches(['.', ',', '?', '!'])
+                .contains(['.', '/', '\\'])
+        })
+    {
+        return false;
+    }
+    call.arguments = serde_json::json!({"path":path}).to_string();
+    true
+}
+
+#[test]
+fn literal_read_is_scoped_to_one_user_operand() {
+    let mut reply = Reply {
+        calls: vec![crate::ToolCall {
+            id: "a".into(),
+            name: "read_file".into(),
+            arguments: "{}".into(),
+        }],
+        ..Default::default()
+    };
+    for prompt in [
+        "Read ../a.rs with read_file",
+        "Read .env with read_file",
+        "Read a.rs with read_file. Also b.rs",
+        "Do not read a.rs with read_file",
+    ] {
+        assert!(!supply_read_path(&mut reply, prompt));
+    }
+    assert!(supply_read_path(
+        &mut reply,
+        "Прочитай src/тест.rs через read_file. Назови результат."
+    ));
+    assert_eq!(reply.calls[0].arguments, r#"{"path":"src/тест.rs"}"#);
+    assert!(!supply_read_path(
+        &mut reply,
+        "Read other.rs with read_file"
+    ));
+    reply.calls[0].arguments = "{}".into();
+    assert!(!supply_read_path(
+        &mut reply,
+        "Read a.rs or b.rs with read_file"
+    ));
+    assert!(reply.calls.is_empty() && reply.text.ends_with('?'));
+}
+
+// Only a short promise of imminent work qualifies. A question, denial or
+// report containing findings must remain a user-visible response.
+pub(crate) fn promise_only(text: &str) -> bool {
+    let line = text.trim().to_lowercase();
+    let body = line.trim_end_matches(['.', '…']);
+    body.len() < 240
+        && !body.contains(['?', '!', '.', '\n', ':', ';', ','])
+        && ["i'll ", "i will ", "i’ll ", "let me ", "сейчас ", "далее "]
+            .iter()
+            .any(|prefix| {
+                body.strip_prefix(prefix).is_some_and(|rest| {
+                    [
+                        "check ",
+                        "run ",
+                        "read ",
+                        "update ",
+                        "edit ",
+                        "replace ",
+                        "проверю ",
+                        "прочитаю ",
+                        "запущу ",
+                        "заменю ",
+                        "исправлю ",
+                    ]
+                    .iter()
+                    .any(|verb| rest.starts_with(verb))
+                })
+            })
+}

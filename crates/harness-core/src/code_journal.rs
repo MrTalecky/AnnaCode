@@ -398,8 +398,17 @@ impl Journal {
                 .is_some_and(|progress| progress["first_unfinished"].is_u64())
     }
 
-    pub fn restore_checks(&mut self, input: &str) -> CheckResults {
-        CheckResults::restore(input, std::mem::take(&mut self.snapshot.checks))
+    pub fn passed_command(&self) -> Option<(&str, &str)> {
+        let command = self.snapshot.last_command.as_ref()?;
+        if !self.resumed || command.outcome != "check passed"
+            || command.head != head(&self.snapshot.workspace) {
+            return None;
+        }
+        Some((&command.command_hash, command.version.as_deref()?))
+    }
+
+    pub fn restore_checks(&self, input: &str) -> CheckResults {
+        CheckResults::restore(input, self.snapshot.checks.clone())
     }
 
     pub fn record_reports(&mut self, reports: &[crate::Message], checks: &CheckResults) -> Result<(), String> {
@@ -444,7 +453,9 @@ impl Journal {
         use sha2::{Digest, Sha256};
         self.snapshot.last_command = Some(CommandRecord {
             environment: crate::code_completion::environment(call).into(),
-            command_hash: format!("{:x}", Sha256::digest(call.arguments.as_bytes())),
+            command_hash: serde_json::from_str::<Check>(&call.arguments)
+                .map(|check| check.receipt_hash())
+                .unwrap_or_else(|_| format!("{:x}", Sha256::digest(call.arguments.as_bytes()))),
             version,
             head: head(&self.snapshot.workspace),
             outcome: outcome.into(),

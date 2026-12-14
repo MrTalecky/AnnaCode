@@ -682,6 +682,15 @@ pub(super) struct Check {
     stdin: Option<String>,
 }
 
+impl Check {
+    pub(super) fn receipt_hash(&self) -> String {
+        use sha2::{Digest, Sha256};
+        // The timeout is a wait policy, not part of the command identity.
+        let key = (&self.executable, &self.args, &self.stdin);
+        format!("{:x}", Sha256::digest(serde_json::to_vec(&key).expect("serializable argv")))
+    }
+}
+
 fn valid_executable_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 80 && !name.starts_with('.')
         && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._+-".contains(&byte))
@@ -1277,6 +1286,25 @@ impl CheckResults {
     pub(super) fn snapshot(&self) -> Vec<(Check, u64, String)> {
         self.passed.iter().map(|(check, (fingerprint, output))|
             (check.clone(), *fingerprint, output.clone())).collect()
+    }
+
+    // Resume must never fall through to a real process or a permission prompt.
+    pub(super) async fn validated_pytest(
+        &self, workspace: &Workspace, hash: &str,
+    ) -> Option<(ToolCall, &str)> {
+        let (check, (fingerprint, output)) = self.passed.iter()
+            .find(|(check, _)| check.stdin.is_none() && check.receipt_hash() == hash)?;
+        let executable = resolve_project_command(&check.executable, &check.args).ok()?;
+        let runner = pytest_runner(check, &executable)?;
+        if check_snapshot(&workspace.root, &executable, &runner).await? != *fingerprint {
+            return None;
+        }
+        let call = ToolCall {
+            name: "run_check".into(),
+            id: "saved-pytest".into(),
+            arguments: serde_json::to_string(check).ok()?,
+        };
+        Some((call, output))
     }
 
     pub(super) async fn run(
