@@ -124,6 +124,10 @@ try {
         }]}));
         let callback=0;
         window.__TAURI_INTERNALS__={transformCallback:()=>++callback,unregisterCallback:()=>{},invoke:async(command,args)=>{
+          if(command==='product_counts'){
+            if(args.enabled!==null) window.countsEnabled=args.enabled;
+            return {remote:false,counts:{enabled:!!window.countsEnabled,modes:{code:2},outcomes:{completed:1,timeout:1}}};
+          }
           if(command==='copy_text'){window.copied=args.text;window.copiedHtml=args.html;return;}
           if(command==='open_message_link'){window.openedMessageLink=args.url;return;}
           if(command==='voice_model_ready') return !!window.fixtureVoiceDownloaded;
@@ -1289,6 +1293,14 @@ try {
           if(process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+theme+'-appearance.png'});
           await page.keyboard.press('Escape');
           await dialog.getByRole('button',{name:'Privacy',exact:true}).click();
+          const stats = dialog.getByRole('switch',{name:'App statistics'});
+          await stats.waitFor();
+          assert.equal(await stats.getAttribute('aria-checked'),'false');
+          await stats.click();
+          await dialog.getByText('Local counts',{exact:true}).click();
+          await dialog.getByText(/Completed 1 · Timeout 1/).waitFor();
+          await stats.click();
+          await dialog.getByText('Local counts',{exact:true}).waitFor({state:'detached'});
           const info = dialog.getByText('What goes to the model');
           await info.focus();
           await page.keyboard.press('Enter');

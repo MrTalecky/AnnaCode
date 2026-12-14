@@ -626,14 +626,6 @@ async fn capture(reader: &mut (impl AsyncRead + Unpin), live: impl Fn(String)) -
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Read {
-    path: String,
-    #[serde(default)]
-    offset: usize,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ArtifactPath {
     path: String,
 }
@@ -738,17 +730,52 @@ fn read_chunk(text: &str, offset: usize) -> String {
     result
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Read {
+    path: String,
+    offset: Option<usize>,
+    line: Option<std::num::NonZeroUsize>,
+    limit: Option<std::num::NonZeroUsize>,
+}
+
+impl Read {
+    fn start(&self, text: &str) -> Result<usize, String> {
+        match (self.line.map(|n| n.get()), self.offset) {
+            (Some(_), Some(_)) => Err("Use either line or offset, not both.".into()),
+            (None, offset) => Ok(offset.unwrap_or_default()),
+            (Some(1), None) => Ok(0),
+            (Some(line), None) => text.match_indices('\n').nth(line - 2)
+                .filter(|(index, _)| index + 1 < text.len())
+                .map(|(index, _)| text[..=index].chars().count())
+                .ok_or_else(|| "Requested line is past the end of the file.".into()),
+        }
+    }
+
+    fn chunk(&self, text: &str) -> Result<String, String> {
+        let start = self.start(text)?;
+        if self.limit.is_none() { return Ok(read_chunk(text, start)); }
+        Ok(source_excerpt(text, "", start, self.limit, false))
+    }
+}
+
+#[cfg(test)]
 fn read_numbered_source(text: &str, path: &str, offset: usize) -> String {
+    source_excerpt(text, path, offset, None, true)
+}
+
+fn source_excerpt(text: &str, path: &str, offset: usize, limit: Option<std::num::NonZeroUsize>, numbered: bool) -> String {
     use std::fmt::Write as _;
 
     let start = text.char_indices().nth(offset).map_or(text.len(), |(index, _)| index);
     let first_line = text.as_bytes()[..start].iter().filter(|&&byte| byte == b'\n').count() + 1;
     let excerpt = &text[start..];
     let visible = excerpt.char_indices().nth(16_000).map_or(excerpt, |(end, _)| &excerpt[..end]);
-    let visible = visible.match_indices('\n').nth(499).map_or(visible, |(end, _)| &visible[..=end]);
-    let mut result = format!("File: {path}\n");
+    let visible = visible.match_indices('\n').nth(limit.map_or(500, |n| n.get().min(500)) - 1).map_or(visible, |(end, _)| &visible[..=end]);
+    let mut result = if numbered { format!("File: {path}\n") } else { String::new() };
     for (index, line) in visible.split_inclusive('\n').enumerate() {
-        let _ = write!(result, "{} | {line}", first_line + index);
+        if numbered { let _ = write!(result, "{} | ", first_line + index); }
+        result.push_str(line);
     }
     if visible.len() < excerpt.len() {
         let _ = write!(result, "\n[File output truncated. Next offset: {}]", offset + visible.chars().count());
@@ -841,7 +868,7 @@ impl SourceReads {
         &mut self,
         path: PathBuf,
         relative: &str,
-        offset: usize,
+        args: &Read,
         reuse: bool,
     ) -> Result<String, String> {
         use std::io::Read as _;
@@ -861,7 +888,8 @@ impl SourceReads {
             .and_then(|index| self.0.remove(index));
         let previous = previous.filter(|entry| Some(&entry.version) == version.as_ref());
         if reuse && let Some(mut entry) = previous {
-            let mut result = read_numbered_source(&entry.text, relative, offset);
+            let offset = args.start(&entry.text)?;
+            let mut result = source_excerpt(&entry.text, relative, offset, args.limit, true);
             entry.remember(offset, &result);
             result.insert_str(
                 "File: ".len() + relative.len() + 1,
@@ -878,7 +906,8 @@ impl SourceReads {
         if text.len() as u64 > MAX_SOURCE_BYTES || text.contains('\0') {
             return Err("Expected a UTF-8 text file of at most 256 KiB.".into());
         }
-        let result = read_numbered_source(&text, relative, offset);
+        let offset = args.start(&text)?;
+        let result = source_excerpt(&text, relative, offset, args.limit, true);
         if let Some(version) = version
             && file
                 .metadata()
@@ -965,12 +994,9 @@ pub(super) fn read_project_file(
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .collect::<Vec<_>>();
             names.sort();
-            return Ok(read_chunk(&names.join("\n"), args.offset));
+            return args.chunk(&names.join("\n"));
         }
-        return Ok(read_chunk(
-            &read_text(&folder.file(relative)?)?,
-            args.offset,
-        ));
+        return args.chunk(&read_text(&folder.file(relative)?)?);
     }
     let normalized;
     let relative = if Path::new(&args.path).is_absolute() {
@@ -986,9 +1012,9 @@ pub(super) fn read_project_file(
     let path = if relative == "." { workspace.root.clone() } else { workspace.resolve_entry(relative)? };
     if path.is_dir() {
         let names = workspace.directory_listing(&path, false)?;
-        return Ok(read_chunk(if names.is_empty() { "(empty directory)" } else { &names }, args.offset));
+        return args.chunk(if names.is_empty() { "(empty directory)" } else { &names });
     }
-    reads.read(path, relative, args.offset, reuse)
+    reads.read(path, relative, &args, reuse)
 }
 
 pub(super) fn project_reference(
@@ -1003,7 +1029,7 @@ pub(super) fn project_reference(
     let text = files.get(name)?;
     Some(format!(
         "Imported project reference {name}:\n\n{}",
-        read_chunk(text, args.offset)
+        args.chunk(text).ok()?
     ))
 }
 
@@ -1099,7 +1125,7 @@ pub(super) fn read_artifact(workspace: &Workspace, call: &ToolCall) -> Result<St
     } else {
         read_text(&path)?
     };
-    Ok(read_chunk(&text, args.offset))
+    args.chunk(&text)
 }
 
 pub(super) async fn save_artifact(
@@ -1362,7 +1388,7 @@ pub(super) async fn execute(
             let args: Read =
                 serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
             let text = read_text(&workspace.file(&args.path)?)?;
-            Ok(read_chunk(&text, args.offset))
+            args.chunk(&text).map_err(ToolFailure::from)
         }
         "replace_text" => apply_edit(workspace, call, host, cancel)
             .await

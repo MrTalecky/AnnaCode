@@ -51,9 +51,13 @@ async fn open_plan_retries_then_pauses_and_status_preserves_resume() {
     assert!(!code_status_request("Ты закончил? Теперь измени файл."));
     let resume = ScriptedProvider::new([Reply { text:"Done".into(), ..Reply::default() },
         checkpoint("blocked"), Reply { text:"Stopped".into(), ..Reply::default() }]);
-    let result = run_session(&resume, Some(&workspace), &status.messages, input("/resume"),
+    assert!(code_resume_request("Ну давай, работай дальше!"));
+    assert!(!code_resume_request("Работай дальше. Теперь измени файл."));
+    let result = run_session(&resume, Some(&workspace), &status.messages, input("Ну давай работай дальше"),
         &host, CancellationToken::new(), Extensions { resume_code_journal:true, ..options(root.path()) }).await.unwrap();
     assert!(result.paused);
+    assert!(matches!(resume.requests.lock().unwrap()[0].0.first(), Some(Message::System(s))
+        if s.contains("Focus on the first unfinished step") && s.contains("Read marker.txt")));
     assert!(matches!(result.messages.last(), Some(Message::Assistant(r)) if r.text.contains("Fixture unavailable")));
 }
 
@@ -234,6 +238,40 @@ async fn run_group_scenario(explicit: bool) {
 #[tokio::test]
 #[ignore = "Go loopback fixture and synthetic Luna request after compaction"]
 async fn luna_verifies_named_go_test_after_resume() {
+    long_go_resume(false, false, 12000).await;
+}
+
+#[tokio::test]
+#[ignore = "Live Luna, synthetic long history and one injected timeout after a real Go test"]
+async fn luna_long_resume_after_tool_timeout() {
+    long_go_resume(true, false, 32000).await;
+}
+
+#[tokio::test]
+#[ignore = "Live Luna in Desktop automatic resume mode with a 12k context budget"]
+async fn luna_auto_long_resume_after_tool_timeout() {
+    long_go_resume(true, true, 12000).await;
+}
+
+#[tokio::test]
+#[ignore = "Live Luna forced compaction at 12k with a synthetic timeout"]
+async fn luna_small_long_resume_after_tool_timeout() {
+    long_go_resume(true, false, 12000).await;
+}
+
+async fn long_go_resume(inject: bool, auto: bool, window: u32) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct InterruptOnce(OpenAiProvider, AtomicBool);
+    impl Provider for InterruptOnce {
+        fn model_id(&self) -> &str { self.0.model_id() }
+        async fn complete(&self, messages: &[Message], tools: &[ToolSpec], delta: impl FnMut(&str) + Send) -> Result<Reply,String> {
+            if messages.iter().any(|m| matches!(m,Message::Tool{result,..} if result.contains("--- PASS: TestService")))
+                && self.1.swap(false,Ordering::SeqCst) {
+                return Err("The model response timed out.".into());
+            }
+            self.0.complete(messages, tools, delta).await
+        }
+    }
     struct Fixture(Mutex<Vec<Event>>);
     impl Host for Fixture {
         fn emit(&self, event: Event) { self.0.lock().unwrap().push(event); }
@@ -248,9 +286,15 @@ async fn luna_verifies_named_go_test_after_resume() {
     let workspace = Workspace::open(&project).unwrap();
     let path = "probe_test.go";
     std::fs::write(project.join(path), r#"package probe
-import ("testing"; "net"; "io")
+import ("testing"; "net"; "io"; "os")
 func TestOther(t *testing.T) {}
 func TestService(t *testing.T) {
+    // Count real executions outside the synthetic workspace. A rejected
+    // request never enters this function and must not count as a replay.
+    f, err := os.OpenFile("../executions", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+    if err != nil { t.Fatal(err) }
+    if _,err = f.WriteString("run\n"); err != nil { t.Fatal(err) }
+    if err = f.Close(); err != nil { t.Fatal(err) }
     server, err := net.Listen("tcp", "127.0.0.1:0")
     if err != nil { t.Skip("offline") }
     defer server.Close()
@@ -272,17 +316,22 @@ func TestService(t *testing.T) {
     journal.save(Some(&plan), &checks).unwrap();
     drop(journal);
     let mut history = vec![];
-    for _ in 0..18 {
+    for _ in 0..if inject { 80 } else { 18 } {
         history.push(Message::User("Synthetic archived task. ".repeat(200)));
         history.push(Message::Assistant(Reply {text:"Historical task handled.".into(),..Default::default()}));
     }
     let key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap();
     let luna = OpenAiProvider::new("https://openrouter.ai/api/v1","openai/gpt-6-luna").unwrap().with_api_key(&key).unwrap();
+    let luna = InterruptOnce(luna, AtomicBool::new(inject));
     let host = Fixture(Mutex::default());
     let turn = tokio::time::timeout(std::time::Duration::from_secs(120),
         run_session(&luna, Some(&workspace), &history, input("/budget 20\n/resume"), &host, CancellationToken::new(),
-            Extensions {resume_code_journal:true,context_window:Some(12000), ..options(dir.path())})).await.unwrap().unwrap();
-    assert!(host.0.lock().unwrap().iter().any(|e| matches!(e, Event::ContextCompacted {..})));
+            Extensions {resume_code_journal:true,auto_code_context:auto,context_window:Some(window), ..options(dir.path())})).await.unwrap().unwrap();
+    if auto {
+        assert!(host.0.lock().unwrap().iter().any(|e| matches!(e, Event::Progress{text} if text.contains("fresh context"))));
+    } else {
+        assert!(host.0.lock().unwrap().iter().any(|e| matches!(e, Event::ContextCompacted {..})));
+    }
     for event in host.0.lock().unwrap().iter() {
         if let Event::ToolFinished {name, status, result,..} = event {
             eprintln!("{name} {status:?} {}", result.chars().take(350).collect::<String>());
@@ -290,6 +339,12 @@ func TestService(t *testing.T) {
     }
     if let Some(Message::Assistant(r)) = turn.messages.last() { eprintln!("paused={} answer={}",turn.paused,r.text); }
     assert!(turn.messages.iter().any(|m| matches!(m, Message::Tool{result,..} if result.contains("--- PASS: TestService"))));
+    if inject {
+        assert!(!luna.1.load(Ordering::SeqCst));
+        assert_eq!(std::fs::read_to_string(dir.path().join("executions")).unwrap(), "run\n");
+        assert_eq!(host.0.lock().unwrap().iter().filter(|e| matches!(e,
+            Event::ToolFinished {name, status: ToolStatus::Succeeded,..} if name == "run_check")).count(), 1);
+    }
     assert!(!turn.paused);
     assert!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text.contains("Clover-581")));
 }
@@ -1185,4 +1240,221 @@ async fn repeated_language_drift_pauses_without_a_third_request() {
     assert!(!host.0.lock().unwrap().iter().any(
         |e| matches!(e, Event::Text { text } if text.contains("找回"))
     ));
+}
+
+#[test]
+fn weak_reader_uses_original_lines_and_real_character_offsets() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("marker.txt"), "Ё\n你好\nlast").unwrap();
+    let mut reads = workspace::SourceReads::default();
+    let mut read = |args: Value| {
+        let mut call = ToolCall {
+            id: "r".into(),
+            name: "read_file".into(),
+            arguments: args.to_string(),
+        };
+        turn_progress::normalize(&mut call);
+        workspace::read_project_file(&w, &call, &Default::default(), &mut reads, true)
+    };
+    let page = read(json!({"path":"marker.txt","line":"2","limit":"1"})).unwrap();
+    assert!(
+        page.contains("2 | 你好") && page.ends_with("Next offset: 5]"),
+        "{page}"
+    );
+    assert!(
+        read(json!({"path":"marker.txt","offset":5}))
+            .unwrap()
+            .contains("3 | last")
+    );
+    for args in [
+        json!({"line":0}),
+        json!({"line":2,"offset":1}),
+        json!({"limit":0}),
+        json!({"line":4}),
+        json!({"extra":true}),
+    ] {
+        let mut args = args;
+        args["path"] = json!("marker.txt");
+        assert!(read(args).is_err());
+    }
+}
+
+#[tokio::test]
+async fn changing_bad_paths_force_a_new_strategy_then_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let provider = ScriptedProvider::new(
+        (0..6)
+            .map(|i| Reply {
+                calls: vec![ToolCall {
+                    id: i.to_string(),
+                    name: "read_file".into(),
+                    arguments: json!({"path":format!("missing-{i}")}).to_string(),
+                }],
+                ..Default::default()
+            })
+            .chain([Reply {
+                text: "Missing fixtures.".into(),
+                ..Default::default()
+            }]),
+    );
+    let turn = run_session(
+        &provider,
+        Some(&w),
+        &[],
+        input("Find the fixtures"),
+        &ReviewTrace::default(),
+        CancellationToken::new(),
+        Extensions::default(),
+    )
+    .await
+    .unwrap();
+    assert!(turn.paused);
+    let requests = provider.requests.lock().unwrap();
+    assert!(
+        matches!(requests[3].0.first(),Some(Message::System(s)) if s.contains("Change strategy now"))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
+    struct Allow;
+    impl Host for Allow {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool {
+            true
+        }
+    }
+    struct Timeout(Mutex<usize>, usize);
+    impl Provider for Timeout {
+        async fn complete(
+            &self,
+            history: &[Message],
+            tools: &[ToolSpec],
+            mut delta: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let mut n = self.0.lock().unwrap();
+            *n += 1;
+            let command = || Reply {
+                calls: vec![ToolCall {
+                    id: n.to_string(),
+                    name: "run_check".into(),
+                    arguments:
+                        json!({"executable":"sh","args":["check.sh"],"output_format":"text"})
+                            .to_string(),
+                }],
+                ..Default::default()
+            };
+            match *n {
+                1 => Ok(command()),
+                2 => {
+                    if self.1 == 3 {
+                        delta("Черновик");
+                    }
+                    Err("The model response timed out.".into())
+                }
+                3 => {
+                    assert!(tools.iter().all(|t| matches!(
+                        t.name,
+                        "read_file" | "read_saved_file" | "read_check_output"
+                    )));
+                    assert!(history.iter().any(
+                        |m| matches!(m,Message::Tool{result,..} if result.contains("marker-ok"))
+                    ));
+                    match self.1 {
+                        0 => Ok(Reply {
+                            text: "Проверка завершена.".into(),
+                            ..Default::default()
+                        }),
+                        1 => Ok(command()),
+                        2 => Err("The model response timed out.".into()),
+                        _ => panic!("retry after partial text"),
+                    }
+                }
+                _ => panic!("unbounded retry"),
+            }
+        }
+    }
+    for case in 0..4 {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Workspace::open(dir.path()).unwrap();
+        std::fs::write(
+            dir.path().join("check.sh"),
+            "echo run >> count\necho marker-ok\n",
+        )
+        .unwrap();
+        let provider = Timeout(Mutex::new(0), case);
+        let turn = run_session(
+            &provider,
+            Some(&w),
+            &[],
+            input("Проверь результат"),
+            &Allow,
+            CancellationToken::new(),
+            Extensions {
+                code_journal: Some((dir.path().join("journal.json"), "fixture".into())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("count")).unwrap(),
+            "run\n"
+        );
+        assert_eq!(turn.paused, case != 0);
+        if case >= 2 {
+            assert!(
+                matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("вовремя") && r.text.contains("/resume"))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn explorer_recovers_once_then_repairs_report_without_tools() {
+    struct Probe(Mutex<usize>);
+    impl Provider for Probe {
+        async fn complete(&self, _: &[Message], tools: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+            let mut count = self.0.lock().unwrap();
+            *count += 1;
+            match *count {
+                1 => Err("The model response timed out.".into()),
+                2 => Ok(Reply::default()),
+                3 => {
+                    assert!(tools.is_empty());
+                    Ok(Reply { text: "Missing fixture.rs".into(), ..Reply::default() })
+                }
+                _ => panic!("unexpected retry"),
+            }
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(root.path()).unwrap();
+    let mut delegated = 0;
+    let reports = subagent::run_batch(&Probe(Mutex::new(0)), Some(&workspace), None,
+        &ReviewTrace::default(), &CancellationToken::new(),
+        [delegate_call("first", "find fixture"), delegate_call("again", "find fixture")],
+        &mut delegated).await.unwrap();
+    assert_eq!(delegated, 1);
+    assert!(matches!(&reports[1], Message::Tool { result, .. } if result.contains("Duplicate assignment")));
+    let open = |resume| code_journal::Journal::open(root.path().join("saved.json"), root.path(),
+        "model".into(), "turn", "find fixture", resume).unwrap();
+    open(false).record_reports(&reports, &workspace::CheckResults::default()).unwrap();
+    let saved = open(true).handoff().unwrap();
+    assert!(saved.contains("Missing fixture.rs"));
+    assert!(!saved.contains("Duplicate assignment"));
+}
+
+#[test]
+fn unchanged_alternating_reads_redirect_until_evidence_changes() {
+    let mut progress = turn_progress::Progress::default();
+    for (id, path) in ["a", "b", "a", "b", "c"].iter().enumerate() {
+        progress.observe(&[Message::Assistant(Reply { calls: vec![ToolCall {
+            name: "read_file".into(), id: id.to_string(), arguments: json!({"path":path}).to_string()
+        }], ..Reply::default() }), Message::Tool { id: id.to_string(), result: "same".into() }]);
+        assert_eq!(progress.revisiting(), id == 3);
+    }
 }

@@ -307,3 +307,7 @@ Pending edits mark the previous result **Outdated**. Send edits to chat and wait
 Click the ring beside the model in Code to inspect the focused session. The estimate describes the latest request. Output tokens sum the turns that reported them. Tool counts include recorded subagent calls. Agents shows **Unavailable** when usage is absent and **Partial** with the reporting fraction when only some agents reported it.
 
 Menus stay in English. In conversation, prompts follow the user's language. Local question controls use language hints from the conversation and fall back to English. Choose an option or type an answer, then confirm with **Next** or **Send** (⌘ Return on Mac). The close button defers the question. **Skip** permits a reversible default only when offered. **Show steps** opens the corresponding turn.
+
+### Optional app statistics
+
+In **Settings → Privacy**, enable **App statistics** to count foreground turns by mode and outcome. Open **Local counts** to see the totals. Counts exclude incognito and background runs. Turning statistics off clears the local totals. This feature starts off. Local-only builds never send these counts. Builds with sharing support explicitly identify the destination and request separate consent. The counters exclude message text, file paths, commands, account identifiers and model names.

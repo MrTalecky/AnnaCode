@@ -18,6 +18,8 @@ struct Snapshot {
     git_ref: Option<String>,
     #[serde(default)]
     last_edit: Option<String>,
+    #[serde(default)]
+    reports: Vec<(Option<String>, String, String)>,
     provider: String,
     task: String,
     original_request: String,
@@ -110,15 +112,26 @@ fn git_ref(workspace: &Path) -> Result<Option<String>, String> {
     ))
 }
 
-pub fn status_request(prompt: &str) -> bool {
-    let normalized = prompt
+fn normalized_request(prompt: &str) -> String {
+    prompt
         .to_lowercase()
         .split(|c: char| c.is_whitespace() || ".,!?".contains(c))
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" ")
+}
+
+// Only complete, standalone requests. Extra instructions constitute a new task.
+pub fn resume_request(prompt: &str) -> bool {
+    matches!(normalized_request(prompt).as_str(),
+        "/resume" | "continue" | "continue from here" | "keep working" | "продолжи"
+        | "продолжай" | "продолжить с этого места" | "работай дальше"
+        | "давай работай дальше" | "ну давай работай дальше")
+}
+
+pub fn status_request(prompt: &str) -> bool {
     matches!(
-        normalized.as_str(),
+        normalized_request(prompt).as_str(),
         "что у тебя случилось ты закончил"
             | "ты закончил"
             | "закончил"
@@ -313,6 +326,7 @@ impl Journal {
                 pending_check: false,
                 git_ref: current,
                 last_edit: None,
+                reports: Vec::new(),
                 original_request,
                 progress: None,
                 checks: Vec::new(),
@@ -388,10 +402,28 @@ impl Journal {
         CheckResults::restore(input, std::mem::take(&mut self.snapshot.checks))
     }
 
+    pub fn record_reports(&mut self, reports: &[crate::Message], checks: &CheckResults) -> Result<(), String> {
+        let revision = head(&self.snapshot.workspace);
+        for report in reports {
+            if let crate::Message::Tool { id, result } = report {
+                if result.starts_with("Tool error:") || result.trim().is_empty() { continue; }
+                let entry = (revision.clone(), id.chars().take(100).collect(), result.chars().take(360).collect());
+                if !self.snapshot.reports.contains(&entry) {
+                    self.snapshot.reports.push(entry);
+                    if self.snapshot.reports.len() > 6 { self.snapshot.reports.remove(0); }
+                }
+            }
+        }
+        self.save(None, checks)
+    }
+
     pub fn handoff(&self) -> Option<String> {
         self.resumed.then(|| {
             let current=head(&self.snapshot.workspace);
             serde_json::json!({
+                "unverified_subagent_reports": self.snapshot.reports.iter()
+                    .filter(|(revision, _, _)| revision == &current)
+                    .map(|(_, id, excerpt)| serde_json::json!({"call":id,"excerpt":excerpt})).collect::<Vec<_>>(),
                 "last_confirmed_edit": self.snapshot.last_edit,
                 "task_id": self.snapshot.task,
                 "current_head":current,"saved_head":self.snapshot.head,

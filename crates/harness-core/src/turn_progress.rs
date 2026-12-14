@@ -10,6 +10,11 @@ pub(super) struct Progress {
     last_position: usize,
     discarded: usize,
     quiet_waits: usize,
+    // Varying bad paths and argv evade exact-period detection.
+    setbacks: VecDeque<bool>,
+    failed_run: usize,
+    reads: VecDeque<u64>,
+    repeats: usize,
 }
 
 impl Progress {
@@ -20,12 +25,17 @@ impl Progress {
             self.last_position = position;
             self.discarded = 0;
         }
-        self.discarded >= 6
+        self.failed_run >= 6
+            || self.discarded >= 6
             || (1..=4).any(|period| {
                 let n = self.recent.len();
                 n >= 4 * period
                     && (n - 3 * period..n).all(|i| self.recent[i] == self.recent[i - period])
             })
+    }
+
+    pub fn redirect(&self) -> bool {
+        self.failed_run >= 3 || self.setbacks.iter().filter(|v| **v).count() >= 4
     }
 
     pub fn observe_batch(&mut self, batch: &[Message], elapsed: std::time::Duration) {
@@ -41,6 +51,26 @@ impl Progress {
             self.quiet_waits = 0;
         }
         self.observe(batch);
+    }
+
+    pub fn inspection(&mut self, name: &str, failed: bool) {
+        if matches!(
+            name,
+            "run_check" | "read_file" | "read_saved_file" | "read_check_output"
+        ) {
+            self.failed_run = if failed { self.failed_run + 1 } else { 0 };
+            if self.setbacks.len() == 8 {
+                self.setbacks.pop_front();
+            }
+            self.setbacks.push_back(failed);
+        } else {
+            self.failed_run = 0;
+            self.setbacks.clear();
+        }
+    }
+
+    pub fn revisiting(&self) -> bool {
+        self.repeats >= 2
     }
 
     pub fn observe(&mut self, batch: &[Message]) {
@@ -66,32 +96,77 @@ impl Progress {
         if self.recent.len() == 16 {
             self.recent.pop_front();
         }
-        self.recent.push_back(hash.finish());
+        let fingerprint = hash.finish();
+        // Compare arguments and results, excluding call IDs. Never suppress a read.
+        if matches!(batch, [Message::Assistant(reply), Message::Tool { result, .. }]
+            if reply.calls.len() == 1 && reply.calls[0].name == "read_file" && !result.starts_with("Tool error:")) {
+            if self.reads.contains(&fingerprint) {
+                self.repeats += 1;
+            } else {
+                self.repeats = 0;
+            }
+            if self.reads.len() == 12 { self.reads.pop_front(); }
+            self.reads.push_back(fingerprint);
+        } else {
+            self.reads.clear();
+            self.repeats = 0;
+        }
+        self.recent.push_back(fingerprint);
     }
 }
 
 fn waiting_on_process(batch: &[Message]) -> bool {
-    let [Message::Assistant(reply), Message::Tool { id, result }] = batch else { return false };
-    let [call] = reply.calls.as_slice() else { return false };
-    if call.name != "read_project_process" || call.id != *id { return false; }
-    let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else { return false };
-    let Ok(data) = serde_json::from_str::<serde_json::Value>(result) else { return false };
+    let [Message::Assistant(reply), Message::Tool { id, result }] = batch else {
+        return false;
+    };
+    let [call] = reply.calls.as_slice() else {
+        return false;
+    };
+    if call.name != "read_project_process" || call.id != *id {
+        return false;
+    }
+    let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else {
+        return false;
+    };
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(result) else {
+        return false;
+    };
     args["wait_ms"].as_u64().unwrap_or(0) >= 500
-        && args["process_id"].is_u64() && args["process_id"] == data["process_id"]
+        && args["process_id"].is_u64()
+        && args["process_id"] == data["process_id"]
         && data["cursor"].as_u64() == Some(args["after"].as_u64().unwrap_or(0))
         && data["status"]["state"] == "running"
         && data["output"].as_array().is_some_and(Vec::is_empty)
 }
 
 // Repair only unambiguous transport encoding. Never parse a shell command,
-// discard fields or bypass schema visibility, validation or approval.
+// infer argv or bypass schema visibility, validation or approval.
 pub fn normalize(call: &mut ToolCall) {
-    if call.name != "run_check" {
+    if !matches!(
+        call.name.as_str(),
+        "read_file" | "read_artifact" | "read_check_output" | "read_saved_file" | "run_check"
+    ) {
         return;
     }
     let Ok(serde_json::Value::Object(mut obj)) = serde_json::from_str(&call.arguments) else {
         return;
     };
+    if call.name != "run_check" {
+        for key in ["line", "limit", "offset", "result_message"] {
+            if let Some(raw) = obj.get(key).and_then(|v| v.as_str())
+                && raw.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(n) = raw.parse::<usize>()
+            {
+                obj.insert(key.into(), n.into());
+            }
+        }
+        call.arguments = serde_json::Value::Object(obj).to_string();
+        return;
+    }
+    // Text is the only native format. Leave any other format for validation.
+    if obj.get("output_format").and_then(|v| v.as_str()) == Some("text") {
+        obj.remove("output_format");
+    }
     if !obj.contains_key("args")
         && let Some(value) = obj.remove("arguments")
     {
@@ -116,13 +191,21 @@ mod tests {
     #[test]
     fn blocking_wait_has_bounded_grace_but_fast_poll_stalls() {
         let batch = [
-            Message::Assistant(crate::Reply { calls: vec![ToolCall {
-                id: "poll".into(), name: "read_project_process".into(),
-                arguments: json!({"process_id":1,"after":2,"wait_ms":500}).to_string(),
-            }], ..Default::default() }),
-            Message::Tool { id: "poll".into(), result: json!({
-                "process_id":1,"cursor":2,"status":{"state":"running"},"output":[]
-            }).to_string() },
+            Message::Assistant(crate::Reply {
+                calls: vec![ToolCall {
+                    id: "poll".into(),
+                    name: "read_project_process".into(),
+                    arguments: json!({"process_id":1,"after":2,"wait_ms":500}).to_string(),
+                }],
+                ..Default::default()
+            }),
+            Message::Tool {
+                id: "poll".into(),
+                result: json!({
+                    "process_id":1,"cursor":2,"status":{"state":"running"},"output":[]
+                })
+                .to_string(),
+            },
         ];
         for (elapsed, limit) in [(0, 4), (500, 12)] {
             let mut progress = Progress::default();
@@ -131,6 +214,21 @@ mod tests {
                 assert_eq!(progress.stalled(n * 2), n == limit);
             }
         }
+    }
+
+    #[test]
+    fn intermittent_failures_warn_without_stopping_fresh_work() {
+        let mut p = Progress::default();
+        for n in 1..=8 {
+            p.inspection("read_file", n % 2 == 0);
+            assert!(!p.stalled(n));
+        }
+        assert!(p.redirect());
+        for n in 9..=20 {
+            p.inspection("run_check", false);
+            assert!(!p.stalled(n));
+        }
+        assert!(!p.redirect());
     }
 
     #[test]
@@ -154,6 +252,7 @@ mod tests {
             expected
         );
         for input in [
+            json!({"executable":"git","args":["status"],"output_format":"json"}),
             json!({"executable":"git","args":"status a b"}),
             json!({"executable":"git","args":[],"arguments":["status"]}),
             json!({"executable":"git","args":"[]","extra":true}),

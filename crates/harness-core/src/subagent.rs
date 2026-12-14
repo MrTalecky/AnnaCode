@@ -169,6 +169,7 @@ pub(super) async fn run_batch(
         _ => Err("Code delegation requires an attached Git project in Build mode.".into()),
     };
     let mut pending = FuturesOrdered::new();
+    let mut assignments = std::collections::HashSet::new();
     for call in calls {
         let base = &base;
         if cancel.is_cancelled() {
@@ -183,6 +184,10 @@ pub(super) async fn run_batch(
             .ok_or("Attach a project and enable tools to delegate.")
             .map_err(str::to_owned)
             .and_then(|workspace| {
+                let task = Assignment::parse(&call.arguments)?.task;
+                if !assignments.insert((call.name.clone(), task)) {
+                    return Err("Duplicate assignment skipped. Use the first result in this batch.".into());
+                }
                 prepare(host, cancel, &call, delegated, reviews.map(|(_, turn)| turn), base)
                     .map(|job| (workspace, job))
             });
@@ -460,6 +465,8 @@ pub(crate) async fn run_context(
     let mut progress = crate::turn_progress::Progress::default();
     let mut round = 0;
     let mut repair = false;
+    let mut retried = false;
+    let mut reporting = false;
     let policy = provider.model_policy();
     let mut guided = policy.guided(provider.model_id(),provider.context_window(),false);
     loop {
@@ -474,6 +481,11 @@ pub(crate) async fn run_context(
         if guided {
             crate::guided::focus(projected.get_or_insert_with(||messages.clone()),repair.then_some(crate::guided::REPAIR),false,!tools.is_empty());
         }
+        if progress.redirect() || progress.revisiting() {
+            if let Some(Message::System(text)) = projected.get_or_insert_with(|| messages.clone()).first_mut() {
+                text.push_str("\nReturn to the delegated task. Reuse earlier observations, check only missing evidence or report a concrete blocker.");
+            }
+        }
         emit(SubagentEvent::ModelRequested { round });
         let reply = tokio::select! {
             biased;
@@ -482,11 +494,19 @@ pub(crate) async fn run_context(
                 if let ProviderDelta::Reasoning(text) = delta {
                     emit(SubagentEvent::Reasoning { text: text.into() });
                 }
-            }) => result?,
+            }) => match result {
+                Err(error) if !retried && access != ChildAccess::Edit && crate::transport::interrupted(&error) => {
+                    retried = true;
+                    continue;
+                }
+                other => other?,
+            },
         };
         if cancel.is_cancelled() {
             return Err("Turn canceled.".into());
         }
+        let mut reply = reply;
+        for call in &mut reply.calls { crate::turn_progress::normalize(call); }
         let usage = &reply.usage;
         emit(SubagentEvent::Usage {
             tokens: usage.input_tokens.zip(usage.output_tokens).map(|(i, o)| i.saturating_add(o)),
@@ -495,6 +515,9 @@ pub(crate) async fn run_context(
                 i.saturating_mul(100).checked_div(u64::from(window))
             }),
         });
+        if reporting && !reply.calls.is_empty() {
+            return Err("The subagent did not supply the requested report.".into());
+        }
         if policy.mode != crate::HarnessMode::Standard && crate::guided::invalid(&reply,&tools) {
             if repair { return Err("Subagent repeated invalid tool input. No actions from this batch ran.".into()); }
             guided = true;
@@ -504,8 +527,13 @@ pub(crate) async fn run_context(
         repair = false;
         if reply.calls.is_empty() {
             let report = reply.text.trim();
-            if report.is_empty() {
-                return Err("The subagent returned an empty report.".into());
+            if report.is_empty() || (matches!(access, ChildAccess::ReadFiles | ChildAccess::Edit)
+                && matches!(report.trim_end_matches('.').to_lowercase().as_str(), "done" | "готово")) {
+                if reporting { return Err("The subagent returned an incomplete report.".into()); }
+                reporting = true;
+                tools.clear();
+                messages.push(Message::User("Report the existing findings and file paths or state the exact blocker. No more tool calls.".into()));
+                continue;
             }
             return Ok(report.to_owned());
         }
@@ -535,6 +563,7 @@ pub(crate) async fn run_context(
                 )),
             };
             let (status, result) = tool_result::report(outcome);
+            progress.inspection(&call.name, status != ToolStatus::Succeeded);
             provider.record_child_tool(status);
             emit(SubagentEvent::ToolFinished {
                 id: call.id.clone(),

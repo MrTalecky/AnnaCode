@@ -19,6 +19,11 @@ const FIRST: &str =
     "Timed out waiting for the first model event. Check the provider or increase First response.";
 const IDLE: &str = "Model stream stalled after starting. Check saved progress before resuming.";
 
+pub(crate) fn timed_out(error: &str) -> bool {
+    [FIRST, IDLE, "The model response timed out.", "The model provider timed out"]
+        .iter().any(|prefix| error.starts_with(prefix))
+}
+
 pub(crate) fn interrupted(error: &str) -> bool {
     [
         FIRST,

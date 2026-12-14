@@ -27,6 +27,7 @@ mod protei_queue_audit;
 mod source_recovery_tests;
 mod scenario_library;
 mod usage;
+mod statistics;
 mod voice;
 #[cfg(target_os = "macos")]
 mod updates;
@@ -1242,7 +1243,18 @@ async fn run_turn(
             TurnCompletion::Saved { question: None, prepared: false, paused: false }
         });
     }
-    execute_turn(Some(app), &state, session_id, connection, request, skill_id, events).await
+    let ticket = app.state::<statistics::Statistics>().ticket(request.incognito);
+    let mode = if request.design { statistics::Mode::Design }
+        else if request.task.plan { statistics::Mode::Plan }
+        else if !request.auto_workspace { statistics::Mode::Chat }
+        else { statistics::Mode::Code };
+    let result = execute_turn(Some(app.clone()), &state, session_id, connection, request, skill_id, events).await;
+    if let Some(ticket) = ticket && let Some(outcome) = statistics::Outcome::classify(&result) {
+        tauri::async_runtime::spawn(async move {
+            app.state::<statistics::Statistics>().record(ticket, mode, outcome).await;
+        });
+    }
+    result
 }
 
 async fn execute_turn(
@@ -1314,10 +1326,8 @@ async fn execute_turn(
     let task_prompt = harness_core::task_prompt(&request.prompt)?;
     let fresh_code_context = task_prompt.trim().eq_ignore_ascii_case("/resume fresh");
     let standard_code_context = task_prompt.trim().eq_ignore_ascii_case("/resume standard");
-    let resume_code_journal = fresh_code_context || standard_code_context || continuation || matches!(
-        task_prompt.trim().trim_end_matches(['.', '!', '?']).to_lowercase().as_str(),
-        "/resume" | "continue" | "continue from here" | "продолжи" | "продолжить с этого места"
-    );
+    let resume_code_journal = fresh_code_context || standard_code_context || continuation
+        || harness_core::code_resume_request(task_prompt);
     let code_journal = (!private && !background && !request.plan && !connection.chat_only)
         .then(|| state.code_journal(&session_id))
         .flatten()
@@ -2033,6 +2043,7 @@ fn main() {
             state.web_artifact_builder = app.path()
                 .resolve("_up_/scripts/web-artifact.sh", tauri::path::BaseDirectory::Resource)
                 .ok().filter(|path| path.is_file());
+            app.manage(statistics::Statistics::load(&directory));
             app.manage(state);
             app.manage(project_console::Terminals::default());
             app.manage(workspace_window::DockWindow::default());
@@ -2074,6 +2085,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            statistics::product_counts,
             #[cfg(target_os = "macos")]
             updates::check_app_update,
             #[cfg(target_os = "macos")]

@@ -551,7 +551,11 @@ async fn summarize(
     // preceding handoff. Keep the larger margin for small windows.
     let input_window = if window >= 12_000 { window - window / 3 } else { window / 2 };
     let bytes = input_window.saturating_sub(summary_budget) * 3;
-    let row_limit = bytes.min(4_096);
+    // Bound the cost of very long archives before issuing any summary request.
+    // Every row keeps both ends. Original messages and Code receipts stay intact.
+    let row_limit = if code {
+        (bytes.saturating_mul(3) / history.len().max(1)).clamp(128, 4096).min(bytes)
+    } else { bytes.min(4096) };
     let task_detail = if code { CODE_SUMMARY } else { "" };
     let system = Message::System(format!(
         "{SUMMARY_PROMPT}{task_detail} Use at most about {summary_budget} tokens."
@@ -709,6 +713,17 @@ mod tests {
         summaries: Mutex<Vec<String>>,
         requests: Mutex<Vec<Vec<Message>>>,
         fail_summary: bool,
+    }
+
+    #[tokio::test]
+    async fn compact_large_code_archive_with_room_for_actual_work() {
+        let provider = RecordingProvider::default();
+        let history: Vec<_> = (0..160).map(|i| Message::User(format!("row-{i} {}", "x".repeat(4096)))).collect();
+        summarize(&provider, "", &history, 12000, 1000, true).await.unwrap();
+        let chunks = provider.summaries.lock().unwrap();
+        assert!(chunks.len() <= 4);
+        let all = chunks.join("");
+        for i in 0..160 { assert!(all.contains(&format!("row-{i} "))); }
     }
 
     impl Provider for RecordingProvider {

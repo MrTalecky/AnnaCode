@@ -770,3 +770,12 @@ export function readPluginSkill(folder: string, id: string) {
 export function designSnapshot(html: string) {
   return invoke<string>('design_snapshot', { html });
 }
+
+export type ProductCounts = {
+  remote: boolean;
+  counts: { enabled: boolean; modes: Record<string, number>; outcomes: Record<string, number> };
+};
+
+export function productCounts(enabled?: boolean) {
+  return invoke<ProductCounts>('product_counts', { enabled: enabled ?? null });
+}

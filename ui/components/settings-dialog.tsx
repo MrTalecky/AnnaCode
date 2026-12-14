@@ -1,7 +1,7 @@
 import { Check, ChevronRight, Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { listPlugins, type LocalPlugin, exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
+import { productCounts, listPlugins, type LocalPlugin, exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
 import type { Chat } from '../sessions';
 import { colorSchemes, contextLimit, paletteRoles, palettes, preferenceChoices, writingProfileLimit, type PaletteRole, type WorkspacePreferences } from '../workspace-preferences';
 import { writingPreferenceLimit, writingScopes, type WritingScope } from '../writing-preferences';
@@ -29,7 +29,7 @@ const sections = [
   { id: 'models', label: 'Models & API keys', icon: Settings2, search: 'model connection provider harness guided standard slow timeout key endpoint ollama anthropic openai context code brave search web' },
   { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn, search: 'tokens requests sessions models limits telemetry consumption billing cost' },
   { id: 'composer', label: 'Composer', icon: Code2, search: 'dictation language microphone send enter keyboard' },
-  { id: 'privacy', label: 'Privacy', icon: Shield, search: 'incognito data history past chats reference local provider' },
+  { id: 'privacy', label: 'Privacy', icon: Shield, search: 'statistics analytics incognito data history past chats reference local provider' },
   { id: 'plugins', label: 'Plugins', icon: Plug, search: 'extensions skills connectors mcp import' },
   { id: 'experiments', label: 'Experiments', icon: FlaskConical, search: 'agent improvement insights GEPA HALO эксперименты улучшение агента' },
   { id: 'updates', label: 'Updates', icon: Download, search: 'release version check install restart about' },
@@ -44,6 +44,41 @@ const themes = [
 
 function SettingRow({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
   return <div className="setting-row"><div><strong>{title}</strong>{description && <p>{description}</p>}</div>{children}</div>;
+}
+
+function ProductStatistics() {
+  const [view, setView] = useState<Awaited<ReturnType<typeof productCounts>>>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    productCounts().then(status => { if (mounted) setView(status); })
+      .catch(() => { if (mounted) setError(true); });
+    return () => { mounted = false; };
+  }, []);
+  async function change(enabled: boolean) {
+    setBusy(true);
+    try { setView(await productCounts(enabled)); setError(false); }
+    catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  const summary = (values: Record<string, number>) =>
+    Object.entries(values).map(([label, count]) => label[0].toUpperCase() + label.slice(1) + ' ' + count.toLocaleString()).join(' · ');
+  return <>
+    {view && <SettingRow title="App statistics" description={(view.remote
+      ? 'Send mode, outcome and app version to AnnaCode. The host can see network metadata.'
+      : 'Count modes and outcomes only on this device. Nothing is sent.')
+      + ' Excludes incognito and background runs. Turning this off clears local counts.'}>
+      <Switch aria-label="App statistics" checked={view.counts.enabled} disabled={busy}
+        onCheckedChange={enabled => void change(enabled)} />
+    </SettingRow>}
+    {view?.counts.enabled && <details className="privacy-info">
+      <summary>Local counts<ChevronRight size={15} aria-hidden="true" /></summary>
+      <p>{summary(view.counts.modes) || 'No turns recorded yet.'}</p>
+      <p>{summary(view.counts.outcomes)}</p>
+    </details>}
+    {error && <p role="alert">App statistics are unavailable. Reopen Settings to retry.</p>}
+  </>;
 }
 
 function Appearance({ preferences, theme, onTheme, onPreferences }: {
@@ -275,6 +310,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
           <Switch aria-label="Search and reference past chats" checked={preferences.referenceHistory}
             onCheckedChange={referenceHistory => onPreferences({ referenceHistory })} />
         </SettingRow>
+        <ProductStatistics />
         <h3>Private conversations</h3>
         <SettingRow title="Incognito chat" description="Incognito keeps conversations in memory and clears them when you close the chat.">
           <Button type="button" size="sm" variant="secondary" disabled={incognito} onClick={onIncognito}><Ghost size={15} aria-hidden="true" />Open incognito</Button>
