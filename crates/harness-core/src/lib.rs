@@ -2847,6 +2847,20 @@ pub async fn run_session(
                     result => result,
                 }
             };
+            // On the first error request a structured repair. On the second
+            // recover only independently cited lines, even if the error changed.
+            let repaired_once = evidence_retry_for.as_ref().is_some_and(|(id, _)| id == &current_input);
+            let mut partial_examples = false;
+            let checked = checked.or_else(|reason| {
+                if discovery && repaired_once && !provider.exhausted() && web_review.can_retry()
+                    && let Some(candidate) = routes.evidence.partial_examples(&reply.text)
+                {
+                    host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(reason.into()) });
+                    partial_examples = true;
+                    return Ok(candidate);
+                }
+                Err(reason)
+            });
             match checked {
                 Ok(checked) => {
                     let checked = match web_review.check(
@@ -2857,7 +2871,7 @@ pub async fn run_session(
                         Err(issue) => {
                             if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
                             host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(issue.guidance().into()) });
-                            if web_review.can_retry() && !provider.exhausted() {
+                            if !partial_examples && web_review.can_retry() && !provider.exhausted() {
                                 evidence_retry_for = Some((current_input.clone(), issue.guidance()));
                                 continue;
                             }
@@ -2866,6 +2880,13 @@ pub async fn run_session(
                     };
                     web_answer_checked = true;
                     let mut checked = checked;
+                    if partial_examples && !checked.citations.is_empty() {
+                        checked.text.push_str(if russian_reply {
+                            "\n\nЭто часть подборки. Остальные пункты не удалось проверить."
+                        } else {
+                            "\n\nThis is a partial selection. I couldn’t verify the other items."
+                        });
+                    }
                     if discovery && checked.citations.is_empty()
                         && let Some(links) = routes.evidence.discovery_links(russian_reply)
                     {
@@ -2893,7 +2914,7 @@ pub async fn run_session(
                     if !needs_lookup {
                         host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(reason.into()) });
                     }
-                    if evidence_retry_for.as_ref().is_some_and(|(id, previous)| id == &current_input && *previous == reason)
+                    if (discovery && repaired_once) || evidence_retry_for.as_ref().is_some_and(|(id, previous)| id == &current_input && *previous == reason)
                         || provider.exhausted()
                     {
                         reply.anthropic_blocks.clear();
@@ -2910,7 +2931,10 @@ pub async fn run_session(
                         }
                         routes.issues.combine(&mut reply.text, false, russian_reply);
                     } else {
-                        evidence_retry_for = Some((current_input.clone(), reason));
+                        let guidance = if discovery {
+                            "The draft failed citation formatting. Call submit_cited_answer alone with only supported examples. Remove uncited introductions, headings and suggestions. Use limitation for missing material. Do not retry failed searches."
+                        } else { reason };
+                        evidence_retry_for = Some((current_input.clone(), guidance));
                         host.emit(Event::Progress { text: "Verifying a public source before answering.".into() });
                         continue;
                     }
@@ -6969,6 +6993,41 @@ exit 7
         let events = host.0.lock().unwrap();
         assert_eq!(events.iter().filter(|event| matches!(event,
             Event::ChatCard { card: chat_cards::ChatCard::LinkCollection(_), .. })).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn repeated_missing_citation_recovers_only_independently_reviewed_examples() {
+        let page = "https://learn.example/course";
+        for supported in [true, false] {
+            let mixed = Reply {
+                text: "Сомнительная рекомендация.\nВ Learn можно продолжить урок. [[W1:1]]".into(),
+                ..Reply::default()
+            };
+            let provider = ScriptedProvider::new([
+                Reply { calls: vec![ToolCall { id:"read".into(), name:routing::WEB_READ.into(),
+                    arguments:json!({"url":page}).to_string() }], ..Reply::default() },
+                mixed.clone(), mixed, web_verdict(&[supported], no_web_list()),
+            ]);
+            let pages = [(page.into(), json!({
+                "url":page,"content":"Learn allows students to resume their previous lesson."
+            }).to_string())].into_iter().collect();
+            let host = WebSearchTrace::default();
+            let turn = public_web::with_fixture_pages(pages, run_session(
+                &provider, None, &[], TurnInput { id:"mixed".into(),
+                    prompt:format!("Покажи примеры UX. Посмотри {page}"), plan:false },
+                &host, CancellationToken::new(), citation_extensions(),
+            )).await.unwrap();
+            let Some(Message::Assistant(r)) = turn.messages.last() else { panic!() };
+            assert_eq!(r.text.contains("продолжить урок"), supported);
+            assert_eq!(r.text.contains("часть подборки"), supported);
+            assert!(!r.text.contains("Сомнительная"));
+            if !supported { assert!(r.text.contains(page)); }
+            let events = host.0.lock().unwrap();
+            assert_eq!(events.iter().filter(|e| matches!(e, Event::WebCitations { issue:Some(reason),.. }
+                if reason.contains("A factual line is missing"))).count(), 2);
+            assert!(!events.iter().any(|e| matches!(e, Event::Text {text} if text.contains("Сомнительная"))));
+            assert_eq!(provider.requests.lock().unwrap().len(), 4);
+        }
     }
 
     #[tokio::test]

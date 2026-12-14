@@ -97,7 +97,7 @@ pub(crate) const DISCOVERY_GUIDANCE: &str = "This is an exploratory request for 
 
 pub(crate) fn wants_examples(task: &str) -> bool {
     static EXAMPLES: LazyLock<Regex> = LazyLock::new(|| Regex::new(
-        r"(?i)\b(?:примеры|примеров|референс(?:ы|ов)|для вдохновения|examples|inspiration|design references)\b"
+        r"(?i)\b(?:пример(?:ы|ов)|референс(?:ы|ов)|подборк[ауи]|для вдохновения|examples|inspiration|design references|shortlist)\b"
     ).unwrap());
     EXAMPLES.is_match(task) && !crate::web_review::wants_complete_list(task)
         && !asks_for_current_public_fact(task) && !asks_to_stay_offline(&task.to_lowercase())
@@ -116,6 +116,23 @@ impl WebEvidence {
             claims: Vec::new(),
             citation_claim_ids: Vec::new(),
         }
+    }
+
+    // A formatting error in one paragraph should not discard independent
+    // claims. This is a candidate only: the standard verifier must still
+    // check the reconstructed text against the task and original passages.
+    pub(crate) fn partial_examples(&self, draft: &str) -> Option<CitedDraft> {
+        if draft.contains("```") || draft.contains("~~~") || draft.contains(NO_EVIDENCE)
+            || crate::web_review::wants_complete_list(draft)
+        {
+            return None;
+        }
+        let lines = draft.lines().map(str::trim).filter(|line| {
+            line.len() <= 1500 && line.contains("[[W") && line.ends_with("]]")
+                && self.render(line).is_ok_and(|d| !d.citations.is_empty())
+        }).take(8).collect::<Vec<_>>();
+        if lines.is_empty() { return None; }
+        self.render(&lines.join("\n")).ok()
     }
 
     // Navigation only. Never recycle rejected prose, search snippets, page titles
