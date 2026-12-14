@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.19/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.24/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -207,7 +207,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.19/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.24/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -223,7 +223,7 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.19**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.24**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
 ## Quick start
 

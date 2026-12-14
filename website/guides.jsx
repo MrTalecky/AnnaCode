@@ -4,7 +4,7 @@ function Install() {
   return <>
     <p>Download the AnnaCode macOS preview for Apple Silicon, or build the open-source desktop app from GitHub.</p>
     <a className="download-button" href={dmg}>Download for Mac</a>
-    <p>New in {previewVersion} · Click the context ring in Code to see token usage and tool calls. Return to unanswered questions from the conversation. App menus stay in English.</p>
+    <p>New in {previewVersion} · Resume interrupted Code tasks with the last successful pytest result when the command, project files and Python runner still match. If a model leaves out a file path, Code can recover it from a direct request naming one file.</p>
     <h2>Install the Apple Silicon preview</h2>
     <ol>
       <li>Download the DMG and its SHA-256 checksum from the <a href={release}>preview release</a>. Save both in the same folder and verify the download there.</li>
