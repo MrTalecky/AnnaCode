@@ -141,6 +141,23 @@ fn waiting_on_process(batch: &[Message]) -> bool {
 
 // Repair only unambiguous transport encoding. Never parse a shell command,
 // infer argv or bypass schema visibility, validation or approval.
+pub fn normalize_lists(call: &mut ToolCall) {
+    // Decode only the expected array type, never shell syntax or nested JSON strings.
+    let key = match call.name.as_str() {
+        crate::task_progress::TOOL => "steps",
+        crate::deferred_tools::LOAD => "names",
+        "run_check" => "args",
+        _ => return,
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&call.arguments) else { return };
+    let Some(raw) = value[key].as_str() else { return };
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else { return };
+    if items.iter().all(|v| if key == "steps" { v.is_object() } else { v.is_string() }) {
+        value[key] = items.into();
+        call.arguments = value.to_string();
+    }
+}
+
 pub fn normalize(call: &mut ToolCall) {
     if !matches!(
         call.name.as_str(),
@@ -259,5 +276,26 @@ mod tests {
         ] {
             assert_eq!(repair(input.clone()), input);
         }
+    }
+}
+
+#[test]
+fn list_decoding_is_typed_and_does_not_infer_commands() {
+    for (name, key, raw, decode) in [
+        ("run_check", "args", r#"["-c","echo ok"]"#, true),
+        ("run_check", "args", "echo ok", false),
+        ("run_check", "args", "[1]", false),
+        ("load_tools", "names", r#"["run_check"]"#, true),
+        ("record_task_progress", "steps", r#"["untyped"]"#, false),
+        ("mcp_call", "args", "[]", false),
+    ] {
+        let mut c = ToolCall {
+            name: name.into(),
+            id: "batch".into(),
+            arguments: serde_json::json!({(key):raw}).to_string(),
+        };
+        normalize_lists(&mut c);
+        let value: serde_json::Value = serde_json::from_str(&c.arguments).unwrap();
+        assert_eq!(value[key].is_array(), decode);
     }
 }

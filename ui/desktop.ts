@@ -171,6 +171,7 @@ export type AgentEvent =
   | ({ type: 'budget_paused' } & BudgetPause)
   | { type: 'chat_card'; card: ChatCard; caption?: VisualCaption }
   | { type: 'response_started' }
+  | { type: 'model_phase'; phase: 'receiving' | 'retrying' }
   | { type: 'context_usage'; estimated: number; limit: number }
   | { type: 'turn_usage'; output_tokens: number }
   | { type: 'output_selected'; output: OutputChoice }

@@ -305,6 +305,7 @@ pub enum Event {
         error: String,
     },
     ResponseStarted,
+    ModelPhase { phase: &'static str },
     OutputSelected { output: OutputChoice },
     TaskStarted {
         mode: TaskMode,
@@ -1510,8 +1511,8 @@ pub async fn run_session(
         if adaptive && verify_code_completion && work_requests == 0 && completion_gate.requires_evidence() {
             deferred.automatic("run_check","requested Code verification",&mut tools,latest_user,host);
         }
-        if adaptive && verify_code_completion && work_requests == 0 && guided::multi_step(latest_user) {
-            deferred.automatic(task_progress::TOOL, "guided milestones", &mut tools, latest_user, host);
+        if task_progress && !background && (verify_code_completion || guided::multi_step(latest_user)) {
+            deferred.automatic(task_progress::TOOL, "Code task milestones", &mut tools, latest_user, host);
         }
         let complete_list_requested = web_review::wants_complete_list(latest_user);
         if work_requests == 0 && (verify_code_completion || parallel_turn) {
@@ -2263,7 +2264,8 @@ pub async fn run_session(
                 prompt.push_str(&serde_json::json!(output).to_string());
             }
         }
-        if std::mem::take(&mut promise_reminder) && next_action.is_some()
+        let retrying_promise = std::mem::take(&mut promise_reminder) && next_action.is_some();
+        if retrying_promise
             && let Some(Message::System(text)) = request.first_mut()
         {
             text.push_str("\nThe previous response only announced the next action. Take the next authorized step now, or give the concrete blocker. Never repeat a completed operation.");
@@ -2291,6 +2293,9 @@ pub async fn run_session(
         let recovery_ru = if recovery_prompt.trim().starts_with("/resume") {
             saved_request.as_deref().unwrap_or(recovery_prompt)
         } else { recovery_prompt }.chars().any(|c| matches!(c, 'А'..='я'|'ё'|'Ё'));
+        if retrying || repairing_input || retrying_promise {
+            host.emit(Event::ModelPhase { phase: "retrying" });
+        }
         let cached = recovery
             .as_mut()
             .map(|log| log.next())
@@ -2314,6 +2319,10 @@ pub async fn run_session(
         // A replayed first reply already owns this group.
         let batch = explicit_batch.take().filter(|_| current_input == input.id);
         let generated = !replay && batch.is_none();
+        let round_window = (verify_code_completion && workspace.is_some() && !background)
+            .then(|| std::time::Duration::from_secs(policy.first_secs.saturating_add(policy.idle_secs).max(600)));
+        let visible = tokio::sync::Notify::new();
+        let mut last_pulse = None::<std::time::Instant>;
         let reply = if let Some(reply) = cached {
             Ok(reply)
         } else if let Some(calls) = batch {
@@ -2323,16 +2332,22 @@ pub async fn run_session(
                 biased;
                 _ = cancel.cancelled() => return Err("Turn canceled.".into()),
                 steer = wait_for_steering(&mut steering) => Err(steer),
-                result = provider.complete_streaming(request, request_tools, |delta| match delta {
+                result = transport::code_round(round_window, &visible, provider.complete_streaming(request, request_tools, |delta| match delta {
                     ProviderDelta::Text(text) => {
+                        if round_window.is_some() && withhold_draft && !text.is_empty()
+                            && last_pulse.is_none_or(|t| t.elapsed().as_secs() >= 3) {
+                            host.emit(Event::ModelPhase { phase: "receiving" });
+                            last_pulse = Some(std::time::Instant::now());
+                        }
                         let end = text.floor_char_boundary(text.len().min((64_usize * 1024).saturating_sub(partial.len())));
                         partial.push_str(&text[..end]);
                         if preview_prompt.is_none() && !withhold_draft {
+                            if round_window.is_some() && !text.trim().is_empty() { visible.notify_one(); }
                             host.emit(Event::Text { text: text.into() });
                         }
                     }
                     ProviderDelta::Reasoning(text) => host.emit(Event::Reasoning { text: text.into() }),
-                }) => Ok(match result {
+                })) => Ok(match result {
                     Err(error) if error == request_budget::LIMIT_REACHED && provider.denied() => {
                         pause_for_user_budget = true;
                         continue;
@@ -2350,10 +2365,12 @@ pub async fn run_session(
                         } else { "Model timed out. Retrying once without running commands." }.into()});
                         continue;
                     }
-                    Err(error) if transport::interrupted(&error) && !background
+                    Err(error) if error == transport::UNFINISHED || transport::interrupted(&error) && !background
                         && (retrying || current_results() > 0 || (workspace.is_some() && transport::timed_out(&error))) => {
                         let ru = recovery_ru;
                         let mut text = match (ru, transport::timed_out(&error)) {
+                            (true,_) if error == transport::UNFINISHED => "Модель слишком долго не завершала ответ или вызов инструмента. Запрос остановлен без повтора.",
+                            (false,_) if error == transport::UNFINISHED => "The model did not finish an answer or tool call in time. Stopped without retrying.",
                             (true,true) => "Модель не завершила ответ вовремя.",
                             (true,false) => "Связь с моделью прервалась.",
                             (false,true) => "The model response timed out.",
@@ -2453,6 +2470,11 @@ pub async fn run_session(
                     && request_tools.iter().any(|tool| tool.name == "read_file")
                 {
                     guided::supply_read_path(&mut reply, latest_user_message(&messages).0);
+                }
+                if generated && reply.anthropic_blocks.is_empty() {
+                    for call in &mut reply.calls {
+                        turn_progress::normalize_lists(call);
+                    }
                 }
                 if generated && !background && policy.mode != HarnessMode::Standard {
                     for call in &mut reply.calls {
@@ -3181,7 +3203,7 @@ pub async fn run_session(
             } else if !schema_sent {
                 let (latest, _) = latest_user_message(&messages);
                 deferred.automatic(&call.name, "tool requested before schema was visible", &mut tools, latest, host);
-                Err("This tool’s schema was not available in the request that made this call. Call it again with its full schema in the next request.".into())
+                Err("This tool’s schema was not available in the request that made this call. It is now loaded automatically. No action ran. Call it directly with valid arguments next, without load_tools.".into())
             } else if is_discovery && tools.iter().any(|tool| tool.name == deferred_tools::LOAD) {
                 let (latest, _) = latest_user_message(&messages);
                 deferred.load(&call, &mut tools, latest)

@@ -1698,13 +1698,18 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const pendingDrafts = new Map<string, string>();
     const turnArtifacts = new Set<string>();
     let waitingTimer: number | undefined;
+    let waitingForDelta = false;
     function receive(event: AgentEvent) {
       if (!isCurrent()) return;
-      if (event.type === 'response_started') {
+      const resumedStream = waitingForDelta;
+      if (event.type === 'response_started' || event.type === 'model_phase'
+          || ((event.type === 'text' || event.type === 'reasoning') && event.text)) {
+        waitingForDelta = false;
         window.clearTimeout(waitingTimer);
         waitingTimer = window.setTimeout(() => {
           if (!isCurrent() || activeTurns.current.get(chatId) !== input.id) return;
-          setLive(items => items[chatId]?.status === 'Preparing response'
+          waitingForDelta = true;
+          setLive(items => ['Preparing response', 'Retrying request', 'Receiving tokens', 'Thinking', 'Responding'].includes(items[chatId]?.status ?? '')
             ? { ...items, [chatId]: { ...items[chatId], status: 'Waiting for model' } }
             : items);
         }, 12_000);
@@ -1825,6 +1830,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           trace = { ...trace, outputTokens: event.output_tokens };
           updateTrace(trace.steps);
           break;
+        case 'model_phase':
+          updateLive(chatId, { status: event.phase === 'retrying' ? 'Retrying request' : 'Receiving tokens' });
+          break;
         case 'response_started':
           response = null;
           record({ id: id(), kind: 'model', at: elapsed(), round: ++round });
@@ -1832,11 +1840,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           break;
         case 'reasoning':
           if (!event.text) break;
-          if (trace.steps.at(-1)?.kind !== 'reasoning') updateLive(chatId, { status: 'Thinking' });
+          if (resumedStream || trace.steps.at(-1)?.kind !== 'reasoning') updateLive(chatId, { status: 'Thinking' });
           updateTrace(recordReasoning(trace.steps, id(), event.text, elapsed()));
           break;
         case 'text': {
           if (!event.text) break;
+          if (resumedStream && response) updateLive(chatId, { status: 'Responding' });
           if (!response || trace.steps.at(-1)?.kind === 'reasoning') {
             record({ id: id(), kind: 'text', at: elapsed() });
             updateLive(chatId, { status: 'Responding' });

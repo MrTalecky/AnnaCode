@@ -50,6 +50,7 @@ const statusRu: Record<string,string> = {
   'Ready to continue':'Можно продолжить','Waiting for your input':'Нужен ваш ответ','Turn failed':'Ошибка выполнения',
   'Work stopped':'Работа остановлена','Work complete':'Работа завершена','Activity':'Действия',
   'Independent review passed':'Проверка пройдена','Review found issues':'Найдены проблемы','Review needs evidence':'Нужны подтверждения',
+  'Receiving tokens…':'Получаю токены…','Retrying request…':'Повторяю запрос…',
   'Thinking…':'Думаю…','Waiting for model…':'Жду ответа модели…','Working in background…':'Работаю в фоне…',
   'Checking for independent tasks…':'Ищу независимые задачи…','Stopping…':'Останавливаюсь…','Awaiting approval…':'Жду разрешения…',
   'Compacting context…':'Сжимаю контекст…','Context automatically compacted':'Контекст автоматически сжат',

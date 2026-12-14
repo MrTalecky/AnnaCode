@@ -16,7 +16,11 @@ Enter a context limit in Model settings or apply the value reported by the conne
 
 Open **Settings → Models & API keys**. Leave **Harness mode** on **Auto** for most connections. It guides small models and adapts after tool failures. Choose **Guided** if the model often picks the wrong tool or leaves out arguments. It focuses the first step on a likely source and can ask the model to correct one malformed call before execution. That request counts toward your budget. Choose **Standard** to keep the usual instructions and tool selection.
 
-Under **Response timeouts**, choose **Slow model** to allow 30 seconds to connect, 10 minutes for the first event including connection time, 5 minutes between events and 5 minutes for a context summary. Use **Reset timeouts** to restore the defaults without changing the mode. An active stream can continue past 15 minutes. You can still stop it.
+Under **Response timeouts**, choose **Slow model** to allow 30 seconds to connect, 10 minutes for the first event including connection time, 5 minutes between events and 5 minutes for a context summary. Use **Reset timeouts** to restore the defaults without changing the mode. You can stop a request at any time.
+
+In an interactive Code session, the activity line shows whether AnnaCode is waiting for the model, receiving a draft, retrying a request or running a tool. After 12 seconds without a response update, the line switches to waiting. A stream of reasoning or network heartbeats alone cannot hold the current request open indefinitely. Code pauses the round after 10 minutes without a visible answer or a completed response, or the sum of First response and Idle if longer (15 minutes with Slow model). Visible answer text renews this window. This timer does not run during tool execution or approval. A pause at this limit does not automatically retry the operation.
+
+For a progress update, use one to eight steps. Each evidence entry must fit on one line of up to 180 characters. If it is too long, the error identifies the step and the actual length. Correct the note without repeating the work.
 
 If a stream breaks after a tool has run, inspect the saved results. When Code offers `/resume`, send it to continue from the journal. Check the destination before repeating any external action whose outcome is uncertain.
 

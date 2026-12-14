@@ -1963,3 +1963,56 @@ async fn resume_confirms_only_an_unchanged_last_pytest_without_another_tool_call
         );
     }
 }
+
+#[tokio::test]
+async fn encoded_steps_report_exact_error_then_recover() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let save = |n: usize| Reply {
+        calls: vec![ToolCall {
+            name: task_progress::TOOL.into(),
+            id: format!("save-{n}"),
+            arguments: json!({"goal":"Check", "steps":json!([{
+                "status":"blocked","title":"Review","evidence":"я".repeat(n)
+            }]).to_string()}).to_string(),
+        }],
+        ..Reply::default()
+    };
+    let provider = ScriptedProvider::new([
+        save(379), save(196), save(180),
+        Reply { text: "The fixture is unavailable.".into(), ..Reply::default() },
+    ]);
+    let trace = ReviewTrace::default();
+    let result = run_session(&provider, Some(&w), &[], input("Check the fixture"),
+        &trace, CancellationToken::new(), options(dir.path())).await.unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert!(requests[0].1.contains(&task_progress::TOOL));
+    for n in [379, 196] {
+        assert!(result.messages.iter().any(|m| matches!(m, Message::Tool { result,.. }
+            if result.contains("steps[0].evidence") && result.contains("180")
+            && result.contains(&n.to_string()))));
+    }
+    assert!(result.messages.iter().any(|m| matches!(m, Message::Tool { result,.. }
+        if result.contains("first_unfinished"))));
+}
+
+#[tokio::test]
+async fn unfinished_stream_pauses_code_without_automatic_replay() {
+    struct Busy;
+    impl Provider for Busy {
+        async fn complete(&self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send)
+            -> Result<Reply, String> {
+            Err(transport::UNFINISHED.into())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let host = ReviewTrace::default();
+    let result = run_session(&Busy, Some(&w), &[], input("Проверь проект"), &host,
+        CancellationToken::new(), options(dir.path())).await.unwrap();
+    assert!(result.paused);
+    assert!(matches!(result.messages.last(), Some(Message::Assistant(r))
+        if r.text.contains("без повтора") && r.text.contains("/resume")));
+    assert!(dir.path().join("journal.json").is_file());
+    assert!(!host.0.lock().unwrap().iter().any(|e| matches!(e, Event::ModelPhase { phase:"retrying" })));
+}

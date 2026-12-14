@@ -50,19 +50,27 @@ fn line(text: &str, limit: usize) -> bool {
     !text.trim().is_empty() && text.chars().count() <= limit && !text.chars().any(char::is_control)
 }
 
-pub(crate) fn record(arguments: &str) -> Result<String, &'static str> {
+pub(crate) fn record(arguments: &str) -> Result<String, String> {
     let progress: Progress = serde_json::from_str(arguments)
-        .map_err(|_| "Supply the goal and ordered task steps.")?;
-    if !line(&progress.goal, 240) || !(1..=8).contains(&progress.steps.len())
-        || progress.steps.iter().any(|step| {
-            !line(&step.title, 120)
-                || match &step.evidence {
-                    Some(evidence) => !line(evidence, 180),
-                    None => matches!(step.status, Status::ReportedDone | Status::Blocked),
-                }
-        })
-    {
-        return Err("Supply a short goal and one to eight steps. Include evidence for reported work and a reason for blocked steps.");
+        .map_err(|_| "record_task_progress expects a string goal and a steps array of {title,status,evidence}. Use pending, in_progress, reported_done or blocked.".to_string())?;
+    if !line(&progress.goal, 240) {
+        return Err("goal must be one nonempty line of at most 240 characters.".into());
+    }
+    if !(1..=8).contains(&progress.steps.len()) {
+        return Err(format!("steps must contain 1–8 entries, received {}.", progress.steps.len()));
+    }
+    for (i, step) in progress.steps.iter().enumerate() {
+        if !line(&step.title, 120) {
+            return Err(format!("steps[{i}].title must be one nonempty line of at most 120 characters."));
+        }
+        match &step.evidence {
+            Some(text) if !line(text, 180) => return Err(format!(
+                "steps[{i}].evidence must be one nonempty line of at most 180 characters, received {}. Summarize it and resend the plan. Do not repeat completed operations.",
+                text.chars().count())),
+            None if matches!(step.status, Status::ReportedDone | Status::Blocked) =>
+                return Err(format!("steps[{i}].evidence is required for reported_done or blocked. Include the observed result or blocker.")),
+            _ => {}
+        }
     }
     let next = progress.steps.iter().position(|step| step.status != Status::ReportedDone);
     Ok(json!({ "task_progress": progress, "first_unfinished": next }).to_string())

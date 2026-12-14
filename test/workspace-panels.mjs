@@ -2192,8 +2192,14 @@ try {
       assert.equal(await approval.evaluate(el=>el.scrollWidth <= el.clientWidth),true);
       await approval.press('Escape');
       assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:18,allow:false,forSession:false});
+      for (const [phase, label] of [['retrying','Retrying request…'], ['receiving','Receiving tokens…']]) {
+        await page.evaluate(phase=>window.traceEvent({type:'model_phase', phase}),phase);
+        await activity.getByRole('button',{name:label,exact:true}).waitFor();
+      }
       await page.evaluate(()=>window.traceEvent({type:'text',text:'Progress so far.\n\n'.repeat(35)}));
       await agentStatus.getByText('Writing response…',{exact:true}).waitFor();
+      await page.evaluate(()=>window.traceEvent({type:'model_phase', phase:'receiving'}));
+      await agentStatus.getByText('Receiving tokens…',{exact:true}).waitFor();
       const activeTurnInput=composer.getByRole('textbox',{name:'Task'});
       await activeTurnInput.fill('Follow up after the checks');
       await activeTurnInput.press('Enter');

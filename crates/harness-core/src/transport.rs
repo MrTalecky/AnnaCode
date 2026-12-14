@@ -19,6 +19,39 @@ const FIRST: &str =
     "Timed out waiting for the first model event. Check the provider or increase First response.";
 const IDLE: &str = "Model stream stalled after starting. Check saved progress before resuming.";
 
+pub(crate) const UNFINISHED: &str = "The model did not finish a Code response within the progress window.";
+
+// Socket traffic (including reasoning and heartbeats) can keep the idle
+// timeout alive indefinitely. Limit only the current model round, never
+// an executing tool, a permission dialog or the number of completed rounds.
+pub(crate) async fn code_round<T>(
+    limit: Option<Duration>,
+    visible: &tokio::sync::Notify,
+    response: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let Some(window) = limit else { return response.await };
+    tokio::pin!(response);
+    loop {
+        tokio::select! {
+            result = &mut response => return result,
+            _ = visible.notified() => continue,
+            _ = tokio::time::sleep(window) => return Err(UNFINISHED.to_owned()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn busy_stream_without_a_finished_round_stops() {
+    let busy = async {
+        loop { tokio::task::yield_now().await; }
+    };
+    let visible = tokio::sync::Notify::new();
+    let err = code_round::<()>(Some(Duration::from_millis(15)), &visible, busy).await.unwrap_err();
+    assert_eq!(err, UNFINISHED);
+    assert!(!timed_out(&err)); // Never trigger an automatic replay.
+    assert_eq!(code_round(None, &visible, async { Ok(3) }).await, Ok(3));
+}
+
 pub(crate) fn timed_out(error: &str) -> bool {
     [FIRST, IDLE, "The model response timed out.", "The model provider timed out"]
         .iter().any(|prefix| error.starts_with(prefix))

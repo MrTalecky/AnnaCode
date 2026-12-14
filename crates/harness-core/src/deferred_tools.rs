@@ -174,13 +174,16 @@ impl DeferredTools {
         prompt: &str,
     ) -> String {
         let mut loaded = Vec::new();
+        let mut already_loaded = Vec::new();
         let lower = prompt.to_lowercase();
         for name in names {
-            if self.loaded.insert(name) {
+            if !self.loaded.insert(name) {
+                already_loaded.push(name);
+            } else {
                 tools.push(self.catalog[name].clone());
                 loaded.push(json!({"name":name,"profile":visual_guidance::guide(name, &lower).map(|guide| guide.name)}));
             }
         }
-        json!({"loaded":loaded,"next":"Use the callable tool and its full schema in the next request."}).to_string()
+        json!({"loaded":loaded,"already_loaded":already_loaded,"next":"All requested schemas are ready. Call the tool directly. Do not reload it."}).to_string()
     }
 }

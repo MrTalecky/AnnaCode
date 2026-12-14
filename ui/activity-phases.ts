@@ -123,12 +123,15 @@ export function liveTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, tra
   const writing = live.status === 'Responding' || trace?.steps.at(-1)?.kind === 'text';
   if (live.status === 'Stopping') return { label: 'Stopping…' };
   if (live.permission) return { label: 'Awaiting approval…', approval: true };
+  if (action) return { label: action.live, action };
+  if (live.status === 'Receiving tokens' || live.status === 'Retrying request') {
+    return { label: live.status + '…' };
+  }
   if (live.status === 'Waiting for model' || live.status === 'Compacting context' || live.status === 'Working in background' || live.status === 'Checking for independent tasks') {
     return { label: live.status + '…' };
   }
   const update = trace?.progress ?? continuing;
   if (update) return { label: update };
-  if (action) return { label: action.live, action };
   if (writing) return { label: 'Writing response…', writing: true };
   return { label: thinkingLabel(0) };
 }

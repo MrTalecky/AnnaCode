@@ -14,3 +14,6 @@ assert.equal(chatCopy(chat('Show the report','Покажи шаги')).steps,'П
 assert.equal(chatStatus('Running checks…',true),'Запускаю проверки…');
 assert.equal(chatStatus('Running checks…',false),'Running checks…');
 console.log('Chat language and switching passed');
+
+assert.equal(chatStatus('Receiving tokens…',true),'Получаю токены…');
+assert.equal(chatStatus('Retrying request…',true),'Повторяю запрос…');
