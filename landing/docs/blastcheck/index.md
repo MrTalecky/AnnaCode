@@ -41,4 +41,4 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.24/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.25/docs/desktop-guide.md#task-check)
