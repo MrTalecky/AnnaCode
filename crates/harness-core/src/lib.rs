@@ -1693,6 +1693,9 @@ pub async fn run_session(
         let citation_instruction = (!needs_lookup && preview_prompt.is_none() && pending_delivery.is_none() && !waiting_for_output)
             .then(|| routes.evidence.citation_instruction(russian_reply)).flatten();
         let compares_requested_pages = requested_pages.len() > 1 && citation_instruction.is_some();
+        let discovery = citation_instruction.is_some() && !compares_requested_pages
+            && !complete_list_requested && routes.issues.compact().is_none()
+            && web_evidence::wants_examples(latest_user);
         let explains_discrepancy = compares_requested_pages
             && web_evidence::asks_for_discrepancy_explanation(latest_user);
         if citation_instruction.is_some() {
@@ -1854,6 +1857,10 @@ pub async fn run_session(
             } else if let Some(instruction) = &citation_instruction {
                 system.push_str("\n\n");
                 system.push_str(instruction);
+                if discovery {
+                    system.push_str("\n");
+                    system.push_str(web_evidence::DISCOVERY_GUIDANCE);
+                }
             }
             if let Some((id, reason)) = &evidence_retry_for
                 && id == &current_input
@@ -2859,6 +2866,20 @@ pub async fn run_session(
                     };
                     web_answer_checked = true;
                     let mut checked = checked;
+                    if discovery && checked.citations.is_empty()
+                        && let Some(links) = routes.evidence.discovery_links(russian_reply)
+                    {
+                        // A gap marker normally bypasses review. Allow one repair
+                        // using the passages already in context before giving links.
+                        if web_review.can_retry() && !provider.exhausted()
+                            && !evidence_retry_for.as_ref().is_some_and(|(id, _)| id == &current_input)
+                        {
+                            evidence_retry_for = Some((current_input.clone(),
+                                "Reconsider the gap using only already opened passages. Submit even one supported example if relevant. Do not search again."));
+                            continue;
+                        }
+                        checked.text = links;
+                    }
                     routes.issues.combine(&mut checked.text, !checked.citations.is_empty(), russian_reply);
                     if !checked.citations.is_empty() {
                         host.emit(Event::WebCitations { citations: checked.citations, issue: None });
@@ -2884,6 +2905,9 @@ pub async fn run_session(
                         } else {
                             "I could not verify the fact from the available sources.".into()
                         };
+                        if discovery && let Some(links) = routes.evidence.discovery_links(russian_reply) {
+                            reply.text = links;
+                        }
                         routes.issues.combine(&mut reply.text, false, russian_reply);
                     } else {
                         evidence_retry_for = Some((current_input.clone(), reason));
@@ -3270,7 +3294,11 @@ pub async fn run_session(
                                     if cancel.is_cancelled() { return Err("Turn canceled.".into()); }
                                     host.emit(Event::WebCitations { citations: Vec::new(), issue: Some(issue.guidance().into()) });
                                     if !web_review.can_retry() || provider.exhausted() {
-                                        cited_delivery = Some(issue.fallback(russian_reply));
+                                        let mut fallback = issue.fallback(russian_reply);
+                                        if discovery && let Some(links) = routes.evidence.discovery_links(russian_reply) {
+                                            fallback.text = links;
+                                        }
+                                        cited_delivery = Some(fallback);
                                     }
                                     Err(issue.guidance().into())
                                 }
@@ -6941,6 +6969,78 @@ exit 7
         let events = host.0.lock().unwrap();
         assert_eq!(events.iter().filter(|event| matches!(event,
             Event::ChatCard { card: chat_cards::ChatCard::LinkCollection(_), .. })).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn example_search_keeps_read_page_after_repeated_invalid_citations() {
+        let page = "https://learn.example/course";
+        let (search, request) = web_search::fixture::server(200, json!({
+            "grounding":{"generic":[{"url":page,"title":"Practice"}]}
+        })).await;
+        let call = |name: &str, args: Value| Reply {
+            calls: vec![ToolCall { id: name.into(), name: name.into(), arguments: args.to_string() }],
+            ..Reply::default()
+        };
+        let invalid = Reply { text: "Непроверенный ответ. [[W9:99]]".into(), ..Reply::default() };
+        let provider = ScriptedProvider::new([
+            call(routing::ROUTE, json!({"source":"public_web","operation":"search","target":"education UX examples"})),
+            call(web_search::TOOL, json!({"route_id":"source-1"})),
+            call(routing::WEB_READ, json!({"url": page})),
+            invalid.clone(), invalid,
+        ]);
+        let pages = [(page.into(), json!({
+            "url":page, "content":"Students can resume their last exercise from this dashboard."
+        }).to_string())].into_iter().collect();
+        let host = WebSearchTrace::default();
+        let turn = public_web::with_fixture_pages(pages, run_session(
+            &provider, None, &[], TurnInput { id: "ux-search".into(),
+                prompt: "Интересуют дизайны UX для практикумов. Где можно найти какие-то примеры?".into(),
+                plan: false
+            }, &host, CancellationToken::new(), Extensions {
+                source_routing: true, web_search: Some(search), ..Extensions::default()
+            },
+        )).await.unwrap();
+        assert!(request.await.unwrap().contains("education+UX+examples"));
+        assert!(matches!(turn.messages.last(), Some(Message::Assistant(r))
+            if r.text.contains(page) && !r.text.contains("Непроверенный")), "{:?}", turn.messages.last());
+        assert!(!host.0.lock().unwrap().iter().any(|e| matches!(e, Event::Text {text} if text.contains("Непроверенный"))));
+    }
+
+    #[tokio::test]
+    async fn example_search_recovers_a_single_verified_pattern_or_gives_navigation_only() {
+        const PAGE: &str = "https://learn.example/dashboard";
+        for recover in [true, false] {
+            let gap = Reply { text: "Непроверенный текст.\n[[NO_WEB_EVIDENCE]]".into(), ..Reply::default() };
+            let mut replies = vec![Reply { calls: vec![ToolCall {
+                id: "read-dashboard".into(), name: routing::WEB_READ.into(),
+                arguments: json!({"url": PAGE}).to_string(),
+            }], ..Reply::default() }, gap.clone()];
+            if recover {
+                replies.push(Reply { text: "В Learn можно продолжить урок. [[W1:1]]".into(), ..Reply::default() });
+                replies.push(web_verdict(&[true], no_web_list()));
+            } else {
+                replies.push(gap);
+            }
+            let provider = ScriptedProvider::new(replies);
+            let host = WebSearchTrace::default();
+            let pages = [(PAGE.into(), json!({
+                "url": PAGE, "content": "Learn lets students resume the most recent lesson."
+            }).to_string())].into_iter().collect();
+            let turn = public_web::with_fixture_pages(pages, run_session(
+                &provider, None, &[], TurnInput { id: "examples".into(),
+                    prompt: format!("Где можно найти какие-то примеры UX личного кабинета? Посмотри {PAGE}"),
+                    plan: false
+                }, &host, CancellationToken::new(), citation_extensions(),
+            )).await.unwrap();
+            let Some(Message::Assistant(answer)) = turn.messages.last() else { panic!() };
+            assert!(!answer.text.contains("Непроверенный"));
+            assert!(answer.text.contains(if recover { "продолжить урок" } else { PAGE }), "{}", answer.text);
+            let events = host.0.lock().unwrap();
+            assert_eq!(events.iter().any(|e| matches!(e, Event::WebCitations { citations, .. } if !citations.is_empty())), recover);
+            let requests = provider.requests.lock().unwrap();
+            assert_eq!(requests.len(), if recover { 4 } else { 3 });
+            assert!(matches!(&requests[2].0[0], Message::System(text) if text.contains("Reconsider the gap")));
+        }
     }
 
     #[tokio::test]
