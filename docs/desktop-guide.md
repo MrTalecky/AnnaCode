@@ -314,6 +314,8 @@ Open **Project settings → Memory**. A completed conversation can produce sugge
 
 [Optional shared memory](../memory-service/README.md) requires a private server and a per-user configuration. Use **New fact** or copy a local note, check the audience, provide a source and confirm. In a linked project try `/recall Reporting`. Matching evidence can go to the selected model provider. **Hide from chat** affects only you. **Revoke** removes the published record for future retrieval. Earlier replies and local copies remain.
 
+For code-dependent evidence choose **Use clean HEAD** before publishing. Changes to tracked files or a different commit exclude that evidence locally. To resolve **Needs review**, check the original source and choose **Verify** or **Replace**. Use **Archive** to retire a record and **Restore** to confirm it again. [Upgrade the private service](../memory-service/README.md#evidence-review-in-0122) for review history, event processing and optional age limits.
+
 ### Optional app statistics
 
 In **Settings → Privacy**, enable **App statistics** to count foreground turns by mode and outcome. Open **Local counts** to see the totals. Counts exclude incognito and background runs. Turning statistics off clears the local totals. This feature starts off. Local-only builds never send these counts. Builds with sharing support explicitly identify the destination and request separate consent. The counters exclude message text, file paths, commands, account identifiers and model names.

@@ -4062,3 +4062,6 @@ button.code-worktree-indicator:hover { border-color: currentColor; }
 .knowledge label { min-width: 0; }
 .knowledge summary { cursor: pointer; }
 .knowledge .confirm { display:flex; gap: var(--space-2); align-items: start; }
+
+.knowledge .fact-review { margin-block: var(--space-2); padding: var(--space-2); border-inline-start: 2px solid currentColor; border-radius: var(--radius-control); background: var(--surface-muted); }
+.knowledge .fact-review div { color: var(--text-secondary); }

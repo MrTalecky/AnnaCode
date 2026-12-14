@@ -15,6 +15,52 @@ def require(condition):
         raise ValueError("Access denied or invalid revision")
 
 
+def store(db, fact):
+    db.execute("INSERT OR REPLACE INTO facts VALUES(?,?)", (fact["id"], json.dumps(fact, ensure_ascii=False)))
+
+
+def log(fact, author, action, date):
+    fact["revision"] += 1
+    fact["history"].append(dict(author=author, action=action, date=date, revision=fact["revision"]))
+
+
+def observe(db, actor, repo, target, sources, body, date):
+    # One ordered stream per evidence key. Do not retain raw provider payloads.
+    kind = body["kind"]
+    require(kind in ("code", "build", "issue", "test") and kind in actor.get("observe", []))
+    require(body["source"] in sources and [body["product"], body["version"]] == target)
+    seq = body["sequence"]
+    require(type(seq) is int and 0 < seq < 2**63)
+    ref = body.get("reference", "").strip()
+    require(bool(ref) == (kind in ("issue", "test")) and len(ref) <= 256)
+    value = body["value"].strip()
+    require(0 < len(value) <= 256)
+    if kind == "code":
+        require(re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", value))
+    key = hashlib.sha256(json.dumps([actor["org"], repo, target, body["source"], kind, ref]).encode()).hexdigest()
+    digest = hashlib.sha256(value.encode()).hexdigest()
+    db.execute("CREATE TABLE IF NOT EXISTS signals(id TEXT PRIMARY KEY, seq INTEGER, digest TEXT)")
+    last = db.execute("SELECT seq,digest FROM signals WHERE id=?", (key,)).fetchone()
+    if last and seq <= last[0]:
+        require(seq != last[0] or last[1] == digest)
+        return {}
+    db.execute("INSERT OR REPLACE INTO signals VALUES(?,?,?)", (key, seq, digest))
+    if last and last[1] == digest:
+        return {}
+    for row in db.execute("SELECT entry FROM facts").fetchall():
+        fact = json.loads(row[0])
+        if (fact["repo"] != repo or fact["org"] != actor["org"] or fact["source"] != body["source"]
+                or [fact["product"], fact["version"]] != target or fact.get("archived")
+                or (ref and fact["reference"] != ref)):
+            continue
+        if kind == "code" and fact["sha"] and value.startswith(fact["sha"].lower()):
+            continue
+        fact["reasons"] = sorted(set(fact.get("reasons", [])) | {kind})
+        log(fact, "Source", kind + " changed", date)
+        store(db, fact)
+    return {}
+
+
 def call(db, policy, token, body):
     require(len(token) >= 32)
     user = policy["tokens"][hashlib.sha256(token.encode()).hexdigest()]
@@ -45,13 +91,29 @@ def call(db, policy, token, body):
                 and (not scope.startswith("team/") or scope[5:] in owner["teams"]))
 
     op = body["op"]
+    date = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    if op == "observe":
+        return observe(db, actor, repo, target, sources, body, date)
+    require(not actor.get("observe_only"))
     if op == "list":
+        manage = body.get("manage") is True
+        days = policy.get("review_days", 0)
+        require(type(days) is int and 0 <= days <= 3650)
         muted = {row[0] for row in db.execute("SELECT id FROM muted WHERE user=?", (user,))}
         facts = []
         for row in db.execute("SELECT entry FROM facts ORDER BY rowid DESC"):
             fact = json.loads(row[0])
             if not fact["revoked"] and allowed(fact):
-                facts.append(dict(fact, muted=fact["id"] in muted))
+                reasons = fact.get("reasons", [])
+                if days and (datetime.datetime.fromisoformat(date) - datetime.datetime.fromisoformat(fact["date"])).days >= days:
+                    reasons.append("age")
+                status = "archived" if fact.get("archived") else "review" if reasons else "current"
+                if status != "current" and not (manage and fact["author"] == user):
+                    continue
+                if not manage or fact["author"] != user:
+                    for event in fact["history"]:
+                        event.pop("previous", None)
+                facts.append(dict(fact, status=status, reasons=reasons, muted=fact["id"] in muted))
         return dict(user=user, product=product, version=version, repo=repo, publish=publish,
                     sources=sources, facts=facts)
     old = None
@@ -70,7 +132,18 @@ def call(db, policy, token, body):
             db.execute("DELETE FROM facts WHERE id=?", (old["id"],))
             db.execute("DELETE FROM muted WHERE id=?", (old["id"],))
             return {}
-        require(op == "update" and allowed(old) and body["scope"] == old["scope"]
+        require(allowed(old) and old["scope"] in publish)
+        if op in ("archive", "confirm"):
+            require(body["confirm"] is True)
+            if op == "archive":
+                require(not old.get("archived"))
+                old["archived"] = True
+            else:
+                old.update(date=date, archived=False, reasons=[])
+            log(old, user, op, date)
+            store(db, old)
+            return {"id": old["id"], "revision": old["revision"]}
+        require(op == "update" and body["scope"] == old["scope"]
                 and body["source"] == old["source"])
     require(body["scope"] in publish and body["source"] in sources and body["confirm"] is True)
     fields = {}
@@ -82,13 +155,14 @@ def call(db, policy, token, body):
     require(fields["kind"] in ("observation", "hypothesis", "limitation", "defect", "decision"))
     require(fields["topic"] and fields["text"] and fields["reference"] and fields["folder"])
     require(not fields["sha"] or re.fullmatch("[a-fA-F0-9]{7,64}", fields["sha"]))
-    date = datetime.datetime.now(datetime.timezone.utc).isoformat()
     history = old["history"] if old else []
-    history.append(dict(author=user, date=date, revision=len(history)+1))
+    history.append(dict(author=user, date=date, revision=len(history)+1, action=op))
+    if old:
+        history[-1]["previous"] = {key: old[key] for key in fields}
     fact = dict(fields, id=old["id"] if old else secrets.token_hex(16), author=user,
                 revision=len(history), date=date, history=history, scope=body["scope"], org=actor["org"],
                 repo=repo, product=product, version=version, source=body["source"], revoked=False)
-    db.execute("INSERT OR REPLACE INTO facts VALUES(?,?)", (fact["id"], json.dumps(fact, ensure_ascii=False)))
+    store(db, fact)
     return {"id": fact["id"], "revision": fact["revision"]}
 
 

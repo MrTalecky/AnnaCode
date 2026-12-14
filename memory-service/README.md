@@ -48,3 +48,32 @@ The server checks current author and reader membership, source grants and reposi
 No transcript or search query is sent to this service. Authorized facts may reach the selected model provider. Changing permissions stops subsequent retrieval. Previously displayed answers, already sent prompts, reports and separately saved copies cannot be recalled. Refresh an open settings panel to recheck access. Disable automatic project memory to stop retrieval. Incognito sessions and background turns skip shared lookup.
 
 Run `python3 -B -m unittest` in this directory. From the repository root run `cargo test --locked -p annacode --bin annacode -- two_desktops_recheck_live_policy --ignored` for the desktop client and loopback service.
+
+## Evidence review in 0.1.22
+
+Upgrade the private service as well as Desktop. Restart the server with the existing policy and database. Back up the database first. Older facts start as active. Clients using the ordinary list operation receive active records only. Use `{"op":"list","repo":"web","manage":true}` to include your own review queue, archive and previous evidence. Historical text is returned only to the author in this management view. Revocation still permanently deletes the fact and its history.
+
+- **Use clean HEAD** fills in the current Git commit. Before including a pinned fact in a model request Desktop checks the working tree for tracked changes and compares the SHA, including the active Code worktree. For a different repository the client needs exactly one local mapping to that repository. Missing, ambiguous or dirty checkouts suppress pinned evidence on that device. Untracked files are ignored. Local checks do not modify team data.
+- **Verify** asks the author to confirm the source. **Replace** saves corrected fields and keeps the previous evidence in history. **Archive** removes the fact from retrieval until explicitly restored. These operations require the original repository, author, current revision and publish permission. After a conflict refresh the list before trying again.
+- Set the optional top-level policy property `"review_days": 28` to require review 28 days after publication, replacement or confirmation. The default is 0 (off). This is an age limit on evidence. It does not track readers or delete records. An age-only restriction ends if the administrator disables the policy.
+- A change event makes the affected records unavailable to all model clients until reviewed. A new event invalidates a previously opened review form. Access, version, age and event state are checked at retrieval. Previously displayed replies remain visible.
+
+### Sending change events
+
+Use a separate user with a token digest as above. Example policy entry under `users`
+
+```json
+{"ci":{"org":"demo","teams":[],"repos":["web"],"sources":["cases"],"publish":[],"observe_only":true,"observe":["code","build","issue","test"]}}
+```
+
+A trusted CI job or tracker adapter sends a JSON POST to the same endpoint with that user's Bearer token. Example
+
+```json
+{"op":"observe","kind":"issue","repo":"web","product":"demo-suite","version":"21","source":"cases","reference":"TEST-1","value":"Closed","sequence":42}
+```
+
+Use the exact reference saved on the fact for issue and test events. Send a normalized status or a run ID plus result. For code (full lowercase commit SHA) and build (build ID), omit the reference. These signals apply to the entire repository within that source and product version. A matching SHA does not invalidate a pinned fact. The first observation is treated as a change. The service stores a digest of the value. Do not send logs or credentials.
+
+Increase the integer sequence per organization, repository, version, source, kind and reference. Older events and identical retries are ignored. Reusing the same sequence with different data is rejected. Sending the same value again with a newer sequence advances the cursor without demanding another review. The server does not poll external systems. Without an event sender, only the configured age policy and local Git checks operate.
+
+Management clients send `op` equal to `confirm` (also restores archived records) or `archive`, plus `repo`, `id`, `revision` and `confirm: true`. Replacement uses `update` with the full edited fact. See [the HTTP scenarios](test_service.py).

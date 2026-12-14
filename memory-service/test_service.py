@@ -57,6 +57,68 @@ class TestMemory(unittest.TestCase):
         with self.assertRaises(HTTPError):
             self.send("other", **self.note)
 
+    def test_change_review_replace_archive(self):
+        self.users["author"]["observe"] = ["issue", "test", "code", "build"]
+        key = self.send("author", **self.note)
+        event = dict(op="observe", source="issues", kind="issue", reference="TEST-1",
+                     value="Closed", product="calls", version="21", sequence=10)
+        with self.assertRaises(HTTPError):
+            self.send(**event)
+        self.send("author", **dict(event, reference="TEST-2"))
+        self.assertEqual(len(self.send()), 1)
+        self.send("author", **event)
+        self.assertEqual(self.send(), [])
+        self.assertEqual(self.send(op="list", manage=True), [])
+        pending = self.send("author", op="list", manage=True)[0]
+        self.assertEqual(pending["reasons"], ["issue"])
+        with self.assertRaises(HTTPError):
+            self.send("author", op="confirm", confirm=True, **key)
+        current = self.send("author", op="confirm", confirm=True, id=key["id"], revision=pending["revision"])
+        for seq in [9, 10, 11]:
+            self.send("author", **dict(event, sequence=seq))
+        self.assertEqual(len(self.send()), 1)
+        for kind in ("test", "code", "build"):
+            self.send("author", **dict(event, kind=kind, reference="TEST-1" if kind == "test" else "",
+                                      value="a"*40 if kind == "code" else "new"))
+        pending = self.send("author", op="list", manage=True)[0]
+        self.assertEqual(pending["reasons"], ["build", "code", "test"])
+        current = self.send("author", **dict(self.note, op="update", id=key["id"], text="Replacement",
+                                             revision=pending["revision"]))
+        self.assertNotIn("previous", self.send()[0]["history"][-1])
+        self.assertEqual(self.send("author", op="list", manage=True)[0]["history"][-1]["previous"]["text"], self.note["text"])
+        archived = self.send("author", op="archive", confirm=True, **current)
+        self.assertEqual(self.send(), [])
+        self.assertEqual(self.send("author", op="list", manage=True)[0]["status"], "archived")
+        self.send("author", op="confirm", confirm=True, **archived)
+        self.assertEqual(self.send()[0]["text"], "Replacement")
+
+    def test_event_account_cannot_read_or_publish(self):
+        self.users["other"].update(observe=["code"], observe_only=True)
+        self.send("author", **dict(self.note, sha="1234567"))
+        event = dict(op="observe", source="issues", kind="code", value="1234567"+"a"*33,
+                     product="calls", version="21", sequence=1)
+        self.send("other", **event)
+        self.assertEqual(len(self.send()), 1)
+        for body in ({}, self.note, dict(event, version="20"), dict(event, value="b"*40)):
+            with self.assertRaises(HTTPError):
+                self.send("other", **body)
+        self.send("other", **dict(event, value="b"*40, sequence=2))
+        self.assertEqual(self.send(), [])
+
+    def test_optional_review_never_deletes(self):
+        import datetime
+        from unittest.mock import patch
+        class Earlier(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2020, 1, 1, tzinfo=tz)
+        with patch("server.datetime.datetime", Earlier):
+            self.send("author", **self.note)
+        self.assertEqual(len(self.send()), 1)
+        self.policy["review_days"] = 28
+        self.assertEqual(self.send(), [])
+        self.assertEqual(self.send("author", op="list", manage=True)[0]["reasons"], ["age"])
+
     def test_lifecycle(self):
         key = self.send("author", **self.note)
         self.send(op="mute", muted=True, id=key["id"])

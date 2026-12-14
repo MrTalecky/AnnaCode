@@ -79,7 +79,86 @@ fn configured(state: &AppState, project: &Path) -> Result<Option<(Config, String
     Ok(Some((config, repo)))
 }
 
-async fn exchange(state: &AppState, project: &Path, mut body: Value) -> Result<Value, String> {
+// A local checkout mismatch applies to this client only. Never invalidate another
+// user's facts merely because a developer changed their private branch.
+fn clean_head(path: &Path) -> Option<String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .current_dir(path)
+            .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+    };
+    let head = git(&["rev-parse", "--verify", "HEAD"])?;
+    if !git(&[
+        "status",
+        "--porcelain",
+        "--untracked-files=no",
+        "--ignore-submodules=none",
+    ])?
+    .stdout
+    .is_empty()
+    {
+        return None;
+    }
+    Some(
+        String::from_utf8(head.stdout)
+            .ok()?
+            .trim()
+            .to_ascii_lowercase(),
+    )
+}
+
+fn check_revisions(
+    data: &mut Value,
+    paths: &HashMap<PathBuf, String>,
+    active: &Path,
+    current: &str,
+) {
+    let mut heads = HashMap::new();
+    if let Some(facts) = data["facts"].as_array_mut() {
+        for fact in facts {
+            let Some(sha) = fact["sha"].as_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if fact["status"] == "archived" {
+                continue;
+            }
+            let repo = fact["repo"].as_str().unwrap_or("");
+            let head = heads.entry(repo.to_owned()).or_insert_with(|| {
+                if repo == current {
+                    return clean_head(active);
+                }
+                let mut matches = paths.iter().filter(|(_, r)| r.as_str() == repo);
+                let path = matches.next()?.0;
+                if matches.next().is_some() {
+                    return None;
+                }
+                clean_head(path)
+            });
+            if !head
+                .as_ref()
+                .is_some_and(|h| h.starts_with(&sha.to_ascii_lowercase()))
+            {
+                fact["status"] = json!("review");
+                fact["localMismatch"] = json!(true);
+            }
+        }
+    }
+}
+
+async fn exchange(state: &AppState, project: &Path, body: Value) -> Result<Value, String> {
+    exchange_at(state, project, project.to_owned(), body).await
+}
+
+async fn exchange_at(
+    state: &AppState,
+    project: &Path,
+    active: PathBuf,
+    mut body: Value,
+) -> Result<Value, String> {
     let Some((config, repo)) = configured(state, project)? else {
         return Ok(Value::Null);
     };
@@ -107,7 +186,19 @@ async fn exchange(state: &AppState, project: &Path, mut body: Value) -> Result<V
         }
         data.extend_from_slice(&bytes);
     }
-    serde_json::from_slice(&data).map_err(|_| err.into())
+    let mut response: Value = serde_json::from_slice(&data).map_err(|_| err)?;
+    if response["facts"].is_array() {
+        return tauri::async_runtime::spawn_blocking(move || {
+            if body["manage"] == true {
+                response["localHead"] = json!(clean_head(&active));
+            }
+            check_revisions(&mut response, &config.projects, &active, &repo);
+            response
+        })
+        .await
+        .map_err(|_| err.into());
+    }
+    Ok(response)
 }
 
 #[tauri::command]
@@ -150,7 +241,8 @@ fn ranked(data: &Value, query: &str) -> String {
     .collect();
     let mut hits = vec![];
     for fact in data["facts"].as_array().into_iter().flatten() {
-        if fact["muted"] != false
+        if fact["status"].as_str().is_some_and(|s| s != "current")
+            || fact["muted"] != false
             || fact["product"] != data["product"]
             || fact["version"] != data["version"]
         {
@@ -212,7 +304,16 @@ pub async fn lookup(state: &AppState, session: &str, project: &Path, query: &str
     if !valid() {
         return String::new();
     }
-    match exchange(state, project, json!({"op":"list"})).await {
+    let active = state
+        .store
+        .lock()
+        .unwrap()
+        .sessions
+        .get(session)
+        .and_then(|s| s.working_path())
+        .unwrap_or(project)
+        .to_owned();
+    match exchange_at(state, project, active, json!({"op":"list"})).await {
         Ok(data) if !data.is_null() && valid() => ranked(&data, query),
         _ if query.trim_start().starts_with("/recall") => {
             "\nShared memory unavailable or not configured. Report this, do not invent results."
@@ -228,6 +329,47 @@ mod tests {
     use sha2::{Digest, Sha256};
     use std::io::{BufRead, BufReader};
     use std::process::{Child, Command};
+
+    #[test]
+    fn pinned_memory_requires_matching_clean_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .current_dir(path)
+                    .args([
+                        "-c",
+                        "user.name=Tester",
+                        "-c",
+                        "user.email=test@example.test",
+                        "-c",
+                        "commit.gpgsign=false"
+                    ])
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            )
+        };
+        git(&["init", "-q"]);
+        std::fs::write(path.join("note"), "one").unwrap();
+        git(&["add", "note"]);
+        git(&["commit", "-qm", "first"]);
+        let sha = clean_head(path).unwrap();
+        let paths = HashMap::from([(path.to_owned(), "source".to_string())]);
+        let lookup = || {
+            let mut data = json!({"product":"p","version":"1","facts":[{"repo":"source","sha":sha,"muted":false,"product":"p","version":"1","topic":"marker"}]});
+            check_revisions(&mut data, &paths, path, "other");
+            ranked(&data, "marker")
+        };
+        assert!(lookup().contains("marker"));
+        std::fs::write(path.join("note"), "two").unwrap();
+        assert!(lookup().is_empty());
+        git(&["commit", "-qam", "second"]);
+        assert!(lookup().is_empty());
+    }
 
     struct Service(Child);
     impl Drop for Service {

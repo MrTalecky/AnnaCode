@@ -1210,11 +1210,13 @@ try {
           const base = window.__TAURI_INTERNALS__.invoke;
           const local = {enabled:true,entries:[],entry_limit:40,proposals:[{id:'one',revision:1,base:null,kind:'decision',
             topic:'Release channel',text:'Use beta',chat_id:'a'.repeat(32)}]};
-          const shared = {user:'Alice',product:'Example',version:'21',repo:'web',sources:['issues'],publish:['personal/Alice','team/QA'],facts:[]};
+          const shared = {localHead:'f'.repeat(40),user:'Alice',product:'Example',version:'21',repo:'web',sources:['issues'],publish:['personal/Alice','team/QA'],facts:[]};
           window.__TAURI_INTERNALS__.invoke=async(command,args)=>{
             if (command==='shared_memory') {
               const action=args.action;
-              if(action.op==='create') shared.facts=[{...action,id:'note',revision:1,history:[],author:'Alice',repo:'web'}];
+              if(action.op==='create') shared.facts=[{...action,id:'note',revision:1,status:'review',reasons:['issue'],history:[],author:'Alice',repo:'web'}];
+              if(action.op==='archive') shared.facts[0].status='archived';
+              if(action.op==='confirm') shared.facts[0].status='current';
               if(action.op==='revoke') shared.facts=[];
               if(action.op==='mute') shared.facts[0].muted=action.muted;
               return shared;
@@ -1238,11 +1240,21 @@ try {
         await dialog.getByText('Use canary',{exact:true}).waitFor();
         await dialog.getByLabel('Prepare a copy for publication').selectOption('one');
         await dialog.getByRole('combobox',{name:'Audience'}).selectOption('team/QA');
+        await press('Use clean HEAD · ffffffff');
+        assert.equal(await dialog.getByLabel('Commit SHA').inputValue(), 'f'.repeat(40));
         await dialog.getByLabel('Folder',{exact:true}).fill('Delivery');
         await dialog.getByLabel('Source document, issue or run').fill('TEST-1');
         await press('Publish fact');
         await dialog.getByLabel(/Share these fields/).check();
         await press('Publish fact');
+        await dialog.getByText('Issue changed').waitFor();
+        await press('Verify');
+        await press('I verified the source');
+        await press('Archive');
+        await press('Confirm archive');
+        await dialog.getByText('Archived · Excluded from chat').waitFor();
+        await press('Restore');
+        await press('I verified the source');
         await press('Hide from chat');
         await press('Use in chat');
         await press('Revoke');
