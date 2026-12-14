@@ -1,3 +1,4 @@
+import { rejectedDestination } from './activity-trace';
 import {DesignCard,DesignHome,Studio,initDesign,designBrief,designTranscript} from './components/design-studio';
 import { listProjectAttachments } from './desktop';
 import { budgetPrompt, readBudget } from './budget';
@@ -1690,6 +1691,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const auditId = codeAuditId(input.id);
     const priorAuditTasks = pendingAuditTasks(chat.entries);
     const tools = new Map<string, string>();
+    // Keep the draft until the receipt arrives. The activity trace truncates long inputs.
+    const pendingDrafts = new Map<string, string>();
     const turnArtifacts = new Set<string>();
     let waitingTimer: number | undefined;
     function receive(event: AgentEvent) {
@@ -1893,6 +1896,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         case 'tool_started': {
           const entryId = id();
           tools.set(event.id, entryId);
+          if (event.name === 'mcp_call') {
+            try {
+              const text = JSON.parse(event.input)?.arguments?.text;
+              if (typeof text === 'string') pendingDrafts.set(entryId, text);
+            } catch { /* No recoverable text in this call. */ }
+          }
           updateLive(chatId, { status: 'Running tool' });
           const at = elapsed();
           const usesBrowser = event.name === 'inspect_preview';
@@ -1910,10 +1919,13 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         case 'tool_finished': {
           const entryId = tools.get(event.id);
           if (entryId) {
+            const rejectedDraft = event.status === 'failed' && rejectedDestination(event.result)
+              ? pendingDrafts.get(entryId) : undefined;
+            pendingDrafts.delete(entryId);
             if (trace.steps.some(step => step.kind === 'tool' && step.id === entryId && step.browserAt !== undefined))
               updateLive(chatId, { status: 'Running tool' });
             updateTrace(trace.steps.map(step => step.kind === 'tool' && step.id === entryId
-              ? { ...step, result: traceText(event.result), commandOutput: event.status === 'succeeded' || /^Tool error: exit status: -?\d+\n/u.test(event.result) ? undefined : step.commandOutput, status: event.status, finishedAt: elapsed() } : step));
+              ? { ...step, rejectedDraft, result: traceText(event.result), commandOutput: event.status === 'succeeded' || /^Tool error: exit status: -?\d+\n/u.test(event.result) ? undefined : step.commandOutput, status: event.status, finishedAt: elapsed() } : step));
           }
           if (event.name === 'replace_text') void refreshDiff(chatId);
           break;

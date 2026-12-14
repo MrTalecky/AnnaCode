@@ -30,7 +30,7 @@ export function writingPreferenceCommand(text: string) {
   if (!match) return;
   const preference = match[2].trim();
   if (preference.length > writingPreferenceLimit
-    || /[«»"“”`!?;]|\.\s+|(?:^|\s)(?:на этот раз|разово|однократно|сегодня|сейчас|затем|отправь|создай|сохрани)(?:\s|$)|только\s+(?:в\s+)?эт(?:от|ом|ой)|\b(?:this (?:work |personal )?(?:email|message) only|just once|one[- ]off|this time|this draft|this email|only for this|today|then|send|publish)\b/iu.test(preference)) return;
+    || /[«»"“”`!?;]|\.\s+|(?:^|\s)(?:на этот раз|в этот раз|разово|однократно|сегодня|сейчас|не запоминай|затем|отправь|создай|сохрани)(?=$|[\s,.:])|только\s+(?:(?:в|для|на)\s+)?эт(?:от|ом|ой|ого)|\b(?:this (?:work |personal )?(?:email|message) only|just once|just for this|for this draft only|do not remember|one[- ]off|this time|this draft|this email|only for this|today|then|send|publish)\b/iu.test(preference)) return;
   const scope = uniqueScope(preference);
   if (!scope) return;
   const russian = match[1].toLowerCase() === 'запомни';

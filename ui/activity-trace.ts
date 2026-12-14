@@ -16,6 +16,7 @@ export type ToolActivity = {
   finishedAt?: number;
   browserAt?: number;
   fileAction?: FileAction;
+  rejectedDraft?: string;
 };
 
 type ReasoningActivity = { id: string; kind: 'reasoning'; at: number; text: string };
@@ -169,6 +170,16 @@ export function fileAction(name: string, input: string): FileAction | undefined 
     ? lineBreaks(args.after) - lineBreaks(args.before) : undefined;
   return { verb: 'Edit', path, lineDelta, lines: typeof args.before === 'string' && typeof args.after === 'string'
     ? replacementLines(args.before, args.after) : undefined };
+}
+
+export function rejectedDestination(result: string) {
+  if (!result.startsWith('Tool error: Remote version conflict. The connector rejected the write.')) return;
+  const path = result.split('\n')[1];
+  if (!path?.startsWith('Destination: ')) return;
+  try {
+    const value = JSON.parse(path.slice('Destination: '.length));
+    if (typeof value === 'string') return value;
+  } catch { /* Older traces have no destination. */ }
 }
 
 const displayLimit = 12_000;

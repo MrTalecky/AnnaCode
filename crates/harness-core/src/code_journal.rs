@@ -1,4 +1,7 @@
-use std::{io::ErrorKind, path::{Path, PathBuf}};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +22,40 @@ struct Snapshot {
     task: String,
     original_request: String,
     progress: Option<String>,
+    #[serde(default)]
+    head: Option<String>,
+    #[serde(default)]
+    start_head: Option<String>,
+    #[serde(default)]
+    last_command: Option<CommandRecord>,
+    #[serde(default)]
+    finished: bool,
+    #[serde(default)]
+    pending_check: bool,
     checks: Vec<(Check, u64, String)>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct CommandRecord {
+    environment: String,
+    command_hash: String,
+    head: Option<String>,
+    version: Option<String>,
+    outcome: String,
+}
+
+pub(crate) fn head(root: &Path) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 pub(crate) struct Journal {
@@ -31,9 +67,17 @@ pub(crate) struct Journal {
 fn read(path: &Path) -> Option<Snapshot> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > MAX_BYTES { return None; }
-    serde_json::from_slice::<Snapshot>(&bytes).ok().filter(|snapshot| snapshot.version == VERSION)
+    std::fs::File::open(path)
+        .ok()?
+        .take((MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_BYTES {
+        return None;
+    }
+    serde_json::from_slice::<Snapshot>(&bytes)
+        .ok()
+        .filter(|snapshot| snapshot.version == VERSION)
 }
 
 // A branch can advance during a task. Detached checkouts have only a commit identity.
@@ -42,9 +86,14 @@ fn git_ref(workspace: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let run = |args: &[&str]| {
-        std::process::Command::new("git").current_dir(workspace)
-            .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_COMMON_DIR")
-            .args(args).output().map_err(|error| error.to_string())
+        std::process::Command::new("git")
+            .current_dir(workspace)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .args(args)
+            .output()
+            .map_err(|error| error.to_string())
     };
     let mut result = run(&["symbolic-ref", "--quiet", "HEAD"])?;
     if result.status.code() == Some(1) {
@@ -53,28 +102,157 @@ fn git_ref(workspace: &Path) -> Result<Option<String>, String> {
     if !result.status.success() {
         return Err("Cannot verify the Git branch for Code recovery.".into());
     }
-    Ok(Some(String::from_utf8(result.stdout).map_err(|e| e.to_string())?.trim().to_owned()))
+    Ok(Some(
+        String::from_utf8(result.stdout)
+            .map_err(|e| e.to_string())?
+            .trim()
+            .to_owned(),
+    ))
 }
 
 pub fn status_request(prompt: &str) -> bool {
-    let normalized = prompt.to_lowercase().split(|c: char| c.is_whitespace() || ".,!?".contains(c))
-        .filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
-    matches!(normalized.as_str(), "что у тебя случилось ты закончил" | "ты закончил" | "закончил"
-        | "ты закончил работу" | "как дела с задачей" | "какой статус" | "статус задачи"
-        | "are you done" | "are you finished" | "task status" | "what happened are you done")
+    let normalized = prompt
+        .to_lowercase()
+        .split(|c: char| c.is_whitespace() || ".,!?".contains(c))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        normalized.as_str(),
+        "что у тебя случилось ты закончил"
+            | "ты закончил"
+            | "закончил"
+            | "ты закончил работу"
+            | "как дела с задачей"
+            | "какой статус"
+            | "статус задачи"
+            | "ну как дела"
+            | "ну как"
+            | "как дела"
+            | "как там дела"
+            | "что по статусу"
+            | "что с задачей"
+            | "как продвигается"
+            | "какой прогресс"
+            | "как успехи"
+            | "что с прогрессом"
+            | "что там"
+            | "status"
+            | "how is it going"
+            | "how's it going"
+            | "any updates"
+            | "progress"
+            | "are you done"
+            | "are you finished"
+            | "task status"
+            | "what happened are you done"
+    )
 }
 
-pub(crate) fn status(path: &Path, workspace: &Path, provider: &str) -> Option<crate::task_progress::OpenStep> {
-    let snapshot = read(path)?;
-    if snapshot.workspace != workspace || snapshot.provider != provider || git_ref(workspace).ok()? != snapshot.git_ref {
-        return None;
+pub(crate) async fn status(
+    path: &Path,
+    checkout: &crate::Workspace,
+    provider: &str,
+    russian: bool,
+    running: bool,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Option<(String, bool)> {
+    let workspace = checkout.path();
+    let saved = read(path)?;
+    if saved.workspace != workspace
+        || saved.provider != provider
+        || git_ref(workspace).ok()? != saved.git_ref
+    {
+        return Some((if russian {"Журнал относится к другой рабочей копии, ветке или модели. Вернитесь к исходной задаче."} else {"Different checkout, branch or model. Return to the original task."}.into(),true));
     }
-    crate::task_progress::open_step(snapshot.progress.as_deref()?)
+    let current = head(workspace);
+    let mut stale = current != saved.head;
+    if let Some(record) = saved
+        .last_command
+        .as_ref()
+        .filter(|c| c.outcome == "check passed")
+    {
+        stale |=
+            record.version.is_none() || record.version != checkout.review_version(cancel).await;
+    }
+    let mut text = if stale {
+        if russian {
+            "Ревизия изменилась или файлы не совпадают со снимком. Нужна повторная проверка."
+        } else {
+            "Revision changed or snapshot unavailable or out of date. Recheck before delivery."
+        }
+        .to_string()
+    } else if let Some(step) = saved
+        .progress
+        .as_deref()
+        .and_then(crate::task_progress::open_step)
+    {
+        step.notice(russian)
+    } else if saved.finished {
+        if russian {
+            "Ответ выдан. Это не подтверждает текущую версию файлов."
+        } else {
+            "Response delivered. This does not verify the current files."
+        }
+        .into()
+    } else {
+        if russian {
+            "Завершение задачи не подтверждено."
+        } else {
+            "Task completion is unconfirmed."
+        }
+        .into()
+    };
+    if let Some(branch) = saved
+        .git_ref
+        .as_deref()
+        .and_then(|b| b.strip_prefix("refs/heads/"))
+    {
+        text.push_str(&format!(" {branch} ·"));
+    }
+    if let Some(sha) = current {
+        text.push_str(&format!(" HEAD {sha}."));
+    }
+    if let Some(edit) = saved.last_edit {
+        text.push_str(&format!(" {edit}."));
+    }
+    if let Some(c) = saved.last_command {
+        let label = if russian {
+            "Последняя попытка"
+        } else {
+            "Last attempt"
+        };
+        text.push_str(&format!(
+            " {label} · {} · {} · {}.",
+            c.environment,
+            c.outcome,
+            c.head.as_deref().unwrap_or("—")
+        ));
+    }
+    if saved.pending_check {
+        text.push_str(if russian {
+            " Нужна проверка."
+        } else {
+            " Verification pending."
+        });
+    }
+    let paused = !saved.finished || stale;
+    if paused && !running {
+        text.push_str(if russian {
+            " Для продолжения введите /resume."
+        } else {
+            " Use /resume to continue."
+        });
+    }
+    Some((text, paused))
 }
 
 pub fn can_resume(path: &Path, workspace: &Path, provider: &str) -> bool {
-    read(path).is_some_and(|snapshot| snapshot.workspace == workspace && snapshot.provider == provider
-        && git_ref(workspace).is_ok_and(|current| current == snapshot.git_ref))
+    read(path).is_some_and(|snapshot| {
+        snapshot.workspace == workspace
+            && snapshot.provider == provider
+            && git_ref(workspace).is_ok_and(|current| current == snapshot.git_ref)
+    })
 }
 
 pub fn clear(path: &Path) -> Result<(), String> {
@@ -86,18 +264,37 @@ pub fn clear(path: &Path) -> Result<(), String> {
 }
 
 impl Journal {
-    pub fn open(path: PathBuf, workspace: &Path, provider: String, task: &str, request: &str, resume: bool) -> Result<Self, String> {
+    pub fn open(
+        path: PathBuf,
+        workspace: &Path,
+        provider: String,
+        task: &str,
+        request: &str,
+        resume: bool,
+    ) -> Result<Self, String> {
         let current = git_ref(workspace)?;
         if resume && path.try_exists().map_err(|e| e.to_string())? {
             let snapshot = read(&path).ok_or("Cannot read saved Code progress. Inspect the workspace before starting a new task.")?;
             if snapshot.workspace != workspace || snapshot.provider != provider {
-                return Err("Resume in the original workspace with the original model and connection.".into());
+                return Err(
+                    "Resume in the original workspace with the original model and connection."
+                        .into(),
+                );
             }
             if snapshot.git_ref != current {
-                return Err(format!("Saved Code progress belongs to {}. Check the original checkout before continuing.",
-                    snapshot.git_ref.as_deref().unwrap_or("a workspace without a recorded Git branch")));
+                return Err(format!(
+                    "Saved Code progress belongs to {}. Check the original checkout before continuing.",
+                    snapshot
+                        .git_ref
+                        .as_deref()
+                        .unwrap_or("a workspace without a recorded Git branch")
+                ));
             }
-            return Ok(Self { path, snapshot, resumed: true });
+            return Ok(Self {
+                path,
+                snapshot,
+                resumed: true,
+            });
         }
         // Replace the previous task atomically before the first provider call.
         // A crash before any tool result still needs a branch-bound request.
@@ -105,8 +302,20 @@ impl Journal {
         let journal = Self {
             path,
             snapshot: Snapshot {
-                version: VERSION, workspace: workspace.into(), provider, task: task.into(),
-                git_ref: current, last_edit: None, original_request, progress: None, checks: Vec::new(),
+                version: VERSION,
+                workspace: workspace.into(),
+                provider,
+                task: task.into(),
+                start_head: head(workspace),
+                head: head(workspace),
+                last_command: None,
+                finished: false,
+                pending_check: false,
+                git_ref: current,
+                last_edit: None,
+                original_request,
+                progress: None,
+                checks: Vec::new(),
             },
             resumed: false,
         };
@@ -114,20 +323,66 @@ impl Journal {
         Ok(journal)
     }
 
-    pub fn progress(&self) -> Option<&str> { self.snapshot.progress.as_deref() }
-
-    pub fn last_edit(&self) -> Option<&str> { self.snapshot.last_edit.as_deref() }
-
-    pub fn request(&self) -> &str { &self.snapshot.original_request }
-
-    pub fn resumed(&self) -> bool { self.resumed }
-
-    pub fn has_unfinished_progress(&self) -> bool {
-        self.resumed && self.snapshot.progress.as_deref()
-            .and_then(|progress| serde_json::from_str::<serde_json::Value>(progress).ok())
-            .is_some_and(|progress| progress["first_unfinished"].is_u64())
+    pub fn progress(&self) -> Option<&str> {
+        self.snapshot.progress.as_deref()
     }
 
+    pub fn last_edit(&self) -> Option<&str> {
+        self.snapshot.last_edit.as_deref()
+    }
+
+    pub async fn current_status(
+        &self,
+        workspace: &crate::Workspace,
+        russian: bool,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Option<String> {
+        status(
+            &self.path,
+            workspace,
+            &self.snapshot.provider,
+            russian,
+            true,
+            cancel,
+        )
+        .await
+        .map(|s| s.0)
+    }
+
+    pub fn baseline(&self) -> Option<String> {
+        self.snapshot.start_head.clone()
+    }
+
+    pub fn live_context(&self) -> String {
+        let current = head(&self.snapshot.workspace);
+        serde_json::json!({
+            "head":current,
+            "saved_head":self.snapshot.head,
+            "branch":self.snapshot.git_ref,
+            "pending_check":self.snapshot.pending_check,
+            "last_edit":self.snapshot.last_edit,
+            "historical_command":self.snapshot.last_command,
+            "first_open_step":self.progress().and_then(crate::task_progress::open_step).map(|s|s.title),
+        }).to_string()
+    }
+
+    pub fn request(&self) -> &str {
+        &self.snapshot.original_request
+    }
+
+    pub fn resumed(&self) -> bool {
+        self.resumed
+    }
+
+    pub fn has_unfinished_progress(&self) -> bool {
+        self.resumed
+            && self
+                .snapshot
+                .progress
+                .as_deref()
+                .and_then(|progress| serde_json::from_str::<serde_json::Value>(progress).ok())
+                .is_some_and(|progress| progress["first_unfinished"].is_u64())
+    }
 
     pub fn restore_checks(&mut self, input: &str) -> CheckResults {
         CheckResults::restore(input, std::mem::take(&mut self.snapshot.checks))
@@ -135,9 +390,14 @@ impl Journal {
 
     pub fn handoff(&self) -> Option<String> {
         self.resumed.then(|| {
+            let current=head(&self.snapshot.workspace);
             serde_json::json!({
                 "last_confirmed_edit": self.snapshot.last_edit,
                 "task_id": self.snapshot.task,
+                "current_head":current,"saved_head":self.snapshot.head,
+                "revision_changed":current!=self.snapshot.head,
+                "pending_check":self.snapshot.pending_check,
+                "historical_command_only":self.snapshot.last_command,
                 "original_request": self.snapshot.original_request,
                 "progress": self.snapshot.progress.as_deref().and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok()),
                 "recorded_checks": self.snapshot.checks.iter().map(|(check, _, output)| serde_json::json!({
@@ -148,7 +408,27 @@ impl Journal {
         })
     }
 
+    pub fn command(&mut self, call: &crate::ToolCall, version: Option<String>, outcome: &str) {
+        use sha2::{Digest, Sha256};
+        self.snapshot.last_command = Some(CommandRecord {
+            environment: crate::code_completion::environment(call).into(),
+            command_hash: format!("{:x}", Sha256::digest(call.arguments.as_bytes())),
+            version,
+            head: head(&self.snapshot.workspace),
+            outcome: outcome.into(),
+        });
+        self.snapshot.pending_check = true;
+    }
+
+    pub fn finish(&mut self, pending: bool) -> Result<(), String> {
+        self.snapshot.finished = !pending;
+        self.snapshot.pending_check = pending;
+        self.snapshot.head = head(&self.snapshot.workspace);
+        self.persist()
+    }
+
     pub fn record_edit(&mut self, path: &str, checks: &CheckResults) -> Result<(), String> {
+        self.snapshot.pending_check = true;
         self.snapshot.last_edit = Some(path.chars().take(1024).collect());
         self.save(None, checks)
     }
@@ -157,13 +437,18 @@ impl Journal {
         if let Some(progress) = progress {
             self.snapshot.progress = Some(progress.to_owned());
         }
+        self.snapshot.head = head(&self.snapshot.workspace);
+        self.snapshot.finished = false;
         self.snapshot.checks = checks.snapshot();
         self.persist()
     }
 
     fn persist(&self) -> Result<(), String> {
         let write = || -> Result<(), Box<dyn std::error::Error>> {
-            let directory = self.path.parent().ok_or("Code task journal has no storage directory.")?;
+            let directory = self
+                .path
+                .parent()
+                .ok_or("Code task journal has no storage directory.")?;
             std::fs::create_dir_all(directory)?;
             let mut file = tempfile::NamedTempFile::new_in(directory)?;
             serde_json::to_writer(&mut file, &self.snapshot)?;
@@ -189,7 +474,16 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let path = root.join("task.json");
-        let open = |resume| Journal::open(path.clone(), root, "model".into(), "turn", "check files", resume);
+        let open = |resume| {
+            Journal::open(
+                path.clone(),
+                root,
+                "model".into(),
+                "turn",
+                "check files",
+                resume,
+            )
+        };
         drop(open(false).unwrap());
         let mut restored = open(true).unwrap();
         let data: serde_json::Value = serde_json::from_str(&restored.handoff().unwrap()).unwrap();
@@ -198,7 +492,11 @@ mod tests {
         assert!(data["recorded_checks"].as_array().unwrap().is_empty());
         let checks = CheckResults::default();
         restored.record_edit("actual.rs", &checks).unwrap();
-        assert!(restored.save(Some(&"x".repeat(MAX_BYTES)), &checks).is_err());
+        assert!(
+            restored
+                .save(Some(&"x".repeat(MAX_BYTES)), &checks)
+                .is_err()
+        );
         assert!(open(true).unwrap().handoff().unwrap().contains("actual.rs"));
     }
 
@@ -206,17 +504,35 @@ mod tests {
     fn code_journal_keeps_edit_and_refuses_a_different_branch() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let git = |args: &[&str]| assert!(std::process::Command::new("git")
-            .current_dir(root).args(args).status().unwrap().success());
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(root)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            )
+        };
         git(&["init", "-q", "-b", "first"]);
         let path = root.join("task.json");
-        let open = |resume| Journal::open(path.clone(), root, "model".into(), "turn", "edit", resume);
-        open(false).unwrap().record_edit("example.rs", &CheckResults::default()).unwrap();
+        let open =
+            |resume| Journal::open(path.clone(), root, "model".into(), "turn", "edit", resume);
+        open(false)
+            .unwrap()
+            .record_edit("example.rs", &CheckResults::default())
+            .unwrap();
         git(&["symbolic-ref", "HEAD", "refs/heads/second"]);
         assert!(!can_resume(&path, root, "model"));
         assert!(open(true).is_err());
         git(&["symbolic-ref", "HEAD", "refs/heads/first"]);
-        assert!(open(true).unwrap().handoff().unwrap().contains("example.rs"));
+        assert!(
+            open(true)
+                .unwrap()
+                .handoff()
+                .unwrap()
+                .contains("example.rs")
+        );
         std::fs::write(&path, "{").unwrap();
         assert!(open(true).is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), "{");

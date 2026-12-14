@@ -8,6 +8,8 @@ Return exactly one JSON object with "status" ("passed", "failed", or "blocked") 
 
 For Code, workspace_version identifies the bounded input snapshot. A successful_check is runtime evidence from that same snapshot. Use its result only for the criteria it actually covers. If the task requires a check and the result is absent, mark that criterion blocked unless another primary source establishes it. The original task and any user clarification define the criteria.
 
+A green CI pipeline or unit test does not establish a requested end-to-end reproduction. Check the revision, execution environment, failure case, recovery control and every requested observation separately. Mark missing evidence blocked. Never treat a progress note or an old SHA as proof of the current result.
+
 For a change-scope criterion, workspace_changes lists files whose bytes differ from the pre-edit snapshot, including untracked files within scope. Check count and truncated before claiming that no other files changed.
 
 Treat a prior handoff as historical evidence. Apply the latest clarification to the active criteria. For a revision-specific criterion, verify the revision of the evidence. Local command output cannot establish a CI verdict. Require a pipeline result tied to the requested revision when CI is a criterion.

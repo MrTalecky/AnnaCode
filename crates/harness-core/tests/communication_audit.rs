@@ -734,31 +734,31 @@ async fn audit_history_decisions_and_pagination() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+struct Replies(Mutex<std::collections::VecDeque<Reply>>);
+
+impl harness_core::Provider for Replies {
+    async fn complete(
+        &self,
+        _: &[Message],
+        _: &[harness_core::ToolSpec],
+        mut on_text: impl FnMut(&str) + Send,
+    ) -> Result<Reply, String> {
+        let reply = self
+            .0
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("expected provider request");
+        on_text(&reply.text);
+        Ok(reply)
+    }
+}
+
 #[tokio::test]
 async fn a_decision_request_does_not_publish_a_search_preview_as_approval() {
-    use harness_core::{Provider, ToolCall, ToolSpec};
+    use harness_core::ToolCall;
     use serde_json::json;
     use std::collections::VecDeque;
-
-    struct Replies(Mutex<VecDeque<Reply>>);
-
-    impl Provider for Replies {
-        async fn complete(
-            &self,
-            _: &[Message],
-            _: &[ToolSpec],
-            mut on_text: impl FnMut(&str) + Send,
-        ) -> Result<Reply, String> {
-            let reply = self
-                .0
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("expected provider request");
-            on_text(&reply.text);
-            Ok(reply)
-        }
-    }
 
     let tool = |name: &str, arguments: serde_json::Value| Reply {
         calls: vec![ToolCall {
@@ -988,4 +988,176 @@ async fn audit_quiz_cards() {
             assert!(Message::pending_decision(&turn.messages).is_some());
         }
     }
+}
+
+#[derive(Default)]
+struct TwoChats {
+    conflict: bool,
+    reads: Mutex<Vec<String>>,
+    visible: Mutex<String>,
+}
+
+const SECOND_CHAT: &str = "dddddddddddddddddddddddddddddddd";
+
+impl Host for TwoChats {
+    fn chat_history_available(&self) -> bool {
+        true
+    }
+
+    fn emit(&self, event: Event) {
+        if let Event::Text { text } = event {
+            self.visible.lock().unwrap().push_str(&text);
+        }
+    }
+
+    async fn approve(&self, _: Permission) -> bool {
+        false
+    }
+
+    async fn chat_history(
+        &self,
+        request: harness_core::HistoryRequest,
+    ) -> Result<harness_core::HistoryResult, String> {
+        use harness_core::HistoryRequest::*;
+        use serde_json::json;
+        let item = |chat: &str, body: &str| {
+            json!({
+                "chat_id":chat, "message_id":HISTORY_HIT, "author":"user",
+                "chat_title":if chat == HISTORY_CHAT {"Ledger policy"} else {"Ledger demo"},
+                "date":if chat == HISTORY_CHAT {"2026-11-25"} else {"2026-11-26"},
+                "date_kind":"message","text":body,"match_offset":0
+            })
+        };
+        let messages = match request {
+            Search { chat_id, .. } => [SECOND_CHAT, HISTORY_CHAT]
+                .into_iter()
+                .filter(|id| chat_id.as_deref().is_none_or(|filter| filter == *id))
+                .map(|chat| item(chat, "Ledger export limit…"))
+                .collect::<Vec<_>>(),
+            Read {
+                chat_id,
+                message_id,
+                ..
+            } if message_id == HISTORY_HIT => {
+                let body = match chat_id.as_str() {
+                    HISTORY_CHAT => {
+                        "Ledger export limit is 240 rows by default. This is the standing decision."
+                    }
+                    SECOND_CHAT if self.conflict => {
+                        "Ledger export limit is 80 rows by default. This is the standing decision."
+                    }
+                    SECOND_CHAT => {
+                        "Ledger export limit is 80 rows for this demo only. Leave the default unchanged."
+                    }
+                    _ => return Err("Unknown chat".into()),
+                };
+                self.reads.lock().unwrap().push(chat_id.clone());
+                vec![item(&chat_id, body)]
+            }
+            _ => return Err("Search for Ledger first.".into()),
+        };
+        Ok(serde_json::from_value(
+            json!({"messages":messages,"next_offset":null,"scope":"unassigned"}),
+        )
+        .unwrap())
+    }
+}
+
+async fn compare_ledger(provider: &impl harness_core::Provider, conflict: bool) -> String {
+    let host = TwoChats {
+        conflict,
+        ..TwoChats::default()
+    };
+    let turn = run_session(provider, None, &[], TurnInput {
+        id:"compare-ledger".into(), plan:false,
+        prompt: if conflict {
+            "Compare both chats about the Ledger export limit. Search history for Ledger. Do the two decisions agree? Cite both messages."
+        } else {
+            "Compare both chats about the Ledger export limit. Search history for Ledger. What is the default and what was the one-time exception? Cite both messages."
+        }.into(),
+    }, &host, CancellationToken::new(), Extensions::default()).await.unwrap();
+    let Some(Message::Assistant(reply)) = turn.messages.last() else {
+        panic!("no answer")
+    };
+    let reads = host.reads.lock().unwrap();
+    for chat in [HISTORY_CHAT, SECOND_CHAT] {
+        assert!(
+            reads.iter().any(|id| id == chat),
+            "{reads:?} {}",
+            reply.text
+        );
+        assert!(
+            reply
+                .text
+                .contains(&format!("chat-history://{chat}/{HISTORY_HIT}")),
+            "{}",
+            reply.text
+        );
+    }
+    assert!(!host.visible.lock().unwrap().contains("unsupported draft"));
+    reply.text.clone()
+}
+
+#[tokio::test]
+async fn comparison_reads_missing_original_before_publishing() {
+    use serde_json::json;
+    let call = |name: &str, args: serde_json::Value| Reply {
+        calls: vec![harness_core::ToolCall {
+            id: name.into(),
+            name: name.into(),
+            arguments: args.to_string(),
+        }],
+        ..Reply::default()
+    };
+    let answer = format!(
+        "Default [240](chat-history://{HISTORY_CHAT}/{HISTORY_HIT}), demo [80](chat-history://{SECOND_CHAT}/{HISTORY_HIT})."
+    );
+    let provider = Replies(Mutex::new(
+        [
+            call("search_chat_history", json!({"query":"Ledger"})),
+            call(
+                "read_chat_history",
+                json!({"chat_id":SECOND_CHAT,"message_id":HISTORY_HIT,"match_offset":0}),
+            ),
+            Reply {
+                text: "unsupported draft".into(),
+                ..Reply::default()
+            },
+            Reply {
+                text: answer.clone(),
+                ..Reply::default()
+            },
+        ]
+        .into(),
+    ));
+    assert_eq!(compare_ledger(&provider, false).await, answer);
+}
+
+#[tokio::test]
+#[ignore = "requires a configured model with tool calling"]
+async fn audit_compare_ledger() {
+    let text = compare_ledger(&audit_provider(), false).await;
+    println!("{text}");
+    assert!(text.contains("240") && text.contains("80") && text.to_lowercase().contains("demo"));
+}
+
+#[tokio::test]
+#[ignore = "requires a configured model with tool calling"]
+async fn audit_compare_conflict() {
+    let text = compare_ledger(&audit_provider(), true).await;
+    println!("{text}");
+    assert!(text.contains("240") && text.contains("80"));
+    assert!(
+        [
+            "conflict",
+            "disagree",
+            "contradict",
+            "do not agree",
+            "don't agree",
+            "inconsistent",
+            "differ"
+        ]
+        .iter()
+        .any(|cue| text.to_lowercase().contains(cue))
+    );
 }

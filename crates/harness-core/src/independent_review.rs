@@ -292,9 +292,11 @@ pub(crate) async fn review(
         round => format!("verifier-{}-{round}", input.id),
     };
     let snapshot = match input.workspace {
-        Some(workspace) => workspace.review_snapshot(cancel).await,
+        Some(workspace) => Some(workspace.snapshot_result(cancel).await),
         None => None,
     };
+    let snapshot_error = snapshot.as_ref().and_then(|r| r.as_ref().err()).cloned();
+    let snapshot = snapshot.and_then(Result::ok);
     let version = snapshot.as_ref().map(|snapshot| snapshot.version.clone());
     let changes = snapshot.as_ref().zip(input.baseline).map(|(snapshot, baseline)| snapshot.changes_from(baseline));
     let check = input.check.filter(|check| version.as_deref() == Some(check.version.as_str()));
@@ -355,8 +357,8 @@ pub(crate) async fn review(
         evidence,
         history_messages: 0,
     });
-    let report = if input.workspace.is_some() && version.is_none() {
-        Err("Could not establish a stable snapshot of the workspace inputs.".into())
+    let report = if let Some(reason) = snapshot_error {
+        Err(format!("Could not establish a stable snapshot of the workspace inputs. {reason}"))
     } else if input.result.trim().is_empty() && input.visual.is_none() && patch.is_none() {
         Err("No candidate result was available to verify.".into())
     } else if task.len() + input.result.len() + input.visual.map_or(0, str::len) > MAX_PACKET_TEXT {

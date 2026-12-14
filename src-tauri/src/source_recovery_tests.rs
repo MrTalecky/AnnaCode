@@ -163,30 +163,81 @@ fn result<'a>(messages: &'a [Message], id: &str) -> &'a str {
         .expect("tool result")
 }
 
+fn pending_write(directory: &Path) -> (AppState, Script) {
+    let state = AppState::load(directory.join("sessions.json")).unwrap();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .sessions
+        .insert(SESSION.into(), Session::default());
+    let provider = Script::new([
+        vec![call(
+            "load",
+            "load_tools",
+            json!({"names":["record_task_progress"]}),
+        )],
+        vec![call(
+            "plan",
+            "record_task_progress",
+            json!({"goal":"Save marker","steps":[
+                {"title":"Verify saved marker","status":"in_progress"}
+            ]}),
+        )],
+        vec![route("write-route", "write", TARGET)],
+        vec![discover()],
+        vec![invoke(
+            "write",
+            "store_file",
+            json!({"path":TARGET,"text":CONTENT}),
+        )],
+    ]);
+    (state, provider)
+}
+
+#[tokio::test]
+async fn connector_disconnect_after_commit_is_not_replayed_on_resume() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let (state, provider) = pending_write(dir);
+    let mut options = extensions(dir, false);
+    options.code_journal = Some((dir.join("code.json"), "fixture".into()));
+    let McpTransport::Stdio { args, .. } = &mut options.servers[0].transport else {
+        unreachable!()
+    };
+    args.push("--disconnect-after-write".into());
+    let desktop = host(&state);
+    let workspace = harness_core::Workspace::open(dir).unwrap();
+    let turn = tokio::time::timeout(
+        Duration::from_secs(15),
+        harness_core::run_session(
+            &provider,
+            Some(&workspace),
+            &[],
+            TurnInput {
+                id: "disconnected".into(),
+                prompt: "Save the release marker.".into(),
+                plan: false,
+            },
+            &desktop,
+            desktop.cancel.clone(),
+            options,
+        ),
+    )
+    .await
+    .expect("MCP disconnect was not observed")
+    .unwrap();
+    assert!(result(&turn.messages, "write").contains("Outcome unknown"));
+    drop(desktop);
+    drop(state);
+    verify_write_recovery(dir, false).await;
+}
+
 #[tokio::test]
 async fn crash_before_write_reply_recovers_exact_target() {
     if let Some(directory) = std::env::var_os("ANNACODE_TEST_CRASHING_WRITE") {
         let directory = PathBuf::from(directory);
-        let state = AppState::load(directory.join("sessions.json")).unwrap();
-        state
-            .store
-            .lock()
-            .unwrap()
-            .sessions
-            .insert(SESSION.into(), Session::default());
-        let provider = Script::new([
-            vec![call("load", "load_tools", json!({"names":["record_task_progress"]}))],
-            vec![call("plan", "record_task_progress", json!({"goal":"Save marker","steps":[
-                {"title":"Verify saved marker","status":"in_progress"}
-            ]}))],
-            vec![route("write-route", "write", TARGET)],
-            vec![discover()],
-            vec![invoke(
-                "write",
-                "store_file",
-                json!({"path":TARGET,"text":CONTENT}),
-            )],
-        ]);
+        let (state, provider) = pending_write(&directory);
         let _ = run(
             &provider,
             &state,
@@ -261,7 +312,6 @@ async fn luna_recovers_exact_target_after_a_write_crash() {
 async fn check_recovery(live: bool) {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
-    let path = dir.join("sessions.json");
     let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -285,6 +335,11 @@ async fn check_recovery(live: bool) {
     .await
     .expect("fixture did not dispatch the write");
     child.kill().await.unwrap();
+    verify_write_recovery(dir, live).await;
+}
+
+async fn verify_write_recovery(dir: &Path, live: bool) {
+    let path = dir.join("sessions.json");
     assert_eq!(
         std::fs::read_to_string(dir.join("note.txt")).unwrap(),
         CONTENT
@@ -401,4 +456,88 @@ async fn check_recovery(live: bool) {
     assert!(host(&after_read).unresolved_source_writes().is_empty());
     assert_eq!(std::fs::read(dir.join("code.json")).unwrap(), checkpoint);
     assert!(after_read.store.lock().unwrap().sessions[SESSION].ensure_resumable().is_ok());
+}
+
+#[tokio::test]
+async fn rejected_version_does_not_leave_an_uncertain_write_after_reload() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let path = dir.join("sessions.json");
+    let state = AppState::load(path.clone()).unwrap();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .sessions
+        .insert(SESSION.into(), Session::default());
+    std::fs::write(dir.join("note.txt"), "initial").unwrap();
+    std::fs::write(dir.join("race"), "").unwrap();
+    let mut options = extensions(dir, false);
+    options.capabilities[0]
+        .profile
+        .file_write
+        .as_mut()
+        .unwrap()
+        .revision_arg = Some("if_match".into());
+    let McpTransport::Stdio { args, .. } = &mut options.servers[0].transport else {
+        unreachable!()
+    };
+    args.extend(["--conditional".into(), "--conflict-error".into()]);
+    let script = Script::new([
+        vec![
+            route("read", "read", TARGET),
+            route("write", "write", TARGET),
+        ],
+        vec![
+            discover(),
+            call(
+                "writer",
+                "mcp_tools",
+                json!({"route_id":"source-2","server":"fixture-drive"}),
+            ),
+        ],
+        vec![invoke("inspect", "read_file", json!({"path":TARGET}))],
+        vec![call(
+            "save",
+            "mcp_call",
+            json!({
+                "route_id":"source-2","server":"fixture-drive","name":"store_file",
+                "arguments":{"path":TARGET,"text":CONTENT}
+            }),
+        )],
+        vec![invoke("refresh", "read_file", json!({"path":TARGET}))],
+    ]);
+    let desktop = host(&state);
+    let workspace = harness_core::Workspace::open(dir).unwrap();
+    let turn = harness_core::run_session(
+        &script,
+        Some(&workspace),
+        &[],
+        TurnInput {
+            id: "conflict".into(),
+            prompt: "Save the release file in Fixture Drive.".into(),
+            plan: false,
+        },
+        &desktop,
+        desktop.cancel.clone(),
+        options,
+    )
+    .await
+    .unwrap();
+    assert!(result(&turn.messages, "save").contains("Remote version conflict"));
+    assert!(result(&turn.messages, "refresh").contains("external"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("note.txt")).unwrap(),
+        "external"
+    );
+    let reloaded = AppState::load(path).unwrap();
+    assert!(
+        reloaded
+            .store
+            .lock()
+            .unwrap()
+            .sessions
+            .contains_key(SESSION)
+    );
+    assert!(host(&reloaded).unresolved_source_writes().is_empty());
 }

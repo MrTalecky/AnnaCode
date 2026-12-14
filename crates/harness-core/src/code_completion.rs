@@ -14,6 +14,11 @@ pub(crate) struct Gate {
     task: Option<String>,
     retry_used: bool,
     require_tests: bool,
+    explicit_run: bool,
+    require_container: bool,
+    require_probe: bool,
+    require_revision: bool,
+    original_head: Option<String>,
     require_race: bool,
     go_tests: BTreeSet<String>,
     state: State,
@@ -45,23 +50,39 @@ impl Gate {
         let original = prompt;
         let prompt = prompt.to_lowercase();
         let excluded = ["no tests", "skip tests", "do not run tests", "don't run tests",
-            "не запускай тест", "без тест", "не прогоняй тест", "тесты не запускай"]
+            "не запускай тест", "без тест", "не прогоняй тест", "тесты не запускай",
+            "не запускай провер", "не запускай команд", "не запускай ничего", "ничего не запускай",
+            "do not run commands","do not run checks","without running","don't run commands"]
             .iter().any(|term| prompt.contains(term));
         self.require_race = !excluded && prompt.contains("go test") && prompt.split_whitespace().any(|arg| arg.trim_matches('`') == "-race");
         self.require_tests = !excluded && (self.require_race || ["regression test", "регресс-тест",
             "регрессионный тест", "регрессионные тест", "прогони затронутые тест", "run tests", "run the tests", "запусти тест", "прогони тест",
             "go test", "cargo test", "npm test", "pytest"].iter().any(|term| prompt.contains(term)));
+        self.require_probe = !excluded && (["повтори ту же пробу","повтори пробу","повтори прогон","rerun the probe","repeat the probe","reproduce the failure","сквозной прогон","end-to-end probe"].iter().any(|w|prompt.contains(w))
+            || (prompt.contains("тот же") && prompt.contains("прогон")));
+        self.explicit_run = !excluded && (self.require_probe || ["run tests","run the tests","run go test","run cargo test","run pytest","run npm test","run python","прогони","запусти тест","запусти go test","запусти pytest","выполни тест"].iter().any(|w|prompt.contains(w)));
+        self.require_tests |= self.require_probe || self.explicit_run && (prompt.contains("test") || prompt.contains("тест"));
+        self.require_container = self.require_tests && ["in docker","inside docker","inside the container","in the container","в контейнере","в docker","в докере"].iter().any(|w| prompt.contains(w));
+        self.require_revision = !excluded && ["нужна новая ревизия","пришли новый sha","дай новый sha","create a new commit","return a new sha","provide a new sha"].iter().any(|w|prompt.contains(w));
         self.go_tests.clear();
         if !excluded && (prompt.contains("go test") || prompt.contains("golang") || prompt.contains("_test.go") || prompt.contains("go-тест")) {
             self.go_tests = crate::go_evidence::requested(original);
         }
     }
 
+    pub fn set_baseline(&mut self, head:Option<String>) {self.original_head=head;}
+
+    pub fn requires_evidence(&self)->bool { self.has_edits() || (self.explicit_run && self.require_tests) || self.require_revision }
+
+    pub fn requires_review(&self)->bool { self.require_probe }
+
     pub fn restore_edit(&mut self, path: &str) {
         self.paths.insert(path.to_owned());
     }
 
-    fn accepts(&self, call: &ToolCall) -> bool {
+    fn accepts(&self, workspace:&Workspace, call: &ToolCall) -> bool {
+        if self.require_container && environment(call)!="docker" {return false;}
+        if !matching_context(workspace,call){return false;}
         let Some(kind) = verification_command(call) else { return false };
         if self.require_race {
             return kind == CheckKind::GoTest && serde_json::from_str::<Check>(&call.arguments)
@@ -95,7 +116,7 @@ impl Gate {
     }
 
     pub fn record_command_receipt(&mut self, workspace: &Workspace, version: Option<String>) {
-        if self.command_edits {
+        if self.requires_evidence() {
             self.command_receipt = version.filter(|_| self.confirmed(workspace));
         }
     }
@@ -145,19 +166,20 @@ impl Gate {
         };
         self.observe_managed_changes(version.as_deref());
         self.needs_check(workspace)
-            || (self.command_edits && self.command_receipt.as_deref().is_none_or(|receipt| {
+            || (self.require_revision && crate::code_journal::head(workspace.path()).is_none_or(|h|Some(h)==self.original_head))
+            || ((self.command_edits || self.command_receipt.is_some()) && self.command_receipt.as_deref().is_none_or(|receipt| {
                 version.as_deref() != Some(receipt)
             }))
     }
 
     pub fn before_check(&self, workspace: &Workspace, call: &ToolCall) -> Option<u64> {
-        (self.has_edits() && self.accepts(call))
+        (self.requires_evidence() && self.accepts(workspace,call))
             .then(|| workspace.completion_fingerprint(self.paths.iter().map(String::as_str)))
             .flatten()
     }
 
     pub fn checked(&mut self, workspace: &Workspace, call: &ToolCall, before: Option<u64>, status: ToolStatus, output: &str) {
-        if !self.has_edits() || !self.accepts(call) {
+        if !self.requires_evidence() || !self.accepts(workspace,call) {
             return;
         }
         let reused = output.starts_with("[Reused a successful pytest run");
@@ -192,13 +214,13 @@ impl Gate {
     }
 
     pub fn needs_check(&self, workspace: &Workspace) -> bool {
-        self.has_edits() && self.receipt.is_none_or(|fingerprint| {
+        self.requires_evidence() && self.receipt.is_none_or(|fingerprint| {
             workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) != Some(fingerprint)
         })
     }
 
     pub fn confirmed(&self, workspace: &Workspace) -> bool {
-        self.has_edits() && !self.needs_check(workspace)
+        self.requires_evidence() && !self.needs_check(workspace)
     }
 
     pub fn request_retry(&mut self) -> bool {
@@ -216,6 +238,15 @@ impl Gate {
             } else {
                 "The workspace snapshot was unavailable after the command. Its result remains unverified."
             };
+        }
+        if self.require_container {
+            return if russian {"Не подтверждён запуск тестов в контейнере на текущей рабочей копии. Проверка на хосте не засчитывается."} else {"Container tests on this checkout remain unverified. A host run cannot satisfy them."};
+        }
+        if self.require_revision || self.require_probe {
+            return if russian {"Новая ревизия или запрошенная проверка не подтверждены. Задача остаётся открытой."}else{"Requested revision or probe is unverified. The task remains open."};
+        }
+        if !self.has_edits() {
+            return if russian {"Нет подтверждённой успешной проверки текущей рабочей копии."}else{"No confirmed successful check for this checkout."};
         }
         if !self.go_tests.is_empty() && matches!(self.state, State::Unverified | State::Missing) {
             return if russian {
@@ -296,8 +327,44 @@ pub(crate) fn is_verification_command(call: &ToolCall) -> bool {
     call.name == "run_check" && verification_command(call).is_some()
 }
 
+pub(crate) fn environment(call:&ToolCall)->&'static str {
+    let Ok(c)=serde_json::from_str::<Check>(&call.arguments) else{return "unknown"};
+    match std::path::Path::new(&c.executable).file_name().and_then(|n|n.to_str()){
+        Some("docker")=>"docker",
+        Some("ssh"|"podman"|"kubectl"|"sh"|"bash"|"zsh")=>"indirect",
+        _=>"host",
+    }
+}
+
+// Only count a container test when its working directory is a direct bind
+// of this checkout. Existing docker exec sessions have no such proof.
+fn container_check(check:&Check)->Option<(&str,&str,&[String])>{
+    let [run,rm,volume,mount,workdir,cwd,image,program,rest @ ..]=check.args.as_slice() else{return None};
+    if run!="run" || rm!="--rm" || volume!="-v" || workdir!="-w" || !cwd.starts_with('/') || image.starts_with('-'){return None}
+    let (source,target)=mount.split_once(':')?;
+    if source.is_empty() || target!=cwd || !source.starts_with('/') {return None}
+    Some((source,program,rest))
+}
+
+pub(crate) fn matching_context(workspace:&Workspace,call:&ToolCall)->bool {
+    let Ok(c)=serde_json::from_str::<Check>(&call.arguments) else{return false};
+    let args = if c.executable=="docker" {
+        let Some((src,_,args))=container_check(&c) else{return false};
+        if std::path::Path::new(src).canonicalize().ok().as_deref()!=Some(workspace.path()){return false}
+        args
+    }else{c.args.as_slice()};
+    !args.iter().enumerate().any(|(i,a)| a.starts_with('/') && !(c.executable=="env" && i==0 && std::path::Path::new(a).canonicalize().is_ok_and(|p|p.starts_with(workspace.path()))) || a.split('/').any(|p|p=="..") || matches!(a.as_str(),"-C"|"--directory"|"--prefix"|"--cwd"|"--manifest-path"|"--rootdir"|"--project") ||
+        ["GIT_DIR=","GIT_WORK_TREE=","GIT_INDEX_FILE=","GIT_COMMON_DIR=","--directory=","--prefix=","--cwd=","--manifest-path=","--rootdir=","--project=","-C"].iter().any(|prefix| a.starts_with(prefix)))
+}
+
 fn verification_command(call: &ToolCall) -> Option<CheckKind> {
-    let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
+    let mut check = serde_json::from_str::<Check>(&call.arguments).ok()?;
+    if check.executable=="docker"{
+        let (_,program,rest)=container_check(&check)?;
+        let (program,args)=(program.to_string(),rest.to_vec());
+        check.executable=program;
+        check.args=args;
+    }
     let args: Vec<_> = check.args.iter().map(String::as_str).collect();
     // Integration checks often pass service configuration via env.
     let (program, argv) = if check.executable == "env" {
@@ -473,5 +540,60 @@ mod tests {
         assert!(gate.confirmed(&workspace));
         git(root, &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "new revision"]);
         assert!(gate.needs_check(&workspace));
+    }
+}
+
+#[cfg(test)]
+mod checkout_tests {
+    use super::*;
+    #[tokio::test]
+    async fn container_check_requires_same_checkout_and_invalidates_on_unrelated_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let w = Workspace::open(dir.path()).unwrap();
+        let mut gate = Gate::default();
+        gate.require_checks("Run tests in Docker");
+        let command = |executable: &str, args: Vec<&str>| ToolCall {
+            id: "1".into(),
+            name: "run_check".into(),
+            arguments: serde_json::json!({"executable":executable,"args":args}).to_string(),
+        };
+        let docker = |root: &std::path::Path| {
+            command(
+                "docker",
+                vec![
+                    "run",
+                    "--rm",
+                    "-v",
+                    &format!("{}:/work", root.display()),
+                    "-w",
+                    "/work",
+                    "fixture",
+                    "go",
+                    "test",
+                    "./...",
+                ],
+            )
+        };
+        assert!(
+            gate.before_check(&w, &command("go", vec!["test", "./..."]))
+                .is_none()
+        );
+        assert!(gate.before_check(&w, &docker(other.path())).is_none());
+        let call = docker(w.path());
+        let before = gate.before_check(&w, &call);
+        assert!(before.is_some());
+        let token = tokio_util::sync::CancellationToken::new();
+        gate.checked(
+            &w,
+            &call,
+            before,
+            ToolStatus::Succeeded,
+            "exit status: 0\nok\tpkg 1.0s",
+        );
+        gate.record_command_receipt(&w, w.review_version(&token).await);
+        assert!(!gate.needs_final_check(&w, &token).await);
+        std::fs::write(dir.path().join("another.go"), "different").unwrap();
+        assert!(gate.needs_final_check(&w, &token).await);
     }
 }

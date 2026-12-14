@@ -2994,6 +2994,31 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; fo
 .turn-changes-detail [data-lines="removed"], .turn-changes-detail[data-change="removed"] { color: var(--danger); }
 .turn-changes-more { padding: var(--space-2); }
 
+.file-conflict {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 7px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.file-conflict > code, .file-conflict > span { color: var(--text-secondary); }
+.file-conflict details { width: 100%; }
+.file-conflict summary { cursor: pointer; padding-block: 4px; }
+.file-conflict pre {
+  max-height: 14rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  user-select: text;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
 .turn-external-action {
   display: flex;
   flex-wrap: wrap;

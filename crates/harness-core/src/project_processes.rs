@@ -1066,7 +1066,7 @@ mod tests {
 
     #[tokio::test]
     async fn code_completion_rechecks_late_managed_edits_from_the_restored_journal() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::PermissionsExt;
 
         for case in ["changed", "verified", "read-only", "unavailable"] {
             let directory = tempfile::tempdir().unwrap();
@@ -1110,7 +1110,8 @@ mod tests {
             drop(registry);
 
             if case == "unavailable" {
-                symlink("note.txt", directory.path().join("link")).unwrap();
+                // A symlink is a valid snapshot input. Sockets are not.
+                std::os::unix::net::UnixListener::bind(directory.path().join("socket")).unwrap();
             }
             let registry = ProjectProcesses::restore(journal.path().into());
             let host = TestHost { processes: &registry, session: case, approve: true };

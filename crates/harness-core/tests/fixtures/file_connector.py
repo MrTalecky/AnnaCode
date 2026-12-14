@@ -68,6 +68,9 @@ for line in sys.stdin:
             (folder / "note.txt").write_text(args["text"], encoding="utf-8")
         with (folder / "calls.jsonl").open("a") as log:
             print(json.dumps({"name": params["name"], "path": args.get("path")}), file=log)
+        if ok and "--disconnect-after-write" in sys.argv:
+            # Close the MCP transport after the write and log flush, without a receipt.
+            break
         if ok and pause_write:
             # The parent can observe the committed write while the reply is still pending.
             sys.stdin.read()
@@ -80,6 +83,8 @@ for line in sys.stdin:
             result = {"isError": True, "content": [{"type": "text", "text": "The write receipt was lost."}]}
         else:
             result = {"isError": not ok, "content": [{"type": "text", "text": f"Saved {destination}" if ok else "Unexpected destination."}]}
+        if receipt and receipt.get("conflict") and "--conflict-error" in sys.argv:
+            result["isError"] = True
         if receipt:
             result["structuredContent"] = receipt
     else:

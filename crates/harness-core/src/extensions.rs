@@ -502,6 +502,7 @@ impl ExtensionRuntime {
                 let outcome = call_remote(
                     Duration::from_secs(60),
                     client.call_tool(params),
+                    version_write.is_some(),
                     cancel,
                     &extensions.revision,
                 )
@@ -520,9 +521,11 @@ impl ExtensionRuntime {
                     .filter(|url| url.is_some() || !matches!(surface_scope, Some(SurfaceScope::Native { .. })));
                 let outcome = match (browser_target.as_ref(), outcome) {
                     (_, Ok(_)) if conflict && version_write.is_some() => {
-                        self.file_conflicts.insert(version_write.unwrap());
+                        let resource = version_write.unwrap();
+                        let destination = serde_json::to_string(&resource.1).expect("serializable path");
+                        self.file_conflicts.insert(resource);
                         Err(ToolFailure::new(ToolStatus::Failed,
-                            "Remote version conflict. The connector rejected the write. Keep the draft, read the current file and ask before reconciling changes."))
+                            format!("Remote version conflict. The connector rejected the write. Keep the draft, read the current file and ask before reconciling changes.\nDestination: {destination}")))
                     }
                     (Some(target), Ok(result)) => {
                         let show_page = browser_scope.is_some_and(|scope| scope.public && scope.operation == Operation::Render);
@@ -732,6 +735,7 @@ async fn discover<T, F: std::future::Future<Output = Result<T, ServiceError>>>(
 async fn call_remote(
     timeout: Duration,
     request: impl std::future::Future<Output = Result<rmcp::model::CallToolResult, ServiceError>>,
+    conditional_write: bool,
     cancel: &CancellationToken,
     revision: &CancellationToken,
 ) -> Result<CallToolResult, ToolFailure> {
@@ -744,6 +748,10 @@ async fn call_remote(
         }
     };
     match response {
+        // A conditional writer may report a failed precondition as an MCP tool error.
+        // Preserve the typed receipt only for a write bound to an observed version.
+        Ok(result) if conditional_write && result.structured_content.as_ref()
+            .is_some_and(|data| data["conflict"] == true) => Ok(result),
         Ok(result) if result.is_error == Some(true) => {
             let detail = bounded_json(&result).unwrap_or_else(|error| error);
             Err(ToolFailure::from(format!("The MCP tool reported an error. Check for any partial effects before retrying. {detail}")))
@@ -1317,6 +1325,7 @@ mod tests {
             future::ready(Ok(CallToolResult::error(vec![ContentBlock::text(
                 "write rejected",
             )]))),
+            false,
             &cancel,
             &revision,
         )
@@ -1328,6 +1337,7 @@ mod tests {
         let result = call_remote(
             Duration::from_secs(1),
             future::ready(Err(ServiceError::TransportClosed)),
+            false,
             &cancel,
             &revision,
         )
@@ -1341,6 +1351,7 @@ mod tests {
                 revision.cancel();
                 future::pending().await
             },
+            false,
             &cancel,
             &revision,
         )

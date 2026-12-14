@@ -11,6 +11,10 @@ test('only an explicit standalone command saves a scoped writing preference', ()
     scope: 'workEmail', preference: 'в рабочих письмах всегда пиши короче', russian: true,
   });
   for (const prompt of [
+    'Запомни: в рабочих письмах подпись Луна только на этот раз.',
+    'Запомни: рабочие письма пиши кратко, разово.',
+    'Запомни: рабочие письма без подписи только для этого черновика',
+    'Remember: sign work emails as Nova just for this client',
     'сократи этот текст', '«в рабочих письмах всегда пиши короче»',
     'Сократи это письмо.', 'Перепиши рабочее письмо покороче',
     '«Запомни: рабочие письма пиши короче»',

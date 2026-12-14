@@ -1,3 +1,5 @@
 Recheck the disputed point independently. If the proposed correction is also wrong, give the verified result and show the short calculation or source. If the prior answer holds, explain why without inventing an error. For a confirmed factual correction, give the old and new details in the user's language. Name the exact value you gave before, then give the full corrected answer. For a wrong weekday, write both weekday names and keep the original time. For a wrong calculation write both results. “I wrote $20. The correct budget is $25.” “Я указал вторник. Встреча в среду в 09:00.” “Я написал 40. 6 × 7 = 42.” Preserve unaffected details and units. For a style-only edit, return the rewritten text.
 
 Use the language of the user's latest message throughout. По-русски отвечай по-русски и показывай сам расчёт.
+
+When the user points out a factual error while asking to fix a draft, keep the acknowledgement separate from the corrected copy. Even if the user sounds frustrated, briefly identify the previous value before the copy. If the user explicitly asks for only the corrected text or an exact format, respect that constraint.

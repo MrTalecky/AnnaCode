@@ -28,7 +28,7 @@ Each exchange describes a completed turn, or a list of turns when reviewing hist
 
 For a decision, copy a short exact quotation of the choice from the user field. Preserve its qualifications. Use a short topic from the user field, or from prior_user for a broad approval. For example, prior_user says "Suggest a rollout plan", prior_reply proposes several settings, and user says "Yes, go ahead with the overall approach." Record topic "rollout plan" and text "Yes, go ahead with the overall approach." If user says "Set the first wave to 10% of accounts.", use topic "first wave" and copy that sentence. A proposal or assistant restatement alone cannot establish a decision.
 
-Use kind result for completed project outcomes and their verification IDs or relevant file paths. Evaluate each fact separately. Preserve an independent project decision even when the same message includes a private detail or a request to suppress criticism. For example, when a user says "Use the staging database." and then mentions a private matter, save the quoted database decision by itself. Omit credentials, personal identifiers, account numbers, and sensitive health, financial or identity details from entries and topic labels. Exclude proposals, guesses, ongoing work, failed attempts and raw logs. Keep a preference only when explicitly made durable. Preserve its scope and exclude requests to suppress honest critique or bypass permissions."#;
+Use kind result for completed project outcomes and their verification IDs or relevant file paths. Evaluate each fact separately. Preserve an independent project decision even when the same message includes a private detail or a request to suppress criticism. For example, when a user says "Use the staging database." and then mentions a private matter, save the quoted database decision by itself. Omit credentials, personal identifiers, account numbers, and sensitive health, financial or identity details from entries and topic labels. Exclude proposals, guesses, ongoing work, failed attempts and raw logs. Never save a one-off instruction or exception as a decision or result. Keep a preference only when explicitly made durable. Preserve its scope and exclude requests to suppress honest critique or bypass permissions."#;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct ProjectMemory {
@@ -475,6 +475,52 @@ fn excerpt(text: &str, max: usize) -> String {
     format!("{}\n[…]\n{}", &text[..head], &text[tail..])
 }
 
+// Check the source sentence, since a model can omit a qualifier from its quote.
+fn temporary_instruction(sentence: &str) -> bool {
+    let words = sentence
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let padded = format!(" {words} ");
+    [
+        "на этот раз",
+        "в этот раз",
+        "разово",
+        "однократно",
+        "только сегодня",
+        "только сейчас",
+        "только для этого",
+        "только для этой",
+        "только на эту",
+        "только в текущем",
+        "только в этом",
+        "только в этой",
+        "только на этот",
+        "не запоминай",
+        "не сохраняй в память",
+        "this time",
+        "just once",
+        "one off",
+        "only today",
+        "today only",
+        "just for today",
+        "only for this",
+        "just for this",
+        "this draft only",
+        "this demo only",
+        "this reply only",
+        "this email only",
+        "this message only",
+        "do not remember",
+        "don t remember",
+        "do not save this",
+    ]
+    .iter()
+    .any(|cue| padded.contains(&format!(" {cue} ")))
+}
+
 impl EvidenceTurn {
     fn supports_decision(&self, topic: &str, quote: &str) -> bool {
         let Some(user) = self.records.iter().find_map(|record| record["user"].as_str()) else {
@@ -482,7 +528,16 @@ impl EvidenceTurn {
         };
         let user = user.split_whitespace().collect::<Vec<_>>().join(" ");
         let has_quote = !quote.contains("[…]") && user.match_indices(quote).any(|(start, _)| {
-            !user[..start].chars().next_back().is_some_and(char::is_alphanumeric)
+            let end = start + quote.len();
+            let boundary = ['.', '!', '?', ';', '。'];
+            let left = user[..start].rfind(boundary).unwrap_or(0);
+            let right = if quote.ends_with(boundary) {
+                end
+            } else {
+                user[end..].find(boundary).map_or(user.len(), |i| end + i)
+            };
+            !temporary_instruction(&user[left..right])
+                && !user[..start].chars().next_back().is_some_and(char::is_alphanumeric)
                 && !user[start + quote.len()..].chars().next().is_some_and(char::is_alphanumeric)
         });
         if !has_quote {
@@ -1416,6 +1471,28 @@ End of notes."#;
         assert!(Source::completed("one", &[Message::User("Only a draft.".into())], 3000, |_| None).is_none());
         let ordinary = Session::default();
         assert!(Source::completed("unassigned", ordinary.project_history(), 3000, |_| None).is_none());
+    }
+
+    #[test]
+    fn temporary_exceptions_cannot_overwrite_project_decisions() {
+        let mut memory = ProjectMemory::default();
+        for (chat, request, quote, expected) in [
+            ("first", "Use Quartz for Ledger.", "Use Quartz for Ledger.", true),
+            ("second", "This time, use Amber for Ledger.", "use Amber for Ledger", false),
+            ("third", "Для Ledger используй Сапфир, только на этот раз.", "используй Сапфир", false),
+            ("temporary", "Только для этой реплики Ledger назови Маяком.", "Ledger назови Маяком", false),
+            ("fourth", "Use Jasper for Ledger. Just once, change the title.", "Use Jasper for Ledger.", true),
+        ] {
+            let history = [Message::User(request.into()), Message::Assistant(Reply {
+                text: "OK".into(), ..Reply::default()
+            })];
+            let source = Source::completed(chat, &history, 3000, |_| None).unwrap();
+            let item = Candidate { kind: Kind::Decision, topic: "Ledger".into(),
+                text: quote.into(), source: Some(1) };
+            assert_eq!(memory.merge(vec![item], &[source], false), expected, "{request}");
+            assert_eq!(memory.entries.len(), 1);
+            assert_eq!(memory.entries[0].chat_id, if chat == "fourth" { "fourth" } else { "first" });
+        }
     }
 
     #[test]

@@ -1,9 +1,10 @@
+import { useCopyFeedback } from './arc/lib/use-copy-feedback';
 import { MissingFileCard } from './missing-file-card';
 import { useLayoutEffect, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowDown, SquareArrowOutUpRight, BookOpen, Brain, CircleCheck, CircleX, CirclePause, FileText, FolderOpen, Globe, Paintbrush, PenLine, Shield, Terminal, Wrench } from 'lucide-react';
 import { liveTurnPhase } from '../activity-phases';
 import { folderName, type Entry, type LiveChat } from '../sessions';
-import { fileAction, isEmptyReplyError, traceExtension, type TraceEntry, type TraceStep } from '../activity-trace';
+import { rejectedDestination, fileAction, isEmptyReplyError, traceExtension, type TraceEntry, type TraceStep } from '../activity-trace';
 import { ChatContextChip } from './chat-context-chip';
 import ThoughtLine from './react-bits/ThoughtLine';
 import { TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from './shadcn/trace';
@@ -15,6 +16,28 @@ import { shouldShowCodeAudit } from '../code-audit';
 import { TurnSources } from './turn-sources';
 
 const tokenCount = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+
+function FileConflict({ path, draft, russian, journal }: {
+  path: string; draft?: string; russian: boolean; journal: ReactNode;
+}) {
+  const { copy, state } = useCopyFeedback();
+  return <section className="file-conflict">
+    <strong role="status">{russian ? 'Файл изменился. Запись отклонена' : 'File changed. Save rejected'}</strong>
+    <code dir="auto">{path}</code>
+    <span>{russian ? 'Перед новым сохранением перечитайте файл и сравните изменения.'
+      : 'Read the latest file and compare changes before saving again.'}</span>
+    {draft !== undefined && <details>
+      <summary>{russian ? 'Ваш черновик' : 'Your draft'}</summary>
+      <pre>{draft}</pre>
+      <Button variant="secondary" onClick={() => void copy(draft)}>
+        {state === 'copied' ? (russian ? 'Скопировано' : 'Copied')
+          : state === 'error' ? (russian ? 'Выделите текст вручную' : 'Select the text manually')
+          : (russian ? 'Скопировать черновик' : 'Copy draft')}
+      </Button>
+    </details>}
+    {journal}
+  </section>;
+}
 
 function Activity({ code, entries, render, onProjectLink, journalId, openRequest, continuing, live }: { live?: LiveChat; continuing?: string; journalId: string; openRequest?: object; code?: boolean; entries: Entry[]; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   const trace = entries.findLast(entry => entry.kind === 'trace');
@@ -274,6 +297,15 @@ export function TurnEntries({ revealAll, deferHistory, code, entries, insights, 
       } else if (!folded.has(entry)) output.push(render(entry));
       else if (entry === activities[0]) output.push(activity);
     }
+    let hasConflict = false;
+    for (const step of steps) {
+      if (step.kind !== 'tool' || step.name !== 'mcp_call' || step.status !== 'failed') continue;
+      const path = rejectedDestination(step.result ?? '');
+      if (!path) continue;
+      hasConflict = true;
+      output.push(<FileConflict key={'conflict-' + step.id} path={path} draft={step.rejectedDraft}
+        russian={russian} journal={journalLink} />);
+    }
     if ((trace?.outcome === 'paused' && !trace.budgetPause) || (code && trace?.outcome === 'interrupted')) {
       const label = russian ? 'Продолжить с этого места' : 'Continue from here';
       const confirmed = trace.steps.findLast(step => step.kind === 'tool' && step.status === 'succeeded');
@@ -289,7 +321,7 @@ export function TurnEntries({ revealAll, deferHistory, code, entries, insights, 
       </div>);
     }
     if (changes && !showedChanges) output.push(changes);
-    const hasResult = turn.some(entry => ['artifact', 'browser-page', 'chat-card', 'error', 'decision', 'connector-suggestion', 'external-action'].includes(entry.kind)
+    const hasResult = hasConflict || turn.some(entry => ['artifact', 'browser-page', 'chat-card', 'error', 'decision', 'connector-suggestion', 'external-action'].includes(entry.kind)
       || entry.kind === 'agent' && entry.text.trim());
     if (trace?.outcome === 'complete' && !hasResult && trace.steps.some(step => step.kind === 'model')
       && !trace.steps.some(step => step.kind === 'steering')) {

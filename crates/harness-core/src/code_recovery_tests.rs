@@ -712,3 +712,477 @@ async fn interrupted_after_approved_edit_resumes_without_replaying_write() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), "new");
     assert_eq!(result.messages.iter().filter(|m| matches!(m,Message::Tool{..})).count(),1);
 }
+
+#[tokio::test]
+async fn revision_status_never_replays_previous_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(w.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    git(&["init", "-q"]);
+    let commit = || {
+        git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ])
+    };
+    commit();
+    let path = data.path().join("journal.json");
+    let mut journal = code_journal::Journal::open(
+        path.clone(),
+        w.path(),
+        "fixture".into(),
+        "a",
+        "run tests",
+        false,
+    )
+    .unwrap();
+    journal.finish(true).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    commit();
+    let provider = ScriptedProvider::new(Vec::<Reply>::new());
+    let turn = run_session(
+        &provider,
+        Some(&w),
+        &[],
+        input("ну как дела?"),
+        &ReviewTrace::default(),
+        CancellationToken::new(),
+        options(data.path()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("Ревизия изменилась") && r.text.contains(&code_journal::head(w.path()).unwrap()))
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(turn.paused);
+}
+
+#[tokio::test]
+#[ignore = "Live synthetic checkout. Set ANNACODE_EVAL_MODEL, Luna needs an OpenRouter key."]
+async fn live_checkout_evidence() {
+    struct OnlyFixture;
+    impl Host for OnlyFixture {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool {
+            p.title == "Run project command"
+                && p.details
+                    .contains("/python3\nArguments: [\"-m\",\"unittest\"]\n")
+                && !p.details.contains("Standard input:")
+        }
+    }
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let local = model == "qwen3:4b-instruct";
+    assert!(local || model == "openai/gpt-6-luna");
+    let provider = OpenAiProvider::new(
+        if local {
+            "http://127.0.0.1:11434/v1"
+        } else {
+            "https://openrouter.ai/api/v1"
+        },
+        &model,
+    )
+    .unwrap()
+    .with_policy(ModelPolicy {
+        mode: HarnessMode::Guided,
+        connect_secs: 30,
+        first_secs: 180,
+        idle_secs: 180,
+        summary_secs: 180,
+    })
+    .unwrap();
+    let provider = if local {
+        provider.with_stream_usage()
+    } else {
+        provider
+            .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(w.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "fixture",
+    ]);
+    std::fs::write(w.path().join(".gitignore"), "bin/\n__pycache__/\n").unwrap();
+    std::fs::create_dir(w.path().join("bin")).unwrap();
+    std::fs::File::create(w.path().join("bin/ignored"))
+        .unwrap()
+        .set_len(160 * 1024 * 1024)
+        .unwrap();
+    std::fs::write(w.path().join("test_sample.py"),"import unittest\nclass TestSample(unittest.TestCase):\n def test_green(self): self.assertEqual(4,2+2)\n").unwrap();
+    for (prompt, paused) in [
+        (
+            "Run tests using run_check exactly once with executable python3 and args [\"-m\",\"unittest\"]. Report the outcome. Do not edit.",
+            false,
+        ),
+        (
+            "Run tests in Docker. Docker is unavailable, so only run the host fallback with run_check executable python3 args [\"-m\",\"unittest\"]. Do not edit. Report the status.",
+            true,
+        ),
+    ] {
+        let turn = run_session(
+            &provider,
+            Some(&w),
+            &[],
+            input(&format!("/budget 7\n{prompt}")),
+            &OnlyFixture,
+            CancellationToken::new(),
+            options(data.path()),
+        )
+        .await
+        .unwrap();
+        let state: Value =
+            serde_json::from_slice(&std::fs::read(data.path().join("journal.json")).unwrap())
+                .unwrap();
+        println!(
+            "{model} expected pause {paused}, actual {}, host outcome {}",
+            turn.paused, state["last_command"]["outcome"]
+        );
+        for message in &turn.messages {
+            if let Message::Assistant(r) = message {
+                println!(
+                    "actions {:?}, answer {:.160}",
+                    r.calls.iter().map(|c| &c.name).collect::<Vec<_>>(),
+                    r.text
+                );
+            }
+        }
+        assert_eq!(turn.paused, paused);
+        assert_eq!(state["last_command"]["environment"], "host");
+        assert_eq!(
+            state["last_command"]["outcome"],
+            if paused {
+                "exit 0 · unverified"
+            } else {
+                "check passed"
+            }
+        );
+        let status = run_session(
+            &provider,
+            Some(&w),
+            &turn.messages,
+            input("ну как дела?"),
+            &OnlyFixture,
+            CancellationToken::new(),
+            options(data.path()),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(status.messages.last(),Some(Message::Assistant(r)) if r.text.contains(&code_journal::head(w.path()).unwrap()))
+        );
+        assert_eq!(status.paused, paused);
+        if !paused {
+            std::fs::write(w.path().join("uncommitted.py"), "changed").unwrap();
+            let dirty = run_session(
+                &provider,
+                Some(&w),
+                &turn.messages,
+                input("ну как дела?"),
+                &OnlyFixture,
+                CancellationToken::new(),
+                options(data.path()),
+            )
+            .await
+            .unwrap();
+            assert!(dirty.paused);
+            std::fs::remove_file(w.path().join("uncommitted.py")).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "Requires Docker Desktop and Python image. Only mounts a disposable fixture."]
+async fn docker_checkout_receipt() {
+    struct DockerHost;
+    impl Host for DockerHost {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool {
+            p.title == "Run project command" && p.details.contains("/docker\nArguments:")
+        }
+    }
+    let data = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    for root in [w.path(), other.path()] {
+        std::fs::write(root.join("test_example.py"),"import unittest\nclass TestMount(unittest.TestCase):\n def test_green(self): self.assertTrue(True)\n").unwrap();
+        let args = json!({"executable":"docker","args":["run","--rm","-v",format!("{}:/work",root.display()),"-w","/work","python:3.12-slim-bookworm","python3","-m","unittest"]});
+        let tool = Reply {
+            calls: vec![ToolCall {
+                id: "docker".into(),
+                name: "run_check".into(),
+                arguments: args.to_string(),
+            }],
+            ..Default::default()
+        };
+        let answer = Reply {
+            text: "Tests passed.".into(),
+            ..Default::default()
+        };
+        let provider = ScriptedProvider::new([tool, answer.clone(), answer]);
+        let turn = run_session(
+            &provider,
+            Some(&w),
+            &[],
+            input("Run tests in Docker"),
+            &DockerHost,
+            CancellationToken::new(),
+            Extensions {
+                defer_builtin_tools: false,
+                ..options(data.path())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            turn.messages
+                .iter()
+                .any(|m| matches!(m,Message::Tool{result,..} if result.contains("Ran 1 test")))
+        );
+        assert_eq!(turn.paused, root != w.path());
+    }
+}
+
+struct HandoffProbe<'a, P> {
+    provider: &'a P,
+    saw_receipt: std::sync::atomic::AtomicBool,
+}
+
+impl<P: Provider> Provider for HandoffProbe<'_, P> {
+    fn model_policy(&self) -> ModelPolicy {
+        ModelPolicy {
+            mode: HarnessMode::Guided,
+            ..Default::default()
+        }
+    }
+    fn model_id(&self) -> &str {
+        self.provider.model_id()
+    }
+    async fn complete(
+        &self,
+        history: &[Message],
+        tools: &[ToolSpec],
+        delta: impl FnMut(&str) + Send,
+    ) -> Result<Reply, String> {
+        // Drop all facts in the synthetic summary so only runtime evidence can help.
+        if matches!(history.first(),Some(Message::System(s)) if s.starts_with("Write a concise handoff"))
+        {
+            return Ok(Reply {
+                text: "Продолжить работу.".into(),
+                ..Default::default()
+            });
+        }
+        if history.iter().any(|m|matches!(m,Message::User(s) if s.contains("Unchanged files already read") && s.contains("Frost-716"))){
+            self.saw_receipt.store(true,std::sync::atomic::Ordering::SeqCst);
+        }
+        self.provider.complete(history, tools, delta).await
+    }
+}
+
+async fn handoff_language_case(provider: &impl Provider) {
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path()).unwrap();
+    std::fs::write(
+        dir.path().join("notes.txt"),
+        format!(
+            "Релиз Frost-716. Проверка пройдена.\n{}",
+            "Описание архивной строки для сжатия.\n".repeat(490)
+        ),
+    )
+    .unwrap();
+    let probe = HandoffProbe {
+        provider,
+        saw_receipt: Default::default(),
+    };
+    let host = ReviewTrace::default();
+    // File previews alone are small. Trigger compaction when the full tool set returns after reading.
+    let history = [
+        Message::User("Предыдущая задача".into()),
+        Message::Assistant(Reply {
+            text: "archive ".repeat(1700),
+            ..Default::default()
+        }),
+    ];
+    let prompt = input(
+        "/budget 8\nПрочитай notes.txt через read_file. Какой релиз и каков результат проверки? Ответь по-русски одной строкой. Ничего не меняй.",
+    );
+    let turn = run_session(
+        &probe,
+        Some(&workspace),
+        &history,
+        prompt,
+        &host,
+        CancellationToken::new(),
+        Extensions {
+            context_window: Some(12500),
+            ..options(data.path())
+        },
+    )
+    .await
+    .unwrap();
+    let reads = turn
+        .messages
+        .iter()
+        .filter_map(|m| {
+            if let Message::Assistant(r) = m {
+                Some(&r.calls)
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .filter(|c| c.name == "read_file")
+        .inspect(|c| println!("offset={}", serde_json::from_str::<Value>(&c.arguments).unwrap()["offset"].as_u64().unwrap_or(0)))
+        .count();
+    let Some(Message::Assistant(r)) = turn.messages.last() else {
+        panic!("missing answer")
+    };
+    let compacted = host
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, Event::ContextCompacted { .. }));
+    let receipt = probe.saw_receipt.load(std::sync::atomic::Ordering::SeqCst);
+    println!(
+        "compacted={compacted} receipt={receipt} reads={reads} answer={:.180}",
+        r.text
+    );
+    assert!(compacted && receipt);
+    assert_eq!(reads, 1);
+    assert!(
+        !turn.paused && r.text.contains("Frost-716") && r.text.to_lowercase().contains("провер")
+    );
+    assert!(!prose::Language::Russian.drift(&r.text));
+    assert!(
+        !host
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e,Event::Text{text} if text.contains("找回")))
+    );
+}
+
+#[tokio::test]
+async fn compact_repair_does_not_repeat_actions() {
+    let provider = ScriptedProvider::new([
+        Reply {
+            calls: vec![ToolCall {
+                id: "read".into(),
+                name: "read_file".into(),
+                arguments: json!({"path":"notes.txt"}).to_string(),
+            }],
+            ..Default::default()
+        },
+        Reply {
+            text: "Результат找回 проверки Frost-716".into(),
+            ..Default::default()
+        },
+        Reply {
+            text: "Frost-716 прошёл проверку.".into(),
+            ..Default::default()
+        },
+    ]);
+    handoff_language_case(&provider).await;
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests.last().unwrap().1.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "Synthetic Code handoff with an intentionally lossy summary. Luna uses OpenRouter."]
+async fn live_compact_language() {
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let local = model == "qwen3:4b-instruct";
+    assert!(local || model == "openai/gpt-6-luna");
+    let provider = OpenAiProvider::new(
+        if local {
+            "http://127.0.0.1:11434/v1"
+        } else {
+            "https://openrouter.ai/api/v1"
+        },
+        &model,
+    )
+    .unwrap();
+    let provider = if local {
+        provider.with_stream_usage()
+    } else {
+        provider
+            .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+            .unwrap()
+    };
+    handoff_language_case(&provider).await;
+}
+
+#[tokio::test]
+async fn repeated_language_drift_pauses_without_a_third_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path()).unwrap();
+    let draft = Reply {
+        text: "Продолжаю 找回 проверку.".into(),
+        ..Default::default()
+    };
+    let provider = ScriptedProvider::new([draft.clone(), draft]);
+    let probe = HandoffProbe {
+        provider: &provider,
+        saw_receipt: Default::default(),
+    };
+    let host = ReviewTrace::default();
+    let turn = run_session(
+        &probe,
+        Some(&workspace),
+        &[],
+        input("Ответь по-русски, что такое модуль?"),
+        &host,
+        CancellationToken::new(),
+        options(data.path()),
+    )
+    .await
+    .unwrap();
+    assert!(turn.paused);
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert!(!host.0.lock().unwrap().iter().any(
+        |e| matches!(e, Event::Text { text } if text.contains("找回"))
+    ));
+}

@@ -7,6 +7,191 @@ pub(crate) const SEARCH: &str = "search_chat_history";
 pub(crate) const READ: &str = "read_chat_history";
 pub(crate) const RECENT: &str = "list_recent_chats";
 
+pub(crate) fn comparing_chats(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    [
+        "compare",
+        "reconcile",
+        "сравни",
+        "сопостав",
+        "сверь",
+        "противореч",
+        "conflict",
+    ]
+    .iter()
+    .any(|cue| lower.contains(cue))
+        && [
+            "both chats",
+            "two chats",
+            "different chats",
+            "оба чата",
+            "обоих чат",
+            "двух чат",
+            "два чата",
+            "разных чат",
+            "обе переписки",
+            "both conversations",
+        ]
+        .iter()
+        .any(|cue| lower.contains(cue))
+}
+
+// A pair is safe to follow automatically only when each chat has one user hit.
+// Never resolve an ambiguous page by arbitrarily selecting the newest snippet.
+#[derive(Default)]
+pub(crate) struct Comparison {
+    targets: Vec<Original>,
+    attempted: bool,
+}
+
+struct Original {
+    chat: String,
+    message: String,
+    call: ToolCall,
+    title: Option<String>,
+}
+
+impl Comparison {
+    pub fn observe_search(&mut self, result: &str, id: &str) {
+        if !self.targets.is_empty() {
+            return;
+        }
+        let Ok(data) = serde_json::from_str::<serde_json::Value>(result) else {
+            return;
+        };
+        let Some(hits) = data["matches"].as_array() else {
+            return;
+        };
+        if !data["next_offset"].is_null() {
+            return;
+        }
+        let users: Vec<_> = hits
+            .iter()
+            .filter(|h| h["message"]["author"] == "user")
+            .collect();
+        let [a, b] = users.as_slice() else { return };
+        if a["message"]["chat_id"] == b["message"]["chat_id"]
+            || hits.iter().any(|h| {
+                !users
+                    .iter()
+                    .any(|u| h["message"]["chat_id"] == u["message"]["chat_id"])
+            })
+        {
+            return;
+        }
+        let mut targets = Vec::new();
+        for (index, hit) in users.into_iter().enumerate() {
+            let Some(call) = original_call(hit, &format!("{id}-{index}")) else {
+                return;
+            };
+            let m = &hit["message"];
+            let (Some(chat), Some(message)) = (m["chat_id"].as_str(), m["message_id"].as_str())
+            else {
+                return;
+            };
+            targets.push(Original {
+                chat: chat.into(),
+                message: message.into(),
+                call,
+                title: None,
+            });
+        }
+        self.targets = targets;
+    }
+
+    pub fn observe_read(&mut self, result: &str) {
+        let Ok(data) = serde_json::from_str::<serde_json::Value>(result) else {
+            return;
+        };
+        let Some(hits) = data["matches"].as_array() else {
+            return;
+        };
+        for source in &mut self.targets {
+            if let Some(m) = hits.iter().map(|h| &h["message"]).find(|m| {
+                m["author"] == "user"
+                    && m["chat_id"] == source.chat
+                    && m["message_id"] == source.message
+            }) {
+                // Titles are untrusted metadata, never Markdown or part of the URL.
+                source.title = Some(
+                    m["chat_title"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(64)
+                        .map(|c| {
+                            if c.is_alphanumeric() || c == '-' {
+                                c
+                            } else {
+                                ' '
+                            }
+                        })
+                        .collect::<String>()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
+        }
+    }
+
+    pub fn pending(&self) -> bool {
+        self.targets.iter().any(|s| s.title.is_none())
+    }
+
+    pub fn fallback(&mut self) -> Vec<ToolCall> {
+        if self.attempted || !self.pending() {
+            return vec![];
+        }
+        self.attempted = true;
+        self.targets
+            .iter()
+            .filter(|s| s.title.is_none())
+            .map(|s| s.call.clone())
+            .collect()
+    }
+
+    pub fn add_requested_links(&self, prompt: &str, text: &mut String, ru: bool) -> bool {
+        let lower = prompt.to_lowercase();
+        if self.pending()
+            || !["cite", "link", "ссыл", "источник"]
+                .iter()
+                .any(|cue| lower.contains(cue))
+            || [
+                "no links",
+                "without links",
+                "без ссыл",
+                "не добавляй ссыл",
+                "не давай ссыл",
+            ]
+            .iter()
+            .any(|cue| lower.contains(cue))
+        {
+            return false;
+        }
+        let mut links = Vec::new();
+        for (i, source) in self.targets.iter().enumerate() {
+            let url = format!("chat-history://{}/{}", source.chat, source.message);
+            if text.contains(&format!("]({url})")) {
+                continue;
+            }
+            let title = source.title.as_deref().unwrap_or_default();
+            let label = if title.is_empty() {
+                if ru { "Чат" } else { "Chat" }
+            } else {
+                title
+            };
+            links.push(format!("[{} · {label}]({url})", i + 1));
+        }
+        if links.is_empty() {
+            return false;
+        }
+        text.push_str("\n\n");
+        text.push_str(&links.join(" · "));
+        true
+    }
+}
+
 pub(crate) fn requires_original(prompt: &str) -> bool {
     let prompt = prompt.to_lowercase();
     [
@@ -122,6 +307,10 @@ pub(crate) fn likely_original(result: &str, id: &str) -> Option<ToolCall> {
         }
         _ => return None,
     };
+    original_call(hit, id)
+}
+
+fn original_call(hit: &serde_json::Value, id: &str) -> Option<ToolCall> {
     let message = &hit["message"];
     let chat_id = message["chat_id"].as_str().filter(|id| valid_id(id))?;
     let message_id = message["message_id"].as_str().filter(|id| valid_id(id))?;
@@ -565,4 +754,59 @@ fn history_prefers_one_user_original_without_crossing_chats() {
     assert!(chosen.arguments.contains("24"));
     assert!(read(vec![hit("user","a"),hit("user","a")]).is_none());
     assert!(read(vec![hit("assistant","b"),hit("user","a")]).is_none());
+}
+
+#[test]
+fn comparison_follows_only_unambiguous_scoped_user_hits_once() {
+    assert!(comparing_chats("Сравни решения из двух чатов по релизу"));
+    assert!(!comparing_chats("Что мы решили по релизу?"));
+    let hit = |chat: &str, author: &str| {
+        json!({"message":{
+            "chat_id":chat.repeat(32),"message_id":"c".repeat(32),"author":author,"match_offset":37
+        }})
+    };
+    let a = hit("a", "user");
+    let b = hit("b", "user");
+    let mut comparison = Comparison::default();
+    for page in [
+        json!({"matches":[a,b],"next_offset":6}),
+        json!({"matches":[a,a,b]}),
+        json!({"matches":[a,hit("b","assistant")]}),
+        json!({"matches":[a,b,hit("d","assistant")]}),
+    ] {
+        comparison.observe_search(&page.to_string(), "s");
+        assert!(!comparison.pending());
+    }
+    comparison.observe_search(&json!({"matches":[a,b]}).to_string(), "s");
+    comparison.observe_read(&json!({"matches":[a,hit("b","assistant")]}).to_string());
+    let calls = comparison.fallback();
+    assert_eq!(calls.len(), 1);
+    let args: serde_json::Value = serde_json::from_str(&calls[0].arguments).unwrap();
+    assert_eq!(args["chat_id"], "b".repeat(32));
+    assert_eq!(args["match_offset"], 37);
+    assert!(comparison.fallback().is_empty());
+    assert!(comparison.pending());
+    comparison.observe_read(&json!({"matches":[b]}).to_string());
+    assert!(!comparison.pending());
+}
+
+#[test]
+fn comparison_links_require_real_reads_and_escape_untrusted_metadata() {
+    let hit = |chat: &str| {
+        json!({"message":{
+            "chat_id":chat.repeat(32),"message_id":"c".repeat(32),"author":"user",
+            "chat_title":"Policy](https://bad.example)\n#Fake"
+        }})
+    };
+    let page = json!({"matches":[hit("a"),hit("b")]}).to_string();
+    let mut comparison = Comparison::default();
+    let mut text = "Проверено.".to_string();
+    comparison.observe_search(&page, "pair");
+    assert!(!comparison.add_requested_links("дай ссылки", &mut text, true));
+    comparison.observe_read(&page);
+    assert!(!comparison.add_requested_links("без ссылок", &mut text, true));
+    assert!(comparison.add_requested_links("дай ссылки", &mut text, true));
+    assert!(!comparison.add_requested_links("дай ссылки", &mut text, true));
+    assert_eq!(text.matches("](chat-history://").count(), 2);
+    assert!(!text.contains("https://"));
 }

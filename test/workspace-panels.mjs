@@ -297,7 +297,8 @@ try {
             window.designCopy=args.content;return {project:'chat:'+args.sessionId,path:'revision.html'};
           }
           if(command==='preview_artifact' && args.path==='revision.html')return {kind:'text',format:'html',content:window.designCopy};
-          if(command==='preview_artifact' && args.path==='studio.html') return {kind:'text',format:'html',content:'<h1>Studio fixture</h1>'};
+          if(command==='preview_artifact' && args.path==='studio.html') return {kind:'text',format:'html',content:'<h1>Studio fixture</h1>' +
+            '<section style="height:12000px">First section</section><p>End of long page</p>'};
           if(command==='steer_turn' && window.agentRequest) {
             window.steeredPrompt=args.request.prompt;
             window.agentRequest.events.onmessage({type:'input_steered',id:args.request.id});
@@ -527,6 +528,40 @@ try {
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_CONFLICT_QA) {
+        const composer = page.getByRole('form',{name:'Send a task'});
+        const input = composer.getByRole('textbox',{name:'Task'});
+        await input.fill('Сохрани черновик');
+        await composer.getByRole('button',{name:'Send',exact:true}).click();
+        await page.waitForFunction(()=>window.traceEvent !== undefined);
+        const draft = 'Черновик '.repeat(1600) + '<b>конец</b>';
+        await page.evaluate(text=>{
+          const name='mcp_call';
+          const input=JSON.stringify({name:'store_file',arguments:{path:'/weekly/note.txt',text}});
+          for (const id of ['unknown','conflict']) {
+            window.traceEvent({type:'tool_started',id,name,input});
+            window.traceEvent({type:'tool_finished',id,name,status:id==='unknown'?'outcome_unknown':'failed',
+              result:'Tool error: Remote version conflict. The connector rejected the write. Keep the draft, read the current file and ask before reconciling changes.\nDestination: "/weekly/note.txt"'});
+          }
+          window.finishReview();
+        },draft);
+        const card=page.locator('.file-conflict');
+        await card.getByText('Файл изменился. Запись отклонена').waitFor();
+        assert.equal(await card.count(),1);
+        assert.equal(await card.locator('code').textContent(),'/weekly/note.txt');
+        await card.locator('summary').click();
+        assert.equal(await card.locator('pre').textContent(),draft);
+        assert.equal(await card.locator('pre b').count(),0);
+        await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.savedText=text}}}));
+        await card.getByRole('button',{name:'Скопировать черновик'}).click();
+        assert.equal(await page.evaluate(()=>window.savedText),draft);
+        await page.waitForFunction(()=>localStorage.getItem('agent-harness/workbench/v1')?.includes('Review received.'));
+        await page.reload();
+        await card.locator('summary').click();
+        assert.equal(await card.locator('pre').textContent(),draft);
+        console.log(engine,'remote conflict draft passed');
+        continue;
+      }
       if (process.env.ANNACODE_AGENTS_QA) {
       await page.evaluate(()=>{
         const fixture=(letter,title,project)=>({id:letter.repeat(32),mode:'code',title,folder:'/tmp/'+project,
@@ -904,10 +939,16 @@ try {
         await snap('sketch');
         await click('Save sketch');
         await checkDesignRows();
+        const studioTabs = page.locator('.ds-work > aside > nav');
+        await studioTabs.getByText('Comments',{exact:true}).click();
+        await page.getByPlaceholder('Feedback for the next turn').fill('Keep the pricing section below the hero');
+        await click('Add comment');
+        await studioTabs.getByText('Chat',{exact:true}).click();
         await page.getByRole('textbox',{name:'Task',exact:true}).fill('Design test brief');
         await click('Send');
         await page.frameLocator('iframe[title="Design canvas"]').getByText('Studio fixture').waitFor();
         assert.match(await page.evaluate(()=>window.studioRequest.prompt),/Pen/);
+        assert.match(await page.evaluate(()=>window.studioRequest.prompt),/Keep the pricing section below the hero/);
         assert.deepEqual(await page.evaluate(()=>window.studioRequest.attachment_ids),['studio-brand']);
         assert.equal(await page.getByRole('button',{name:'Edit',exact:true}).getAttribute('aria-pressed'),'true');
         await page.locator('.ds-hit').click({position:{x:50,y:38}});
@@ -921,6 +962,37 @@ try {
         await click('Undo edit');
         await page.frameLocator('iframe[title="Design canvas"]').getByText('Studio fixture').waitFor();
         await click('Redo edit');
+        const canvas = page.frameLocator('iframe[title="Design canvas"]');
+        const last = canvas.getByText('End of long page',{exact:true});
+        await last.evaluate(el=>el.scrollIntoView({block:'end'}));
+        assert(await last.evaluate(el=>el.ownerDocument.defaultView.scrollY > 10000));
+        const endRect = await last.boundingBox();
+        await page.mouse.click(endRect.x+10,endRect.y+endRect.height/2);
+        assert.equal(await page.getByLabel('Element text').inputValue(),'End of long page');
+        await page.getByLabel('Element text').fill('Edited last section');
+        await canvas.getByText('Edited last section').waitFor();
+        await page.waitForFunction(()=>document.querySelector('.ds-frame iframe')?.contentWindow.scrollY > 10000);
+        const heading = canvas.locator('h1');
+        await heading.evaluate(el=>{
+          const win=el.ownerDocument.defaultView;
+          win.print=()=>{window.printedDesign=el.ownerDocument.documentElement.outerHTML};
+        });
+        await click('Export design');
+        await page.getByRole('menuitem',{name:'Print / PDF'}).click();
+        const printed=await heading.evaluate(()=>window.printedDesign);
+        assert.match(printed,/Edited last section/);
+        assert.match(printed,/Edited &amp; &lt;strong&gt;/);
+        await page.emulateMedia({media:'print'});
+        assert.equal(await canvas.getByText('Edited last section').evaluate(el=>getComputedStyle(el).outlineStyle),'none');
+        await page.emulateMedia({media:'screen'});
+        if (engine==='Chromium') {
+          const preview=await context.newPage();
+          await preview.setContent(printed);
+          const pdf=await preview.pdf({format:'A4',printBackground:true});
+          assert.ok((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)??[]).length>5,'long design spans multiple pages');
+          if (process.env.ANNACODE_QA_SCREENSHOTS) await fs.writeFile(process.env.ANNACODE_QA_SCREENSHOTS+'/design-pages.pdf',pdf);
+          await preview.close();
+        }
         await click('Save copy');
         await page.getByRole('button',{name:'Page',exact:true}).getByText('revision.html').waitFor();
         assert.match(await page.evaluate(()=>window.designCopy),/42px/);
@@ -963,6 +1035,9 @@ try {
         await page.waitForTimeout(500);
         await page.reload();
         await page.locator('.ds-work').waitFor();
+        await studioTabs.getByText('Comments (1)',{exact:true}).click();
+        await page.locator('.ds-work > aside p').filter({hasText:'Keep the pricing section below the hero'}).waitFor();
+        await studioTabs.getByText('Chat',{exact:true}).click();
         await page.setViewportSize({width:740,height:790});
         await page.evaluate(()=>document.documentElement.dataset.theme='dark');
         await page.locator('.ds-work > section > header').getByRole('button',{name:'Sketch',exact:true}).click();

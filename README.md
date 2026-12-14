@@ -6,7 +6,7 @@ AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** w
 
 ![AnnaCode code review with a Git diff and test results](docs/images/0.1.10/anna-code-light.webp)
 
-**[Preview 0.1.17](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.17)** · [Tune tool guidance and response timeouts](docs/desktop-guide.md#small-or-slow-models) for small or slow models. Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
+**[Preview 0.1.18](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.18)** · Resume interrupted Code checks, compare decisions across two chats and keep one-time edits out of saved preferences. [Tune tool guidance and response timeouts](docs/desktop-guide.md#small-or-slow-models) for small or slow models. Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
 
 **[Agents](https://annacode.dev/docs/parallel-sessions/)** · Start independent tasks with `/parallel`, follow progress above the composer and inspect each report. Choose a row size in **Settings → Appearance**.
 
@@ -89,7 +89,7 @@ Compare 23 views of AnnaCode across three color schemes in light and dark mode. 
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.17) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.18) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 

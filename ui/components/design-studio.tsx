@@ -1186,12 +1186,14 @@ function Editor({
         measure(values);
         showText(editable(target) ? (target.textContent ?? '') : undefined);
       }
-      let style = d.getElementById('ds-selection');
+      let style = d.head.querySelector<HTMLStyleElement>('style#ds-selection');
       if (!style) {
         style = d.createElement('style');
         style.id = 'ds-selection';
         d.head.append(style);
       }
+      // Selection and hover belong to the editor, including when printing from the iframe.
+      style.media = 'screen';
       style.textContent =
         mode === 'Edit'
           ? '[data-anna-hover]{outline:1px solid #4186ff!important;outline-offset:-1px}' +

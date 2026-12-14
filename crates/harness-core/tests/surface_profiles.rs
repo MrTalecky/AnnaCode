@@ -1834,6 +1834,11 @@ async fn local_youtrack_reads_issue_on_first_turn() {
 
 #[tokio::test]
 async fn conditional_writer_rejects_stale_versions_and_requires_fresh_read() {
+    check_conditional_writer(false).await;
+    check_conditional_writer(true).await;
+}
+
+async fn check_conditional_writer(error_envelope: bool) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("note.txt");
     std::fs::write(&file, "initial").unwrap();
@@ -1842,6 +1847,7 @@ async fn conditional_writer_rejects_stale_versions_and_requires_fresh_read() {
         let mut ext = file_transfer(dir.path(), true);
         let McpTransport::Stdio { args, .. } = &mut ext.servers[0].transport else { unreachable!() };
         args.extend(["--read-back".into(), "--conditional".into()]);
+        if error_envelope { args.push("--conflict-error".into()); }
         let binding = ext.capabilities[0].profile.file_write.as_mut().unwrap();
         binding.read_back = Some(serde_json::from_value(json!({"tool":"read_file","target_arg":"path"})).unwrap());
         binding.revision_arg = Some("if_match".into());
@@ -1860,12 +1866,20 @@ async fn conditional_writer_rejects_stale_versions_and_requires_fresh_read() {
             Event::ToolFinished {id,result,..} if id==key => Some(result.as_str()), _ => None
         }).unwrap();
         assert!(result("blind").contains("No write dispatched"));
+        let revision = std::fs::read_to_string(dir.path().join("revision")).unwrap();
+        assert_eq!(revision, if conflict { "2" } else { "3" });
         if conflict {
-            assert!(result("save").contains("Remote version conflict"));
+            assert!(result("save").starts_with("Tool error: Remote version conflict."));
+            assert!(result("save").contains(r#"Destination: "/weekly/note.txt""#));
+            let log = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+            assert_eq!(log.matches("store_file").count(), 1);
+            assert_eq!(log.matches("read_file").count(), 2);
             assert!(result("refresh").contains("external"));
             assert!(result("retry").contains("Remote version conflict"));
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "external");
         } else {
+            assert!(result("inspect").contains("external"));
+            assert!(result("save").contains("saved"));
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "draft");
         }
     }

@@ -1,3 +1,4 @@
+mod snapshot;
 use crate::{
     ARTIFACT_DIRECTORY, Event, Host, Permission, ToolCall, ToolStatus,
     artifacts::validate_text_artifact,
@@ -81,6 +82,7 @@ impl Workspace {
 
     pub(super) fn completion_fingerprint<'a>(&self, paths: impl Iterator<Item = &'a str>) -> Option<u64> {
         let mut digest = DefaultHasher::new();
+        self.path().hash(&mut digest);
         if let Ok(revision) = std::process::Command::new("git")
             .current_dir(self.path())
             .args(["rev-parse", "--verify", "HEAD"])
@@ -110,54 +112,14 @@ impl Workspace {
     }
 
     pub(super) async fn review_snapshot(&self, cancel: &CancellationToken) -> Option<ReviewSnapshot> {
+        self.snapshot_result(cancel).await.ok()
+    }
+
+    pub(super) async fn snapshot_result(&self, cancel: &CancellationToken) -> Result<ReviewSnapshot, String> {
         let root = self.root.clone();
         let cancel = cancel.clone();
-        tokio::task::spawn_blocking(move || {
-            use sha2::{Digest, Sha256};
-            const MAX_BYTES: u64 = 128 * 1024 * 1024;
-            let mut used = 0u64;
-            let mut files = std::collections::BTreeMap::new();
-            let mut digest = Sha256::new();
-            if let Ok(revision) = std::process::Command::new("git").arg("-C").arg(&root)
-                .args(["rev-parse", "--verify", "HEAD"]).output()
-                && revision.status.success()
-            {
-                digest.update(b"git-head\0");
-                digest.update(&revision.stdout);
-            } else if root.join(".git").exists() {
-                return None;
-            }
-            let entries = walkdir::WalkDir::new(&root).sort_by_file_name().into_iter()
-                .filter_entry(|entry| entry.depth() == 0 || !matches!(
-                    entry.file_name().to_str(),
-                    Some(".git" | ".pytest_cache" | "__pycache__" | "node_modules" | ".venv" | "target")
-                ));
-            for (index, entry) in entries.enumerate() {
-                if index >= 60_000 || cancel.is_cancelled() { return None; }
-                let entry = entry.ok()?;
-                if entry.file_type().is_dir() { continue; }
-                if !entry.file_type().is_file() { return None; }
-                let relative = entry.path().strip_prefix(&root).ok()?;
-                let path = relative.as_os_str().as_encoded_bytes();
-                let mut file = std::fs::File::open(entry.path()).ok()?;
-                let before = file.metadata().ok()?;
-                used = used.checked_add(before.len())?;
-                if used > MAX_BYTES { return None; }
-                digest.update((path.len() as u64).to_le_bytes());
-                digest.update(path);
-                digest.update(before.len().to_le_bytes());
-                let mut file_digest = Sha256::new();
-                if std::io::copy(&mut std::io::Read::take(&mut file, before.len() + 1), &mut file_digest).ok()? != before.len()
-                    || SourceVersion::from_metadata(&before) != SourceVersion::from_metadata(&file.metadata().ok()?)
-                {
-                    return None;
-                }
-                let bytes: [u8; 32] = file_digest.finalize().into();
-                digest.update(bytes);
-                files.insert(relative.to_path_buf(), bytes);
-            }
-            Some(ReviewSnapshot { version: format!("{:x}", digest.finalize()), files })
-        }).await.ok().flatten()
+        tokio::task::spawn_blocking(move || snapshot::capture(&root, &cancel))
+            .await.map_err(|_| "Snapshot worker stopped.".to_owned())?
     }
 
     pub fn path(&self) -> &Path {
@@ -572,7 +534,7 @@ pub(crate) fn project_child(
     interactive: bool,
 ) -> Command {
     let mut command = Command::new(executable);
-    command.args(args).env("PATH", crate::executable_path()).current_dir(workspace)
+    command.args(args).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("GIT_COMMON_DIR").env("PATH", crate::executable_path()).current_dir(workspace)
         .stdin(if interactive { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(unix)]
@@ -798,6 +760,8 @@ fn read_numbered_source(text: &str, path: &str, offset: usize) -> String {
 pub(super) struct SourceReads(VecDeque<SourceRead>);
 
 struct SourceRead {
+    seen: VecDeque<(usize, String)>,
+    relative: String,
     path: PathBuf,
     version: SourceVersion,
     text: String,
@@ -823,8 +787,63 @@ impl SourceVersion {
     }
 }
 
+impl SourceRead {
+    fn remember(&mut self, offset: usize, result: &str) {
+        let Some((_, body)) = result.split_once('\n') else {
+            return;
+        };
+        let (body, next) = body
+            .rsplit_once("\n[File output truncated. Next offset: ")
+            .map_or((body, None), |(body, n)| {
+                (body, n.trim_end_matches(']').parse::<usize>().ok())
+            });
+        let mut lines = body
+            .lines()
+            .filter_map(|line| line.split_once(" | ")?.0.parse::<usize>().ok());
+        let Some(first) = lines.next() else { return };
+        let last = lines.last().unwrap_or(first);
+        let end = body.floor_char_boundary(body.len().min(300));
+        let receipt = serde_json::json!({"file":self.relative,"offset":offset,"lines":[first,last],
+            "next_offset":next,"excerpt":&body[..end],"excerpt_cut":end<body.len()})
+        .to_string();
+        self.seen.retain(|(pos, _)| *pos != offset);
+        if self.seen.len() >= 8 {
+            self.seen.pop_front();
+        }
+        self.seen.push_back((offset, receipt));
+    }
+}
+
 impl SourceReads {
-    fn read(&mut self, path: PathBuf, relative: &str, offset: usize, reuse: bool) -> Result<String, String> {
+    pub(super) fn continuation(&self, workspace: &Workspace, limit: usize) -> String {
+        let mut result = String::new();
+        for entry in self.0.iter().rev() {
+            if workspace.resolve_entry(&entry.relative).ok().as_ref() != Some(&entry.path)
+                || std::fs::metadata(&entry.path)
+                    .ok()
+                    .and_then(|m| SourceVersion::from_metadata(&m))
+                    .as_ref()
+                    != Some(&entry.version)
+            {
+                continue;
+            }
+            for (_, receipt) in entry.seen.iter().rev() {
+                if result.len() + receipt.len() + 1 <= limit {
+                    result.push_str(receipt);
+                    result.push('\n');
+                }
+            }
+        }
+        result
+    }
+
+    fn read(
+        &mut self,
+        path: PathBuf,
+        relative: &str,
+        offset: usize,
+        reuse: bool,
+    ) -> Result<String, String> {
         use std::io::Read as _;
 
         const MAX_SOURCE_BYTES: u64 = 256 * 1024;
@@ -835,28 +854,52 @@ impl SourceReads {
             return Err("Expected a regular file of at most 256 KiB.".into());
         }
         let version = SourceVersion::from_metadata(&metadata);
-        let previous = self.0.iter().position(|entry| entry.path == path)
+        let previous = self
+            .0
+            .iter()
+            .position(|entry| entry.path == path)
             .and_then(|index| self.0.remove(index));
-        if reuse && let (Some(entry), Some(version)) = (previous, version.as_ref())
-            && entry.version == *version
-        {
+        let previous = previous.filter(|entry| Some(&entry.version) == version.as_ref());
+        if reuse && let Some(mut entry) = previous {
             let mut result = read_numbered_source(&entry.text, relative, offset);
-            result.insert_str("File: ".len() + relative.len() + 1,
-                "[Reused the unchanged file snapshot from this turn.]\n");
+            entry.remember(offset, &result);
+            result.insert_str(
+                "File: ".len() + relative.len() + 1,
+                "[Reused the unchanged file snapshot from this turn.]\n",
+            );
             self.0.push_back(entry);
             return Ok(result);
         }
         let mut text = String::new();
-        (&mut file).take(MAX_SOURCE_BYTES + 1).read_to_string(&mut text).map_err(|error| error.to_string())?;
+        (&mut file)
+            .take(MAX_SOURCE_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(|error| error.to_string())?;
         if text.len() as u64 > MAX_SOURCE_BYTES || text.contains('\0') {
             return Err("Expected a UTF-8 text file of at most 256 KiB.".into());
         }
         let result = read_numbered_source(&text, relative, offset);
         if let Some(version) = version
-            && file.metadata().ok().and_then(|metadata| SourceVersion::from_metadata(&metadata)).as_ref() == Some(&version)
+            && file
+                .metadata()
+                .ok()
+                .and_then(|metadata| SourceVersion::from_metadata(&metadata))
+                .as_ref()
+                == Some(&version)
         {
-            if self.0.len() == MAX_FILES { self.0.pop_front(); }
-            self.0.push_back(SourceRead { path, version, text });
+            if self.0.len() == MAX_FILES {
+                self.0.pop_front();
+            }
+            let seen = previous.map(|entry| entry.seen).unwrap_or_default();
+            let mut entry = SourceRead {
+                path,
+                version,
+                text,
+                relative: relative.to_owned(),
+                seen,
+            };
+            entry.remember(offset, &result);
+            self.0.push_back(entry);
         }
         Ok(result)
     }
@@ -1156,6 +1199,7 @@ async fn check_snapshot(root: &Path, executable: &Path, runner: &Path) -> Option
     tokio::task::spawn_blocking(move || {
         let mut digest = DefaultHasher::new();
         root.hash(&mut digest);
+        snapshot::capture(&root, &CancellationToken::new()).ok()?.version.hash(&mut digest);
         if root.join(".git").exists() {
             let head = std::process::Command::new("git").arg("-C").arg(&root)
                 .args(["rev-parse", "--verify", "HEAD"]).output().ok()?;
@@ -1444,9 +1488,13 @@ mod tests {
         let tail = read(&mut reads, 9, true);
         assert!(tail.contains("Reused the unchanged file snapshot"));
         assert!(tail.ends_with("2 | line two"));
+        let receipt=reads.continuation(&workspace,2000);
+        assert!(receipt.contains("original") && receipt.contains("\"offset\":9"));
+        assert!(reads.continuation(&workspace,10).is_empty());
         let replacement = workspace.path().join("replacement.txt");
         std::fs::write(&replacement, "modified\nline two").unwrap();
         std::fs::rename(replacement, &path).unwrap();
+        assert!(reads.continuation(&workspace,2000).is_empty());
         assert_eq!(read(&mut reads, 0, true), "File: matrix.txt\n1 | modified\n2 | line two");
         assert!(read(&mut reads, 0, true).contains("Reused the unchanged file snapshot"));
     }
