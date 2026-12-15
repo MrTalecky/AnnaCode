@@ -103,17 +103,6 @@ export function Landing() {
         <div className="release-note"><a href={release}>v{previewVersion}</a> <span>·</span> Apple Silicon preview <span>·</span> <a href={guideLinks.download}>Install guide</a></div>
       </section>
       <Workspace scheme={scheme} setScheme={setScheme} current={current} choose={choose} mode={mode} openViewer={openViewer} closeViewer={closeViewer} dark={dark} setDark={setDark} />
-      <section className="wrap latest-views" aria-labelledby="latest-title">
-        <h2 id="latest-title">Plugins, skills and agent routing</h2>
-        <div>{[
-          ['plugins', 'Browse connectors', 'connectors'],
-          ['skills', 'Start with a skill template', 'plugins'],
-          ['routing', 'Choose models by role', 'parallel-sessions'],
-        ].map(([image, label, guide]) => <a key={image} href={`/docs/${guide}/`}>
-          <img loading="lazy" src={`/images/v0132/${image}.webp`} alt="" />
-          {label} <ArrowUpRight size={14} aria-hidden="true"/>
-        </a>)}</div>
-      </section>
       <section id="features" className="wrap highlights" aria-labelledby="features-title">
         <h2 id="features-title">A closer look.</h2>
         <div className="stories">{highlights.map(story =>

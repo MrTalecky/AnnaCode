@@ -27,5 +27,6 @@ export const scenarios = [
   { group: 'Setup', id: 'search', label: 'Search', icon: Search, alt: 'Workspace search showing recent sessions, filters and quick actions', caption: 'Find a message, reopen a session or start a chat with the keyboard.' },
   { group: 'Setup', id: 'skill', label: 'Skills', icon: ScrollText, alt: 'Installed skills and four editable skill templates', caption: 'Start with a template and tailor the instructions to your workflow.' },
   { group: 'Setup', id: 'assistant', label: 'Assistant', icon: SlidersHorizontal, alt: 'Assistant settings with separate writing preferences for work emails, personal emails and messages', caption: 'Set a writing style for work emails without changing your personal drafts.' },
+  { group: 'Setup', id: 'routing', label: 'Routing', icon: Network, alt: 'Model routing settings with a separate model selected for the Explorer', caption: 'Choose a model for each agent role or inherit the session model.' },
   { group: 'Setup', id: 'usage', label: 'Usage', icon: ChartColumn, alt: 'Daily request totals and input and output token counts for one week', caption: 'Filter requests by model and session type, then compare daily or weekly totals.' },
 ];

@@ -309,8 +309,3 @@ body[data-keyboard] * { transition: none; }
 @media (max-width: 360px) {
   .nav .nav-links a[href="/download/"] { display: none; }
 }
-
-.latest-views { margin-block: 64px; }
-.latest-views > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 24px; }
-.latest-views a { font-size: 15px; color: inherit; text-underline-offset: 4px; }
-.latest-views img { display:block; width:100%; aspect-ratio:1.45; object-fit:contain; border-radius:12px; margin:16px 0; }
