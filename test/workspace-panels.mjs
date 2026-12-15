@@ -34,9 +34,10 @@ try {
     ['Chromium',()=>chromium.launch({channel:process.env.CHROME_CHANNEL})],
     ['WebKit',()=>webkit.launch()],
   ]) {
+    if (process.env.ANNACODE_PLUGIN_GALLERY && engine !== 'WebKit') continue;
     const browser = await launch();
     try {
-      const context = await browser.newContext({viewport:{width:1200,height:850},reducedMotion:'reduce'});
+      const context = await browser.newContext({deviceScaleFactor:process.env.ANNACODE_PLUGIN_GALLERY ? 2 : 1, viewport:{width:1200,height:850},reducedMotion:'reduce'});
       const page = await context.newPage();
       page.setDefaultTimeout(7500);
       const pickerScript = await fs.readFile(root+'/src-tauri/src/preview_picker.js','utf8');
@@ -240,7 +241,7 @@ try {
           if(command==='set_plugin_enabled' && window.installed?.folder===args.folder){window.installed.enabled=args.enabled;return;}
           if(command==='remove_plugin' && window.installed?.folder===args.folder){window.installed=null;return;}
           if(command==='list_plugins')return [...(window.galleryPlugins||[]),...(window.installed?[window.installed]:[]),...(window.personal ? [{folder:'/tmp/notes-test',enabled:true,name:'notes-test',skills:[{...window.personal,id:'personal:notes-test'}],agents:[],servers:[],issues:[]}] : []),{folder:'/tmp/plugin',name:window.galleryPlugins?'Project documentation':'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
-          if(command==='inspect_connector_tools')return [{name:'lookup',description:'Search docs.',schemaBytes:312}];
+          if(command==='inspect_connector_tools')return window.sampleTools ?? [{name:'lookup',description:'Search docs.',schemaBytes:312}];
           if(command==='set_connector_tool_enabled'){localStorage.setItem('fixture/disabled',JSON.stringify(args.enabled?[]:[args.name]));return;}
           if(command==='source_icon')return null;
           if(command==='decide'){window.approvalDecision=args;return;}
@@ -880,6 +881,41 @@ try {
         await click(dialog,'Find and add more plugins');
         await page.locator('.directory-grid').first().waitFor();
         await page.mouse.move(1,1);
+        if (process.env.ANNACODE_PLUGIN_GALLERY) {
+          await page.setViewportSize({width:1440,height:900});
+          const capture = async scene => {
+            await page.mouse.move(1,1);
+            for (const scheme of ['anna','paper','slate']) for (const theme of ['light','dark']) {
+              await page.evaluate(({scheme,theme})=>Object.assign(document.documentElement.dataset,{scheme,theme}),{scheme,theme});
+              await snap(scheme+'-'+scene+'-'+theme+'-retina');
+            }
+          };
+          const workspace=page.getByRole('main');
+          await capture('plugins');
+          await click(workspace,'Skills');
+          await capture('skill');
+          await page.evaluate(()=>{
+            window.galleryPlugins.unshift({
+              name:'OpenAI Docs',displayName:'OpenAI Docs',service:'openai-docs',folder:'/sample/openai-docs',
+              enabled:true,issues:[],agents:[],skills:[],
+              servers:[{label:'OpenAI Docs',id:'service:openai-docs',transport:'http',enabled:true,destination:'https://developers.openai.com'}],
+              inspectedTools:[
+                ['search_openai_docs','Search across platform.openai.com, developers.openai.com, and learn.chatgpt.com docs. Results include URLs.'],
+                ['list_openai_docs','List or browse pages from the documentation sites. Use this to explore available topics.'],
+                ['fetch_openai_doc','Fetch the markdown for a specific documentation page. Prefer search first.'],
+                ['list_api_endpoints','List all OpenAI API endpoint URLs available in the OpenAPI spec.'],
+                ['get_openapi_spec','Get the OpenAPI spec for a specific API endpoint URL. Optionally filter code samples by language.'],
+              ].map(([name,description])=>({name,description,schemaBytes:612})),
+            });
+          });
+          await click(workspace,'Plugin options');
+          await page.getByRole('menuitem',{name:'Refresh plugins'}).click();
+          await click(workspace,'Connectors');
+          await workspace.locator('.plugin-summary').filter({hasText:'OpenAI Docs'}).click();
+          await workspace.getByRole('switch',{name:'Allow tool search_openai_docs'}).waitFor();
+          await capture('mcp');
+          continue;
+        }
         await snap('plugins');
         await click(page.getByRole('main'),'Add local plugin or skill');
         await snap('add');
@@ -912,8 +948,36 @@ try {
         const main = page.getByRole('main');
         await click(main,'Connectors');
         await main.locator('.installed-list .plugin-summary').first().click();
+        await page.evaluate(()=>{window.sampleTools=[
+          {name:'lookup',description:'Search across `platform.openai.com`, `developers.openai.com`, and `learn.chatgpt.com` docs. Use **search** before fetching a document. Results include links to the matching documentation.'},
+          {name:'list_pages',description:'List pages in the documentation.'},
+          {name:'fetch_document',description:'Fetch a document by URL. Include its headings and links in the response.'},
+          {name:'list_api_endpoints',description:'List the endpoints in the API specification.'},
+          {name:'get_openapi_spec',description:'Read the specification for an endpoint. Optionally include code samples.'},
+        ].map(tool=>({...tool,schemaBytes:312}))});
         await click(main,'Connect and inspect tools');
         await main.getByRole('switch',{name:'Allow tool lookup'}).waitFor();
+        const tools=main.locator('.mcp-tools');
+        const description=tools.locator('details').first();
+        for (const width of [1280,800]) {
+          await page.setViewportSize({width,height:900});
+          await page.waitForTimeout(250);
+          const positions=await tools.getByRole('switch').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().right));
+          assert.equal(positions.length,5);
+          assert.equal(new Set(positions).size,1);
+          assert(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth));
+          assert.equal(await description.locator('summary small').innerText(),'Search across platform.openai.com, developers.openai.com, and learn.chatgpt.com docs.');
+          await snap('tools-'+width);
+          await description.locator('summary').press('Enter');
+          await description.getByText(/Use search before/).waitFor();
+          assert(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth));
+          await description.locator('summary').press('Space');
+          await description.getByText(/Use search before/).waitFor({state:'hidden'});
+        }
+        await page.setViewportSize({width:1280,height:900});
+        await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+        await snap('tools-dark');
+        await page.evaluate(()=>document.documentElement.dataset.theme='light');
         await snap('connectors');
         await click(main,'Back to plugins');
         await snap('available-services');

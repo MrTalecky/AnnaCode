@@ -11,6 +11,21 @@ type ServerInfo = LocalPlugin['servers'][number];
 type Catalog = { tools: McpToolMetadata[]; excluded: string[] };
 const tokens = (tools: McpToolMetadata[]) => Math.ceil(tools.reduce((sum, t) => sum + t.schemaBytes, 0) / 4);
 
+function ToolSummary({ tool }: { tool: McpToolMetadata }) {
+  const description = tool.description?.replace(/\x60([^\x60]+)\x60|\*\*(.+?)\*\*/g, '$1$2').replace(/\s+/g, ' ').trim();
+  const preview = description?.match(/^.*?[.!?](?=\s|$)/)?.[0] || description;
+  if (!description || (preview === description && description.length <= 64)) {
+    return <span className="tool-copy"><strong>{tool.name}</strong>{description && <small>{description}</small>}</span>;
+  }
+  return <details className="tool-copy">
+    <summary>
+      <strong>{tool.name}<ChevronDown size={13} aria-hidden="true"/></strong>
+      <small>{preview}</small>
+    </summary>
+    <small>{description}</small>
+  </details>;
+}
+
 function Knowledge({ project }: { project: string }) {
   const [context, setContext] = useState<ProjectContext>();
   const [busy, setBusy] = useState(false);
@@ -108,7 +123,7 @@ export function McpServers({ plugins, project, focused, busy, onEnable, onToggle
         </header>
         {errors[server.id] && <Alert tone="danger" title={errors[server.id]}/>}
         {catalog && <div className="mcp-tools">{catalog.tools.map(tool => <div key={tool.name}>
-          <span><strong>{tool.name}</strong><small>{tool.description}</small></span>
+          <ToolSummary tool={tool}/>
           <Switch aria-label={'Allow tool ' + tool.name} checked={enabled && !catalog.excluded.includes(tool.name)} disabled={!enabled || loading[server.id]}
             onCheckedChange={v => void change(plugin, server, tool.name, v)}/>
         </div>)}</div>}
