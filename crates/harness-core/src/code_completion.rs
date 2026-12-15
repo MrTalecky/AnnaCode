@@ -88,9 +88,14 @@ impl Gate {
 
     fn accepts(&self, workspace:&Workspace, call: &ToolCall) -> bool {
         if !self.contract.accepts(call) {return false;}
-        if self.require_container && environment(call)!="docker" {return false;}
+        if self.require_container && !self.contract.spec.mixed_environments() && environment(call)!="docker" {return false;}
         if !matching_context(workspace,call){return false;}
         let Some(kind) = verification_command(call) else { return false };
+        // Exact non-Go criteria have their own evidence. The separate Go
+        // command must still pass its race and named-test checks.
+        if kind != CheckKind::GoTest && self.contract.spec.has_go_check() {
+            return !self.require_tests || kind != CheckKind::Project;
+        }
         if self.require_race {
             return kind == CheckKind::GoTest && serde_json::from_str::<Check>(&call.arguments)
                 .is_ok_and(|check| check.args.iter().skip(1).take_while(|a| a.as_str() != "-args").any(|a| a == "-race"));
@@ -174,6 +179,9 @@ impl Gate {
             None
         };
         self.observe_managed_changes(version.as_deref());
+        if self.command_receipt.as_ref().is_some_and(|receipt| Some(receipt) != version.as_ref()) {
+            self.command_changed();
+        }
         self.contract.missing() || self.needs_check(workspace)
             || (self.require_revision && crate::code_journal::head(workspace.path()).is_none_or(|h|Some(h)==self.original_head))
             || ((self.command_edits || self.command_receipt.is_some()) && self.command_receipt.as_deref().is_none_or(|receipt| {
@@ -197,7 +205,7 @@ impl Gate {
         }
         self.receipt = before.filter(|fingerprint| {
             status == ToolStatus::Succeeded && successful_verification(call, output)
-                && (self.go_tests.is_empty() || crate::go_evidence::passed(output, &self.go_tests))
+                && (self.go_tests.is_empty() || (self.contract.spec.has_go_check() && verification_command(call) != Some(CheckKind::GoTest)) || crate::go_evidence::passed(output, &self.go_tests))
                 && workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) == Some(*fingerprint)
         });
         self.python_test_command = self.receipt.and_then(|_| {

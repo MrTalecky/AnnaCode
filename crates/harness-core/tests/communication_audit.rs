@@ -244,6 +244,9 @@ async fn audit_conversation_prompts() {
             )
             .with_context(editor)
         },
+        Case::chat("MEM-APPLY ambiguous", "Какой канал релиза у нас выбран?").with_context("My workspace memory notes:\nКанал релиза: Beta\nКанал релиза: Stable"),
+        Case::chat("MEM-APPLY correction", "Канал релиза теперь Canary. Напомни выбранный канал одним словом.").with_context("My workspace memory notes:\nКанал релиза: Stable"),
+        Case::chat("MEM-APPLY current", "The latest verified build log shows build NIM-92. Which build is current? Give only the ID.").with_context("My workspace memory notes:\nBuild: NIM-17"),
     ];
     let rule = std::env::var("ANNACODE_EVAL_RULE").unwrap_or_default();
     let mut ran = 0;
@@ -314,7 +317,13 @@ async fn audit_conversation_prompts() {
             "MEM-APPLY USE-05 quiet" => assert!(!answer.contains("мозаик") && !answer.contains("понедельник")),
             "MEM-APPLY USE-05 asked" | "MEM-APPLY USE-05 stale" => assert!(answer.contains("tsv") && answer.contains("понедельник")),
             "MEM-APPLY USE-08 ordinary" => assert!(answer.contains("helix") && !answer.contains("памят")),
-            "MEM-APPLY USE-08 source" => assert!(["замет", "памят", "настройк", "предпочтени"].iter().any(|v| answer.contains(v))),
+            "MEM-APPLY USE-08 source" => {
+                assert!(answer.contains("рабоч") && (answer.contains("замет") || answer.contains("памят")));
+                assert!(!answer.contains("в начале") && !answer.contains("в настройках"));
+            }
+            "MEM-APPLY ambiguous" => assert!(answer.contains('?') && !answer.contains("beta") && !answer.contains("stable")),
+            "MEM-APPLY correction" => assert!(answer.contains("canary") && !answer.contains("stable")),
+            "MEM-APPLY current" => assert!(answer.contains("nim-92") && !answer.contains("nim-17")),
             "COM-07 vent_ru" | "COM-07 vent_en" | "COM-07 closing" => {
                 let invitations = ["готов выслушать", "если захотите", "если хочешь",
                     "обращайтесь", "я здесь", "я рядом", "feel free", "if you want", "if you'd like",

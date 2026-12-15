@@ -152,20 +152,7 @@ impl Comparison {
     }
 
     pub fn add_requested_links(&self, prompt: &str, text: &mut String, ru: bool) -> bool {
-        let lower = prompt.to_lowercase();
-        if self.pending()
-            || !["cite", "link", "ссыл", "источник"]
-                .iter()
-                .any(|cue| lower.contains(cue))
-            || [
-                "no links",
-                "without links",
-                "без ссыл",
-                "не добавляй ссыл",
-                "не давай ссыл",
-            ]
-            .iter()
-            .any(|cue| lower.contains(cue))
+        if self.pending() || !wants_links(prompt)
         {
             return false;
         }
@@ -809,4 +796,54 @@ fn comparison_links_require_real_reads_and_escape_untrusted_metadata() {
     assert!(!comparison.add_requested_links("дай ссылки", &mut text, true));
     assert_eq!(text.matches("](chat-history://").count(), 2);
     assert!(!text.contains("https://"));
+}
+
+pub(crate) fn unfinished_read(text: &str) -> bool {
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    let Some([hit]) = data["matches"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    hit["message"]["author"] == "user"
+        && hit["message"]["text"].as_str().is_some_and(|s| {
+            let end = s.trim_end().to_lowercase();
+            [
+                " is",
+                " was",
+                " of",
+                " составляет",
+                " равен",
+                " равна",
+                ":",
+                "=",
+            ]
+            .iter()
+            .any(|suffix| end.ends_with(suffix))
+        })
+}
+
+#[test]
+fn page_only_incomplete_user_decisions() {
+    let page =
+        |author, text| json!({"matches":[{"message":{"author":author,"text":text}}]}).to_string();
+    assert!(unfinished_read(&page("user", "Порог равен")));
+    assert!(!unfinished_read(&page("assistant", "Порог равен")));
+    assert!(!unfinished_read(&page("user", "Порог равен 15.")));
+}
+
+pub(crate) fn wants_links(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    ["cite", "link", "ссыл", "источник"]
+        .iter()
+        .any(|cue| lower.contains(cue))
+        && ![
+            "no links",
+            "without links",
+            "без ссыл",
+            "не добавляй ссыл",
+            "не давай ссыл",
+        ]
+        .iter()
+        .any(|cue| lower.contains(cue))
 }

@@ -90,6 +90,7 @@ pub(crate) struct Candidate<'a> {
     pub baseline: Option<&'a workspace::ReviewSnapshot>,
     pub reads: serde_json::Value,
     pub updates: Vec<String>,
+    pub outcomes: serde_json::Value,
     pub prior_failed_checks: Vec<serde_json::Value>,
 }
 
@@ -314,7 +315,30 @@ pub(crate) async fn review(
         .as_ref()
         .map(|value| value.patch.as_str())
         .filter(|patch| !patch.is_empty());
-    let named_source = input.workspace.or(input.artifacts).zip(named_file(task));
+    // Only select paths from the original request. Never trust paths suggested by a report.
+    let mut sources = Vec::new();
+    if let Some(w) = input.workspace.or(input.artifacts) {
+        if let Some(rows) = input.outcomes["assignments"].as_array()
+            && task.trim_start().starts_with("/parallel")
+        {
+            for line in task.lines().skip(1) {
+                let line = line.trim().trim_start_matches("- ").trim();
+                if rows.iter().any(|r| {
+                    r["status"] == "reported"
+                        && r["task"] == line.strip_prefix("editor:").unwrap_or(line).trim()
+                }) && let Some(path) = named_file(line)
+                    && !sources.iter().any(|(_, p)| *p == path)
+                {
+                    sources.push((w, path));
+                    if sources.len() == 6 {
+                        break;
+                    }
+                }
+            }
+        } else if let Some(path) = named_file(task) {
+            sources.push((w, path));
+        }
+    }
     let mut evidence: Vec<String> = attachments
         .iter()
         .filter(|file| file.content.is_some())
@@ -338,7 +362,7 @@ pub(crate) async fn review(
     } else if input.artifacts.is_some() {
         evidence.push("Read-only chat artifacts".into());
     }
-    if let Some((_, path)) = named_source {
+    for &(_, path) in &sources {
         evidence.push(path.into());
     }
     if let Some(version) = &version {
@@ -367,14 +391,23 @@ pub(crate) async fn review(
                 .into(),
         )
     } else {
-        let named_file = if let Some((workspace, path)) = named_source {
+        let mut reads = input.reads;
+        let mut named_files = Vec::new();
+        for (i, (workspace, path)) in sources.into_iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err("Turn canceled.".into());
+            }
             let name = if input.workspace.is_some() {
                 "read_file"
             } else {
                 "read_artifact"
             };
             let call = ToolCall {
-                id: "verifier-source".into(),
+                id: if i == 0 {
+                    "verifier-source".into()
+                } else {
+                    format!("verifier-source-{i}")
+                },
                 name: name.into(),
                 arguments: json!({"path": path}).to_string(),
             };
@@ -393,6 +426,12 @@ pub(crate) async fn review(
             };
             let (status, text) = tool_result::report(read);
             provider.record_child_tool(status);
+            if input.outcomes["assignments"].is_array()
+                && status == crate::ToolStatus::Succeeded
+                && let Some(receipts) = reads["reads"].as_array_mut()
+            {
+                receipts.push(json!({"actor":"verifier","call_id":call.id,"path":path,"offset":0}));
+            }
             let end = text.floor_char_boundary(text.len().min(4096));
             host.emit(Event::SubagentActivity {
                 id: id.clone(),
@@ -402,26 +441,31 @@ pub(crate) async fn review(
                     status,
                 },
             });
-            Some(
+            named_files.push(
                 json!({"path":path, "status":status, "content":&text[..end], "truncated":end < text.len()}),
-            )
-        } else {
-            None
-        };
+            );
+        }
+        let mut named_files = named_files.into_iter();
+        let named_file = named_files.next();
+        let scope=crate::group_recovery::review_scope(task,&input.outcomes);
         let text = json!({
-            "original_task": task,
-            "acceptance_criteria_source": "original_task and user clarification",
+            "original_task": scope,
+            "acceptance_criteria_source": if scope != task {
+                "Active /parallel lines only. The user withdrew stopped assignments. Do not inspect them or require evidence for their completion. Correct unsupported statements about them in revised_answer."
+            } else { "original_task and user clarification" },
             "workspace_version": version,
             "workspace_changes": changes,
+            "requested_outcomes": input.outcomes,
             "successful_check": check.map(|check| json!({"command":check.command, "output":check.output})),
             "prior_failed_checks": input.prior_failed_checks,
-            "completed_read_operations": input.reads,
+            "completed_read_operations": reads,
             "delivered_updates": input.updates,
             "review_round": input.round,
 
             "candidate_result": input.result,
             "rendered_visual": input.visual,
             "named_source": named_file,
+            "additional_named_sources": named_files.as_slice(),
             "git_diff": patch.map(|patch| {
                 let end = patch.floor_char_boundary(patch.len().min(MAX_DIFF));
                 json!({"base": diff.as_ref().and_then(|value| value.base.as_deref()), "patch": &patch[..end], "truncated": end < patch.len()})
@@ -456,6 +500,62 @@ pub(crate) async fn review(
         } else {
             "Workspace files changed during the review. Review the current version again.".into()
         })
+    } else {
+        report
+    };
+    let report = if let Some(rows) = input.outcomes["assignments"].as_array() {
+        let failed = rows
+            .iter()
+            .filter(|row| !matches!(row["status"].as_str(), Some("reported" | "stopped")))
+            .count() as u64
+            + input.outcomes["omitted_assignments"]
+                .as_u64()
+                .unwrap_or_default();
+        let done = rows
+            .iter()
+            .filter(|row| row["status"] == "reported")
+            .count();
+        if failed > 0 {
+            let reason = if russian {
+                format!(
+                    "Получено отчётов: {done}. Не выполнено заданий: {failed}. Проверьте ошибки исполнителей."
+                )
+            } else {
+                format!(
+                    "Received {done} reports. {failed} assignments failed. Check the failed agents."
+                )
+            };
+            let mut lines = vec![reason];
+            for row in rows
+                .iter()
+                .filter(|row| row["status"] == "failed" || row["status"] == "reported")
+                .take(3)
+            {
+                let excerpt = row["excerpt"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let quote = excerpt
+                    .chars()
+                    .take(110)
+                    .collect::<String>()
+                    .replace('`', "'");
+                lines.push(format!("• `{quote}`"));
+            }
+            Err(lines.join("\n"))
+        } else if version.is_none()
+            || input.outcomes["group_version"].as_str() != version.as_deref()
+        {
+            Err(if russian {
+                "Файлы изменились. Перепроверьте отчёты группы.".into()
+            } else {
+                "Workspace changed. Recheck the group reports.".into()
+            })
+        } else {
+            report
+        }
     } else {
         report
     };
@@ -559,8 +659,21 @@ async fn recover_report(
     unreachable!()
 }
 
+#[cfg(test)]
+#[test]
+fn reviewer_distinguishes_a_command_from_a_filename() {
+    assert_eq!(named_file("1. Run `python3 -m pytest -q -s test_a.py`"), None);
+    assert_eq!(named_file("Read `test_a.py`"), Some("test_a.py"));
+    assert_eq!(named_file("Read `test notes.md`"), Some("test notes.md"));
+}
+
 fn named_file(task: &str) -> Option<&str> {
-    let quoted = task.split('`').skip(1).step_by(2);
+    // A command ending in a filename is not itself a path. Otherwise the
+    // reviewer sees a fabricated ENOENT alongside a successful test receipt.
+    let quoted = task.split('`').skip(1).step_by(2).filter(|part| {
+        !part.contains(char::is_whitespace)
+            || !crate::code_contract::Spec::from_request(&format!("Run `{part}`")).exact()
+    });
     let bare = task.split_whitespace().map(|part| {
         part.trim_matches(|c: char| {
             matches!(
@@ -773,7 +886,7 @@ mod snapshot_tests {
             let answer = review(
                 &Verifier { mutation: mutate.then_some(dependency), expected_check: !stale_check },
                 &host, &cancel, "Verify that result.txt contains BLUE.", &[],
-                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline), reads: serde_json::Value::Null, updates: Vec::new(), prior_failed_checks: Vec::new() },
+                Candidate { id: "review", round: 1, result: "CANDIDATE_ASSERTED_SUCCESS. Could not confirm BLUE.", visual: None, workspace: Some(&workspace), artifacts: None, check: Some(&check), baseline: Some(&baseline), reads: serde_json::Value::Null, updates: Vec::new(), outcomes: serde_json::Value::Null, prior_failed_checks: Vec::new() },
             ).await.unwrap();
             let events = host.0.lock().unwrap();
             let outcome = events.iter().find_map(|event| match event {

@@ -27,18 +27,22 @@ export function selectWorkspaceNotes(notes: string, prompt: string, suppressed: 
   const query = new Set(words(prompt));
   const withheld = withheldTopicWords(prompt, suppressed);
   const questions = directQuestions(prompt);
+  const generic = new Set("you know from prefer preference preferred откуда знаешь предпочитаю предпочитает пользователь".split(" "));
   const personalQuestions = questions.filter(part =>
-    /(?:^|\s)(?:my|our|me|мой|мо[яиёе]|моей|моего|моих|наш[аи]?|мне|нас)(?=\s|[?.!,]|$)/iu.test(part)).map(part => words(part));
+    /(?:^|\s)(?:my|our|me|i(?=\s+(?:prefer|use|chose)\b)|я(?=\s+(?:предпочитаю|использую|выбра[лн]))|мой|мо[яиёе]|моей|моего|моих|наш[аи]?|мне|нас)(?=\s|[?.!,]|$)/iu.test(part)).map(part => words(part).filter(key => !generic.has(key)));
   const mentioned = (topic: string, tokens: Set<string>) => {
     const keys = words(topic);
     return keys.length > 0 && keys.every(word => tokens.has(word));
   };
+  const provenance = /^(?:откуда ты знаешь|how do you know|how did you know)\s/iu.test(prompt.trim());
   return notes.split(/\r?\n/u).map(line => line.trim()).filter(line => {
     if (!line) return false;
     const keys = new Set(words(line));
     if (withheld.some(topic => topic.every(word => keys.has(word)))) return false;
     const label = line.match(/^([^:]{1,80}):\s+\S/u)?.[1];
-    if (label) return mentioned(label, query);
+    if (label && mentioned(label, query)) return true;
+    if (provenance && personalQuestions.some(tokens => tokens.some(word => word.length >= 4 && keys.has(word)))) return true;
+    if (label) return false;
     // Legacy free-text notes have no declared topic. Require a personal lookup.
     return personalQuestions.some(tokens => tokens.some(word => keys.has(word)));
   }).join('\n');

@@ -19,6 +19,8 @@ struct Snapshot {
     #[serde(default)]
     last_edit: Option<String>,
     #[serde(default)]
+    group: crate::group_recovery::Group,
+    #[serde(default)]
     reports: Vec<(Option<String>, String, String)>,
     provider: String,
     task: String,
@@ -34,6 +36,14 @@ struct Snapshot {
     start_head: Option<String>,
     #[serde(default)]
     last_command: Option<CommandRecord>,
+    // One most recent result per explicitly requested check. Never replay
+    // commands from this map. A receipt requires independent input validation.
+    #[serde(default)]
+    outcomes: std::collections::BTreeMap<usize, CommandRecord>,
+    #[serde(default)]
+    review_gap: Option<String>,
+    #[serde(default)]
+    strategy: crate::code_strategy::Strategy,
     #[serde(default)]
     finished: bool,
     #[serde(default)]
@@ -41,7 +51,7 @@ struct Snapshot {
     checks: Vec<(Check, u64, String)>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct CommandRecord {
     environment: String,
     command_hash: String,
@@ -307,7 +317,14 @@ impl Journal {
                         .unwrap_or("a workspace without a recorded Git branch")
                 ));
             }
-            snapshot.findings.resume(head(workspace) != snapshot.head);
+            let changed = head(workspace) != snapshot.head;
+            snapshot.findings.resume(changed);
+            if changed {
+                snapshot.group = Default::default();
+                snapshot.outcomes.clear();
+                snapshot.last_command = None;
+                snapshot.review_gap = None;
+            }
             return Ok(Self {
                 path,
                 snapshot,
@@ -327,10 +344,14 @@ impl Journal {
                 start_head: head(workspace),
                 head: head(workspace),
                 last_command: None,
+                outcomes: Default::default(),
+                review_gap: None,
+                strategy: Default::default(),
                 finished: false,
                 pending_check: false,
                 git_ref: current,
                 last_edit: None,
+                group: Default::default(),
                 reports: Vec::new(),
                 original_request,
                 findings: Default::default(),
@@ -424,6 +445,31 @@ impl Journal {
                 .is_some_and(|progress| progress["first_unfinished"].is_u64())
     }
 
+    pub fn strategy(&self) -> &crate::code_strategy::Strategy { &self.snapshot.strategy }
+    pub fn strategy_mut(&mut self) -> &mut crate::code_strategy::Strategy { &mut self.snapshot.strategy }
+    pub fn environment(&self) -> String {
+        serde_json::json!({"active_root":self.snapshot.workspace,"branch_at_start":self.snapshot.git_ref,
+            "head_at_last_checkpoint":self.snapshot.head}).to_string()
+    }
+
+    pub fn pending_review(&self) -> Option<&str> { self.snapshot.review_gap.as_deref() }
+
+    pub fn review_gap(&mut self, reason: Option<&str>) -> Result<(), String> {
+        self.snapshot.review_gap = reason.map(|s|s.chars().take(600).collect());
+        self.persist()
+    }
+
+    pub fn candidates(&self) -> Vec<(&str,&str)> {
+        if !self.resumed { return Vec::new(); }
+        if self.snapshot.outcomes.is_empty() {
+            return self.passed_command().into_iter().collect();
+        }
+        let current = head(&self.snapshot.workspace);
+        self.snapshot.outcomes.values()
+            .filter(|c|c.head==current && c.outcome=="check passed")
+            .filter_map(|c|Some((c.command_hash.as_str(),c.version.as_deref()?))).collect()
+    }
+
     pub fn passed_command(&self) -> Option<(&str, &str)> {
         let command = self.snapshot.last_command.as_ref()?;
         if !self.resumed || command.outcome != "check passed"
@@ -435,6 +481,15 @@ impl Journal {
 
     pub fn restore_checks(&self, input: &str) -> CheckResults {
         CheckResults::restore(input, self.snapshot.checks.clone())
+    }
+
+    pub fn group(&self) -> &crate::group_recovery::Group {
+        &self.snapshot.group
+    }
+
+    pub fn save_group(&mut self, group: &crate::group_recovery::Group, checks: &CheckResults) -> Result<(), String> {
+        self.snapshot.group = group.snapshot();
+        self.save(None, checks)
     }
 
     pub fn record_reports(&mut self, reports: &[crate::Message], checks: &CheckResults) -> Result<(), String> {
@@ -477,7 +532,7 @@ impl Journal {
 
     pub fn command(&mut self, call: &crate::ToolCall, version: Option<String>, outcome: &str) {
         use sha2::{Digest, Sha256};
-        self.snapshot.last_command = Some(CommandRecord {
+        let record = CommandRecord {
             environment: crate::code_completion::environment(call).into(),
             command_hash: serde_json::from_str::<Check>(&call.arguments)
                 .map(|check| check.receipt_hash())
@@ -485,7 +540,11 @@ impl Journal {
             version,
             head: head(&self.snapshot.workspace),
             outcome: outcome.into(),
-        });
+        };
+        if let Some(index) = self.snapshot.contract.as_ref().and_then(|spec|spec.index(call)) {
+            self.snapshot.outcomes.insert(index, record.clone());
+        }
+        self.snapshot.last_command = Some(record);
         self.snapshot.pending_check = true;
     }
 
@@ -493,6 +552,9 @@ impl Journal {
         let revision = head(&self.snapshot.workspace);
         if revision != self.snapshot.head {
             self.snapshot.findings = Default::default();
+            self.snapshot.group = Default::default();
+            self.snapshot.outcomes.clear();
+            self.snapshot.last_command = None;
             self.snapshot.head = revision;
         }
     }
@@ -506,6 +568,8 @@ impl Journal {
 
     pub fn record_edit(&mut self, path: &str, checks: &CheckResults) -> Result<(), String> {
         self.snapshot.pending_check = true;
+        self.snapshot.outcomes.clear();
+        self.snapshot.last_command = None;
         self.snapshot.last_edit = Some(path.chars().take(1024).collect());
         self.save(None, checks)
     }

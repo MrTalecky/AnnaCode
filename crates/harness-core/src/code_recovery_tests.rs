@@ -158,7 +158,7 @@ async fn run_group_scenario(explicit: bool) {
     assert!(events.iter().any(|e| matches!(e, Event::ContextCompacted {..})));
     assert!(events.iter().any(|e| matches!(e, Event::SubagentFinished { outcome:SubagentOutcome::Canceled,..})));
     assert_eq!(events.iter().filter(|e| matches!(e, Event::SubagentFinished { outcome:SubagentOutcome::Complete,..})).count(), 4);
-    assert!(!turn.paused);
+    assert!(!turn.paused,"{:?}",turn.messages.last());
     assert!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if markers.iter().all(|m|r.text.contains(m))));
     assert_eq!(std::fs::read_to_string(project.join("3.txt")).unwrap(),markers[3]);
     let review = format!("{id}-4");
@@ -1518,7 +1518,7 @@ async fn explorer_recovers_once_then_repairs_report_without_tools() {
     let reports = subagent::run_batch(&Probe(Mutex::new(0)), Some(&workspace), None,
         &ReviewTrace::default(), &CancellationToken::new(),
         [delegate_call("first", "find fixture"), delegate_call("again", "find fixture")],
-        &mut delegated).await.unwrap();
+        &mut delegated, None, || false, |_| Ok(())).await.unwrap();
     assert_eq!(delegated, 1);
     assert!(matches!(&reports[1], Message::Tool { result, .. } if result.contains("Duplicate assignment")));
     let open = |resume| code_journal::Journal::open(root.path().join("saved.json"), root.path(),
@@ -2192,4 +2192,811 @@ async fn varied_empty_searches_pause_the_open_step_before_another_command() {
     assert!(turn.paused);
     assert_eq!(*host.0.lock().unwrap(),12);
     assert!(matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("Read marker.txt") && r.text.contains("Search has not advanced")));
+}
+
+#[test]
+fn mixed_goal_tracks_the_requested_environment_and_denial() {
+    let root = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    let mount = format!("{}:/work", w.path().display());
+    let prompt = format!(
+        "Verify both\n1. Run `python3 -m pytest -q test_a.py`\n2. Run `docker run --rm -v {mount} -w /work python:3.12-slim-bookworm python3 -m unittest`"
+    );
+    let mut gate = code_completion::Gate::default();
+    gate.require_checks(&prompt);
+    assert!(gate.contract.spec.needs_audit());
+    assert!(gate.contract.spec.mixed_environments());
+    let mut strategy = code_strategy::Strategy::default();
+    let mut call=ToolCall{id:"test".into(),name:"run_check".into(),arguments:json!({"executable":"docker","args":["run","--rm","-v","/elsewhere:/work","-w","/work","python:3.12-slim-bookworm","python3","-m","unittest"]}).to_string()};
+    strategy.observe(
+        &w,
+        &call,
+        ToolStatus::Succeeded,
+        "exit status: 0\nRan 1 test\nOK",
+        true,
+    );
+    assert!(strategy.guidance().contains("WrongCheckout"));
+    assert!(!gate.contract.accepts(&call));
+    call.arguments = call.arguments.replace("/elsewhere:/work", &mount);
+    assert!(gate.contract.accepts(&call));
+    strategy.observe(
+        &w,
+        &call,
+        ToolStatus::Succeeded,
+        "exit status: 0\nRan 0 tests\nOK",
+        true,
+    );
+    assert!(strategy.guidance().contains("NoTests"));
+    strategy.observe(&w, &call, ToolStatus::PermissionDenied, "", true);
+    assert!(strategy.refused(&call));
+    let mut other: Value = serde_json::from_str(&call.arguments).unwrap();
+    other["timeout_seconds"] = json!(90);
+    call.arguments = other.to_string();
+    assert!(strategy.refused(&call));
+    strategy.observe(&w, &call, ToolStatus::OutcomeUnknown, "", true);
+    assert!(strategy.guidance().contains("read-only"));
+}
+
+#[tokio::test]
+async fn separate_receipts_survive_an_unrelated_failure_and_expire_on_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal");
+    let prompt = "1. Run `pytest test_a.py`\n2. Run `pytest test_b.py`";
+    let mut j = code_journal::Journal::open(
+        path.clone(),
+        dir.path(),
+        "fixture".into(),
+        "task",
+        prompt,
+        false,
+    )
+    .unwrap();
+    let call = |file: &str| ToolCall {
+        id: file.into(),
+        name: "run_check".into(),
+        arguments: json!({"executable":"pytest","args":[file]}).to_string(),
+    };
+    j.command(&call("test_a.py"), Some("v".into()), "check passed");
+    j.command(&call("test_b.py"), Some("v".into()), "failed / denied");
+    j.review_gap(Some("Inspect second result")).unwrap();
+    let mut j = code_journal::Journal::open(
+        path.clone(),
+        dir.path(),
+        "fixture".into(),
+        "task",
+        "/resume",
+        true,
+    )
+    .unwrap();
+    assert_eq!(j.candidates().len(), 1);
+    assert_eq!(j.pending_review(), Some("Inspect second result"));
+    j.command(&call("test_a.py"), Some("v".into()), "failed / denied");
+    assert!(j.candidates().is_empty());
+    j.command(&call("test_a.py"), Some("v".into()), "check passed");
+    j.record_edit("src/lib.rs", &workspace::CheckResults::default())
+        .unwrap();
+    assert!(j.candidates().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "Requires a local Qwen or a paid Luna and python3 with pytest. Synthetic workspace only."]
+async fn multi_goal_resume_live() {
+    struct OnlyTests(Mutex<Vec<Event>>);
+    impl Host for OnlyTests {
+        fn emit(&self, event: Event) {
+            if let Event::ToolStarted { name, input, .. } = &event {
+                eprintln!(
+                    "call {name}: {}",
+                    input.chars().take(140).collect::<String>()
+                );
+            }
+            self.0.lock().unwrap().push(event)
+        }
+        async fn approve(&self, p: Permission) -> bool {
+            p.title == "Run project command"
+                && !p.details.contains("Standard input:")
+                && ["test_a.py", "test_b.py"].iter().any(|file| {
+                    p.details.contains(&format!(
+                        "/python3\nArguments: [\"-m\",\"pytest\",\"-q\",\"-s\",\"{file}\"]\n"
+                    ))
+                })
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let w = Workspace::open(&app).unwrap();
+    for (name, marker) in [("a", "Moss-493"), ("b", "Raft-812")] {
+        std::fs::write(app.join(format!("test_{name}.py")),format!("def test_sample():\n    with open('../runs','a') as f: f.write('{name}')\n    print('{marker}')\n")).unwrap();
+    }
+    let host = OnlyTests(Mutex::default());
+    let prompt = "Verify both tests and report both printed markers. Run each once. No edits.\n1. Run `python3 -m pytest -q -s test_a.py`\n2. Run `python3 -m pytest -q -s test_b.py`";
+    let mut j = code_journal::Journal::open(
+        root.path().join("journal.json"),
+        w.path(),
+        "fixture".into(),
+        "task",
+        prompt,
+        false,
+    )
+    .unwrap();
+    let mut checks = workspace::CheckResults::default();
+    let cancel = CancellationToken::new();
+    let cmd = |file: &str| ToolCall {
+        id: "seed".into(),
+        name: "run_check".into(),
+        arguments: json!({"executable":"python3","args":["-m","pytest","-q","-s",file]})
+            .to_string(),
+    };
+    let out = checks
+        .run(&w, &cmd("test_a.py"), &host, &cancel, "task", false)
+        .await
+        .unwrap();
+    assert!(out.contains("Moss-493"));
+    j.command(
+        &cmd("test_a.py"),
+        w.review_version(&cancel).await,
+        "check passed",
+    );
+    // Another unsuccessful observation must not erase a verified criterion.
+    j.command(
+        &cmd("test_b.py"),
+        w.review_version(&cancel).await,
+        "unverified",
+    );
+    j.save(None, &checks).unwrap();
+    drop(j);
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let provider = match model.as_str() {
+        "qwen3:4b-instruct" => OpenAiProvider::new("http://127.0.0.1:11434/v1", &model)
+            .unwrap()
+            .with_stream_usage(),
+        "openai/gpt-6-luna" => OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+            .unwrap()
+            .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+            .unwrap(),
+        _ => panic!("Unexpected eval provider"),
+    };
+    let provider = provider
+        .with_policy(ModelPolicy {
+            mode: HarnessMode::Auto,
+            connect_secs: 30,
+            first_secs: 180,
+            idle_secs: 120,
+            summary_secs: 120,
+        })
+        .unwrap();
+    let turn = tokio::time::timeout(
+        std::time::Duration::from_secs(300),
+        run_session(
+            &provider,
+            Some(&w),
+            &[],
+            input("/budget 20\n/resume"),
+            &host,
+            cancel,
+            Extensions {
+                resume_code_journal: true,
+                context_window: Some(32000),
+                ..options(root.path())
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let events = host.0.lock().unwrap();
+    for e in events.iter() {
+        if let Event::ToolFinished { name, status, .. } = e {
+            eprintln!("{name} {status:?}");
+        }
+    }
+    let Some(Message::Assistant(answer)) = turn.messages.last() else {
+        panic!("No answer")
+    };
+    eprintln!(
+        "paused={} review={} answer={}",
+        turn.paused, turn.current_independent_review, answer.text
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("runs")).unwrap(),
+        "ab"
+    );
+    assert!(
+        turn.current_independent_review
+            && !turn.paused
+            && answer.text.contains("Moss-493")
+            && answer.text.contains("Raft-812")
+    );
+}
+
+#[tokio::test]
+async fn mixed_go_python_evidence_expires_together() {
+    let root = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    let mut gate = code_completion::Gate::default();
+    gate.require_checks("1. Run `go test -race ./...`\n2. Run `pytest test_a.py`");
+    let mut call = ToolCall {
+        id: "test".into(),
+        name: "run_check".into(),
+        arguments: json!({"executable":"pytest","args":["test_a.py"]}).to_string(),
+    };
+    assert!(gate.contract.spec.has_go_check());
+    let before = gate.before_check(&w, &call);
+    assert!(before.is_some());
+    gate.checked(
+        &w,
+        &call,
+        before,
+        ToolStatus::Succeeded,
+        "exit status: 0\n1 passed in 0.02s",
+    );
+    assert!(gate.confirmed(&w));
+    let token = CancellationToken::new();
+    let version = w.review_version(&token).await.unwrap();
+    gate.contract.checked(&call, Some(&version), true);
+    gate.record_command_receipt(&w, Some(version));
+    assert!(gate.contract.remaining_check().is_some());
+    std::fs::write(root.path().join("other.txt"), "changed").unwrap();
+    assert!(gate.needs_final_check(&w, &token).await);
+    assert_eq!(gate.contract.pending_commands().len(), 2);
+    call.arguments =
+        json!({"executable":"pytest","args":["test_a.py"],"stdin":"extra"}).to_string();
+    assert!(!gate.contract.accepts(&call));
+}
+
+#[tokio::test]
+async fn d2_direct_read_list_and_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    std::fs::write(w.path().join("a.txt"), "").unwrap();
+    std::fs::write(w.path().join("b.txt"), "Pear-873").unwrap();
+    for prompt in [
+        "Read a.txt and b.txt. Show results.",
+        "Прочитай a.txt и b.txt. Покажи результаты.",
+    ] {
+        let call = |id: &str| Reply {
+            calls: vec![ToolCall {
+                id: id.into(),
+                name: "read_file".into(),
+                arguments: "{}".into(),
+            }],
+            ..Default::default()
+        };
+        let p = ScriptedProvider::new([
+            call("one"),
+            call("two"),
+            Reply {
+                text: "Pear-873".into(),
+                ..Default::default()
+            },
+        ]);
+        let turn = run_session(
+            &p,
+            Some(&w),
+            &[],
+            input(prompt),
+            &ReviewTrace::default(),
+            CancellationToken::new(),
+            options(root.path()),
+        )
+        .await
+        .unwrap();
+        assert!(
+            turn.messages
+                .iter()
+                .any(|m| matches!(m,Message::Tool{result,..} if result.contains("Pear-873")))
+        );
+        let r = p.requests.lock().unwrap();
+        assert!(latest_user_message(&r[1].0).0.contains("empty"));
+        assert!(
+            latest_user_message(&r[2].0)
+                .0
+                .contains("\"b.txt\",\"read\"")
+        );
+    }
+    for prompt in ["Read a.txt or b.txt.", "Прочитай a.txt или b.txt."] {
+        let host = ReviewTrace::default();
+        let p = ScriptedProvider::new([]);
+        let turn = run_session(
+            &p,
+            Some(&w),
+            &[],
+            input(prompt),
+            &host,
+            CancellationToken::new(),
+            options(root.path()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(host.0.lock().unwrap().iter().filter(|e|matches!(e, Event::Text{text} if text.contains("b.txt"))).count(),1);
+        assert!(
+            turn.messages
+                .iter()
+                .all(|m| !matches!(m, Message::Tool { .. }))
+        );
+        assert!(
+            matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.ends_with('?') && r.text.contains("b.txt"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn d2_open_step_loads_schema_without_running_command() {
+    let root = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    let step = |status: &str| {
+        Reply{calls:vec![ToolCall{id:status.into(),name:task_progress::TOOL.into(),arguments:json!({"goal":"Inspect code","steps":[{"title":"Run unit tests","status":status,"evidence":"Fixture"}]}).to_string()}],..Default::default()}
+    };
+    let p = ScriptedProvider::new([
+        step("in_progress"),
+        step("reported_done"),
+        Reply {
+            text: "No command executed.".into(),
+            ..Default::default()
+        },
+    ]);
+    run_session(
+        &p,
+        Some(&w),
+        &[],
+        input("Inspect this workspace."),
+        &ReviewTrace::default(),
+        CancellationToken::new(),
+        options(root.path()),
+    )
+    .await
+    .unwrap();
+    let r = p.requests.lock().unwrap();
+    assert!(!r[0].1.contains(&"run_check"));
+    assert!(r[1].1.contains(&"run_check"));
+    assert!(latest_user_message(&r[1].0).0.contains("open milestone"));
+}
+
+#[tokio::test]
+#[ignore = "Requires local Qwen or paid Luna. Synthetic files only."]
+async fn d2_multi_read_live() {
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let provider = match model.as_str() {
+        "qwen3:4b-instruct" => OpenAiProvider::new("http://127.0.0.1:11434/v1", &model)
+            .unwrap()
+            .with_stream_usage(),
+        "openai/gpt-6-luna" => OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+            .unwrap()
+            .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+            .unwrap(),
+        _ => panic!("Unexpected eval provider"),
+    };
+    let provider = provider
+        .with_policy(ModelPolicy {
+            mode: HarnessMode::Auto,
+            connect_secs: 30,
+            first_secs: 180,
+            idle_secs: 120,
+            summary_secs: 120,
+        })
+        .unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    for (file, text) in [
+        ("amber.txt", "Batch ID Moss-472"),
+        ("pine.txt", "Run ID Kite-951"),
+        ("blank.txt", ""),
+    ] {
+        std::fs::write(w.path().join(file), text).unwrap();
+    }
+    let prior = [
+        Message::User("Archive notes".into()),
+        Message::Assistant(Reply {
+            text: "Old note. ".repeat(7500),
+            ..Default::default()
+        }),
+        Message::User("Close".into()),
+        Message::Assistant(Reply {
+            text: "Closed".into(),
+            ..Default::default()
+        }),
+    ];
+    let host = ReviewTrace::default();
+    let turn=tokio::time::timeout(std::time::Duration::from_secs(210),run_session(&provider,Some(&w),&prior,input("/budget 8\nRead amber.txt, blank.txt and pine.txt. Report both exact IDs and identify the empty file. No edits or commands."),&host,CancellationToken::new(),Extensions{context_window:Some(16384),..options(root.path())})).await.unwrap().unwrap();
+    let events = host.0.lock().unwrap();
+    let mut paths = Vec::new();
+    for e in events.iter() {
+        if let Event::ToolStarted { name, input, .. } = e {
+            if name == "read_file" {
+                paths.push(serde_json::from_str::<Value>(input).unwrap()["path"].clone());
+            }
+            assert_ne!(name, "ask_user");
+        }
+    }
+    let Some(Message::Assistant(answer)) = turn.messages.last() else {
+        panic!("No answer")
+    };
+    eprintln!(
+        "model={model} reads={paths:?} paused={} answer={}",
+        turn.paused, answer.text
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::ContextCompacted { .. }))
+    );
+    assert_eq!(paths.len(), 3);
+    for f in ["amber.txt", "blank.txt", "pine.txt"] {
+        assert!(paths.contains(&json!(f)));
+    }
+    assert!(
+        !turn.paused
+            && ["Moss-472", "Kite-951", "blank.txt"]
+                .iter()
+                .all(|m| answer.text.contains(m))
+            && answer.text.to_lowercase().contains("empty")
+    );
+}
+
+const GROUP_TASK: &str = "/budget 18\n/parallel\nRead a.txt and report its exact marker\nRead b.txt and report its exact marker";
+
+struct GroupFault<P> {
+    inner: P,
+    journal: std::path::PathBuf,
+    permanent: bool,
+}
+impl<P: Provider> Provider for GroupFault<P> {
+    fn model_id(&self) -> &str {
+        self.inner.model_id()
+    }
+    fn model_policy(&self) -> ModelPolicy {
+        self.inner.model_policy()
+    }
+    async fn complete(
+        &self,
+        history: &[Message],
+        tools: &[ToolSpec],
+        delta: impl FnMut(&str) + Send,
+    ) -> Result<Reply, String> {
+        if let Some(Message::User(s)) = history.last()
+            && s.starts_with("Read b.txt")
+        {
+            if self.permanent {
+                return Err("Permission denied.".into());
+            }
+            if !s.contains("Retry only this assignment") {
+                return Err("The model response timed out.".into());
+            }
+            assert!(
+                std::fs::read_to_string(&self.journal)
+                    .unwrap()
+                    .contains("Moss-472")
+            );
+        }
+        self.inner.complete(history, tools, delta).await
+    }
+}
+
+async fn exercise_group(p: impl Provider, permanent: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app");
+    std::fs::create_dir(&path).unwrap();
+    let w = Workspace::open(&path).unwrap();
+    std::fs::write(path.join("a.txt"), "Moss-472").unwrap();
+    std::fs::write(path.join("b.txt"), "Kite-951").unwrap();
+    let provider = GroupFault {
+        inner: p,
+        journal: root.path().join("journal.json"),
+        permanent,
+    };
+    let host = ReviewTrace::default();
+    let turn = tokio::time::timeout(
+        std::time::Duration::from_secs(250),
+        run_session(
+            &provider,
+            Some(&w),
+            &[],
+            input(GROUP_TASK),
+            &host,
+            CancellationToken::new(),
+            Extensions {
+                context_window: Some(32000),
+                ..options(root.path())
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let events = host.0.lock().unwrap();
+    let tasks = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::SubagentStarted { task, .. } => Some(task),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let Some(Message::Assistant(answer)) = turn.messages.last() else {
+        panic!("No answer")
+    };
+    eprintln!(
+        "tasks={tasks:?} paused={} verified={} answer={}",
+        turn.paused, turn.current_independent_review, answer.text
+    );
+    assert_eq!(
+        tasks.iter().filter(|t| t.starts_with("Read a.txt")).count(),
+        1
+    );
+    assert_eq!(tasks.len(), if permanent { 2 } else { 3 });
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::IndependentReviewFinished { .. }))
+    );
+    assert_eq!(turn.paused, permanent);
+    assert_eq!(turn.current_independent_review, !permanent);
+    if permanent {
+        assert!(answer.text.contains("Moss-472"));
+    }
+    if !permanent {
+        assert!(answer.text.contains("Moss-472") && answer.text.contains("Kite-951"));
+        let results = turn
+            .messages
+            .iter()
+            .filter_map(|m| {
+                if let Message::Tool { result, .. } = m {
+                    Some(result)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert!(results[0].contains("Moss-472") && results[1].contains("Kite-951"));
+    }
+}
+
+#[tokio::test]
+async fn group_resume_selective() {
+    struct Script;
+    impl Provider for Script {
+        async fn complete(
+            &self,
+            history: &[Message],
+            _: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let text = match history.last() {
+                Some(Message::User(s)) if s.starts_with("Read a.txt") => "a.txt Moss-472",
+                Some(Message::User(s)) if s.starts_with("Read b.txt") => "b.txt Kite-951",
+                Some(Message::User(s)) if s.contains("requested_outcomes") => {
+                    let data: Value = serde_json::from_str(s).unwrap();
+                    assert_eq!(data["named_source"]["content"], "Moss-472");
+                    if s.contains("retried once") {
+                        assert_eq!(data["completed_read_operations"]["reads"][1]["actor"],"verifier");
+                        assert_eq!(data["additional_named_sources"][0]["content"], "Kite-951");
+                    }
+                    assert!(
+                        s.contains("assignments")
+                            && s.contains("Moss-472")
+                            && (s.contains("retried once") || s.contains("Permission denied"))
+                    );
+                    r#"{"status":"passed","task_status":"passed","summary":"Both markers match."}"#
+                }
+                _ => "a.txt Moss-472 and b.txt Kite-951",
+            };
+            Ok(Reply {
+                text: text.into(),
+                ..Default::default()
+            })
+        }
+    }
+    exercise_group(Script, false).await;
+    exercise_group(Script, true).await;
+}
+
+#[tokio::test]
+#[ignore = "Synthetic fault injection. Luna uses paid OpenRouter requests."]
+async fn group_resume_live() {
+    let model = std::env::var("ANNACODE_EVAL_MODEL").unwrap();
+    let provider = match model.as_str() {
+        "qwen3:4b-instruct" => OpenAiProvider::new("http://127.0.0.1:11434/v1", &model)
+            .unwrap()
+            .with_stream_usage(),
+        "openai/gpt-6-luna" => OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
+            .unwrap()
+            .with_api_key(&std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap())
+            .unwrap(),
+        _ => panic!("Unexpected eval provider"),
+    };
+    let provider = provider
+        .with_policy(ModelPolicy {
+            mode: HarnessMode::Auto,
+            connect_secs: 30,
+            first_secs: 180,
+            idle_secs: 120,
+            summary_secs: 120,
+        })
+        .unwrap();
+
+    exercise_group(provider, false).await;
+}
+
+#[tokio::test]
+async fn group_recovery_respects_budget_stop_and_version() {
+    struct Timeout;
+    impl Provider for Timeout {
+        async fn complete(
+            &self,
+            _: &[Message],
+            _: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            Err("The model response timed out.".into())
+        }
+    }
+    struct Target;
+    impl Host for Target {
+        fn register_subagent(&self, id: &str, token: CancellationToken) {
+            if id == "explorer-1" {
+                token.cancel();
+            }
+        }
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool {
+            panic!()
+        }
+    }
+    for dirty in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let cancel = CancellationToken::new();
+        let mut g = group_recovery::Group::default();
+        let version = workspace.review_version(&cancel).await;
+        assert!(version.is_some());
+        g.start(version);
+        if dirty {
+            std::fs::write(dir.path().join("changed.txt"), "new").unwrap();
+        }
+        let mut delegated = 0;
+        let mut checkpoints = vec![];
+        subagent::run_batch(
+            &Timeout,
+            Some(&workspace),
+            None,
+            &Target,
+            &cancel,
+            [
+                delegate_call("a", "Skip me"),
+                delegate_call("b", "Find marker"),
+            ],
+            &mut delegated,
+            Some(&mut g),
+            || dirty,
+            |g| {
+                checkpoints.push(g.snapshot().packet(json!({})));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(delegated, 2);
+        let rows = &checkpoints[0]["assignments"];
+        assert_eq!(rows[0]["status"], "pending");
+        assert_eq!(rows[1]["status"], "pending");
+        let rows = &checkpoints.last().unwrap()["assignments"];
+        assert_eq!(rows[0]["status"], "stopped");
+        assert_eq!(rows[1]["status"], "failed");
+        assert!(rows[1]["cause"].as_str().unwrap().contains("withheld"));
+        assert!(g.prior(subagent::DELEGATE, "Find marker").is_some());
+        g.resume_reads();
+        assert!(g.prior(subagent::DELEGATE, "Skip me").is_some());
+        assert!(g.prior(subagent::DELEGATE, "Find marker").is_none());
+    }
+}
+
+#[tokio::test]
+async fn group_editor_timeout_after_edit_keeps_one_patch() {
+    struct AfterWrite;
+    impl Provider for AfterWrite {
+        async fn complete(
+            &self,
+            history: &[Message],
+            _: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            match history.last() {
+                Some(Message::User(s)) if s == "Report" => Ok(Reply {
+                    text: "Other report".into(),
+                    ..Default::default()
+                }),
+                Some(Message::User(_)) => Ok(Reply {
+                    calls: vec![ToolCall {
+                        id: "change".into(),
+                        name: "replace_text".into(),
+                        arguments: json!({"path":"note.txt","before":"before","after":"after"})
+                            .to_string(),
+                    }],
+                    ..Default::default()
+                }),
+                Some(Message::Tool { .. }) => Err("The model response timed out.".into()),
+                _ => panic!("unexpected child request"),
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("note.txt"), "before").unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["add", "note.txt"],
+        vec![
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&path)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let w = Workspace::open(&path).unwrap();
+    let store = ReviewStore::new(dir.path().join("reviews"));
+    let turn = "33333333333333333333333333333333";
+    let host = ReviewTrace::default();
+    let cancel = CancellationToken::new();
+    let mut g = group_recovery::Group::default();
+    g.start(w.review_version(&cancel).await);
+    let mut delegated = 0;
+    let calls = subagent::parallel_calls("/parallel\neditor: Change note\nReport", true)
+        .unwrap()
+        .unwrap();
+    subagent::run_batch(
+        &AfterWrite,
+        Some(&w),
+        Some((&store, turn)),
+        &host,
+        &cancel,
+        calls,
+        &mut delegated,
+        Some(&mut g),
+        || true,
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(delegated, 2);
+    assert_eq!(
+        std::fs::read_to_string(path.join("note.txt")).unwrap(),
+        "before"
+    );
+    assert!(
+        store
+            .read(w.path(), &format!("{turn}-1"))
+            .unwrap()
+            .patch
+            .contains("+after")
+    );
+    let events = host.0.lock().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::SubagentReviewReady { .. }))
+            .count(),
+        1
+    );
+    g.resume_reads();
+    assert!(g.prior("delegate_code", "Change note").is_some());
+    assert!(g.packet(json!({}))["assignments"][0]["isolated_patch_excerpt"].as_str().unwrap().contains("+after"));
+    assert_eq!(g.packet(json!({}))["assignments"][0]["status"], "failed");
 }

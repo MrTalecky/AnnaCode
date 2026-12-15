@@ -194,18 +194,36 @@ impl ProjectMemory {
                 matches >= topic.len().clamp(1, 2)
             })
             .collect();
+        // Do not let a shared prefix or note body silently select a different
+        // environment. Resolve equally scoped candidates before the byte cap.
+        let topic_keys = |entry: &Entry| project_context::words(&entry.topic).collect::<HashSet<_>>();
+        let complete: Vec<_> = entries.iter().map(|e| topic_keys(e))
+            .filter(|keys| keys.is_subset(terms)).collect();
+        let mut partial = std::collections::HashMap::new();
+        entries.retain(|entry| {
+            let keys = topic_keys(entry);
+            if keys.is_subset(terms) { return true; }
+            let overlap = keys.intersection(terms).cloned().collect::<BTreeSet<_>>();
+            if complete.iter().any(|full| overlap.iter().all(|t| full.contains(t))) {
+                return false;
+            }
+            *partial.entry(overlap).or_insert(0usize) += 1;
+            true
+        });
+        let ambiguous = partial.values().any(|count| *count > 1);
+        entries.retain(|entry| {
+            let keys=topic_keys(entry);
+            keys.is_subset(terms) || partial.get(&keys.intersection(terms).cloned().collect::<BTreeSet<_>>()) == Some(&1)
+        });
         entries.sort_by_key(|entry| {
-            let topic = project_context::words(&entry.topic);
-            let text = project_context::words(&entry.text);
-            std::cmp::Reverse(
-                topic
-                    .chain(text)
-                    .filter(|word| terms.contains(word))
-                    .collect::<HashSet<_>>()
-                    .len(),
-            )
+            let topic=topic_keys(entry);
+            let body=project_context::words(&entry.text).collect::<HashSet<_>>();
+            std::cmp::Reverse((topic.is_subset(terms),topic.intersection(terms).count(),body.intersection(terms).count()))
         });
         let mut selected = String::new();
+        if ambiguous {
+            selected.push_str("Multiple historical project topics match. Their values are withheld. Ask which scope applies before relying on them unless current evidence resolves the question.\n");
+        }
         for entry in entries {
             let line = format!(
                 "- {} · {} — {}\n",
@@ -1658,6 +1676,24 @@ End of notes."#;
             source: Some(1),
         }], &[source], true));
         assert!(memory.entries.is_empty());
+    }
+
+    #[test]
+    fn project_memory_distinguishes_scopes_before_truncation() {
+        let memory: ProjectMemory = serde_json::from_value(json!({
+            "enabled": true, "generation": 0, "dismissed": [],
+            "entries": [
+                {"id":"a","kind":"decision","topic":"Production release channel","text":"Stable","chat_id":"one","edited":false},
+                {"id":"b","kind":"decision","topic":"Staging release channel","text":"Beta","chat_id":"two","edited":false}
+            ]
+        })).unwrap();
+        let ask = |q| memory.context(&project_context::words(q).collect(),512,&[]);
+        let ambiguous=ask("Which release channel?");
+        assert!(ambiguous.contains("Multiple historical")&&!ambiguous.contains("Beta")&&!ambiguous.contains("Stable"));
+        let prod=ask("Which production release channel?");
+        assert!(prod.contains("Stable")&&!prod.contains("Beta"));
+        let both=ask("Compare production and staging release channels for each channel");
+        assert!(both.contains("Stable")&&both.contains("Beta"));
     }
 
     #[test]

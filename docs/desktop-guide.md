@@ -86,6 +86,32 @@ When a scenario fails, the agent receives the failed steps and, with an image-ca
 
 Choose **Save scenario** in a Code trace to save its steps, fixture values, route and viewport in the project. Open **Projects → Saved scenarios** to run it directly or browse the history of runs. Each attempt keeps its step results and screenshot links. Saved reruns use the running project preview or start the previously approved server command in a temporary session. A copied scenario on a new machine can use an approved preview once to remember its local launch command. Definitions and run history live under the project's `.agent-harness/` directory.
 
+## How AnnaCode chooses a saved answer
+
+To verify a past decision, ask “What export limit did I approve for Ledger? Check the original conversation and link to the message.” Enable **Search and reference past chats** in **Settings → Privacy** first. Search results help locate the conversation. AnnaCode can read the original and continue onto the next page when a value is cut off. A proposal followed by “we’ll discuss the limit later” leaves the number undecided. Open the message link to check the wording.
+
+Use one topic per line in workspace memory. For example, save `Editor: Helix` and ask “Which editor do I prefer?” To check the source, ask “How do you know I prefer Helix?” A workspace note records the preference. It does not establish the original chat or date.
+
+If two lines assign different values to the same label, AnnaCode withholds both values and asks the model to clarify. Edit the notes to keep the correct one. A correction in the prompt applies to the current request. It does not overwrite the stored note.
+
+Project memory uses the question to select relevant topics. For example, if the project contains **Staging release channel** and **Production release channel**, ask “Which production release channel?” A broad question about the release channel can require clarification. Current instructions and verified evidence take priority over past decisions. For changing facts, ask the agent to check the current file or build log.
+
+Shared memory is optional. Records must match the product and version and be marked current. Muted, revoked, archived or stale entries are excluded. If a fact is pinned to a commit, check the checkout and outstanding edits before relying on it.
+
+## When one agent fails
+
+In interactive Code with completion checks enabled, AnnaCode saves individual reports as they arrive. After a recoverable failure, it can reassign just the unfinished task once if the workspace is unchanged and the budget allows. It skips automatic reassignment after a stop or an attempted edit.
+
+For example, start two readers in the same session.
+
+```text
+/parallel
+Read README.md and identify the install command
+Read CONTRIBUTING.md and find the test command
+```
+
+If one reader fails, check the successful report and the remaining blocker in **Agents**. An unresolved failure blocks a passing group verdict. A stopped line is withdrawn from the explicit list. An editor’s patch stays separate until you review it. After an interruption, inspect pending patches before asking for another edit.
+
 ## Project context and design
 
 Open a project and add **Instructions**, **Manual memory**, or **Reference files**. Manual notes and instructions are maintained by the user. UTF-8 documents and PDFs with selectable text are copied as text into the local project store. The runtime selects bounded excerpts relevant to the current prompt. A tool-capable agent can read an imported document in full using its project reference name. Context applies to attached Chat and Code conversations, including Chat only. A model endpoint receives this context as part of the current request.

@@ -1,4 +1,4 @@
-use futures_util::stream::{FuturesOrdered, StreamExt};
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -146,6 +146,7 @@ struct Job {
     id: String,
     task: String,
     review_id: Option<String>,
+    attempted_edit: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub(super) async fn run_batch(
@@ -156,6 +157,9 @@ pub(super) async fn run_batch(
     cancel: &CancellationToken,
     calls: impl IntoIterator<Item = ToolCall>,
     delegated: &mut usize,
+    mut group: Option<&mut crate::group_recovery::Group>,
+    may_retry: impl Fn() -> bool,
+    mut checkpoint: impl FnMut(&crate::group_recovery::Group) -> Result<(), String>,
 ) -> Result<Vec<Message>, String> {
     let calls: Vec<_> = calls.into_iter().collect();
     let base = match (workspace, reviews) {
@@ -168,64 +172,189 @@ pub(super) async fn run_batch(
         }
         _ => Err("Code delegation requires an attached Git project in Build mode.".into()),
     };
-    let mut pending = FuturesOrdered::new();
+    let review = reviews.map(|(store, _)| store).zip(base.as_ref().ok());
+    let mut pending = FuturesUnordered::new();
     let mut assignments = std::collections::HashSet::new();
-    for call in calls {
-        let base = &base;
-        if cancel.is_cancelled() {
-            break;
-        }
+    let mut reports = Vec::new();
+    let mut retry = Vec::new();
+    for (index, call) in calls.into_iter().enumerate() {
         host.emit(Event::ToolStarted {
             id: call.id.clone(),
             name: call.name.clone(),
             input: call.arguments.clone(),
         });
+        let task = Assignment::parse(&call.arguments).map(|a| a.task);
+        let duplicate = task
+            .as_ref()
+            .is_ok_and(|t| !assignments.insert((call.name.clone(), t.clone())));
         let job = workspace
-            .ok_or("Attach a project and enable tools to delegate.")
-            .map_err(str::to_owned)
-            .and_then(|workspace| {
-                let task = Assignment::parse(&call.arguments)?.task;
-                if !assignments.insert((call.name.clone(), task)) {
-                    return Err("Duplicate assignment skipped. Use the first result in this batch.".into());
+            .ok_or_else(|| "Attach a project and enable tools to delegate.".to_owned())
+            .and_then(|w| {
+                let task = task.as_ref().map_err(Clone::clone)?;
+                if duplicate {
+                    return Err(
+                        "Duplicate assignment skipped. Use the first result in this batch.".into(),
+                    );
                 }
-                prepare(host, cancel, &call, delegated, reviews.map(|(_, turn)| turn), base)
-                    .map(|job| (workspace, job))
+                if let Some(prior) = group.as_ref().and_then(|g| g.prior(&call.name, task)) {
+                    return Err(prior);
+                }
+                prepare(
+                    host,
+                    cancel,
+                    &call,
+                    delegated,
+                    reviews.map(|(_, turn)| turn),
+                    &base,
+                )
+                .map(|job| (w, job))
             });
-        pending.push_back(async move {
-            let outcome = match job {
-                Ok((workspace, job)) => {
-                    run_agent(
-                        provider,
-                        workspace,
-                        host,
-                        job,
-                        reviews.map(|(store, _)| store).zip(base.as_ref().ok()),
+        let record_task = task
+            .ok()
+            .unwrap_or_else(|| format!("Invalid assignment {}", call.id));
+        if let Some(g) = group.as_deref_mut() {
+            g.reserve(&call, &record_task);
+        }
+        pending.push(async move {
+            let mut patch = None;
+            let (result, eligible, stopped) = match job {
+                Ok((w, job)) => {
+                    let token = job.token.clone();
+                    let edited = job.attempted_edit.clone();
+                    let result = run_agent(provider, w, host, job, review, &mut patch).await;
+                    (
+                        result,
+                        !edited.load(std::sync::atomic::Ordering::Relaxed),
+                        token.is_cancelled(),
                     )
-                    .await
                 }
-                Err(error) => Err(error),
+                Err(e) => (Err(e), false, false),
             };
-            let (status, result) = tool_result::report(outcome.map_err(ToolFailure::from));
-            if !cancel.is_cancelled() {
-                host.emit(Event::ToolFinished {
-                    id: call.id.clone(),
-                    name: call.name,
-                    result: result.clone(),
-                    status,
-                });
+            (
+                index,
+                call,
+                (!duplicate).then_some(record_task),
+                result,
+                eligible,
+                stopped,
+                patch,
+            )
+        });
+    }
+    // An interrupted batch must not look complete on resume.
+    if let Some(g) = group.as_deref() {
+        checkpoint(g)?;
+    }
+    // Checkpoint as each sibling finishes, even when an earlier one is slow.
+    let mut finish = |index: usize,
+                      call: ToolCall,
+                      task: Option<String>,
+                      result: Result<String, String>,
+                      stopped: bool,
+                      reason: Option<&str>,
+                      patch: Option<String>,
+                      group: Option<&mut crate::group_recovery::Group>|
+     -> Result<(), String> {
+        let (status, result) = tool_result::report(result.map_err(|e| {
+            if stopped {
+                ToolFailure::new(ToolStatus::Canceled, e)
+            } else {
+                e.into()
             }
+        }));
+        host.emit(Event::ToolFinished {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            result: result.clone(),
+            status,
+        });
+        if let (Some(g), Some(task)) = (group, task) {
+            g.record(&call, &task, status, reason, &result, patch);
+            checkpoint(g)?;
+        }
+        reports.push((
+            index,
             Message::Tool {
                 id: call.id,
                 result,
-            }
-        });
+            },
+        ));
+        Ok(())
+    };
+    while let Some((i, call, task, result, eligible, stopped, patch)) = pending.next().await {
+        if cancel.is_cancelled() {
+            // Drain every registered child so cancellation events and worktree cleanup run.
+            while pending.next().await.is_some() {}
+            return Err("Turn canceled.".into());
+        }
+        let reason = result
+            .as_deref()
+            .err()
+            .and_then(|e| crate::group_recovery::cause(e));
+        if group.is_some()
+            && eligible
+            && patch.is_none()
+            && !stopped
+            && let Some(reason) = reason
+        {
+            retry.push((i, call, task, result, reason));
+        } else {
+            finish(
+                i,
+                call,
+                task,
+                result,
+                stopped,
+                reason,
+                patch,
+                group.as_deref_mut(),
+            )?;
+        }
     }
-    // Completion events are live. Tool results enter the parent history in call order.
-    let reports = pending.collect().await;
-    if cancel.is_cancelled() {
-        return Err("Turn canceled.".into());
+    retry.sort_by_key(|r| r.0);
+    for (i, call, task, mut result, reason) in retry {
+        if cancel.is_cancelled() {
+            return Err("Turn canceled.".into());
+        }
+        let mut stopped = false;
+        let mut patch = None;
+        let mut note = format!("{reason}, retry withheld (budget or workspace changed)");
+        if may_retry()
+            && let (Some(g), Some(w)) = (group.as_ref(), workspace)
+            && g.current(&w.review_version(cancel).await)
+            && !cancel.is_cancelled()
+            && may_retry()
+        {
+            let mut job = prepare(
+                host,
+                cancel,
+                &call,
+                delegated,
+                reviews.map(|(_, turn)| turn),
+                &base,
+            )?;
+            let token = job.token.clone();
+            job.task.push_str(&format!("\nRetry only this assignment after {reason}. Check evidence in the current project. Use the provided schemas and return concrete findings or an explicit blocker."));
+            result = run_agent(provider, w, host, job, review, &mut patch).await;
+            stopped = token.is_cancelled();
+            note = format!("{reason}, retried once");
+        }
+        if cancel.is_cancelled() {
+            return Err("Turn canceled.".into());
+        }
+        finish(
+            i,
+            call,
+            task,
+            result,
+            stopped,
+            Some(&note),
+            patch,
+            group.as_deref_mut(),
+        )?;
     }
-    Ok(reports)
+    reports.sort_by_key(|r| r.0);
+    Ok(reports.into_iter().map(|(_, message)| message).collect())
 }
 
 fn prepare(
@@ -261,6 +390,7 @@ fn prepare(
         id,
         task,
         review_id,
+        attempted_edit: Default::default(),
     })
 }
 
@@ -270,6 +400,7 @@ async fn run_agent(
     host: &impl Host,
     job: Job,
     review: Option<(&ReviewStore, &String)>,
+    patch: &mut Option<String>,
 ) -> Result<String, String> {
     let cancel = &job.token;
     let Job {
@@ -277,8 +408,12 @@ async fn run_agent(
         id,
         task,
         review_id,
+        attempted_edit,
     } = job;
     let emit = |event| {
+        if matches!(&event, SubagentEvent::ToolStarted{name,..} if name=="replace_text") {
+            attempted_edit.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         host.emit(Event::SubagentActivity {
             id: id.clone(),
             event,
@@ -288,10 +423,10 @@ async fn run_agent(
         let project = workspace.path().to_owned();
         let base = base.clone();
         let result = async {
-            let worktree =
-                tokio::task::spawn_blocking(move || IsolatedWorktree::open(project, base))
-                    .await
-                    .map_err(|error| error.to_string())??;
+            let root = project.clone();
+            let worktree = tokio::task::spawn_blocking(move || IsolatedWorktree::open(root, base))
+                .await
+                .map_err(|error| error.to_string())??;
             let report = match Workspace::open(&worktree.path()) {
                 Ok(isolated) => {
                     run_child(
@@ -308,15 +443,28 @@ async fn run_agent(
                 Err(error) => Err(error),
             };
             if cancel.is_cancelled() {
-                tokio::task::spawn_blocking(move || drop(worktree)).await.map_err(|e| e.to_string())?;
+                tokio::task::spawn_blocking(move || drop(worktree))
+                    .await
+                    .map_err(|e| e.to_string())?;
                 return Err("Subagent stopped. No patch published.".into());
             }
             let store = store.clone();
             let pending_review = review_id.clone();
-            let published =
-                tokio::task::spawn_blocking(move || worktree.publish(&store, &pending_review))
-                    .await
-                    .map_err(|error| error.to_string())??;
+            let (published, excerpt) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+                let published = worktree.publish(&store, &pending_review)?;
+                let excerpt = if published {
+                    store
+                        .read(&project, &pending_review)
+                        .ok()
+                        .map(|r| r.patch.chars().take(1024).collect::<String>())
+                } else {
+                    None
+                };
+                Ok((published, excerpt))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            *patch = excerpt;
             if published {
                 host.emit(Event::SubagentReviewReady {
                     id: id.clone(),
@@ -338,7 +486,9 @@ async fn run_agent(
     };
     let result = if result.is_err() && cancel.is_cancelled() {
         Err("Subagent stopped. Do not retry this assignment without user approval.".into())
-    } else { result };
+    } else {
+        result
+    };
     let (outcome, report) = match &result {
         Ok(report) => (SubagentOutcome::Complete, report),
         Err(error) if cancel.is_cancelled() => (SubagentOutcome::Canceled, error),

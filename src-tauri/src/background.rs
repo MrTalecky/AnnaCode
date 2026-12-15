@@ -558,13 +558,17 @@ mod tests {
         assert!(finished(&dir.join("sessions.json"), dir).unwrap().is_none());
         assert_eq!(events(dir).unwrap().len(), 1);
         drop(lease);
-        assert!(
-            finished(&dir.join("sessions.json"), dir)
-                .unwrap()
-                .unwrap()
-                .error
-                .is_some()
-        );
+        // Parallel tests can briefly inherit the locked descriptor across
+        // fork, before exec closes it. Poll as the desktop does, with a bound.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let receipt = loop {
+            if let Some(receipt) = finished(&dir.join("sessions.json"), dir).unwrap() {
+                break receipt;
+            }
+            assert!(std::time::Instant::now() < deadline, "worker lease remained locked");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(receipt.error.is_some());
         assert!(dir.join("receipt").exists());
     }
 

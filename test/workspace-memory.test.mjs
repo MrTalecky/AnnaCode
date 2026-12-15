@@ -19,3 +19,18 @@ test('a suppressed topic survives serialization, requires a direct request, and 
   assert.equal(selectWorkspaceNotes(note.replace('пятницу','среду'), 'Когда встреча Орион?', suppressed), 'Орион: встреча в среду');
   assert.equal(suppressedTopicCommand('Переведи: «Не поднимай тему Орион».'), undefined);
 });
+
+test('preference lookup and provenance require a topical match and respect exclusions', () => {
+  const legacy = 'Пользователь предпочитает редактор Helix.';
+  const notes = legacy + '\nПользователь предпочитает чай.';
+  assert.equal(selectWorkspaceNotes(notes, 'Какой редактор я предпочитаю?', []), legacy);
+  assert.equal(selectWorkspaceNotes(notes, 'Откуда ты знаешь, что я предпочитаю Helix?', []), legacy);
+  assert.equal(selectWorkspaceNotes('Editor: Helix', 'How do you know I prefer Helix?', []), 'Editor: Helix');
+  assert.equal(selectWorkspaceNotes('Editor: Helix', 'How do you know I prefer Helix?', ['Editor']), '');
+});
+
+test('first person alone does not disclose a note during a general question', () => {
+  const privateNote = 'My daughter plays piano.';
+  assert.equal(selectWorkspaceNotes(privateNote, 'How can I tune a piano?', []), '');
+  assert.equal(selectWorkspaceNotes('My editor is Helix.', 'Which editor do I prefer?', []), 'My editor is Helix.');
+});

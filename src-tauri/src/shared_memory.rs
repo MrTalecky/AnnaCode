@@ -241,7 +241,13 @@ fn ranked(data: &Value, query: &str) -> String {
     .collect();
     let mut hits = vec![];
     for fact in data["facts"].as_array().into_iter().flatten() {
-        if fact["status"].as_str().is_some_and(|s| s != "current")
+        if fact["status"] != "current"
+            || fact["revoked"] != false
+            || fact["archived"] == true
+            || fact["localMismatch"] == true
+            || fact["reasons"].as_array().is_some_and(|r| !r.is_empty())
+            || data["version"].as_str().is_none_or(str::is_empty)
+            || data["product"].as_str().is_none_or(str::is_empty)
             || fact["muted"] != false
             || fact["product"] != data["product"]
             || fact["version"] != data["version"]
@@ -331,6 +337,18 @@ mod tests {
     use std::process::{Child, Command};
 
     #[test]
+    fn shared_recall_drops_stale_and_unverified_records() {
+        let fact=json!({"status":"current","revoked":false,"muted":false,"product":"suite","version":"21","topic":"Release","text":"Amber-127"});
+        let select=|row:Value|ranked(&json!({"product":"suite","version":"21","facts":[row]}),"release");
+        assert!(select(fact.clone()).contains("Amber-127"));
+        for (key,value) in [("revoked",json!(true)),("localMismatch",json!(true)),("reasons",json!(["age"])),("status",Value::Null),("status",json!("review")),("version",json!("20")),("archived",json!(true))] {
+            let mut row=fact.clone();
+            row[key]=value;
+            assert!(select(row).is_empty(),"{key}");
+        }
+    }
+
+    #[test]
     fn pinned_memory_requires_matching_clean_checkout() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path();
@@ -360,7 +378,7 @@ mod tests {
         let sha = clean_head(path).unwrap();
         let paths = HashMap::from([(path.to_owned(), "source".to_string())]);
         let lookup = || {
-            let mut data = json!({"product":"p","version":"1","facts":[{"repo":"source","sha":sha,"muted":false,"product":"p","version":"1","topic":"marker"}]});
+            let mut data = json!({"product":"p","version":"1","facts":[{"repo":"source","status":"current","revoked":false,"sha":sha,"muted":false,"product":"p","version":"1","topic":"marker"}]});
             check_revisions(&mut data, &paths, path, "other");
             ranked(&data, "marker")
         };

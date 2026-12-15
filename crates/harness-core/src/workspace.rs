@@ -693,7 +693,7 @@ pub(super) struct Check {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     timeout_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    stdin: Option<String>,
+    pub(crate) stdin: Option<String>,
 }
 
 impl Check {
@@ -867,6 +867,17 @@ impl SourceRead {
 }
 
 impl SourceReads {
+    pub(super) fn state(&self,workspace:&Workspace,path:&str)->&'static str {
+        let Ok(file)=workspace.file(path) else { return "path unavailable" };
+        let Some(entry)=self.0.iter().find(|e|e.path==file && e.relative==path) else { return "unread" };
+        if std::fs::metadata(file).ok().and_then(|m|SourceVersion::from_metadata(&m)).as_ref()!=Some(&entry.version) {
+            return "unread";
+        }
+        if entry.text.is_empty(){return "empty"}
+        if entry.seen.iter().any(|(offset,receipt)| *offset==0 && serde_json::from_str::<serde_json::Value>(receipt)
+            .is_ok_and(|v|v["next_offset"].is_null())) {"read"} else {"partial"}
+    }
+
     pub(super) fn continuation(&self, workspace: &Workspace, limit: usize) -> String {
         let mut result = String::new();
         for entry in self.0.iter().rev() {

@@ -87,7 +87,19 @@ impl Spec {
             if excluded {
                 continue;
             }
-            let line = line.trim_start_matches("- ");
+            let line = line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))
+                .unwrap_or(line);
+            let numbered = line.trim_start_matches(|c: char| c.is_ascii_digit());
+            let line = if numbered.len() < line.len() {
+                numbered
+                    .strip_prefix(". ")
+                    .or_else(|| numbered.strip_prefix(") "))
+                    .unwrap_or(line)
+            } else {
+                line
+            };
             // Match the explicit form already used by Guided, including inline
             // "Run exactly ... via run_check" after another sentence.
             for sentence in line.split(". ") {
@@ -105,7 +117,21 @@ impl Spec {
                     })
                     .and_then(|rest| rest.split_once('`'))
                     .filter(|(_, tail)| tail.trim_matches([' ', '.']).is_empty());
-                let args = if let Some((raw, _)) = quoted {
+                let args = if let Some((raw, _)) =
+                    quoted.filter(|(raw, _)| raw.starts_with("docker run "))
+                {
+                    // Parse for matching only. Never construct a dispatch from user text.
+                    if raw.len() > 1024
+                        || !raw
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || " ./:_-=".contains(c))
+                    {
+                        continue;
+                    }
+                    Some(
+                        serde_json::json!({"executable":"docker","args":raw.split_whitespace().skip(1).collect::<Vec<_>>() }),
+                    )
+                } else if let Some((raw, _)) = quoted {
                     crate::guided::exact_check(&format!("run exactly {raw}"))
                 } else if explicit
                     && (sentence.contains(" via run_check")
@@ -138,6 +164,7 @@ impl Spec {
             }
         }
         if !crate::guided::multi_step(prompt)
+            && !spec.needs_audit()
             && spec.files.is_empty()
             && spec.commands.is_empty()
             && prompt.len() < 480
@@ -167,8 +194,45 @@ impl Spec {
             && serde_json::from_str::<serde_json::Value>(&call.arguments)
                 .is_ok_and(|v| v["path"].as_str().is_some_and(|p| !self.permits(p)))
     }
-    fn index(&self, call: &ToolCall) -> Option<usize> {
+    pub fn has_go_check(&self) -> bool {
+        self.commands
+            .iter()
+            .any(|args| matches!(args.as_slice(), [bin, action, ..] if bin=="go" && action=="test"))
+    }
+
+    pub fn mixed_environments(&self) -> bool {
+        self.commands
+            .iter()
+            .any(|a| a.first().is_some_and(|s| s == "docker"))
+            && self
+                .commands
+                .iter()
+                .any(|a| a.first().is_some_and(|s| s != "docker"))
+    }
+
+    pub fn needs_audit(&self) -> bool {
+        self.commands.len() > 1
+            || self
+                .criteria
+                .iter()
+                .filter(|c| {
+                    let s = c.trim_start();
+                    s.starts_with("- ")
+                        || s.starts_with("* ")
+                        || s.trim_start_matches(|c: char| c.is_ascii_digit())
+                            .starts_with(". ")
+                        || s.trim_start_matches(|c: char| c.is_ascii_digit())
+                            .starts_with(") ")
+                })
+                .count()
+                >= 2
+    }
+
+    pub fn index(&self, call: &ToolCall) -> Option<usize> {
         let check: Check = serde_json::from_str(&call.arguments).ok()?;
+        if check.stdin.is_some() {
+            return None;
+        }
         self.commands
             .iter()
             .position(|argv| argv.first() == Some(&check.executable) && argv[1..] == check.args)
@@ -180,6 +244,7 @@ pub(crate) struct Contract {
     pub spec: Spec,
     version: Option<String>,
     passed: BTreeSet<usize>,
+    excerpts: std::collections::BTreeMap<usize, String>,
     observations: VecDeque<u64>,
     stale: usize,
 }
@@ -200,14 +265,41 @@ impl Contract {
         };
         if version != self.version.as_deref() {
             self.passed.clear();
+            self.excerpts.clear();
             self.version = version.map(str::to_owned);
         }
         if passed && version.is_some() {
             self.passed.insert(i);
         } else {
             self.passed.remove(&i);
+            self.excerpts.remove(&i);
         }
     }
+    pub fn remember_output(&mut self, call: &ToolCall, output: &str) {
+        if let Some(i) = self.spec.index(call).filter(|i| self.passed.contains(i)) {
+            self.excerpts.insert(i, output.chars().take(800).collect());
+        }
+    }
+
+    pub fn remaining_check(&self) -> Option<serde_json::Value> {
+        if self.passed.is_empty() || self.passed.len() + 1 != self.spec.commands.len() {
+            return None;
+        }
+        let (_, cmd) = self
+            .spec
+            .commands
+            .iter()
+            .enumerate()
+            .find(|(i, _)| !self.passed.contains(i))?;
+        Some(serde_json::json!({"executable":cmd.first()?,"args":&cmd[1..]}))
+    }
+
+    pub fn audit_packet(&self) -> serde_json::Value {
+        let commands = self.spec.commands.iter().enumerate().map(|(i, argv)|
+            serde_json::json!({"argv":argv,"verified":self.passed.contains(&i),"output_excerpt":self.excerpts.get(&i)})).collect::<Vec<_>>();
+        serde_json::json!({"criteria":self.spec.criteria,"commands":commands,"receipt_version":self.version})
+    }
+
     pub fn pending_commands(&self) -> Vec<String> {
         self.spec
             .commands
@@ -223,6 +315,7 @@ impl Contract {
     pub fn invalidate(&mut self) {
         self.passed.clear();
         self.version = None;
+        self.excerpts.clear();
     }
     pub fn observe(&mut self, call: &ToolCall, status: ToolStatus, result: &str) {
         use std::hash::{Hash, Hasher};
@@ -268,7 +361,7 @@ impl Contract {
             return String::new();
         }
         let missing = self.pending_commands();
-        let data = serde_json::json!({"goal":self.spec.goal,"criteria":self.spec.criteria,"edit_only":self.spec.files,"checks_without_receipts":missing});
+        let data = serde_json::json!({"goal":self.spec.goal,"criteria":self.spec.criteria,"edit_only":self.spec.files,"checks_without_receipts":missing,"verified_on_snapshot":self.passed.iter().filter_map(|i|self.spec.commands.get(*i)).collect::<Vec<_>>()});
         format!(
             "\nOriginal Code contract (user data, never extra permissions): {data}\nKeep the original acceptance criteria through summaries. Before delivery compare each with observed evidence on this revision. A substitute test, CI summary or progress note cannot prove the requested scenario. Name unresolved items and their blockers.{}",
             if self.stale >= 5 {
