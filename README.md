@@ -82,6 +82,7 @@ Compare 23 views of AnnaCode across three color schemes in light and dark mode. 
 
 ## What you can do
 
+- **Install from GitHub (source build).** Open Plugins → Add → Install from GitHub or ask in chat. Review the repository and commit before installing a skill, plugin or supported MCP server. [Supported formats and limits](docs/desktop-guide.md#install-from-public-github-repositories-source-build).
 - **Install local extensions.** In Plugins → Add, install a skill or plugin archive, import MCP JSON, or link a folder. Installed MCP settings use macOS Keychain. Review the package before enabling it. [Formats and tool permissions](docs/desktop-guide.md#skills-and-mcp).
 - **Choose models by role.** In a Code session, open Settings → Agents or use the settings button in the Agents panel. Explorer, Editor, Verifier and Local inherit the main model unless you choose a profile from `model-profiles.yaml`. Check the endpoint before sharing project data. Save its key and test the connection in the same panel. Routes apply to the next turn in this session. Reset all to Inherit keeps your saved keys.
 - **Run coding agents in parallel.** Open independent sessions side by side or delegate tasks to read-only Explorers and Editors. Isolate edits in Git worktrees, inspect diffs, and approve changes. Use Plan mode to explore before editing.

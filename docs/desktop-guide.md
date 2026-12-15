@@ -177,6 +177,19 @@ Open **Settings → Plugins** for installed items. Filter by type or status. Use
 
 Open **Plugins** from the sidebar for available services and starter skills. Select a template, edit the Markdown and save it as a personal skill. The directory shows installed items first. Select **Show all** for the full list.
 
+### Install from public GitHub repositories (source build)
+
+Open **Plugins → Add → Install from GitHub**. Enter a search term, `owner/repository`, or a GitHub link to a repository, directory or manifest. You can also ask in an idle chat without a project. Try `install skill frontend-design from GitHub` or `install https://github.com/anthropics/skills/tree/main/skills/frontend-design`. Known names such as `connect Context7` open the built-in connector directly.
+
+Name searches send the short search term to GitHub and display public repositories sorted by stars. Check the owner and follow the commit link to review the source. Stars do not verify a publisher. If several manifests match, select one. Nothing is installed until you confirm. Installation applies across AnnaCode projects and does not require GitHub connector credentials.
+
+- **Skills** use `SKILL.md`. **Install and enable** includes the files in its directory. Review the instructions first.
+- **Plugins** use `.claude-plugin/plugin.json`. AnnaCode installs them disabled for review. The directory limit for skills and plugins is 100 files and 15 MB. Links and submodules are unsupported.
+- **MCP** supports registry-style `server.json` and `.mcp.json` or `mcp.json` configuration files. For a single plain HTTPS endpoint, **Connect** requests the tool list before enabling it. General configurations stay disabled until reviewed. Servers requiring extra arguments or credentials may need manual setup.
+- **Local npm servers** need Node.js and npx on your PATH. AnnaCode checks that the scoped npm package metadata matches the declared MCP name and repository. Check the exact version and command before choosing **Run and connect**. This executes third-party code with your user permissions. AnnaCode does not build arbitrary repositories or run commands copied from a README.
+
+To remove an installed package, open **Settings → Plugins** and use its row menu.
+
 ### Connect a service
 
 In **Plugins → Connectors**, search for a service, select its row and review the destination. AnnaCode checks the server’s tool list before enabling it. Turn off any tools you don’t want available to the agent. Use **Refresh tools** to check the connection again.

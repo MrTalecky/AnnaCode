@@ -1,6 +1,8 @@
 mod personal;
 mod install;
 mod directory;
+mod github;
+pub use github::*;
 pub use directory::*;
 pub use install::*;
 use personal::save_personal_skill;

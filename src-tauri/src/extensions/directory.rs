@@ -46,6 +46,15 @@ fn provider(id: &str) -> Result<Provider, String> {
     Ok(Provider { name, url, scope })
 }
 
+pub(super) fn public_service(url: &str) -> Option<(&'static str, &'static str)> {
+    ["context7", "deepwiki", "openai-docs", "cloudflare-docs"]
+        .into_iter()
+        .find_map(|id| {
+            let p = provider(id).ok()?;
+            (p.url == url).then_some((id, p.name))
+        })
+}
+
 fn origin(p: &Provider) -> String {
     Url::parse(p.url).unwrap().origin().ascii_serialization()
 }

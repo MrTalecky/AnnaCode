@@ -6,6 +6,7 @@ import { ConnectorGlyph } from './connector-glyph';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
 import { installPackage, importPlugin, listPlugins, removePlugin, setConnectorEnabled, setPluginEnabled, type LocalPlugin } from '../desktop';
 import type { SelectedSkill } from '../sessions';
+import { GitHubInstaller } from './github-installer';
 import { ServiceDirectory } from './service-directory';
 import { McpServers } from './mcp-servers';
 import { AnimatedChoices } from './animated-choices';
@@ -44,6 +45,7 @@ export function PluginCatalog({ settings, browse, customize, project, connector,
   connector?: string;
   disableSelection: boolean; onUseSkill: (skill: SelectedSkill) => void; onDeactivate: (folder: string) => void;
 }) {
+  const [github, setGithub] = useState(false);
   const [plugins, setPlugins] = useState<LocalPlugin[]>();
   const [legacy, setLegacy] = useState(restoreLegacyPlugins);
   const [busy, setBusy] = useState(false);
@@ -87,18 +89,24 @@ export function PluginCatalog({ settings, browse, customize, project, connector,
     }
   }
 
+  function installed(plugin: LocalPlugin) {
+    setGithub(false);
+    setSkillId('');
+    setRecent(plugin.folder);
+    setSelectedServer(undefined);
+    setCreate(0); setKind('All');
+    setQuery('');
+    setState('all');
+    setShowAll(true);
+    setPlugins(items => [plugin, ...(items ?? []).filter(item => item.folder !== plugin.folder)]);
+    if (legacy.some(item => item.folder === plugin.folder)) forgetLegacy(plugin.folder);
+  }
+
   function add(source: 'folder' | 'package' | 'mcp') {
     void change(async () => {
       const plugin = source === 'folder' ? await importPlugin() : await installPackage(source === 'mcp');
       if (!plugin) return;
-      setRecent(plugin.folder);
-      setSelectedServer(undefined);
-      setCreate(0); setKind('All');
-      setQuery('');
-      setState('all');
-      setShowAll(true);
-      setPlugins(items => [plugin, ...(items ?? []).filter(item => item.folder !== plugin.folder)]);
-      if (legacy.some(item => item.folder === plugin.folder)) forgetLegacy(plugin.folder);
+      installed(plugin);
     });
   }
 
@@ -209,6 +217,8 @@ export function PluginCatalog({ settings, browse, customize, project, connector,
             setKind('Connectors'); setState('all'); setQuery(''); setSelectedServer(undefined);
             requestAnimationFrame(() => document.querySelector('.service-directory')?.scrollIntoView({ block: 'start' }));
           }}><Plug size={16} aria-hidden="true"/>Browse connectors</DropdownMenu.Item>
+          <DropdownMenu.Item className="chat-context-item" disabled={disableSelection} onSelect={() => setGithub(true)}>
+            <ConnectorGlyph label="GitHub" size={16}/>Install from GitHub…</DropdownMenu.Item>
           <DropdownMenu.Item className="chat-context-item" onSelect={() => add('package')}>
             <FileArchive size={16} aria-hidden="true"/>Install plugin or skill…</DropdownMenu.Item>
           <DropdownMenu.Item className="chat-context-item" onSelect={() => add('mcp')}>
@@ -229,6 +239,7 @@ export function PluginCatalog({ settings, browse, customize, project, connector,
         </div>
       </DialogContent>
     </Dialog>
+    {github && <GitHubInstaller onClose={() => setGithub(false)} onInstalled={installed}/>}
     {(inspecting || inEditor) && <Button size="sm" variant="ghost" onClick={() => {
       setSelectedServer(undefined); setSkillId(''); setCreate(0); setTemplate(undefined); if (customize) setKind('All');
     }}><ChevronLeft size={14}/>Back to plugins</Button>}

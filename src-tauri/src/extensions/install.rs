@@ -35,7 +35,7 @@ pub async fn install_package(
     register(&state, stage, entry).map(Some)
 }
 
-struct Stage {
+pub(super) struct Stage {
     dir: Option<tempfile::TempDir>,
     secured: bool,
     root: PathBuf,
@@ -234,7 +234,7 @@ pub(super) async fn service(
     Ok(view)
 }
 
-fn register(state: &AppState, mut stage: Stage, entry: Installation) -> Result<PluginView, String> {
+pub(super) fn register(state: &AppState, mut stage: Stage, entry: Installation) -> Result<PluginView, String> {
     let view = inspect(&entry)?.view;
     if view.skills.is_empty() && view.servers.is_empty() && view.agents.is_empty() {
         return Err(view
@@ -264,7 +264,7 @@ fn register(state: &AppState, mut stage: Stage, entry: Installation) -> Result<P
     Ok(view)
 }
 
-fn prepare(directory: &Path, file: &Path, mcp: bool) -> Result<(Stage, Installation), String> {
+pub(super) fn prepare(directory: &Path, file: &Path, mcp: bool) -> Result<(Stage, Installation), String> {
     let run = || -> Result<_, std::io::Error> {
         if !file.is_file() {
             return Err(std::io::Error::other("Select a regular file."));

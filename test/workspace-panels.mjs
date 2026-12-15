@@ -223,6 +223,23 @@ try {
             return context;
           }
           if(command==='read_plugin_skill')return {...window.personal,source:'---\nname: notes-test\n---\n# Notes',revision:'abc'};
+          if(command==='github_search'){
+            window.searchTerm=args.query;
+            return ['example/docs','another/docs'].map(repo=>({repo,description:'Documentation',stars:123}));
+          }
+          if(command==='github_catalog'){
+            window.repoRequest=args;
+            return {sha:'a'.repeat(40),paths:['skills/design/SKILL.md','packages/docs/server.json']};
+          }
+          if(command==='github_review'){
+            return args.source.path.endsWith('server.json')
+              ? {title:'Docs',kind:'server',target:'npx example@1.2.3',hash:'review-server',files:0}
+              : {title:'Design',kind:'skill',target:null,hash:'review-skill',files:2};
+          }
+          if(command==='github_install'){
+            window.githubInstall=args;
+            return {name:'design',folder:'/tmp/design',enabled:true,skills:[],servers:[],agents:[],issues:[],installed:true};
+          }
           if(command==='connect_service'){
             if(args.service==='context7'){
               window.connectionAttempts=(window.connectionAttempts||0)+1;
@@ -592,7 +609,41 @@ try {
         await english.getByRole('button',{name:'Connect',exact:true}).click();
         await english.getByText(/Already configured/).waitFor();
         assert.equal(await page.evaluate(()=>window.connectionAttempts),1);
-        console.log(engine+' connector review passed');
+        await english.getByRole('button',{name:'Cancel'}).click();
+        await input.fill('подключи https://github.com/upstash/context7');
+        await input.press('Enter');
+        await dialog.getByRole('button',{name:'Отмена'}).click();
+        await input.fill('установи mcp docs из github');
+        await input.press('Enter');
+        const git=page.getByRole('dialog',{name:'Установка из GitHub'});
+        await git.getByText('example/docs',{exact:true}).click();
+        assert.equal(await page.evaluate(()=>window.searchTerm),'docs mcp');
+        await git.getByText('packages/docs/server.json').click();
+        await git.getByText('npx example@1.2.3').waitFor();
+        await git.getByRole('button',{name:'Отмена'}).click();
+        assert.equal(await page.evaluate(()=>window.githubInstall),undefined);
+        assert.equal(await input.inputValue(),'установи mcp docs из github');
+        await input.fill('install https://github.com/example/docs/tree/main/skills/design?utm_source=chat globally');
+        await input.press('Enter');
+        const review=page.getByRole('dialog',{name:'Install from GitHub'});
+        const enable=review.getByRole('button',{name:'Install and enable'});
+        await enable.waitFor();
+        assert.deepEqual(await page.evaluate(()=>window.repoRequest),{repo:'example/docs',revision:'main'});
+        assert.equal(await review.getByRole('link').getAttribute('href'),'https://github.com/example/docs/blob/'+'a'.repeat(40)+'/skills/design/SKILL.md');
+        await enable.click();
+        await page.getByText(/Available across AnnaCode projects/).waitFor();
+        assert.deepEqual(await page.evaluate(()=>window.githubInstall),{source:{repo:'example/docs',sha:'a'.repeat(40),path:'skills/design/SKILL.md'},hash:'review-skill'});
+        await input.fill('установи example/docs');
+        await input.press('Enter');
+        await git.getByText('skills/design/SKILL.md',{exact:true}).click();
+        await git.getByRole('button',{name:'Установить и включить'}).waitFor();
+        await git.getByRole('button',{name:'Отмена'}).click();
+        await page.evaluate(()=>{ window.repoRequest=null; window.searchTerm=null; });
+        await input.fill('add src/main.ts');
+        await input.press('Enter');
+        await page.getByText('add src/main.ts',{exact:true}).first().waitFor();
+        assert.deepEqual(await page.evaluate(()=>[window.repoRequest,window.searchTerm]),[null,null]);
+        console.log(engine+' connector and GitHub review passed');
         continue;
       }
       if (process.env.ANNACODE_CONFLICT_QA) {
@@ -955,7 +1006,14 @@ try {
         await snap('plugins');
         await click(page.getByRole('main'),'Add local plugin or skill');
         await snap('add');
-        await page.keyboard.press('Escape');
+        await page.getByRole('menuitem',{name:'Install from GitHub…'}).click();
+        const gh=page.getByRole('dialog',{name:'Install from GitHub'});
+        await gh.getByRole('textbox').fill('example/docs');
+        await gh.getByRole('button',{name:'Find'}).click();
+        await gh.getByText('skills/design/SKILL.md').click();
+        await gh.getByRole('button',{name:'Install and enable'}).waitFor();
+        await snap('github-review');
+        await gh.getByRole('button',{name:'Cancel'}).click();
         await click(page.getByRole('main'),'Skills');
         await snap('skills');
         {

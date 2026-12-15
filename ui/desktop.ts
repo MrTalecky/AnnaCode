@@ -798,3 +798,14 @@ export type ProductCounts = {
 export function productCounts(enabled?: boolean) {
   return invoke<ProductCounts>('product_counts', { enabled: enabled ?? null });
 }
+
+export type GitHubSource = { repo: string; sha: string; path: string };
+export type GitHubResult = { repo: string; description: string | null; stars: number };
+export type GitHubReview = {
+  kind: 'server' | 'config' | 'skill' | 'plugin'; title: string; target: string | null; files: number; hash: string;
+};
+export const githubSearch = (query: string) => invoke<GitHubResult[]>('github_search', { query });
+export const githubCatalog = (repo: string, revision: string) =>
+  invoke<{ sha: string; paths: string[] }>('github_catalog', { repo, revision });
+export const githubReview = (source: GitHubSource) => invoke<GitHubReview>('github_review', { source });
+export const githubInstall = (source: GitHubSource, hash: string) => invoke<LocalPlugin>('github_install', { source, hash });

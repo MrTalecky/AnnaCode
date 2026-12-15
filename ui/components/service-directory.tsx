@@ -43,11 +43,13 @@ const services: Service[] = [
 // Only a direct request for a known public connector can open this confirmation.
 // Never interpret arbitrary package names, shell commands or model output as installers.
 export function requestedConnector(text: string) {
-  const match = text.trim().match(/^(?:установи|поставь|подключи|добавь|install|connect|add)\s+(?:(?:глобально|globally)\s+)?(?:mcp[- ](?:сервер|server)\s+)?(.+?)(?:\s+mcp)?(?:\s+(?:глобально|globally))?[.!]?$/iu);
+  const match = text.trim().match(/^(?:установи|поставь|подключи|добавь|install|connect|add)\s+(?:(?:глобально|globally)\s+)?(?:mcp(?:[- ](?:сервер|server))?\s+)?(.+?)(?:\s+mcp)?(?:\s+(?:глобально|globally))?[.!]?$/iu);
   if (!match) return;
   const normalize = (s: string) => s.toLowerCase().replace(/[ \t-]+/g, '');
+  const target = match[1].replace(/^(?:из|с|from)\s+(?:github|гитхаба)\s+|\s+(?:из|с|from)\s+(?:github|гитхаба)$/giu, '')
+    .replace(/\s+(?:глобально|globally)$/iu, '').replace(/^https:\/\/github\.com\//i, '').replace(/(?:\.git)?\/?$/i, '');
   return services.find(s => s.method === 'public' && [s.name, ...(s.aliases ?? [])]
-    .some(alias => normalize(alias) === normalize(match[1])));
+    .some(alias => normalize(alias) === normalize(target)));
 }
 
 export type ConnectorRequest = { service: Service; chatId: string; text: string };

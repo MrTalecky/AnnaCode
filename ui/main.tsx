@@ -34,6 +34,7 @@ import { LiveBrowserPanel } from './components/live-browser-panel';
 import { ProjectHub } from './components/project-hub';
 import { ChangesPanel, type ProjectPane, type ReviewChoice } from './components/changes-panel';
 import { useAppUpdates } from './components/app-updates';
+import { GitHubInstaller, requestedGitHub } from './components/github-installer';
 import { ServiceDirectory, requestedConnector, type ConnectorRequest } from './components/service-directory';
 import { SettingsDialog, type SettingsTab } from './components/settings-dialog';
 import { ProjectActionDialog, type ProjectAction } from './components/project-actions';
@@ -227,6 +228,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const [showSplitLatest, setShowSplitLatest] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<{ chatId: string; message: string }>();
+  const [gitRequest, setGitRequest] = useState<{ initial: string; chatId: string; text: string }>();
   const [connectionRequest, setConnectionRequest] = useState<ConnectorRequest>();
   const [panel, setPanel] = useState<'settings' | null>(null);
   const [changes, setChanges] = useState<{ chatId: string; reviewId: string; panes: ProjectPane[] } | null>(() => {
@@ -1343,9 +1345,11 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const question = questions[chat.id];
     const incognito = privateId.current === chat.id;
     const service = requestedConnector(text);
-    if (service && !incognito && !question && !chat.archived && !chat.attachments?.length &&
+    const initial = service ? undefined : requestedGitHub(text);
+    if ((service || initial) && !incognito && !question && !chat.archived && !chat.attachments?.length &&
       !chat.queued?.length && !activeTurns.current.has(chat.id) && !live[chat.id]?.running) {
-      setConnectionRequest({ service, chatId: chat.id, text });
+      if (service) setConnectionRequest({ service, chatId: chat.id, text });
+      else if (initial) setGitRequest({ initial, chatId: chat.id, text });
       return;
     }
     const sideCommand = text.trim().match(/^\/(?:btw|side)(?:\s+([\s\S]+))?$/u);
@@ -2666,6 +2670,23 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       {catalogProjectOpen && <ProjectDialog activity={projectActivity} projects={projects} current={null} create
         onClose={() => setCatalogProjectOpen(false)} onCreate={() => undefined}
         onProject={request => assignProject(newChat(chat, catalogProjectOpen === 'code' ? 'code' : chat.mode), request, true)} />}
+      {gitRequest && <GitHubInstaller initial={gitRequest.initial} ru={/[а-яё]/iu.test(gitRequest.text)}
+        onClose={() => setGitRequest(undefined)} onInstalled={(plugin, source) => {
+          const { chatId, text } = gitRequest;
+          setGitRequest(undefined);
+          const at = Date.now();
+          const inputId = id();
+          const status = /[а-яё]/iu.test(text)
+            ? plugin.enabled ? 'Расширение доступно во всех проектах AnnaCode.' : 'Расширение установлено и выключено. Проверьте его и включите в Plugins.'
+            : plugin.enabled ? 'Available across AnnaCode projects.' : 'Installed and disabled. Review and enable it in Plugins.';
+          const manifest = source.path.split('/').map(encodeURIComponent).join('/');
+          const reply = status + ' [' + source.repo + ' · ' + source.sha.slice(0, 8) + '](https://github.com/' + source.repo + '/blob/' + source.sha + '/' + manifest + ')';
+          updateChat(chatId, current => ({
+            prompt: '', updatedAt: at,
+            entries: [...current.entries, { kind: 'user', id: inputId, text, at, model: current.connection.model },
+              { kind: 'agent-message', id: id(), text: reply, at, replyTo: inputId }],
+          }));
+        }}/>}
       {connectionRequest && <ServiceDirectory plugins={[]} term="" busy={false} proposal={connectionRequest}
         onDismiss={() => setConnectionRequest(undefined)} onConnected={() => {
           const { chatId, text, service } = connectionRequest;

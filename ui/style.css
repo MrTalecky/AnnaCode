@@ -4118,3 +4118,13 @@ button.code-worktree-indicator:hover { border-color: currentColor; }
   .plugins-view .plugin-controls { flex-wrap:wrap; }
   .plugins-view .catalog-search { flex-basis:100%; }
 }
+
+.github-installer { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.github-installer form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: end; }
+.github-installer .provider-actions { flex-wrap: wrap; }
+.github-installer code { white-space: pre-wrap; }
+.github-options { display: grid; max-height: min(36vh, 320px); overflow-y: auto; }
+.github-options button { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3); text-align: left; border-radius: var(--radius-md); }
+.github-options button:is(:hover, :focus-visible) { background: var(--surface-muted); }
+.github-options button > :last-child { display: flex; align-items: center; gap: var(--space-1); flex: none; color: var(--text-secondary); }
+.github-options small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
