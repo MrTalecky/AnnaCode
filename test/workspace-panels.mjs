@@ -222,7 +222,15 @@ try {
             return context;
           }
           if(command==='read_plugin_skill')return {...window.personal,source:'---\nname: notes-test\n---\n# Notes',revision:'abc'};
-          if(command==='list_plugins')return [...(window.personal ? [{folder:'/tmp/notes-test',enabled:true,name:'notes-test',skills:[{...window.personal,id:'personal:notes-test'}],agents:[],servers:[],issues:[]}] : []),{folder:'/tmp/plugin',name:'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
+          if(command==='install_package') {
+            window.installed={installed:true,folder:'/tmp/fixture-installed',name:'sample',enabled:false,
+              issues:[],agents:[],skills:args.mcp?[]:[{name:'brief',description:'Draft a brief',id:'sample:brief'}],
+              servers:[{id:'sample:github',label:'github',transport:'http',enabled:true,destination:'https://example.test'}]};
+            return window.installed;
+          }
+          if(command==='set_plugin_enabled' && window.installed?.folder===args.folder){window.installed.enabled=args.enabled;return;}
+          if(command==='remove_plugin' && window.installed?.folder===args.folder){window.installed=null;return;}
+          if(command==='list_plugins')return [...(window.installed?[window.installed]:[]),...(window.personal ? [{folder:'/tmp/notes-test',enabled:true,name:'notes-test',skills:[{...window.personal,id:'personal:notes-test'}],agents:[],servers:[],issues:[]}] : []),{folder:'/tmp/plugin',name:'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
           if(command==='inspect_connector_tools')return [{name:'lookup',description:'Search docs.',schemaBytes:312}];
           if(command==='set_connector_tool_enabled'){localStorage.setItem('fixture/disabled',JSON.stringify(args.enabled?[]:[args.name]));return;}
           if(command==='source_icon')return null;
@@ -854,6 +862,23 @@ try {
         await click(main,'Connect and inspect tools');
         await main.getByRole('switch',{name:'Allow tool lookup'}).waitFor();
         await snap('connectors');
+        for (const item of ['Install plugin or skill…','Import MCP configuration…']) {
+          await click(main,'Add local plugin or skill');
+          await page.getByRole('menuitem',{name:item}).click();
+          await main.locator('.package-review').getByText(/Installed · Disabled/).waitFor();
+          await main.locator('.plugin-components').getByText(/https:\/\/example.test/).first().waitFor();
+          assert.ok(await main.locator('svg[data-brand=github]').count()>0);
+          await snap('package-review');
+          await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+          await snap('package-review-dark');
+          await page.evaluate(()=>document.documentElement.dataset.theme='light');
+          await click(main,'Enable package');
+          await main.locator('.package-review').getByText(/Installed · Enabled/).waitFor();
+          await click(main,'Actions for plugin sample');
+          await page.getByRole('menuitem',{name:'Uninstall…'}).click();
+          await page.getByRole('dialog').getByRole('button',{name:'Uninstall',exact:true}).click();
+          await main.locator('.package-review').waitFor({state:'hidden'});
+        }
         await click(main,'Add local plugin or skill');
         await page.getByRole('menuitem',{name:'Create skill'}).click();
         const skills = main.locator('.skill-library');

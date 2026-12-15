@@ -1,4 +1,6 @@
 mod personal;
+mod install;
+pub use install::*;
 use personal::save_personal_skill;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,6 +20,10 @@ use crate::{AppState, pick_folder};
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Installation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    installed_digest: Option<String>,
+    #[serde(default)]
+    protected_mcp: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     personal_name: Option<String>,
     root: PathBuf,
@@ -82,6 +88,7 @@ struct AgentMeta {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginView {
+    installed: bool,
     folder: String,
     name: String,
     display_name: Option<String>,
@@ -112,6 +119,7 @@ struct AgentView {
 
 #[derive(Serialize)]
 struct ServerView {
+    destination: Option<String>,
     id: String,
     transport: &'static str,
     disabled_tools: BTreeSet<String>,
@@ -184,7 +192,13 @@ pub async fn import_plugin(
     if root.to_str().is_none() {
         return Err("The package path must be valid UTF-8.".into());
     }
+    if let Ok(managed) = state.path.with_file_name("installed-plugins").canonicalize()
+        && root.starts_with(managed)
+    {
+        return Err("Choose the original folder outside AnnaCode’s installed copies.".into());
+    }
     let entry = Installation {
+        protected_mcp: false, installed_digest: None,
         personal_name: None,
         root,
         enabled: false,
@@ -239,6 +253,10 @@ pub fn set_plugin_enabled(
     folder: String,
     enabled: bool,
 ) -> Result<(), String> {
+    set_enabled(&state, folder, enabled)
+}
+
+fn set_enabled(state: &AppState, folder: String, enabled: bool) -> Result<(), String> {
     let mut store = state.store.lock().expect("session state");
     let index = store
         .plugins
@@ -343,6 +361,10 @@ fn update_connector(state: &AppState, folder: &str, server_id: &str, enabled: bo
 
 #[tauri::command]
 pub fn remove_plugin(state: State<'_, AppState>, folder: String) -> Result<(), String> {
+    remove_registered(&state, folder)
+}
+
+fn remove_registered(state: &AppState, folder: String) -> Result<(), String> {
     let mut store = state.store.lock().expect("session state");
     let index = store
         .plugins
@@ -350,12 +372,23 @@ pub fn remove_plugin(state: State<'_, AppState>, folder: String) -> Result<(), S
         .position(|entry| entry.root == Path::new(&folder))
         .ok_or("Unknown package.")?;
     let entry = store.plugins.remove(index);
+    let backup = if entry.protected_mcp {
+        match install::optional_servers(&entry.root).and_then(|data| install::forget(&entry.root).map(|_| data)) {
+            Ok(data) => data,
+            Err(e) => { store.plugins.insert(index, entry); return Err(e); }
+        }
+    } else { None };
     if let Err(error) = state.save(&store) {
+        let restored = backup.map(|data| install::save_servers(&entry.root, &data)).transpose();
         store.plugins.insert(index, entry);
+        restored?;
         return Err(error);
     }
     if entry.enabled {
         state.invalidate_extensions(&store);
+    }
+    if entry.installed_digest.is_some() {
+        install::remove_copy(state, &entry.root)?;
     }
     Ok(())
 }
@@ -426,6 +459,7 @@ pub fn turn_extensions(
 
 fn empty_view(entry: &Installation) -> PluginView {
     PluginView {
+        installed: entry.installed_digest.is_some(),
         folder: entry.root.display().to_string(),
         enabled: entry.enabled,
         name: entry
@@ -514,7 +548,9 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
                 Err(error) => view.issues.push(format!("{}: {error}", path.display())),
             }
         }
+        let secured = if entry.protected_mcp { Some(install::read_servers(root)?) } else { None };
         load_servers(
+            secured,
             root,
             &identity,
             manifest.mcp_servers.as_ref(),
@@ -788,6 +824,7 @@ fn make_skill(meta: SkillMeta, instructions: String, identity: &str) -> (SkillVi
 }
 
 fn load_servers(
+    secured: Option<Value>,
     root: &Path,
     identity: &str,
     location: Option<&Value>,
@@ -795,27 +832,31 @@ fn load_servers(
     output: &mut Vec<McpServer>,
 ) {
     let mut merged = BTreeMap::<String, Value>::new();
-    if let Ok(Some(value)) =
-        read_mcp_file(root, ".mcp.json").map_err(|error| view.issues.push(error))
-    {
+    if let Some(value) = secured {
         merge_servers(value, &mut merged, &mut view.issues);
-    }
-    if let Some(value) = location {
-        let items = value
-            .as_array()
-            .cloned()
-            .unwrap_or_else(|| vec![value.clone()]);
-        for item in items.into_iter().take(8) {
-            if let Some(path) = item.as_str() {
-                match read_mcp_file(root, path) {
-                    Ok(Some(value)) => merge_servers(value, &mut merged, &mut view.issues),
-                    Ok(None) => view
-                        .issues
-                        .push(format!("{path}: MCP configuration file not found.")),
-                    Err(error) => view.issues.push(error),
+    } else {
+        if let Ok(Some(value)) =
+            read_mcp_file(root, ".mcp.json").map_err(|error| view.issues.push(error))
+        {
+            merge_servers(value, &mut merged, &mut view.issues);
+        }
+        if let Some(value) = location {
+            let items = value
+                .as_array()
+                .cloned()
+                .unwrap_or_else(|| vec![value.clone()]);
+            for item in items.into_iter().take(8) {
+                if let Some(path) = item.as_str() {
+                    match read_mcp_file(root, path) {
+                        Ok(Some(value)) => merge_servers(value, &mut merged, &mut view.issues),
+                        Ok(None) => view
+                            .issues
+                            .push(format!("{path}: MCP configuration file not found.")),
+                        Err(error) => view.issues.push(error),
+                    }
+                } else {
+                    merge_servers(item, &mut merged, &mut view.issues);
                 }
-            } else {
-                merge_servers(item, &mut merged, &mut view.issues);
             }
         }
     }
@@ -889,7 +930,15 @@ fn load_servers(
         match result {
             Ok((transport, profile)) => {
                 let id = format!("{identity}:{name}");
+                // Do not expose arguments, environment variables, headers or URL paths.
+                let destination = match &transport {
+                    McpTransport::Stdio { command, .. } => Path::new(command).file_name()
+                        .and_then(|name| name.to_str()).filter(|name| valid_name(name)).map(str::to_owned),
+                    McpTransport::Http { url, .. } => reqwest::Url::parse(url).ok()
+                        .map(|parsed| parsed.origin().ascii_serialization()),
+                };
                 view.servers.push(ServerView {
+                    destination,
                     id: id.clone(),
                     disabled_tools: Default::default(),
                     label: name,
@@ -1108,7 +1157,7 @@ mod tests {
         fs::write(root.join(MANIFEST), json!({"name":"file-fixture","mcpServers":{
             "inbox":server("read","path"),"output":server("write","path"),"invalid":server("write","")
         }}).to_string()).unwrap();
-        let entry = Installation { root, personal_name: None, enabled: true, disabled_servers: Default::default(), disabled_tools: Default::default() };
+        let entry = Installation { protected_mcp: false, installed_digest: None, root, personal_name: None, enabled: true, disabled_servers: Default::default(), disabled_tools: Default::default() };
         let package = inspect(&entry).unwrap();
         assert!(package.view.issues.iter().any(|issue| issue.contains("file_write")));
         let runtime = turn_extensions(vec![entry], CancellationToken::new(), None, false);
@@ -1132,7 +1181,7 @@ mod tests {
         fs::write(root.join(MANIFEST), json!({"name":"desktop-fixture","mcpServers":{
             "valid":server("read"),"invalid":server("write")
         }}).to_string()).unwrap();
-        let entry = Installation { root, personal_name: None, enabled: true, disabled_servers: Default::default(), disabled_tools: Default::default() };
+        let entry = Installation { protected_mcp: false, installed_digest: None, root, personal_name: None, enabled: true, disabled_servers: Default::default(), disabled_tools: Default::default() };
         let package = inspect(&entry).unwrap();
         assert!(package.view.issues.iter().any(|issue| issue.contains("native_tools")));
         let runtime = turn_extensions(vec![entry], CancellationToken::new(), None, false);
@@ -1173,6 +1222,7 @@ mod tests {
         .unwrap();
 
         let mut entry = Installation {
+            protected_mcp: false, installed_digest: None,
             personal_name: None,
             root,
             enabled: false,
@@ -1298,6 +1348,7 @@ mod tests {
         let root = directory.path().canonicalize().unwrap();
         fs::write(root.join("SKILL.md"), SKILL_TEXT).unwrap();
         let package = inspect(&Installation {
+            protected_mcp: false, installed_digest: None,
             personal_name: None,
             root: root.clone(),
             enabled: false,
@@ -1316,6 +1367,7 @@ mod tests {
             std::env::var_os("AGENT_HARNESS_PLUGIN_FIXTURE").expect("plugin fixture path");
         let root = PathBuf::from(directory).canonicalize().unwrap();
         let package = inspect(&Installation {
+            protected_mcp: false, installed_digest: None,
             personal_name: None,
             root,
             enabled: true,

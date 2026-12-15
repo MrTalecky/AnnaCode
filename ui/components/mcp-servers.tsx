@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Cable, ChevronDown, FileText, Network, Plus, Server, X } from 'lucide-react';
+import { ConnectorGlyph } from './connector-glyph';
+import { ChevronDown, FileText, Network, Plus, X } from 'lucide-react';
 import { addProjectReferences, getProjectContext, inspectConnectorTools, removeProjectReference, setConnectorToolEnabled,
   type LocalPlugin, type McpToolMetadata, type ProjectContext } from '../desktop';
 import { Button } from './arc/button/button';
@@ -82,8 +83,9 @@ export function McpServers({ plugins, project, focused, busy, onEnable, onToggle
         : errors[server.id] ? /authoriz|sign.in/i.test(errors[server.id]) ? 'Authorization required' : 'Inspection failed'
         : catalog ? 'Inspected' : 'Ready to inspect';
       return <details className="mcp-server" key={server.id} open={focused === server.id || undefined}><summary>
-        <span className="connector-icon" aria-hidden="true">{server.transport === 'stdio' ? <Server size={16}/> : <Cable size={16}/>}</span>
+        <span className="connector-icon" aria-hidden="true"><ConnectorGlyph label={title} local={server.transport === 'stdio'}/></span>
         <span className="mcp-title"><strong>{title}</strong><small>{server.transport === 'stdio' ? 'Local process' : 'Remote HTTP'}
+          {server.destination && ' · ' + server.destination}
           {catalog && ' · ' + catalog.tools.filter(t => !catalog.excluded.includes(t.name)).length + ' / ' + catalog.tools.length + ' tools'}
         </small></span>
         <span className="connector-status" data-state={!enabled ? 'off' : errors[server.id] ? 'error' : catalog ? 'ready' : 'idle'}>{status}</span>

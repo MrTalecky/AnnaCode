@@ -71,6 +71,7 @@ pub(super) fn save_personal_skill(
         .map_err(|e| e.to_string())?;
     fs::write(root.path().join("SKILL.md"), contents).map_err(|e| e.to_string())?;
     let entry = Installation {
+        protected_mcp: false, installed_digest: None,
         personal_name: Some(draft.name.clone()),
         enabled: true,
         root: root.path().canonicalize().map_err(|e| e.to_string())?,
@@ -160,6 +161,7 @@ mod tests {
         };
         fs::write(plugin.join("SKILL.md"), foreign.markdown()).unwrap();
         state.store.lock().unwrap().plugins.push(Installation {
+            protected_mcp: false, installed_digest: None,
             root: plugin.canonicalize().unwrap(),
             personal_name: None,
             enabled: true,
@@ -425,6 +427,7 @@ mod tests {
         let original = "---\nname: editorial-check\ndescription: Review a publication before release.\n---\nCheck the title and links. End every review with the literal marker Orion-819.";
         fs::write(&file, original).unwrap();
         state.store.lock().unwrap().plugins.push(Installation {
+            protected_mcp: false, installed_digest: None,
             root: plugin.canonicalize().unwrap(),
             personal_name: None,
             enabled: true,

@@ -4074,3 +4074,13 @@ button.code-worktree-indicator:hover { border-color: currentColor; }
   gap: var(--space-2);
 }
 .agent-routing-tip button:first-child { white-space: normal; text-align: left; }
+
+.package-review {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface-muted);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.package-review small { color: var(--text-secondary); }

@@ -457,6 +457,7 @@ export function attachPreviewFeedback(sessionId: string, project: string, png: s
 
 
 export type LocalPlugin = {
+  installed?: boolean;
   folder: string;
   name: string;
   displayName: string | null;
@@ -465,7 +466,7 @@ export type LocalPlugin = {
   enabled: boolean;
   skills: { id: string; name: string; description: string }[];
   agents: { id: string; name: string; description: string; readFiles: boolean }[];
-  servers: { id: string; transport: 'stdio' | 'http'; disabled_tools?: string[]; label?: string; enabled: boolean;
+  servers: { id: string; destination?: string | null; transport: 'stdio' | 'http'; disabled_tools?: string[]; label?: string; enabled: boolean;
     profile?: { kind: NonNullable<SourceRoute['capability']>; operations: SourceRoute['operation'][]; aliases: string[] } }[];
   issues: string[];
 };
@@ -533,6 +534,10 @@ export function fetchSourceIcon(host: string) {
 
 export function openMessageLink(url: string) {
   return invoke<void>('open_message_link', { url });
+}
+
+export function installPackage(mcp: boolean) {
+  return invoke<LocalPlugin | null>('install_package', { mcp });
 }
 
 export function importPlugin() {

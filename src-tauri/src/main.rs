@@ -2204,6 +2204,7 @@ fn main() {
             library::open_message_link,
             library::load_image_thumbnail,
             extensions::import_plugin,
+            extensions::install_package,
             source_icon,
             extensions::list_plugins,
             extensions::read_plugin_skill,

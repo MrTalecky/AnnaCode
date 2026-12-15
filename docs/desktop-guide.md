@@ -177,7 +177,21 @@ Open **Plugins → Skills** and select **+** to create a skill. Enter a name, de
 
 Open **Plugins → Connectors** to inspect a server and choose which tools to allow. If a chat suggests a disabled connector, choose **Review connector** to inspect its settings or **Dismiss** to continue without it.
 
-Import a folder with `SKILL.md` or a local package with `.claude-plugin/plugin.json`, then enable it. **Use skill** selects the skill in the current session. A model with tool calling can also discover and read enabled skills during a task. The composer shows the selected skill and lets you clear it.
+In **Plugins → Add**, choose how to bring in a package.
+
+- **Install plugin or skill…** copies a Markdown skill, ZIP or ZIP-based `.skill` into AnnaCode. An archive should contain `SKILL.md` or `.claude-plugin/plugin.json` at the root or inside one enclosing folder. Include referenced files in the archive. A single Markdown import copies only that file. Archives allow up to 16 MB compressed, 32 MB expanded and 1,024 entries. Links are rejected.
+- **Import MCP configuration…** reads a JSON file containing a server map or an `mcpServers` object with up to 16 servers. On macOS, press Cmd+Shift+Period in the file picker to show hidden files. Use a dedicated configuration file. AnnaCode stores the server map in macOS Keychain, including headers, arguments and environment variables. This also covers declared MCP settings in installed plugin archives. Installation stops if Keychain refuses the write. Uninstall removes the Keychain entry. Server names and permissions remain local. The original file, linked directories and unrelated files in an archive stay outside Keychain. Protect those separately. Local servers need the command and dependencies already installed. Use absolute paths for external scripts.
+- **Link plugin or skill folder…** reads the original directory in place. Keep that folder available. Removing a link leaves the folder untouched.
+
+For example, a local HTTP server that is already running might have this configuration.
+
+```json
+{"mcpServers":{"notes":{"type":"http","url":"http://127.0.0.1:8080/mcp"}}}
+```
+
+Review the package before choosing **Enable package**. Inspect the server in **Connectors** to see the actual tools. A logo reflects the configured name and does not verify the provider. To delete an installed copy, open **All → Your plugins → Show all** if needed, then choose **Uninstall…** from the package menu. The source file stays on disk.
+
+**Use skill** selects the skill in the current session. A model with tool calling can also discover and read enabled skills during a task. The composer shows the selected skill and lets you clear it.
 
 A skill can declare when to load its instructions in the YAML frontmatter.
 
