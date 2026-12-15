@@ -45,3 +45,17 @@ Built-in Explorers investigate with read-only tools, including in Plan mode. In 
 Open **Review patch** in a subagent trace or choose its patch from **Changes** in the top toolbar. The right panel shows the Git diff and the files you can apply. Acceptance writes the selected files' changes to the project working tree. Git rejects the entire selection if any patch conflicts. Staged changes stay staged. The app saves the review in the conversation and removes the temporary checkout after the subagent exits. Changes outside committed HEAD stay in the original working tree.
 
 [Check the result in Live Preview](/docs/live-preview/).
+
+## When one agent fails
+
+In interactive Code with completion checks enabled, AnnaCode saves individual reports as they arrive. After a recoverable failure, it can reassign just the unfinished task once if the workspace is unchanged and the budget allows. It skips automatic reassignment after a stop or an attempted edit.
+
+For example, start two readers in the same session.
+
+```text
+/parallel
+Read README.md and identify the install command
+Read CONTRIBUTING.md and find the test command
+```
+
+If one reader fails, check the successful report and the remaining blocker in **Agents**. An unresolved failure blocks a passing group verdict. A stopped line is withdrawn from the explicit list. An editor’s patch stays separate until you review it. After an interruption, inspect pending patches before asking for another edit.
