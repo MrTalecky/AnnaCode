@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Settings2, Check, ChevronRight, Square, X } from 'lucide-react';
 import { Button } from './arc/button/button';
 import { Subagent } from './thought-line';
-import { toolLabel, type SubagentActivity } from '../activity-trace';
+import { actionInProgress, currentSkill } from '../activity-phases';
+import type { SubagentActivity } from '../activity-trace';
 import { stopSubagent } from '../desktop';
 import type { Chat } from '../sessions';
 
@@ -57,8 +58,8 @@ function AnnaBot({ index }: { index: number }) {
   </svg>;
 }
 
-export function AgentProgress({ russian, rows, title, onOpen, fallback }: {
-  russian: boolean; rows: Row[]; title: string; onOpen: () => void; fallback: React.ReactNode;
+export function AgentProgress({ russian, rows, title, onOpen, fallback, extensionStatus }: {
+  extensionStatus?: string; russian: boolean; rows: Row[]; title: string; onOpen: () => void; fallback: React.ReactNode;
 }) {
   const [hidden, hide] = useState('');
   const current = rows.filter(row => row.group === rows[0].group && row.liveTurn);
@@ -67,7 +68,7 @@ export function AgentProgress({ russian, rows, title, onOpen, fallback }: {
   const percent = Math.round(done / current.length * 100);
   const active = current.find(row => row.active);
   const remaining = current.length - done;
-  const status = active ? (russian ? 'Сейчас · ' : 'Now: ') + active.step.title : remaining ? (russian ? 'Не выполнено · ' + remaining : remaining + ' unsuccessful') : (russian ? 'Задачи выполнены' : 'Tasks complete');
+  const status = extensionStatus ? extensionStatus + (active ? ' · ' + active.step.title : '') : active ? (russian ? 'Сейчас · ' : 'Now: ') + active.step.title : remaining ? (russian ? 'Не выполнено · ' + remaining : remaining + ' unsuccessful') : (russian ? 'Задачи выполнены' : 'Tasks complete');
   return <div className="agent-progress">
     <button type="button" className="agent-progress-open" onClick={onOpen}
       aria-label={`Open Agents · ${done} of ${current.length} successful`} title={title + ' · ' + status}>
@@ -88,6 +89,9 @@ export function AgentProgress({ russian, rows, title, onOpen, fallback }: {
 function Summary({row}:{row:Row}) {
   const {step,active,index}=row;
   const tools=step.steps.filter(s=>s.kind==='tool');
+  const action = active ? actionInProgress(step.steps) : undefined;
+  const skill = active ? currentSkill(step.steps) : undefined;
+  const detail = action?.extension ? action.live : skill ? 'Skill · ' + skill : action?.detail;
   const done=tools.filter(t=>t.finishedAt!==undefined).length;
   const verdict=step.verification?.verdict;
   const success=step.outcome==='complete' && (!verdict || verdict==='passed');
@@ -98,7 +102,7 @@ function Summary({row}:{row:Row}) {
     <span className="agent-info">
       <strong>{step.title}</strong>
       <span><b>{role}</b> {step.model}</span>
-      <span className="agent-data"><span>{tools.length ? done+'/'+tools.length+(tools.length===1?' tool':' tools') : 'No tools'}{active && !!tools.length && ' · '+toolLabel(tools[tools.length-1].name)}</span>
+      <span className="agent-data"><span title={detail}>{tools.length ? done+'/'+tools.length+(tools.length===1?' tool':' tools') : 'No tools'}{detail && ' · '+detail}</span>
         <span>{[step.contextPercent != null && 'ctx '+step.contextPercent+'%', tokens(step.tokens), money(step.cost), duration !== undefined && clock(duration)].filter(Boolean).join(' · ')}</span>
       </span>
       <span className="agent-rail"><i style={{width:(success?100:active && tools.length?100*done/tools.length:0)+'%'}}/></span>

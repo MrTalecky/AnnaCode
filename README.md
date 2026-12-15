@@ -6,13 +6,15 @@ AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** w
 
 ![AnnaCode code review with a Git diff and test results](docs/images/0.1.10/anna-code-light.webp)
 
-**[Preview 0.1.32](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.32)** · [Verify a fix against an older commit](docs/desktop-guide.md#verify-a-fix-against-an-older-commit). [Check what AnnaCode remembers](docs/desktop-guide.md#how-annacode-chooses-a-saved-answer) and [recover a failed parallel task](docs/desktop-guide.md#when-one-agent-fails). [Recover partial web research](docs/desktop-guide.md#partial-web-results). [Keep explicit checks and file scope across Code resumes](docs/desktop-guide.md#code-task-contracts). Follow model retries and token activity in Code. Interrupted work can resume with the latest verified pytest result. AnnaCode rechecks the command, project files and Python runner before reusing it. If a model omits the path in a read request, Code can recover a single file named explicitly in your instruction. Guided mode helps small models move from reading to editing and verification. Review project memory suggestions before saving. Pin shared facts to a Git commit and recheck outdated evidence before reuse. [Share selected facts across repositories](memory-service/README.md) with an optional private service. Recover interrupted Code work and inspect optional local counts under Settings → Privacy. Open the context ring for session usage, review agent progress and answer questions in chat. Menus stay in English. Resume interrupted Code checks, compare decisions across two chats and keep one-time edits out of saved preferences. [Tune tool guidance and response timeouts](docs/desktop-guide.md#small-or-slow-models) for small or slow models. Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
+**[Preview 0.1.33](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.33)** · [Verify a fix against an older commit](docs/desktop-guide.md#verify-a-fix-against-an-older-commit). [Check what AnnaCode remembers](docs/desktop-guide.md#how-annacode-chooses-a-saved-answer) and [recover a failed parallel task](docs/desktop-guide.md#when-one-agent-fails). [Recover partial web research](docs/desktop-guide.md#partial-web-results). [Keep explicit checks and file scope across Code resumes](docs/desktop-guide.md#code-task-contracts). Follow model retries and token activity in Code. Interrupted work can resume with the latest verified pytest result. AnnaCode rechecks the command, project files and Python runner before reusing it. If a model omits the path in a read request, Code can recover a single file named explicitly in your instruction. Guided mode helps small models move from reading to editing and verification. Review project memory suggestions before saving. Pin shared facts to a Git commit and recheck outdated evidence before reuse. [Share selected facts across repositories](memory-service/README.md) with an optional private service. Recover interrupted Code work and inspect optional local counts under Settings → Privacy. Open the context ring for session usage, review agent progress and answer questions in chat. Menus stay in English. Resume interrupted Code checks, compare decisions across two chats and keep one-time edits out of saved preferences. [Tune tool guidance and response timeouts](docs/desktop-guide.md#small-or-slow-models) for small or slow models. Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
 
 **[Agents](https://annacode.dev/docs/parallel-sessions/)** · Start independent tasks with `/parallel`, follow progress above the composer and inspect each report. Choose a row size in **Settings → Appearance**.
 
 ![Three reports complete and a review in progress](docs/images/0.1.16/anna-agents-dark.webp)
 
 ## Plugins and skills
+
+During a turn, the activity line names the skill or MCP server in use. Expand the activity to see the tool and outcome.
 
 [Browse connectors and skill templates](https://annacode.dev/docs/plugins/). Open Settings → Plugins to manage installed items. Running Code sessions now appear first in Recents, including project sessions.
 
@@ -82,7 +84,7 @@ Compare 23 views of AnnaCode across three color schemes in light and dark mode. 
 
 ## What you can do
 
-- **Install from GitHub (source build).** Open Plugins → Add → Install from GitHub or ask in chat. Review the repository and commit before installing a skill, plugin or supported MCP server. [Supported formats and limits](docs/desktop-guide.md#install-from-public-github-repositories-source-build).
+- **Install from GitHub.** Open Plugins → Add → Install from GitHub or ask in chat. Review the repository and commit before installing a skill, plugin or supported MCP server. [Supported formats and limits](docs/desktop-guide.md#install-from-public-github-repositories).
 - **Install local extensions.** In Plugins → Add, install a skill or plugin archive, import MCP JSON, or link a folder. Installed MCP settings use macOS Keychain. Review the package before enabling it. [Formats and tool permissions](docs/desktop-guide.md#skills-and-mcp).
 - **Choose models by role.** In a Code session, open Settings → Agents or use the settings button in the Agents panel. Explorer, Editor, Verifier and Local inherit the main model unless you choose a profile from `model-profiles.yaml`. Check the endpoint before sharing project data. Save its key and test the connection in the same panel. Routes apply to the next turn in this session. Reset all to Inherit keeps your saved keys.
 - **Run coding agents in parallel.** Open independent sessions side by side or delegate tasks to read-only Explorers and Editors. Isolate edits in Git worktrees, inspect diffs, and approve changes. Use Plan mode to explore before editing.
@@ -98,7 +100,7 @@ Compare 23 views of AnnaCode across three color schemes in light and dark mode. 
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.32) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.33) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 

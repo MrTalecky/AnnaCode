@@ -16,6 +16,7 @@ export type ToolActivity = {
   finishedAt?: number;
   browserAt?: number;
   fileAction?: FileAction;
+  extension?: ReturnType<typeof traceExtension>;
   rejectedDraft?: string;
 };
 
@@ -130,6 +131,7 @@ export type TraceEntry = {
   budget?: BudgetUsage;
   budgetPause?: BudgetPause;
   progress?: string;
+  selectedSkill?: string;
   workspace?: string;
   steps: TraceStep[];
 };
@@ -241,6 +243,21 @@ export function traceExtension(name: string, input: string): { kind: 'skill' | '
   }
 }
 
+// Preserve the original identifier for audits. Only the final, public name belongs in status UI.
+const connectorNames = new Map(Object.entries({
+  context7: 'Context7', github: 'GitHub', gitlab: 'GitLab', deepwiki: 'DeepWiki',
+  'openai-docs': 'OpenAI Docs', 'cloudflare-docs': 'Cloudflare Docs', youtrack: 'YouTrack',
+  notion: 'Notion', linear: 'Linear', figma: 'Figma', canva: 'Canva', slack: 'Slack',
+}));
+
+export function displayExtension(step: ToolActivity) {
+  const source = step.extension ?? traceExtension(step.name, step.input);
+  if (!source || !/^[\w.-]+(?::[\w.-]+)*$/u.test(source.name)) return;
+  const id = source.name.split(':').at(-1)!;
+  const name = source.kind === 'connector' ? connectorNames.get(id.toLowerCase()) ?? id : id;
+  return { kind: source.kind, name };
+}
+
 const toolStatusLabels: Record<ToolStatus, string> = {
   succeeded: 'Finished',
   failed: 'Error',
@@ -283,7 +300,7 @@ export function addSubagentEvent(agent: SubagentActivity, event: SubagentEvent, 
     case 'reasoning':
       return { ...agent, steps: recordReasoning(agent.steps, id, event.text, at) };
     case 'tool_started':
-      return { ...agent, steps: [...agent.steps, { id, kind: 'tool', callId: event.id, at, name: event.name, input: traceText(event.input), fileAction: fileAction(event.name, event.input) }] };
+      return { ...agent, steps: [...agent.steps, { id, kind: 'tool', callId: event.id, at, name: event.name, input: traceText(event.input), extension: traceExtension(event.name, event.input), fileAction: fileAction(event.name, event.input) }] };
     case 'tool_finished': {
       const index = agent.steps.findLastIndex(step => step.kind === 'tool' && step.callId === event.id && step.finishedAt === undefined);
       return { ...agent, steps: agent.steps.map((step, position) => position === index

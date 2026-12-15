@@ -646,6 +646,52 @@ try {
         console.log(engine+' connector and GitHub review passed');
         continue;
       }
+      if (process.env.ANNACODE_EXTENSION_QA) {
+        const composer = page.getByRole('form',{name:'Send a task'});
+        const ru = engine === 'WebKit';
+        await composer.getByRole('textbox',{name:'Task'}).fill(ru ? 'Проверь документацию проекта' : 'Check the project documentation');
+        await composer.getByRole('button',{name:'Send',exact:true}).click();
+        await page.waitForFunction(()=>!!window.traceEvent);
+        const send = event => page.evaluate(value=>window.traceEvent(value),event);
+        const start = (id,name,params) => send({type:'tool_started',id,name,input:JSON.stringify(params)});
+        const end = (id,name,status='succeeded') => send({type:'tool_finished',id,name,status,result:'{}'});
+        const phase = page.locator('[data-live-turn-phase]').last();
+        const wait = label => page.waitForFunction(value=>document.querySelector('[data-live-turn-phase]')?.title===value,label);
+        await start('1','read_skill',{id:'personal:never-loaded'});
+        await wait(ru?'Загружаю навык never-loaded…':'Loading skill never-loaded…');
+        await end('1','read_skill','failed');
+        await send({type:'reasoning',text:'Checking'});
+        await wait(ru?'Думаю…':'Thinking…');
+        assert.equal(await phase.locator('.chat-context-chip').count(),0);
+        await start('2','read_skill',{id:'docs-0123456789ab:frontend-design'});
+        await end('2','read_skill');
+        await send({type:'reasoning',text:'Reviewing'});
+        await phase.getByText('frontend-design',{exact:true}).waitFor();
+        await start('3','mcp_tools',{server:'context7-0123456789ab:context7'});
+        await wait(ru?'Проверяю инструменты Context7…':'Checking tools in Context7…');
+        await end('3','mcp_tools');
+        await start('4','mcp_call',{server:'context7-0123456789ab:context7',name:'query-docs',arguments:{text:'confidential'.repeat(1400)}});
+        await wait(ru?'Использую Context7…':'Using Context7…');
+        assert.doesNotMatch(await phase.innerText(),/confidential|0123456789ab/);
+        await phase.getByText('frontend-design',{exact:true}).waitFor();
+        if (process.env.ANNACODE_QA_SCREENSHOTS) {
+          await page.waitForTimeout(350);
+          await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-status.png'});
+        }
+        await end('4','mcp_call');
+        await send({type:'reasoning',text:'Check another source'});
+        await wait(ru?'Думаю…':'Thinking…');
+        await send({type:'subagent_started',id:'child',parent_call_id:'parent',title:'Verify',task:'Look up docs'});
+        await send({type:'subagent_activity',id:'child',event:{type:'tool_started',id:'sub',name:'mcp_call',input:'{"server":"local:github"}'}});
+        await wait(ru?'Использую GitHub…':'Using GitHub…');
+        await page.locator('.agent-now').filter({hasText:'GitHub'}).waitFor();
+        await send({type:'subagent_finished',id:'child',outcome:'complete',result:'done'});
+        await page.evaluate(()=>window.finishReview());
+        await phase.waitFor({state:'hidden'});
+        await page.getByRole('group',{name:'Skills read during this turn'}).getByText('frontend-design').waitFor();
+        console.log(engine+' extension activity passed');
+        continue;
+      }
       if (process.env.ANNACODE_CONFLICT_QA) {
         const composer = page.getByRole('form',{name:'Send a task'});
         const input = composer.getByRole('textbox',{name:'Task'});

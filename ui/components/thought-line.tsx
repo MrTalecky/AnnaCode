@@ -5,7 +5,7 @@ import { Marker, MarkerContent } from "./shadcn/marker";
 import ReasoningStatus from './react-bits/ThoughtLine';
 import { Activity, BookOpen, Brain, Camera, ChevronRight, FileText, GitCompareArrows, Globe, Layers, Monitor, MonitorPlay, Pencil, ScanSearch, Search, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { fileAction, loadedSchemaNames, toolLabel, toolStatus, traceExtension, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
+import { fileAction, loadedSchemaNames, toolLabel, toolStatus, displayExtension, type BrowserScenarioActivity, type ScenarioAttempt, type SubagentActivity, type TraceEntry, type TraceStep } from '../activity-trace';
 import { actionInProgress, actionSummary, activityPhases, thinkingLabel } from '../activity-phases';
 import { outputLabels } from '../sessions';
 import { saveProjectScenario, type Artifact } from '../desktop';
@@ -325,7 +325,7 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
     const file = step.fileAction ?? fileAction(step.name, step.input);
     const schemes = step.name === 'load_tools' ? loadedSchemaNames(step.result) : [];
     const title = [toolLabel(step.name), ...schemes].join(' · ');
-    const extension = traceExtension(step.name, step.input);
+    const extension = displayExtension(step);
     const evidence = step.name === 'current_weather'
       ? currentWeatherEvidence(step.result)
       : webEvidence(step.name, step.result);

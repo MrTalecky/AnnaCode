@@ -1,6 +1,6 @@
 import { chatCopy } from './chat-language';
 import { SessionContext } from './components/session-context';
-import { rejectedDestination } from './activity-trace';
+import { rejectedDestination, traceExtension } from './activity-trace';
 import {DesignCard,DesignHome,Studio,initDesign,designBrief,designTranscript} from './components/design-studio';
 import { listProjectAttachments } from './desktop';
 import { budgetPrompt, readBudget } from './budget';
@@ -1654,7 +1654,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       return saved;
     }
     const started = performance.now();
-    let trace: TraceEntry = { id: background ? 'background-' + input.id : id(), conditions: readBudget(wirePrompt), kind: 'trace', startedAt: updatedAt, duration: 0, outcome: 'running', steps: [] };
+    let trace: TraceEntry = { selectedSkill: selected?.kind === 'agent' ? undefined : selected?.name, id: background ? 'background-' + input.id : id(), conditions: readBudget(wirePrompt), kind: 'trace', startedAt: updatedAt, duration: 0, outcome: 'running', steps: [] };
     const initialTrace = trace;
     let detached = false;
     const registerInput = (current: Chat): Partial<Chat> => ({
@@ -1931,7 +1931,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           const at = elapsed();
           const usesBrowser = event.name === 'inspect_preview';
           if (usesBrowser) updateLive(chatId, { status: 'Using browser' });
-          record({ id: entryId, kind: 'tool', callId: event.id, name: event.name, input: traceText(event.input), at,
+          record({ id: entryId, kind: 'tool', callId: event.id, name: event.name, input: traceText(event.input), extension: traceExtension(event.name, event.input), at,
             browserAt: usesBrowser ? at : undefined, fileAction: fileAction(event.name, event.input) });
           break;
         }

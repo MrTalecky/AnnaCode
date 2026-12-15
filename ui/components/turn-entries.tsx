@@ -5,8 +5,8 @@ import { useLayoutEffect, useEffect, useId, useMemo, useRef, useState, type CSSP
 import { ListTree, ArrowDown, SquareArrowOutUpRight, BookOpen, Brain, CircleCheck, CircleX, CirclePause, FileText, FolderOpen, Globe, Paintbrush, PenLine, Shield, Terminal, Wrench } from 'lucide-react';
 import { liveTurnPhase } from '../activity-phases';
 import { folderName, type Entry, type LiveChat } from '../sessions';
-import { rejectedDestination, fileAction, isEmptyReplyError, traceExtension, type TraceEntry, type TraceStep } from '../activity-trace';
-import { ChatContextChip } from './chat-context-chip';
+import { rejectedDestination, fileAction, isEmptyReplyError, displayExtension, type TraceEntry, type TraceStep } from '../activity-trace';
+import { ChatContextChip, ExtensionGlyph } from './chat-context-chip';
 import ThoughtLine from './react-bits/ThoughtLine';
 import { TraceCollapsible, TraceCollapsibleTrigger, TraceCollapsibleContent } from './shadcn/trace';
 import { TurnChanges } from './turn-changes';
@@ -54,7 +54,7 @@ function Activity({ russian, code, entries, render, onProjectLink, journalId, op
 
   const readSkills = useMemo(() => [...new Set(steps.flatMap(step => {
     if (step.kind !== 'tool' || step.name !== 'read_skill' || step.status !== 'succeeded') return [];
-    const skill = traceExtension(step.name, step.input);
+    const skill = displayExtension(step);
     return skill ? [skill.name] : [];
   }))], [steps]);
   const [open, setOpen] = useState(false);
@@ -86,18 +86,19 @@ function Activity({ russian, code, entries, render, onProjectLink, journalId, op
     : outcome === 'canceled' || outcome === 'interrupted' ? 'Work stopped'
     : settled && seconds > 0 ? `Worked for ${duration}` : settled ? 'Work complete' : 'Activity';
   const FinishedIcon = settled && verdict !== "failed" && verdict !== "blocked" ? CircleCheck : failed || verdict === "failed" ? CircleX : outcome ? CirclePause : Brain;
-  const { action, approval, writing, label: rawLabel } = liveTurnPhase(live ?? { status: '', permission: null }, running ? trace : undefined, continuing);
+  const { action, approval, writing, skill, label: rawLabel } = liveTurnPhase(live ?? { status: '', permission: null }, running ? trace : undefined, continuing);
   const label = chatStatus(rawLabel, russian);
   const Icon = approval ? Shield : !action ? Brain : /Drawing/.test(label) ? Paintbrush : action.icon === 'browser' || action.icon === 'search' ? Globe
     : action.icon === 'docs' ? BookOpen : action.icon === 'edit' ? PenLine : action.icon === 'terminal' ? Terminal : action.icon === 'read' ? FileText : Wrench;
   const emblem = <span className="anna-thinking" aria-hidden="true" />;
   return <div className="turn-metadata" id={journalId} data-turn-journal={trace?.id} ref={journal}>
     <TraceCollapsible className="finished-activity" data-code-activity={code || undefined} open={open} onOpenChange={setOpen}>
-      <TraceCollapsibleTrigger aria-label={running ? label : undefined}>
+      <TraceCollapsibleTrigger aria-label={running ? [label, skill].filter(Boolean).join(' · ') : undefined}>
         {running ? <span className="agent-current-phase" data-live-turn-phase title={label}>
           {writing ? <>{emblem}{label}</>
-            : <ThoughtLine working label={label} glyph={!approval && !action ? emblem : <Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
+            : <ThoughtLine working label={label} glyph={action?.extension ? <ExtensionGlyph {...action.extension}/> : !approval && !action ? emblem : <Icon size={15}/>} color="var(--text-secondary)" collapsible={false} showTimer={false}
                 style={{ '--tl-font': 'var(--text-base)' } as CSSProperties}/>}
+          {skill && <ChatContextChip kind="skill" name={skill}/>}
         </span> : <span className="agent-current-phase" key={finishedLabel} data-outcome={outcome}>
           <FinishedIcon size={15} aria-hidden="true" />{chatStatus(settled && verdict ? (verdict === 'passed' ? 'Independent review passed' : verdict === 'failed' ? 'Review found issues' : 'Review needs evidence') : finishedLabel, russian)}{settled && verdict === 'passed' && review?.kind === 'subagent' && review.verification?.evidence.includes('Successful command from the same workspace version') && tests && <small className="subtle"> · {tests} tests passed</small>}
         </span>}
@@ -115,7 +116,7 @@ function Activity({ russian, code, entries, render, onProjectLink, journalId, op
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>{open && <TraceRussian.Provider value={russian}>{entries.map(render)}</TraceRussian.Provider>}</TraceCollapsibleContent>
     </TraceCollapsible>
-    {!open && readSkills.length > 0 && <div className="activity-skill-context" role="group" aria-label="Skills read during this turn">
+    {!running && !open && readSkills.length > 0 && <div className="activity-skill-context" role="group" aria-label="Skills read during this turn">
       {readSkills.slice(0, 3).map(name => <ChatContextChip key={name} kind="skill" name={name} />)}
       {readSkills.length > 3 && <span className="subtle">+{readSkills.length - 3}</span>}
     </div>}

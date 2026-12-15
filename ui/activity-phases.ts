@@ -1,5 +1,5 @@
 import type { LiveChat } from './sessions';
-import { reusedCheckResult, toolLabel, toolStatus, type ToolActivity, type TraceEntry, type TraceStep } from './activity-trace';
+import { displayExtension, reusedCheckResult, toolLabel, toolStatus, type ToolActivity, type TraceEntry, type TraceStep } from './activity-trace';
 
 type PhaseKind = 'reasoning' | 'actions' | 'context' | 'response';
 type Phase = { id: string; kind: PhaseKind; at: number; end?: number; steps: TraceStep[] };
@@ -39,7 +39,7 @@ export function thinkingLabel(_duration: number) {
   return 'Thinking…';
 }
 
-type Action = { icon: 'docs' | 'read' | 'edit' | 'terminal' | 'browser' | 'search' | 'integration' | 'tool'; live: string; done: string };
+type Action = { extension?: ReturnType<typeof displayExtension>; icon: 'docs' | 'read' | 'edit' | 'terminal' | 'browser' | 'search' | 'integration' | 'tool'; live: string; done: string };
 const documentation = { icon: 'docs', live: 'Finding project documentation…', done: 'Looked for project documentation' } satisfies Action;
 const read = { icon: 'read', live: 'Reading files…', done: 'Read files' } satisfies Action;
 const edit = { icon: 'edit', live: 'Editing files…', done: 'Edited files' } satisfies Action;
@@ -65,6 +65,13 @@ const toolActions = new Map<string, Action>([
 ]);
 
 function toolAction(step: ToolActivity): Action {
+  const extension = displayExtension(step);
+  if (extension && step.browserAt === undefined) {
+    const { name } = extension;
+    if (extension.kind === 'skill') return { ...read, extension, live: `Loading skill ${name}…`, done: `Loaded skill ${name}` };
+    if (step.name === 'mcp_tools') return { ...integration, extension, live: `Checking tools in ${name}…`, done: `Checked tools in ${name}` };
+    return { ...integration, extension, live: `Using ${name}…`, done: `Used ${name}` };
+  }
   if (step.name === 'run_check' && reusedCheckResult(step.result)) {
     return { ...terminal, done: 'Reused check result' };
   }
@@ -74,7 +81,18 @@ function toolAction(step: ToolActivity): Action {
   return step.browserAt !== undefined ? browser : toolActions.get(step.name) ?? other;
 }
 
-export function actionInProgress(steps: TraceStep[]) {
+// A loaded skill stays in context while the next model round runs. MCP calls end with the tool.
+export function currentSkill(steps: TraceStep[], selected?: string) {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step.kind === 'tool' && step.name === 'read_skill' && step.status === 'succeeded') {
+      return displayExtension(step)?.name ?? selected;
+    }
+  }
+  return selected;
+}
+
+export function actionInProgress(steps: TraceStep[]): (Action & { detail?: string }) | undefined {
   for (let index = steps.length - 1; index >= 0; index--) {
     const step = steps[index];
     if (step.kind === 'workspace-inspection' && step.paths === null) return documentation;
@@ -83,6 +101,8 @@ export function actionInProgress(steps: TraceStep[]) {
     }
     if (step.kind === 'browser-scenario' && !(step.retries?.at(-1) ?? step).finished) return browserScenario;
     if (step.kind === 'subagent' && step.outcome === 'running') {
+      const child = actionInProgress(step.steps);
+      if (child?.extension) return child;
       return { ...other, live: step.verification ? 'Verifying result…' : `${step.title} working…` };
     }
   }
@@ -118,7 +138,7 @@ export function actionSummary(steps: TraceStep[]) {
   return { icon: lead.icon, label };
 }
 
-export function liveTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, trace?: TraceEntry, continuing?: string) {
+function baseTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, trace?: TraceEntry, continuing?: string) {
   const action = trace?.outcome === 'running' ? actionInProgress(trace.steps) : undefined;
   const writing = live.status === 'Responding' || trace?.steps.at(-1)?.kind === 'text';
   if (live.status === 'Stopping') return { label: 'Stopping…' };
@@ -134,4 +154,11 @@ export function liveTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, tra
   if (update) return { label: update };
   if (writing) return { label: 'Writing response…', writing: true };
   return { label: thinkingLabel(0) };
+}
+
+export function liveTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, trace?: TraceEntry, continuing?: string) {
+  const phase = baseTurnPhase(live, trace, continuing);
+  const skill = trace?.outcome === 'running' && live.status !== 'Stopping' && !phase.approval
+    && phase.action?.extension?.kind !== 'skill' ? currentSkill(trace.steps, trace.selectedSkill) : undefined;
+  return { ...phase, skill };
 }

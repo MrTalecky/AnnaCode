@@ -67,12 +67,21 @@ const statusRu: Record<string,string> = {
   'Read project documentation':'Чтение документации проекта','Drawing a diagram…':'Строю схему…','Drawing a chart…':'Строю график…',
   'Preparing practice questions…':'Готовлю вопросы…','Translating…':'Перевожу…','Drafting a skill…':'Готовлю навык…',
 };
+const extensionVerbs = new Map([
+  ['Loading skill', 'Загружаю навык'], ['Loaded skill', 'Загружен навык'],
+  ['Checking tools in', 'Проверяю инструменты'], ['Checked tools in', 'Проверены инструменты'],
+  ['Using', 'Использую'], ['Used', 'Использовано'],
+]);
 export function chatStatus(label: string, ru: boolean) {
   if (!ru) return label;
   if (label.startsWith('Worked for ')) return 'Время работы · ' + label.slice(11).replace('m',' мин').replace('s',' с');
   if (label.endsWith(' working…')) return label.slice(0,-9) + ' · в работе';
-  return label.split(', ').map(part => Object.hasOwn(statusRu,part) ? statusRu[part] :
-    statusRu[part.charAt(0).toUpperCase()+part.slice(1)] ?? part).join(', ');
+  return label.split(', ').map(part => {
+    const key = part.charAt(0).toUpperCase() + part.slice(1);
+    if (Object.hasOwn(statusRu, key)) return statusRu[key];
+    const match = key.match(/^(Loading skill|Loaded skill|Checking tools in|Checked tools in|Using|Used) ([\w.-]+…?)$/);
+    return match ? extensionVerbs.get(match[1]) + ' ' + match[2] : part;
+  }).join(', ');
 }
 
 export const TraceRussian = createContext(false);

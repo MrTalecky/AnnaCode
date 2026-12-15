@@ -4128,3 +4128,12 @@ button.code-worktree-indicator:hover { border-color: currentColor; }
 .github-options button:is(:hover, :focus-visible) { background: var(--surface-muted); }
 .github-options button > :last-child { display: flex; align-items: center; gap: var(--space-1); flex: none; color: var(--text-secondary); }
 .github-options small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.extension-glyph { display: inline-flex; align-items: center; flex: none; color: var(--info); }
+.extension-glyph[data-kind="skill"] { color: var(--skill-glyph, var(--text-secondary)); }
+:is(.agent-current-phase, .composer-agent-status) > .chat-context-chip {
+  flex: 0 1 auto;
+  max-inline-size: min(45%, 14rem);
+  white-space: nowrap;
+}
+.agent-current-phase[data-live-turn-phase] > :first-child { min-width: 0; }

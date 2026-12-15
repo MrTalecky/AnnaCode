@@ -7,7 +7,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Activity, FileOutput, Monitor, SendHorizontal, CornerDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GitMerge, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { AttachmentTile } from './attachment-tile';
-import { ChatContextChip } from './chat-context-chip';
+import { ChatContextChip, ExtensionGlyph } from './chat-context-chip';
 import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type DecisionAnswer, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
 import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
@@ -124,13 +124,14 @@ function ComposerActivity({ entries, live, transcript }: { entries: Chat['entrie
   }, [transcript, trace?.id, trace?.outcome]);
   const lastUpdate = entries.slice(entries.findLastIndex(entry => entry.kind === 'user') + 1)
     .findLast(entry => entry.kind === 'agent-message' || entry.kind === 'task-start');
-  const { label: rawLabel, approval, action, writing } = liveTurnPhase(live, trace?.outcome === 'running' ? trace : undefined, lastUpdate?.text);
+  const { label: rawLabel, approval, action, writing, skill } = liveTurnPhase(live, trace?.outcome === 'running' ? trace : undefined, lastUpdate?.text);
   if (journalVisible) return null;
   const label = chatStatus(rawLabel, chatCopy(entries).lang === 'ru');
   const Icon = approval ? Shield : action?.icon === 'terminal' ? Terminal : writing ? PenLine : Activity;
   return <div className="composer-agent-status" role="status" aria-label="Agent status">
-    <Icon size={15} aria-hidden="true" />
+    {action?.extension ? <ExtensionGlyph {...action.extension}/> : <Icon size={15} aria-hidden="true" />}
     <span title={label}>{label}</span>
+    {skill && <ChatContextChip kind="skill" name={skill}/>}
   </div>;
 }
 
@@ -448,6 +449,8 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
   const latestTrace = chat.entries.findLast(entry => entry.kind === 'trace');
   const lastUser = chat.entries.findLast(entry => entry.kind === 'user');
   const latestPrompt = lastUser?.text ?? '';
+  const teamAction = live.running && team.length && latestTrace?.outcome === 'running'
+    ? liveTurnPhase(live, latestTrace).action : undefined;
   const russianBudget = copy.lang === 'ru';
   const pause = latestTrace?.kind === 'trace' && latestTrace.outcome === 'paused' ? latestTrace.budgetPause : undefined;
   const conditions = latestTrace?.conditions ?? readBudget(latestPrompt) ?? lastUser?.budget;
@@ -746,6 +749,7 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
         onClick={() => { hideRouting(true); localStorage.setItem('anna.hideRoutingTip', '1'); }}><X size={14} aria-hidden="true" /></Button>
     </div>}
     {live.running && <AgentProgress russian={russianBudget} rows={team} title={chat.title} onOpen={onOpenAgents}
+      extensionStatus={teamAction?.extension ? chatStatus(teamAction.live, russianBudget) : undefined}
       fallback={<ComposerActivity entries={chat.entries} live={live} transcript={transcript} />} />}
     <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}
       onDragOver={event => {

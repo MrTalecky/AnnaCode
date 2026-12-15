@@ -1,4 +1,5 @@
 import { Bot, FileText, LayoutTemplate, Package, Plug } from 'lucide-react';
+import { ConnectorGlyph } from './connector-glyph';
 import { SkillGlyph } from './skill-glyph';
 
 const contextKinds = {
@@ -16,5 +17,11 @@ export function ChatContextChip({ kind, name }: { kind: keyof typeof contextKind
   return <span className="chat-context-chip" data-tone={tone} title={name ? label + ': ' + name : undefined}>
     <Icon size={14} aria-hidden="true" />
     <span><span className={name ? 'chat-context-kind' : undefined}>{label}</span>{name && <> <span className="chat-context-name">{displayName}</span></>}</span>
+  </span>;
+}
+
+export function ExtensionGlyph({ kind, name }: { kind: 'skill' | 'connector'; name: string }) {
+  return <span className="extension-glyph" data-kind={kind} aria-hidden="true">
+    {kind === 'skill' ? <SkillGlyph size={15}/> : <ConnectorGlyph label={name} size={15}/>}
   </span>;
 }

@@ -177,7 +177,11 @@ Open **Settings → Plugins** for installed items. Filter by type or status. Use
 
 Open **Plugins** from the sidebar for available services and starter skills. Select a template, edit the Markdown and save it as a personal skill. The directory shows installed items first. Select **Show all** for the full list.
 
-### Install from public GitHub repositories (source build)
+### Follow skills and tools during a turn
+
+The activity line identifies the MCP server while AnnaCode checks its tools or calls one. A skill badge shows the selected skill or the most recently loaded skill as the agent continues working. Expand the activity to review the individual steps and outcomes. When you scroll away from the live step, look above the composer. The Agents panel also shows the current tool for each active helper.
+
+### Install from public GitHub repositories
 
 Open **Plugins → Add → Install from GitHub**. Enter a search term, `owner/repository`, or a GitHub link to a repository, directory or manifest. You can also ask in an idle chat without a project. Try `install skill frontend-design from GitHub` or `install https://github.com/anthropics/skills/tree/main/skills/frontend-design`. Known names such as `connect Context7` open the built-in connector directly.
 
