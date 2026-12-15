@@ -4,7 +4,7 @@ function Install() {
   return <>
     <p>Download the AnnaCode macOS preview for Apple Silicon, or build the open-source desktop app from GitHub.</p>
     <a className="download-button" href={dmg}>Download for Mac</a>
-    <p>New in {previewVersion} · Check a fix against an older failing commit and resume a supported Docker probe with its verified report.</p>
+    <p>New in {previewVersion} · Browse <a href="/docs/plugins/">plugins and skill templates</a>, connect MCP services and find running project sessions in Recents.</p>
     <h2>Install the Apple Silicon preview</h2>
     <ol>
       <li>Download the DMG and its SHA-256 checksum from the <a href={release}>preview release</a>. Save both in the same folder and verify the download there.</li>

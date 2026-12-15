@@ -1,10 +1,44 @@
 # Skills, plugins and local agents
 
-Open **Plugins → Skills** and select **+** to create a skill. Enter a name, describe when it should be used and write the instructions in Markdown. Select **Save skill**, then switch between the preview and the source to check the result.
+Open **Settings → Plugins** for installed items. Filter by type or status. Use the row menu for details, enablement and removal. Under **Skills**, hover or focus a row to select it for chat. **Find and add more plugins** opens the full directory.
+
+Open **Plugins** from the sidebar for available services and starter skills. Select a template, edit the Markdown and save it as a personal skill. The directory shows installed items first. Select **Show all** for the full list.
+
+[![Installed plugins and available connectors](https://annacode.dev/images/v0132/plugins.webp)](https://annacode.dev/images/v0132/plugins.webp)
+
+
+
+[![Manage installed plugins in Settings](https://annacode.dev/images/v0132/settings-plugins.webp)](https://annacode.dev/images/v0132/settings-plugins.webp)
+
+## Skills
+
+Select **Skills** to find a personal skill or start with a template. For example, open **test-plan**, add the platforms your team supports and save it. Select **Use skill** and describe a change in chat.
+
+[![Installed skills and templates](https://annacode.dev/images/v0132/skills.webp)](https://annacode.dev/images/v0132/skills.webp)
+
+
+
+[![Edit the instructions before saving a personal skill](https://annacode.dev/images/v0132/template.webp)](https://annacode.dev/images/v0132/template.webp)
+
+
+
+[![Filter installed skills in Settings](https://annacode.dev/images/v0132/settings-skills.webp)](https://annacode.dev/images/v0132/settings-skills.webp)
+
+## Install a package
+
+Open **Plugins → Add → Create skill** to create a skill. Enter a name, describe when it should be used and write the instructions in Markdown. Select **Save skill**, then switch between the preview and the source to check the result.
 
 Open **Plugins → Connectors** to inspect a server and choose which tools to allow. If a chat suggests a disabled connector, choose **Review connector** to inspect its settings or **Dismiss** to continue without it.
 
-Import a folder with `SKILL.md` or a local package with `.claude-plugin/plugin.json`, then enable it. **Use skill** selects the skill in the current session. A model with tool calling can also discover and read enabled skills during a task. The composer shows the selected skill and lets you clear it.
+In **Plugins → Add**, choose how to bring in a package.
+
+- **Install plugin or skill…** copies a Markdown skill, ZIP or ZIP-based `.skill` into AnnaCode. An archive should contain `SKILL.md` or `.claude-plugin/plugin.json` at the root or inside one enclosing folder. Include referenced files in the archive. A single Markdown import copies only that file. Archives allow up to 16 MB compressed, 32 MB expanded and 1,024 entries. Links are rejected.
+- **Import MCP configuration…** reads a JSON file containing a server map or an `mcpServers` object with up to 16 servers. On macOS, press Cmd+Shift+Period in the file picker to show hidden files. Use a dedicated configuration file. AnnaCode stores the server map in macOS Keychain, including headers, arguments and environment variables. This also covers declared MCP settings in installed plugin archives. Installation stops if Keychain refuses the write. Uninstall removes the Keychain entry. Server names and permissions remain local. The original file, linked directories and unrelated files in an archive stay outside Keychain. Protect those separately. Local servers need the command and dependencies already installed. Use absolute paths for external scripts.
+- **Link plugin or skill folder…** reads the original directory in place. Keep that folder available. Removing a link leaves the folder untouched.
+
+[![Install a package, import MCP settings or link a folder](https://annacode.dev/images/v0132/add.webp)](https://annacode.dev/images/v0132/add.webp)
+
+Review new packages before enabling them. A model with tool calling can discover enabled skills. Clear the selection in the composer to stop explicitly requesting a skill.
 
 A skill can declare when to load its instructions in the YAML frontmatter.
 

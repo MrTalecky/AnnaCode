@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.29/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.32/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -156,7 +156,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.29/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.32/docs/desktop-guide.md#code-task-contracts)
 
 ## Verify a fix against an older commit
 
@@ -172,11 +172,26 @@ On `/resume`, Code checks the working copy, commit, report and binary again befo
 
 Published guide: https://annacode.dev/docs/connectors/
 
+In **Plugins → Connectors**, search for a service, select its row and review the destination. AnnaCode checks the server’s tool list before enabling it. Turn off any tools you don’t want available to the agent. Use **Refresh tools** to check the connection again.
+
+- For a first test, choose **DeepWiki** under **Available connectors**. Ask “Use DeepWiki to show the documentation structure of facebook/react.” OpenAI Docs and Cloudflare Docs also work without an account. Queries go to the selected service.
+- **Canva**, **Linear** and **Notion** open your browser for authorization. Canva and Linear request read access. Review the permissions offered by Notion before granting access. Your workspace may restrict third-party clients. Return to AnnaCode after signing in.
+- **GitHub** uses a personal access token and requests read-only repository, issue and pull request tools. Limit the token to the repositories you need.
+- **GitLab** accepts an HTTPS origin such as `https://gitlab.com`. Confirm that your instance supports MCP and the token has MCP Tool Execute and the required resource permissions.
+- **Figma** uses the desktop MCP server. Enable it in Dev Mode and leave Figma running.
+- **Slack** requires a Slack MCP user token issued for a registered app permitted by your workspace.
+
+AnnaCode keeps connection settings in macOS Keychain. When the provider issues a refresh token, AnnaCode renews expiring OAuth credentials on connection. **Disconnect** removes the local connection and its Keychain entry. Revoke provider-side access separately in your account settings. To switch accounts, disconnect and reconnect.
+
+[![Review the GitHub connection before submitting a token](https://annacode.dev/images/v0132/github-service.webp)](https://annacode.dev/images/v0132/github-service.webp)
+
 Open **Plugins → Connectors** to inspect a server and choose which tools to allow. If a chat suggests a disabled connector, choose **Review connector** to inspect its settings or **Dismiss** to continue without it.
 
 The package can declare MCP servers in `.mcp.json` or the manifest's `mcpServers` entry. Supported transports are stdio and Streamable HTTP. AnnaCode shows the destination when it requests permission to connect, then shows the tool and arguments before a call. Connections last for the turn. Disabling a package closes its active extension connections and removes its skills and servers from future turns. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [Claude Code manifest](https://code.claude.com/docs/en/plugins/manifest-reference)
 
-[![Connector with its available tools expanded](https://annacode.dev/images/v0110/anna-plugins-light-preview.webp)](https://annacode.dev/images/v0110/anna-plugins-light-retina.png)
+
+
+[![Inspect MCP tools and change tool permissions](https://annacode.dev/images/v0132/connectors.webp)](https://annacode.dev/images/v0132/connectors.webp)
 
 ## Adapter profiles and read-back
 
@@ -237,7 +252,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.29/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.32/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -253,9 +268,9 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.29**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.32**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
-New in this preview · [Verify an existing fix against a failing commit and resume a supported external probe](https://annacode.dev/docs/code/#verify-a-fix-against-an-older-commit).
+New in this preview · [Browse skill templates](https://annacode.dev/docs/plugins/), [connect a service](https://annacode.dev/docs/connectors/) and [find running sessions](https://annacode.dev/docs/parallel-sessions/).
 
 ## Quick start
 
@@ -357,6 +372,18 @@ Open **Workspace panels → Split-screen…** and choose a second Code session. 
 
 [![Two Code sessions with separate chats and composers](https://annacode.dev/images/v0110/anna-split-light-preview.webp)](https://annacode.dev/images/v0110/anna-split-light-retina.png)
 
+## Find running sessions
+
+In Code, running sessions appear first under **Recent sessions**, even when the project is collapsed. Press **⌘K** to find them at the top of Recents. Once the run ends, the session remains in its project.
+
+[![Workspace search with a running project session first](https://annacode.dev/images/v0132/recents.webp)](https://annacode.dev/images/v0132/recents.webp)
+
+## Choose a model by role
+
+In **Settings → Agents**, choose a model profile for Explorer, Editor, Verifier or Local. Inherit uses the main session model. Review the endpoint, save the key and test the connection. The route applies to the next turn in this session. The selected provider can receive project files and tool results. Resetting routes keeps saved keys.
+
+[![Agent model routing and connection test](https://annacode.dev/images/v0132/routing.webp)](https://annacode.dev/images/v0132/routing.webp)
+
 ## Give each Code session its own checkout
 
 In Code, attach a Git repository and choose **Create Git worktree** in the toolbar before sending the first request. The session gets its own checkout of committed HEAD. The app keeps local uncommitted changes in the original folder. Changes and local previews use the session’s checkout, while project memory remains shared by the project.
@@ -417,11 +444,45 @@ If one reader fails, check the successful report and the remaining blocker in **
 
 Published guide: https://annacode.dev/docs/plugins/
 
-Open **Plugins → Skills** and select **+** to create a skill. Enter a name, describe when it should be used and write the instructions in Markdown. Select **Save skill**, then switch between the preview and the source to check the result.
+Open **Settings → Plugins** for installed items. Filter by type or status. Use the row menu for details, enablement and removal. Under **Skills**, hover or focus a row to select it for chat. **Find and add more plugins** opens the full directory.
+
+Open **Plugins** from the sidebar for available services and starter skills. Select a template, edit the Markdown and save it as a personal skill. The directory shows installed items first. Select **Show all** for the full list.
+
+[![Installed plugins and available connectors](https://annacode.dev/images/v0132/plugins.webp)](https://annacode.dev/images/v0132/plugins.webp)
+
+
+
+[![Manage installed plugins in Settings](https://annacode.dev/images/v0132/settings-plugins.webp)](https://annacode.dev/images/v0132/settings-plugins.webp)
+
+## Skills
+
+Select **Skills** to find a personal skill or start with a template. For example, open **test-plan**, add the platforms your team supports and save it. Select **Use skill** and describe a change in chat.
+
+[![Installed skills and templates](https://annacode.dev/images/v0132/skills.webp)](https://annacode.dev/images/v0132/skills.webp)
+
+
+
+[![Edit the instructions before saving a personal skill](https://annacode.dev/images/v0132/template.webp)](https://annacode.dev/images/v0132/template.webp)
+
+
+
+[![Filter installed skills in Settings](https://annacode.dev/images/v0132/settings-skills.webp)](https://annacode.dev/images/v0132/settings-skills.webp)
+
+## Install a package
+
+Open **Plugins → Add → Create skill** to create a skill. Enter a name, describe when it should be used and write the instructions in Markdown. Select **Save skill**, then switch between the preview and the source to check the result.
 
 Open **Plugins → Connectors** to inspect a server and choose which tools to allow. If a chat suggests a disabled connector, choose **Review connector** to inspect its settings or **Dismiss** to continue without it.
 
-Import a folder with `SKILL.md` or a local package with `.claude-plugin/plugin.json`, then enable it. **Use skill** selects the skill in the current session. A model with tool calling can also discover and read enabled skills during a task. The composer shows the selected skill and lets you clear it.
+In **Plugins → Add**, choose how to bring in a package.
+
+- **Install plugin or skill…** copies a Markdown skill, ZIP or ZIP-based `.skill` into AnnaCode. An archive should contain `SKILL.md` or `.claude-plugin/plugin.json` at the root or inside one enclosing folder. Include referenced files in the archive. A single Markdown import copies only that file. Archives allow up to 16 MB compressed, 32 MB expanded and 1,024 entries. Links are rejected.
+- **Import MCP configuration…** reads a JSON file containing a server map or an `mcpServers` object with up to 16 servers. On macOS, press Cmd+Shift+Period in the file picker to show hidden files. Use a dedicated configuration file. AnnaCode stores the server map in macOS Keychain, including headers, arguments and environment variables. This also covers declared MCP settings in installed plugin archives. Installation stops if Keychain refuses the write. Uninstall removes the Keychain entry. Server names and permissions remain local. The original file, linked directories and unrelated files in an archive stay outside Keychain. Protect those separately. Local servers need the command and dependencies already installed. Use absolute paths for external scripts.
+- **Link plugin or skill folder…** reads the original directory in place. Keep that folder available. Removing a link leaves the folder untouched.
+
+[![Install a package, import MCP settings or link a folder](https://annacode.dev/images/v0132/add.webp)](https://annacode.dev/images/v0132/add.webp)
+
+Review new packages before enabling them. A model with tool calling can discover enabled skills. Clear the selection in the composer to stop explicitly requesting a skill.
 
 A skill can declare when to load its instructions in the YAML frontmatter.
 

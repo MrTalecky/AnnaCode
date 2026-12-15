@@ -14,7 +14,7 @@ const features = [
   { icon: CirclePlay, title: 'Verify against the original task', text: 'Ask AnnaCode to run its built-in independent review agent. It checks the proposed result against your request and available evidence, including the Git diff and test results when present.' },
   { icon: Monitor, title: 'Build and verify in the browser', text: 'Preview a local site alongside the chat, check desktop and mobile layouts, and send a selected page element to an image-capable model.' },
   { icon: FolderOpen, title: 'Keep context with the project', text: 'Share instructions, reference files and memory across project chats. Open code, documents and HTML prototypes alongside the conversation.' },
-  { icon: Layers3, title: 'Bring your skills, plugins and tools', text: 'Import SKILL.md folders and supported Claude Code-style plugins. Connect MCP servers and inspect tool calls in the activity trace.', link: desktopGuide + '#skills-and-mcp', label: 'Read the extensions guide' },
+  { icon: Layers3, title: 'Bring your skills, plugins and tools', text: 'Import SKILL.md folders and supported Claude Code-style plugins. Connect MCP servers and inspect tool calls in the activity trace.', link: '/docs/plugins/', label: 'Read the extensions guide' },
 ];
 const faq = [
   ['Which Macs can run the preview?', 'The downloadable preview is for Apple Silicon. The installation guide covers first launch and the source build.', guideLinks.download, 'Installation guide'],
@@ -103,6 +103,17 @@ export function Landing() {
         <div className="release-note"><a href={release}>v{previewVersion}</a> <span>·</span> Apple Silicon preview <span>·</span> <a href={guideLinks.download}>Install guide</a></div>
       </section>
       <Workspace scheme={scheme} setScheme={setScheme} current={current} choose={choose} mode={mode} openViewer={openViewer} closeViewer={closeViewer} dark={dark} setDark={setDark} />
+      <section className="wrap latest-views" aria-labelledby="latest-title">
+        <h2 id="latest-title">Plugins, skills and agent routing</h2>
+        <div>{[
+          ['plugins', 'Browse connectors', 'connectors'],
+          ['skills', 'Start with a skill template', 'plugins'],
+          ['routing', 'Choose models by role', 'parallel-sessions'],
+        ].map(([image, label, guide]) => <a key={image} href={`/docs/${guide}/`}>
+          <img loading="lazy" src={`/images/v0132/${image}.webp`} alt="" />
+          {label} <ArrowUpRight size={14} aria-hidden="true"/>
+        </a>)}</div>
+      </section>
       <section id="features" className="wrap highlights" aria-labelledby="features-title">
         <h2 id="features-title">A closer look.</h2>
         <div className="stories">{highlights.map(story =>

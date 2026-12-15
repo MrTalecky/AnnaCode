@@ -6,6 +6,18 @@ Open **Workspace panels → Split-screen…** and choose a second Code session. 
 
 [![Two Code sessions with separate chats and composers](/images/v0110/anna-split-light-preview.webp)](/images/v0110/anna-split-light-retina.png)
 
+## Find running sessions
+
+In Code, running sessions appear first under **Recent sessions**, even when the project is collapsed. Press **⌘K** to find them at the top of Recents. Once the run ends, the session remains in its project.
+
+[![Workspace search with a running project session first](/images/v0132/recents.webp)](/images/v0132/recents.webp)
+
+## Choose a model by role
+
+In **Settings → Agents**, choose a model profile for Explorer, Editor, Verifier or Local. Inherit uses the main session model. Review the endpoint, save the key and test the connection. The route applies to the next turn in this session. The selected provider can receive project files and tool results. Resetting routes keeps saved keys.
+
+[![Agent model routing and connection test](/images/v0132/routing.webp)](/images/v0132/routing.webp)
+
 ## Give each Code session its own checkout
 
 In Code, attach a Git repository and choose **Create Git worktree** in the toolbar before sending the first request. The session gets its own checkout of committed HEAD. The app keeps local uncommitted changes in the original folder. Changes and local previews use the session’s checkout, while project memory remains shared by the project.

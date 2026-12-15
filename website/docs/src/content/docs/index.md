@@ -2,9 +2,9 @@
 title: AnnaCode documentation
 ---
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.29**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.32**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
-New in this preview · [Verify an existing fix against a failing commit and resume a supported external probe](/docs/code/#verify-a-fix-against-an-older-commit).
+New in this preview · [Browse skill templates](/docs/plugins/), [connect a service](/docs/connectors/) and [find running sessions](/docs/parallel-sessions/).
 
 ## Quick start
 

@@ -2,11 +2,26 @@
 title: MCP connectors and permissions
 ---
 
+In **Plugins → Connectors**, search for a service, select its row and review the destination. AnnaCode checks the server’s tool list before enabling it. Turn off any tools you don’t want available to the agent. Use **Refresh tools** to check the connection again.
+
+- For a first test, choose **DeepWiki** under **Available connectors**. Ask “Use DeepWiki to show the documentation structure of facebook/react.” OpenAI Docs and Cloudflare Docs also work without an account. Queries go to the selected service.
+- **Canva**, **Linear** and **Notion** open your browser for authorization. Canva and Linear request read access. Review the permissions offered by Notion before granting access. Your workspace may restrict third-party clients. Return to AnnaCode after signing in.
+- **GitHub** uses a personal access token and requests read-only repository, issue and pull request tools. Limit the token to the repositories you need.
+- **GitLab** accepts an HTTPS origin such as `https://gitlab.com`. Confirm that your instance supports MCP and the token has MCP Tool Execute and the required resource permissions.
+- **Figma** uses the desktop MCP server. Enable it in Dev Mode and leave Figma running.
+- **Slack** requires a Slack MCP user token issued for a registered app permitted by your workspace.
+
+AnnaCode keeps connection settings in macOS Keychain. When the provider issues a refresh token, AnnaCode renews expiring OAuth credentials on connection. **Disconnect** removes the local connection and its Keychain entry. Revoke provider-side access separately in your account settings. To switch accounts, disconnect and reconnect.
+
+[![Review the GitHub connection before submitting a token](/images/v0132/github-service.webp)](/images/v0132/github-service.webp)
+
 Open **Plugins → Connectors** to inspect a server and choose which tools to allow. If a chat suggests a disabled connector, choose **Review connector** to inspect its settings or **Dismiss** to continue without it.
 
 The package can declare MCP servers in `.mcp.json` or the manifest's `mcpServers` entry. Supported transports are stdio and Streamable HTTP. AnnaCode shows the destination when it requests permission to connect, then shows the tool and arguments before a call. Connections last for the turn. Disabling a package closes its active extension connections and removes its skills and servers from future turns. [MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [Claude Code manifest](https://code.claude.com/docs/en/plugins/manifest-reference)
 
-[![Connector with its available tools expanded](/images/v0110/anna-plugins-light-preview.webp)](/images/v0110/anna-plugins-light-retina.png)
+
+
+[![Inspect MCP tools and change tool permissions](/images/v0132/connectors.webp)](/images/v0132/connectors.webp)
 
 ## Adapter profiles and read-back
 
