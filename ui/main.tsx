@@ -34,6 +34,7 @@ import { LiveBrowserPanel } from './components/live-browser-panel';
 import { ProjectHub } from './components/project-hub';
 import { ChangesPanel, type ProjectPane, type ReviewChoice } from './components/changes-panel';
 import { useAppUpdates } from './components/app-updates';
+import { ServiceDirectory, requestedConnector, type ConnectorRequest } from './components/service-directory';
 import { SettingsDialog, type SettingsTab } from './components/settings-dialog';
 import { ProjectActionDialog, type ProjectAction } from './components/project-actions';
 import { ProjectDialog, type ProjectRequest } from './components/project-dialog';
@@ -226,6 +227,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const [showSplitLatest, setShowSplitLatest] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<{ chatId: string; message: string }>();
+  const [connectionRequest, setConnectionRequest] = useState<ConnectorRequest>();
   const [panel, setPanel] = useState<'settings' | null>(null);
   const [changes, setChanges] = useState<{ chatId: string; reviewId: string; panes: ProjectPane[] } | null>(() => {
     try {
@@ -1340,6 +1342,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   function sendDraft(chat: Chat, text: string, immediate = false) {
     const question = questions[chat.id];
     const incognito = privateId.current === chat.id;
+    const service = requestedConnector(text);
+    if (service && !incognito && !question && !chat.archived && !chat.attachments?.length &&
+      !chat.queued?.length && !activeTurns.current.has(chat.id) && !live[chat.id]?.running) {
+      setConnectionRequest({ service, chatId: chat.id, text });
+      return;
+    }
     const sideCommand = text.trim().match(/^\/(?:btw|side)(?:\s+([\s\S]+))?$/u);
     if (sideCommand && chat.id === visibleSession.current && canSideChat && !chat.attachments?.length) {
       if (sideCommand[1]) updateSideThread(chat.id, current => ({ ...current, draft: sideCommand[1] }));
@@ -2658,6 +2666,20 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       {catalogProjectOpen && <ProjectDialog activity={projectActivity} projects={projects} current={null} create
         onClose={() => setCatalogProjectOpen(false)} onCreate={() => undefined}
         onProject={request => assignProject(newChat(chat, catalogProjectOpen === 'code' ? 'code' : chat.mode), request, true)} />}
+      {connectionRequest && <ServiceDirectory plugins={[]} term="" busy={false} proposal={connectionRequest}
+        onDismiss={() => setConnectionRequest(undefined)} onConnected={() => {
+          const { chatId, text, service } = connectionRequest;
+          const at = Date.now();
+          const inputId = id();
+          const reply = /[а-яё]/iu.test(text)
+            ? `${service.name} подключён для всех проектов AnnaCode. Управление инструментами — Plugins → Connectors.`
+            : `${service.name} is connected across AnnaCode projects. Manage tools in Plugins → Connectors.`;
+          updateChat(chatId, current => ({
+            prompt: '', updatedAt: at,
+            entries: [...current.entries, { kind: 'user', id: inputId, text, at, model: current.connection.model },
+              { kind: 'agent-message', id: id(), text: reply, at, replyTo: inputId }],
+          }));
+        }}/>}
       <SettingsDialog key={'settings:' + settingsRevision} tab={panel === 'settings' && (view !== 'session' || !state.permission) ? settingsTab : null}
         updates={updates} restartBusy={incognito || Object.values(live).some(session => session.running)}
         chat={configuredChat} chats={chats} busy={!!live[configuredChat.id]?.running} incognito={incognito} preferences={workspacePreferences} theme={theme} composer={composerPreferences}

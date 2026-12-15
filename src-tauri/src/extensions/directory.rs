@@ -33,6 +33,7 @@ fn provider(id: &str) -> Result<Provider, String> {
         "gitlab" => ("GitLab", "https://gitlab.com/api/v4/mcp", None),
         "slack" => ("Slack", "https://mcp.slack.com/mcp", None),
         "figma" => ("Figma", "http://127.0.0.1:3845/mcp", None),
+        "context7" => ("Context7", "https://mcp.context7.com/mcp", None),
         "deepwiki" => ("DeepWiki", "https://mcp.deepwiki.com/mcp", None),
         "openai-docs" => ("OpenAI Docs", "https://developers.openai.com/mcp", None),
         "cloudflare-docs" => (
@@ -501,7 +502,7 @@ mod tests {
     async fn public_directory_connect() {
         let tmp = tempfile::tempdir().unwrap();
         let state = AppState::load(tmp.path().join("sessions.json")).unwrap();
-        for id in ["deepwiki", "openai-docs", "cloudflare-docs"] {
+        for id in ["context7", "deepwiki", "openai-docs", "cloudflare-docs"] {
             let p = provider(id).unwrap();
             let view = install::service(
                 &state,

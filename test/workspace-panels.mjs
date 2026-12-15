@@ -224,6 +224,11 @@ try {
           }
           if(command==='read_plugin_skill')return {...window.personal,source:'---\nname: notes-test\n---\n# Notes',revision:'abc'};
           if(command==='connect_service'){
+            if(args.service==='context7'){
+              window.connectionAttempts=(window.connectionAttempts||0)+1;
+              return window.installed={installed:true,service:'context7',name:'context7',displayName:'Context7',folder:'/sample/ctx',enabled:true,issues:[],agents:[],skills:[],
+                servers:[{id:'service:context7',label:'context7',transport:'http',enabled:true,destination:'https://mcp.context7.com'}]};
+            }
             if(args.service==='github') throw new Error('Check your token');
             if(args.service==='linear') return new Promise(resolve=>window.endLogin=resolve);
             if(args.service!=='deepwiki')throw new Error('Unexpected service');
@@ -559,6 +564,37 @@ try {
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_CONNECT_QA) {
+        await page.evaluate(()=>{
+          const key='agent-harness/workbench/v1';
+          const state=JSON.parse(localStorage.getItem(key));
+          for(const chat of state.chats) { delete chat.folder; delete chat.worktree; chat.entries=[]; }
+          localStorage.setItem(key,JSON.stringify(state));
+        });
+        await page.reload();
+        const composer = page.getByRole('form',{name:'Send a task'});
+        const input = composer.getByRole('textbox',{name:'Task'});
+        await input.fill('установи context 7 глобально');
+        await input.press('Enter');
+        const dialog=page.getByRole('dialog',{name:'Подключить Context7?'});
+        await dialog.waitFor();
+        assert.equal(await dialog.getByRole('link').getAttribute('href'),'https://github.com/upstash/context7');
+        assert.equal(await page.evaluate(()=>window.connectionAttempts),undefined);
+        await dialog.getByRole('button',{name:'Отмена'}).click();
+        await dialog.waitFor({state:'hidden'});
+        assert.equal(await input.inputValue(),'установи context 7 глобально');
+        await input.press('Enter');
+        await dialog.getByRole('button',{name:'Подключить',exact:true}).click();
+        await page.getByText(/Context7 подключён для всех проектов/).waitFor();
+        await input.fill('install Context7 globally');
+        await input.press('Enter');
+        const english=page.getByRole('dialog',{name:'Connect Context7?'});
+        await english.getByRole('button',{name:'Connect',exact:true}).click();
+        await english.getByText(/Already configured/).waitFor();
+        assert.equal(await page.evaluate(()=>window.connectionAttempts),1);
+        console.log(engine+' connector review passed');
+        continue;
+      }
       if (process.env.ANNACODE_CONFLICT_QA) {
         const composer = page.getByRole('form',{name:'Send a task'});
         const input = composer.getByRole('textbox',{name:'Task'});
