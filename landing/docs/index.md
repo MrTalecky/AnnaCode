@@ -1,8 +1,8 @@
 # AnnaCode documentation
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.28**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.29**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
-New in this preview · [Check a saved preference or resolve conflicting notes](https://annacode.dev/docs/projects/#how-annacode-chooses-a-saved-answer) and [recover a parallel task](https://annacode.dev/docs/parallel-sessions/#when-one-agent-fails).
+New in this preview · [Verify an existing fix against a failing commit and resume a supported external probe](https://annacode.dev/docs/code/#verify-a-fix-against-an-older-commit).
 
 ## Quick start
 
