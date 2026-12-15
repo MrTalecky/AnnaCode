@@ -373,3 +373,11 @@ For a request such as “Find examples of learning dashboards with practice exer
 Requests for a complete list still need coverage of the full list. A search quota or a page denying anonymous access does not prove that no results exist.
 
 When the saved trace includes web errors, Markdown export includes a short **Web diagnostics** section. It counts failed and skipped search attempts, page reads, access denials and citation issues. These counters do not include queries, page contents, rejected drafts or URLs. The conversation itself may still contain private information. Review it before sharing.
+
+## Verify a fix against an older commit
+
+When a failure is tied to a specific commit, name it in your request. For example, “The probe failed on abc1234. Repeat the probe and return a new SHA.” Code checks whether the current commit descends from the failing commit. A fix that was already present when you opened the session can qualify. If you explicitly ask for a new commit, Code still expects the revision to change during the task.
+
+For the supported Docker AOF fault probe, Code can retain a successful run separately from later commands such as `git status`. The workflow uses a fresh Go build, an isolated binary directory and a new run directory under `.agent-harness`. Code checks the binary hash, the runner output and the JSON report, including whether acknowledgement was withheld during the write error and the control request succeeded after recovery.
+
+On `/resume`, Code checks the working copy, commit, report and binary again before passing the result to independent review. Old sessions without this evidence may need a fresh run. Other custom runners may require manual verification.

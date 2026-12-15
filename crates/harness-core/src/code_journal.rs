@@ -36,6 +36,8 @@ struct Snapshot {
     start_head: Option<String>,
     #[serde(default)]
     last_command: Option<CommandRecord>,
+    #[serde(default)]
+    probe: crate::probe_evidence::Evidence,
     // One most recent result per explicitly requested check. Never replay
     // commands from this map. A receipt requires independent input validation.
     #[serde(default)]
@@ -322,6 +324,7 @@ impl Journal {
             if changed {
                 snapshot.group = Default::default();
                 snapshot.outcomes.clear();
+                snapshot.probe = Default::default();
                 snapshot.last_command = None;
                 snapshot.review_gap = None;
             }
@@ -344,6 +347,7 @@ impl Journal {
                 start_head: head(workspace),
                 head: head(workspace),
                 last_command: None,
+                probe: Default::default(),
                 outcomes: Default::default(),
                 review_gap: None,
                 strategy: Default::default(),
@@ -399,6 +403,12 @@ impl Journal {
         )
         .await
         .map(|s| s.0)
+    }
+
+    pub fn probe(&self) -> &crate::probe_evidence::Evidence { &self.snapshot.probe }
+
+    pub fn set_probe(&mut self, evidence: &crate::probe_evidence::Evidence) {
+        self.snapshot.probe = evidence.clone();
     }
 
     pub fn baseline(&self) -> Option<String> {
@@ -554,6 +564,7 @@ impl Journal {
             self.snapshot.findings = Default::default();
             self.snapshot.group = Default::default();
             self.snapshot.outcomes.clear();
+            self.snapshot.probe = Default::default();
             self.snapshot.last_command = None;
             self.snapshot.head = revision;
         }
@@ -569,6 +580,7 @@ impl Journal {
     pub fn record_edit(&mut self, path: &str, checks: &CheckResults) -> Result<(), String> {
         self.snapshot.pending_check = true;
         self.snapshot.outcomes.clear();
+        self.snapshot.probe = Default::default();
         self.snapshot.last_command = None;
         self.snapshot.last_edit = Some(path.chars().take(1024).collect());
         self.save(None, checks)

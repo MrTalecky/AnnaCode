@@ -56,6 +56,11 @@ pub(super) struct ReviewSnapshot {
 }
 
 impl ReviewSnapshot {
+    pub(super) fn same_except_new(&self, after: &Self, output: &Path) -> bool {
+        self.files.iter().all(|(p, hash)| after.files.get(p) == Some(hash))
+            && after.files.keys().all(|p| self.files.contains_key(p) || p.starts_with(output))
+    }
+
     // A compact resume-safe baseline. Include pre-existing uncommitted changes.
     pub(super) fn outside_version(&self, spec: &crate::code_contract::Spec) -> String {
         use sha2::{Digest, Sha256};

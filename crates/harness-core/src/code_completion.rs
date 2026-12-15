@@ -20,6 +20,10 @@ pub(crate) struct Gate {
     require_probe: bool,
     require_revision: bool,
     original_head: Option<String>,
+    reference: Option<String>,
+    dashboard_required: bool,
+    pub probe: crate::probe_evidence::Evidence,
+    revision_missing: bool,
     require_race: bool,
     go_tests: BTreeSet<String>,
     state: State,
@@ -48,6 +52,7 @@ impl Gate {
             return;
         }
         self.task = Some(task.into());
+        self.probe = Default::default();
         self.receipt = None;
         self.python_test_command = None;
         self.command_receipt = None;
@@ -70,6 +75,8 @@ impl Gate {
         self.require_tests |= self.require_probe || self.explicit_run && (prompt.contains("test") || prompt.contains("тест"));
         self.require_container = self.require_tests && ["in docker","inside docker","inside the container","in the container","в контейнере","в docker","в докере"].iter().any(|w| prompt.contains(w));
         self.require_revision = !excluded && ["нужна новая ревизия","пришли новый sha","дай новый sha","create a new commit","return a new sha","provide a new sha"].iter().any(|w|prompt.contains(w));
+        self.reference = self.require_revision.then(|| crate::probe_evidence::reference(&prompt)).flatten();
+        self.dashboard_required = self.require_probe && prompt.contains("efbig") && (prompt.contains("ack") || prompt.contains("aof"));
         self.go_tests.clear();
         if !excluded && (prompt.contains("go test") || prompt.contains("golang") || prompt.contains("_test.go") || prompt.contains("go-тест")) {
             self.go_tests = crate::go_evidence::requested(original);
@@ -80,6 +87,17 @@ impl Gate {
 
     pub fn requires_evidence(&self)->bool { self.contract.spec.exact() || self.has_edits() || (self.explicit_run && self.require_tests) || self.require_revision }
 
+    pub fn dashboard_required(&self) -> bool { self.dashboard_required && self.external_probe() }
+
+    pub fn external_probe(&self) -> bool {
+        self.require_probe && !self.contract.spec.exact() && self.go_tests.is_empty() && !self.require_race
+    }
+
+    pub fn accept_probe(&mut self, workspace: &Workspace, version: String) {
+        self.receipt = workspace.completion_fingerprint(self.paths.iter().map(String::as_str));
+        self.command_receipt = Some(version);
+    }
+
     pub fn requires_review(&self)->bool { self.require_probe }
 
     pub fn restore_edit(&mut self, path: &str) {
@@ -87,6 +105,7 @@ impl Gate {
     }
 
     fn accepts(&self, workspace:&Workspace, call: &ToolCall) -> bool {
+        if self.dashboard_required() { return false; }
         if !self.contract.accepts(call) {return false;}
         if self.require_container && !self.contract.spec.mixed_environments() && environment(call)!="docker" {return false;}
         if !matching_context(workspace,call){return false;}
@@ -114,6 +133,7 @@ impl Gate {
         if let Some(path) = path {
             self.contract.changed();
             self.paths.insert(path);
+            self.probe = Default::default();
             self.receipt = None;
             self.python_test_command = None;
             self.state = State::Missing;
@@ -122,6 +142,7 @@ impl Gate {
 
     pub fn command_changed(&mut self) {
         self.contract.changed();
+        self.probe.receipt = None;
         self.command_edits = true;
         self.receipt = None;
         self.python_test_command = None;
@@ -182,8 +203,16 @@ impl Gate {
         if self.command_receipt.as_ref().is_some_and(|receipt| Some(receipt) != version.as_ref()) {
             self.command_changed();
         }
-        self.contract.missing() || self.needs_check(workspace)
-            || (self.require_revision && crate::code_journal::head(workspace.path()).is_none_or(|h|Some(h)==self.original_head))
+        self.revision_missing = self.require_revision && crate::code_journal::head(workspace.path()).is_none_or(|head| {
+            match &self.reference {
+                Some(base) => !crate::probe_evidence::descendant(workspace.path(), base, &head),
+                None => Some(head) == self.original_head,
+            }
+        });
+        if self.probe.receipt.is_some() && version.as_deref().is_none_or(|v| self.probe.current(workspace.path(),v).is_none()) {
+            self.command_changed();
+        }
+        self.contract.missing() || self.needs_check(workspace) || self.revision_missing
             || ((self.command_edits || self.command_receipt.is_some()) && self.command_receipt.as_deref().is_none_or(|receipt| {
                 version.as_deref() != Some(receipt)
             }))
@@ -248,6 +277,23 @@ impl Gate {
         true
     }
 
+    pub fn partial_result(&self, workspace: &Workspace, russian: bool) -> String {
+        let notice = self.final_notice(russian);
+        if !self.require_probe && !self.require_revision { return notice.into(); }
+        let Some(head) = crate::code_journal::head(workspace.path()) else {return notice.into()};
+        let mut facts = vec![format!("HEAD `{head}`")];
+        if !self.revision_missing && let Some(base) = &self.reference {
+            facts.push(if russian { format!("Ревизия следует за `{base}`.") }
+                else { format!("This revision descends from `{base}`.") });
+        }
+        if self.revision_missing && !self.needs_check(workspace)
+            && let Some(proof) = &self.probe.receipt {
+            facts.push(proof.description(russian));
+        }
+        facts.push(notice.to_owned());
+        facts.join("\n\n")
+    }
+
     pub fn final_notice(&self, russian: bool) -> &'static str {
         if self.contract.missing() {
             return if russian {"Не подтверждены все запрошенные команды на текущей версии. Другие проверки не заменяют их."} else {"Not all requested commands were verified on this revision. Other checks cannot substitute for them."};
@@ -259,8 +305,17 @@ impl Gate {
                 "The workspace snapshot was unavailable after the command. Its result remains unverified."
             };
         }
-        if self.require_container {
+        if self.require_container && !self.dashboard_required {
             return if russian {"Не подтверждён запуск тестов в контейнере на текущей рабочей копии. Проверка на хосте не засчитывается."} else {"Container tests on this checkout remain unverified. A host run cannot satisfy them."};
+        }
+        if self.revision_missing && self.reference.is_some() {
+            return if russian {"Не удалось подтвердить, что текущая ревизия следует за указанным проблемным коммитом."} else {"The current revision was not verified as a descendant of the failing commit."};
+        }
+        if self.require_probe && !self.revision_missing {
+            return if russian {"Не подтверждён результат запрошенного прогона на текущей версии. Проверьте отчёт стенда и версию бинарника."} else {"The requested probe is unverified on this checkout. Check the report and binary version."};
+        }
+        if self.revision_missing && self.reference.is_none() {
+            return if russian {"Новый коммит относительно начала задачи не подтверждён."} else {"No new commit was verified since the start of this task."};
         }
         if self.require_revision || self.require_probe {
             return if russian {"Новая ревизия или запрошенная проверка не подтверждены. Задача остаётся открытой."}else{"Requested revision or probe is unverified. The task remains open."};
