@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Code2, CornerDownLeft, FolderOpen, MessageSquare, Package, Palette, Plug, Plus, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { listArtifacts, type Artifact } from '../desktop';
-import { folderName, type Chat, type View } from '../sessions';
+import { chatActivityAt, type LiveChat, folderName, type Chat, type View } from '../sessions';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
 import type { ProjectActivity } from './project-catalog';
 import { historyAuthor, pickHistory, type HistoryAnchor } from '../chat-history';
@@ -16,11 +16,13 @@ type Result = {
   icon: LucideIcon;
   open: () => void;
   keywords?: string;
+  running?: boolean;
   time?: number;
 };
 
-export function WorkspaceSearch({ open, chats, projects, activity, onClose, onChat, onMessage, onProject, onArtifact, onPage, onNew, returnFocus }: {
+export function WorkspaceSearch({ open, live, chats, projects, activity, onClose, onChat, onMessage, onProject, onArtifact, onPage, onNew, returnFocus }: {
   open: boolean;
+  live: Record<string, LiveChat>;
   chats: Chat[];
   projects: string[];
   activity: ProjectActivity;
@@ -67,7 +69,7 @@ export function WorkspaceSearch({ open, chats, projects, activity, onClose, onCh
       id: `chat:${chat.id}`, title: chat.title,
       description: [chat.archived && 'Archived', chat.folder ? activity[chat.folder]?.name || folderName(chat.folder) : chat.group].filter(Boolean).join(' · '),
       keywords: chat.folder ?? undefined, kind: chat.mode === 'code' ? 'Sessions' : 'Chats',
-      icon: chat.mode === 'code' ? Code2 : MessageSquare, open: () => onChat(chat), time: chat.updatedAt,
+      icon: chat.mode === 'code' ? Code2 : MessageSquare, open: () => onChat(chat), running: live[chat.id]?.running, time: chatActivityAt(chat),
     })),
     ...projects.map((folder): Result => ({
       id: `project:${folder}`, title: activity[folder]?.name || folderName(folder), description: folder, kind: 'Projects',
@@ -90,6 +92,7 @@ export function WorkspaceSearch({ open, chats, projects, activity, onClose, onCh
   ];
   const matches = (result: Result) => `${result.title} ${result.description ?? ''} ${result.keywords ?? ''}`.toLocaleLowerCase().includes(term);
   const found = results.filter(result => (filter === 'All' || result.kind === filter) && (result.kind === 'Messages' || matches(result))).sort((first, second) => {
+    if (!term && !!first.running !== !!second.running) return first.running ? -1 : 1;
     const titleMatch = (result: Result) => result.title.toLocaleLowerCase().includes(term);
     return Number(titleMatch(second)) - Number(titleMatch(first)) || (second.time ?? 0) - (first.time ?? 0);
   });

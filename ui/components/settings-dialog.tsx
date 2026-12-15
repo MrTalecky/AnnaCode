@@ -1,7 +1,9 @@
+import { PluginCatalog } from './plugin-catalog';
+import type { SelectedSkill } from '../sessions';
 import { Network, Check, ChevronRight, Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { productCounts, listPlugins, type LocalPlugin, exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
+import { productCounts, exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
 import type { Chat } from '../sessions';
 import { colorSchemes, contextLimit, paletteRoles, palettes, preferenceChoices, writingProfileLimit, type PaletteRole, type WorkspacePreferences } from '../workspace-preferences';
 import { writingPreferenceLimit, writingScopes, type WritingScope } from '../writing-preferences';
@@ -229,11 +231,12 @@ function WebSearchSettings({ selected, busy, onChange }: {
   </section>;
 }
 
-export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences, composer, theme, updates, restartBusy, onTab, onClose, onTheme, onPreferences, onComposer, onModel, onPlugins, onIncognito, onRestoreFocus }: {
+export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences, composer, theme, updates, restartBusy, onTab, onClose, onTheme, onPreferences, onComposer, onModel, onPlugins, onUsePluginSkill, onDeactivatePlugin, onIncognito, onRestoreFocus }: {
   tab: SettingsTab | null; chat: Chat; chats: Chat[]; busy: boolean; incognito: boolean; preferences: WorkspacePreferences; composer: ComposerPreferences; theme: ThemePreference;
   updates: ReturnType<typeof useAppUpdates>; restartBusy: boolean;
   onTab: (tab: SettingsTab) => void; onClose: () => void; onTheme: (theme: ThemePreference, trigger: HTMLButtonElement) => void;
   onPreferences: (updates: Partial<WorkspacePreferences>) => void; onComposer: (value: ComposerPreferences) => void; onModel: (updates: Partial<Chat>) => void;
+  onUsePluginSkill: (skill: SelectedSkill) => void; onDeactivatePlugin: (folder: string) => void;
   onPlugins: () => void; onIncognito: () => void; onRestoreFocus: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -323,9 +326,8 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
       </>;
       break;
     case 'plugins':
-      content = <><PluginSummary/><SettingRow title="Manage plugins" description="Import local packages and manage skills or MCP connectors.">
-        <Button type="button" size="sm" variant="secondary" disabled={incognito} onClick={onPlugins}>Open Plugins</Button>
-      </SettingRow></>;
+      content = <PluginCatalog browse={incognito ? undefined : onPlugins} settings project={chat.folder ?? undefined}
+        disableSelection={busy || incognito} onUseSkill={onUsePluginSkill} onDeactivate={onDeactivatePlugin}/>;
       break;
     case 'experiments':
       content = <>
@@ -374,29 +376,11 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
         </aside>
         <div ref={scroll} className="settings-scroll" id={sectionId}>
           <section className="settings-panel workspace-content-in" key={selected?.id ?? 'empty'} aria-label={selected?.label ?? 'Search results'}>
-            {selected?.id !== 'appearance' && <h2>{selected?.label ?? 'No settings found'}</h2>}
+            {selected?.id !== 'appearance' && selected?.id !== 'plugins' && <h2>{selected?.label ?? 'No settings found'}</h2>}
             {content}
           </section>
         </div>
       </div>
     </DialogContent>
   </Dialog>;
-}
-
-
-function PluginSummary() {
-  const [items, setItems] = useState<LocalPlugin[]>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let active = true;
-    listPlugins().then(data => { if (active) setItems(data); })
-      .catch(() => { if (active) setFailed(true); });
-    return () => { active = false; };
-  }, []);
-  if (!items) return <p role="status">{failed ? 'Could not load plugins.' : 'Loading plugins…'}</p>;
-  if (!items.length) return <p className="subtle">No plugins installed yet.</p>;
-  return <SettingRow title={items.filter(item => item.enabled).length + ' of ' + items.length + ' plugins enabled'}
-    description={items.map(item => item.displayName || item.name).join(', ')}>
-    <span>{items.flatMap(item => item.skills).length} skills · {items.flatMap(item => item.servers).length} connectors</span>
-  </SettingRow>;
 }

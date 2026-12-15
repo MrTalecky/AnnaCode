@@ -36,15 +36,22 @@ function Knowledge({ project }: { project: string }) {
   </section>;
 }
 
-export function McpServers({ plugins, project, focused, busy, onEnable, onToggle }: {
+export function McpServers({ plugins, project, focused, busy, onEnable, onToggle, onDisconnect, onPermissions }: {
   plugins: LocalPlugin[]; project?: string; focused?: string; busy: boolean; onEnable: (plugin: LocalPlugin) => void;
+  onDisconnect: (plugin: LocalPlugin) => void;
+  onPermissions: (id: string, excluded: string[]) => void;
   onToggle: (folder: string, server: string, enabled: boolean) => void;
 }) {
-  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({});
+  const [updated, setCatalogs] = useState<Record<string, Catalog>>({});
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const servers = plugins.flatMap(plugin => plugin.servers.map(server => ({ plugin, server })))
     .sort((a, b) => Number(b.server.id === focused) - Number(a.server.id === focused));
+  const catalogs: Record<string, Catalog> = {};
+  for (const { plugin, server } of servers) {
+    if (updated[server.id]) catalogs[server.id] = updated[server.id];
+    else if (plugin.inspectedTools) catalogs[server.id] = { tools: plugin.inspectedTools, excluded: server.disabled_tools ?? [] };
+  }
   const totals = servers.flatMap(({ plugin, server }) => plugin.enabled && server.enabled && catalogs[server.id]
     ? catalogs[server.id].tools.filter(t => !catalogs[server.id].excluded.includes(t.name)) : []);
   async function change(plugin: LocalPlugin, server: ServerInfo, tool?: string, enabled = true) {
@@ -54,8 +61,10 @@ export function McpServers({ plugins, project, focused, busy, onEnable, onToggle
     try {
       if (tool) {
         await setConnectorToolEnabled(plugin.folder, id, tool, enabled);
-        setCatalogs(prev => ({ ...prev, [id]: { ...prev[id], excluded: enabled
-          ? prev[id].excluded.filter(name => name !== tool) : [...prev[id].excluded, tool] } }));
+        const current = catalogs[id];
+        const excluded = enabled ? current.excluded.filter(name => name !== tool) : [...current.excluded, tool];
+        setCatalogs(prev => ({ ...prev, [id]: { ...current, excluded } }));
+        onPermissions(id, excluded);
       } else {
         const tools = await inspectConnectorTools(plugin.folder, id);
         setCatalogs(prev => ({ ...prev, [id]: { tools, excluded: prev[id]?.excluded ?? server.disabled_tools ?? [] } }));
@@ -74,11 +83,11 @@ export function McpServers({ plugins, project, focused, busy, onEnable, onToggle
         return weight > 0 && <span key={server.id} style={{ flexGrow: weight }} title={`${server.label || server.id} · about ${weight} tokens`}/>;
       })}
     </div>}
-    {!servers.length && <p>No connectors match this view.</p>}
+    {!servers.length && <p>No configured servers in this view.</p>}
     {servers.map(({ plugin, server }) => {
       const catalog = catalogs[server.id];
       const enabled = plugin.enabled && server.enabled;
-      const title = server.label || server.id;
+      const title = (plugin.service && plugin.displayName) || server.label || server.id;
       const status = !enabled ? 'Disabled' : loading[server.id] ? 'Inspecting…'
         : errors[server.id] ? /authoriz|sign.in/i.test(errors[server.id]) ? 'Authorization required' : 'Inspection failed'
         : catalog ? 'Inspected' : 'Ready to inspect';
@@ -94,7 +103,9 @@ export function McpServers({ plugins, project, focused, busy, onEnable, onToggle
         <header>{!plugin.enabled && <Button size="sm" variant="secondary" disabled={busy} onClick={() => onEnable(plugin)}>Enable package</Button>}<Switch aria-label={'Allow ' + title + ' connector'} checked={enabled} disabled={busy || !plugin.enabled}
           onCheckedChange={v => onToggle(plugin.folder, server.id, v)}/>
           <Button size="sm" variant="secondary" disabled={!enabled || loading[server.id]} onClick={() => void change(plugin, server)}>
-            {loading[server.id] ? 'Working…' : errors[server.id] ? 'Retry inspection' : catalog ? 'Refresh tools' : 'Connect and inspect tools'}</Button></header>
+            {loading[server.id] ? 'Working…' : errors[server.id] ? 'Retry inspection' : catalog ? 'Refresh tools' : 'Connect and inspect tools'}</Button>
+          {plugin.service && <Button size="sm" variant="ghost" disabled={busy || loading[server.id]} onClick={() => onDisconnect(plugin)}>Disconnect…</Button>}
+        </header>
         {errors[server.id] && <Alert tone="danger" title={errors[server.id]}/>}
         {catalog && <div className="mcp-tools">{catalog.tools.map(tool => <div key={tool.name}>
           <span><strong>{tool.name}</strong><small>{tool.description}</small></span>

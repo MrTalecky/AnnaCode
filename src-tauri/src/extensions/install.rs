@@ -167,6 +167,73 @@ fn protect_archive(stage: &mut Stage, disabled: &mut BTreeSet<String>) -> Result
     Ok(())
 }
 
+pub(super) async fn service(
+    state: &AppState,
+    id: &str,
+    name: &str,
+    config: Value,
+    cancel: CancellationToken,
+) -> Result<PluginView, String> {
+    let directory = state.path.with_file_name("installed-plugins");
+    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let dir = tempfile::Builder::new()
+        .prefix("package-")
+        .tempdir_in(directory)
+        .map_err(|e| e.to_string())?;
+    let root = dir.path().canonicalize().map_err(|e| e.to_string())?;
+    let mut stage = Stage {
+        dir: Some(dir),
+        root: root.clone(),
+        secured: false,
+    };
+    fs::create_dir(root.join(".claude-plugin")).map_err(|e| e.to_string())?;
+    fs::write(
+        root.join(MANIFEST),
+        serde_json::json!({"name":id,"displayName":name}).to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    save_servers(&root, &serde_json::json!({(id):config}))?;
+    stage.secured = true;
+    let entry = Installation {
+        root,
+        installed_digest: Some(format!("service:{id}")),
+        protected_mcp: true,
+        personal_name: None,
+        enabled: true,
+        disabled_servers: Default::default(),
+        disabled_tools: Default::default(),
+    };
+    let package = inspect(&entry)?;
+    let server = package
+        .servers
+        .first()
+        .ok_or("Invalid service configuration.")?;
+    let tools = server
+        .inspect_tools(cancel.clone())
+        .await
+        .map_err(|reason| {
+            let message = reason.to_ascii_lowercase();
+            if message.contains("authoriz") || message.contains("401") || message.contains("403") {
+                "The server denied access. Check account permissions and try again."
+            } else if message.contains("timed out") {
+                "The server took too long to respond. Try again."
+            } else if id == "figma" {
+                "Open Figma Desktop and enable the MCP server in Dev Mode."
+            } else {
+                "Could not list tools. Check the server address and connection, then retry."
+            }
+        })?;
+    if tools.is_empty() {
+        return Err("No tools available. Check your account permissions.".into());
+    }
+    if cancel.is_cancelled() {
+        return Err("Connection cancelled.".into());
+    }
+    let mut view = register(state, stage, entry)?;
+    view.inspected_tools = Some(tools);
+    Ok(view)
+}
+
 fn register(state: &AppState, mut stage: Stage, entry: Installation) -> Result<PluginView, String> {
     let view = inspect(&entry)?.view;
     if view.skills.is_empty() && view.servers.is_empty() && view.agents.is_empty() {

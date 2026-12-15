@@ -274,6 +274,8 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const recentLimit = code ? 12 : 24;
   const shortcut = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
   const term = filter.trim().toLocaleLowerCase();
+  const running = (chat: Chat) => code && !!live[chat.id]?.running;
+  const runningFirst = (a: Chat, b: Chat) => Number(running(b)) - Number(running(a));
   const compare = (a: Chat, b: Chat) => sort === 'title' ? a.title.localeCompare(b.title) : chatActivityAt(b) - chatActivityAt(a);
   const cutoff = recency === 'all' ? 0 : Date.now() - Number(recency) * 86_400_000;
   const conversations = chats.filter(chat => chat.mode === current.mode && chatActivityAt(chat) >= cutoff
@@ -282,7 +284,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const archived = conversations.filter(chat => chat.archived).sort(compare);
   const byProject = new Map<string, Chat[]>();
   if (code) {
-    const projectChats = [...matches].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || compare(a, b));
+    const projectChats = [...matches].sort((a, b) => runningFirst(a,b) || Number(!!b.pinned) - Number(!!a.pinned) || compare(a, b));
     for (const folder of data.projects) {
       if (!term || [folder,activity[folder]?.name].some(v=>v?.toLocaleLowerCase().includes(term))) byProject.set(folder, []);
     }
@@ -294,8 +296,9 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     }
   }
   const pinned = matches.filter(chat => chat.pinned && (!code || !chat.folder || activity[chat.folder]?.removed));
-  const recent = matches.filter(chat => !chat.pinned && !chat.group && (!code || !chat.folder || activity[chat.folder]?.removed)).sort(compare);
-  const visible = showAll || term ? recent : recent.filter((chat, index) => index < recentLimit || chat.id === current.id);
+  const recent = matches.filter(chat => running(chat) || (!chat.pinned && !chat.group && (!code || !chat.folder || activity[chat.folder]?.removed)))
+    .sort((a,b) => runningFirst(a,b) || compare(a,b));
+  const visible = showAll || term ? recent : recent.filter((chat, index) => running(chat) || index < recentLimit || chat.id === current.id);
   const row = (chat: Chat) => <ConversationRow key={chat.id} chat={chat} selected={view === 'session' && chat.id === current.id}
     status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
     onAction={action => onChatAction(chat.id, action)} />;
@@ -435,10 +438,11 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         </div>}
         {term && !conversations.length && <p className="sidebar-empty">No matches</p>}
         <div id={`${groupId}-recent`} hidden={!recentOpen}>
-          {groupedByDate ? [...recentByDate(visible, today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
+          {visible.filter(running).map(row)}
+          {groupedByDate ? [...recentByDate(visible.filter(chat => !running(chat)), today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
             <h3 id={`${groupId}-${day}`}>{bucket.label}</h3>
             {bucket.chats.map(row)}
-          </section>) : visible.map(row)}
+          </section>) : visible.filter(chat => !running(chat)).map(row)}
         </div>
       </div>
       {code && archived.length > 0 && <div className="conversation-group">

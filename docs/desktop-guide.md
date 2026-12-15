@@ -173,7 +173,26 @@ Use **Assistant** to set instructions, a writing profile for drafts in your voic
 
 ## Skills and MCP
 
-Open **Plugins → Skills** and select **+** to create a skill. Enter a name, describe when it should be used and write the instructions in Markdown. Select **Save skill**, then switch between the preview and the source to check the result.
+Open **Settings → Plugins** for installed items. Filter by type or status. Use the row menu for details, enablement and removal. Under **Skills**, hover or focus a row to select it for chat. **Find and add more plugins** opens the full directory.
+
+Open **Plugins** from the sidebar for available services and starter skills. Select a template, edit the Markdown and save it as a personal skill. The directory shows installed items first. Select **Show all** for the full list.
+
+### Connect a service
+
+In **Plugins → Connectors**, search for a service, select its row and review the destination. AnnaCode checks the server’s tool list before enabling it. Turn off any tools you don’t want available to the agent. Use **Refresh tools** to check the connection again.
+
+- For a first test, choose **DeepWiki** under **Available connectors**. Ask “Use DeepWiki to show the documentation structure of facebook/react.” OpenAI Docs and Cloudflare Docs also work without an account. Queries go to the selected service.
+- **Canva**, **Linear** and **Notion** open your browser for authorization. Canva and Linear request read access. Review the permissions offered by Notion before granting access. Your workspace may restrict third-party clients. Return to AnnaCode after signing in.
+- **GitHub** uses a personal access token and requests read-only repository, issue and pull request tools. Limit the token to the repositories you need.
+- **GitLab** accepts an HTTPS origin such as `https://gitlab.com`. Confirm that your instance supports MCP and the token has MCP Tool Execute and the required resource permissions.
+- **Figma** uses the desktop MCP server. Enable it in Dev Mode and leave Figma running.
+- **Slack** requires a Slack MCP user token issued for a registered app permitted by your workspace.
+
+AnnaCode keeps connection settings in macOS Keychain. When the provider issues a refresh token, AnnaCode renews expiring OAuth credentials on connection. **Disconnect** removes the local connection and its Keychain entry. Revoke provider-side access separately in your account settings. To switch accounts, disconnect and reconnect.
+
+### Install or link a package
+
+Open **Plugins → Add → Create skill** to create a skill. Enter a name, describe when it should be used and write the instructions in Markdown. Select **Save skill**, then switch between the preview and the source to check the result.
 
 Open **Plugins → Connectors** to inspect a server and choose which tools to allow. If a chat suggests a disabled connector, choose **Review connector** to inspect its settings or **Dismiss** to continue without it.
 

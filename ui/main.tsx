@@ -2640,7 +2640,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       {privateError && <p className="activity-error incognito-error" role="alert">{privateError}</p>}
       {splitPickerPrimary && <SessionSplitPicker key={splitPickerPrimary.id} primary={splitPickerPrimary} chats={chats}
         activity={projectActivity} onSelect={openSplit} onClose={() => setSplitPickerFor(undefined)} />}
-      <WorkspaceSearch key={'search:' + searchRevision} open={searchOpen && searchAvailable} chats={chats} projects={projects} activity={projectActivity}
+      <WorkspaceSearch live={live} key={'search:' + searchRevision} open={searchOpen && searchAvailable} chats={chats} projects={projects} activity={projectActivity}
         onClose={() => setSearchOpen(false)} onChat={target => select(target.id, target.mode)} onMessage={anchor => {
           const opened = openHistoryMessage(anchor);
           if (opened) searchMessage.current = anchor;
@@ -2663,6 +2663,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         chat={configuredChat} chats={chats} busy={!!live[configuredChat.id]?.running} incognito={incognito} preferences={workspacePreferences} theme={theme} composer={composerPreferences}
         onTab={setSettingsTab} onClose={() => setPanel(null)} onTheme={changeAppearance} onPreferences={updateWorkspacePreferences}
         onComposer={value => { setComposerPreferences(value); storeComposerPreferences(value); }} onModel={updates => updateChat(configuredChat.id, updates)}
+        onUsePluginSkill={skill => {
+          updateChat(configuredChat.id, skill.kind === 'agent' ? { skill, output: undefined } : { skill });
+          setPanel(null);
+          navigate('session', configuredChat.id);
+        }}
+        onDeactivatePlugin={folder => setChats(items => items.map(item => item.skill?.folder === folder ? { ...item, skill: undefined } : item))}
         onPlugins={() => { setPanel(null); navigate('plugins'); }} onIncognito={() => { setPanel(null); void enterIncognito(); }}
         onRestoreFocus={() => {
           const trigger = settingsTrigger.current;

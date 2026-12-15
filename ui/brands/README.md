@@ -1,0 +1,1 @@
+Brand marks from SVG Logos (Gil Barbara, CC0, https://github.com/gilbarbara/logos) via @iconify-json/logos 1.2.21. Canva and DeepWiki use the site icons from canva.com and deepwiki.com via Google S2. Trademarks belong to their respective owners.

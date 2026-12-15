@@ -2205,6 +2205,8 @@ fn main() {
             library::load_image_thumbnail,
             extensions::import_plugin,
             extensions::install_package,
+            extensions::connect_service,
+            extensions::cancel_service,
             source_icon,
             extensions::list_plugins,
             extensions::read_plugin_skill,

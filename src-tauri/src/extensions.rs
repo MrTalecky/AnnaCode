@@ -1,5 +1,7 @@
 mod personal;
 mod install;
+mod directory;
+pub use directory::*;
 pub use install::*;
 use personal::save_personal_skill;
 use std::{
@@ -88,6 +90,9 @@ struct AgentMeta {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginView {
+    service: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inspected_tools: Option<Vec<Value>>,
     installed: bool,
     folder: String,
     name: String,
@@ -372,6 +377,7 @@ fn remove_registered(state: &AppState, folder: String) -> Result<(), String> {
         .position(|entry| entry.root == Path::new(&folder))
         .ok_or("Unknown package.")?;
     let entry = store.plugins.remove(index);
+    let _vault = directory::VAULT.lock().expect("MCP vault");
     let backup = if entry.protected_mcp {
         match install::optional_servers(&entry.root).and_then(|data| install::forget(&entry.root).map(|_| data)) {
             Ok(data) => data,
@@ -460,6 +466,8 @@ pub fn turn_extensions(
 fn empty_view(entry: &Installation) -> PluginView {
     PluginView {
         installed: entry.installed_digest.is_some(),
+        inspected_tools: None,
+        service: entry.installed_digest.as_deref().and_then(|d| d.strip_prefix("service:")).map(str::to_owned),
         folder: entry.root.display().to_string(),
         enabled: entry.enabled,
         name: entry
@@ -922,7 +930,11 @@ fn load_servers(
                     {
                         profile.aliases.push(label.clone());
                     }
-                    Ok((server_transport(config, root)?, profile))
+                    let transport = server_transport(config, root)?;
+                    let transport = if let Some(id) = view.service.as_deref() {
+                        directory::bind(id, root, transport)?
+                    } else { transport };
+                    Ok((transport, profile))
                 })
         } else {
             Err("Invalid server name.".into())
@@ -934,7 +946,7 @@ fn load_servers(
                 let destination = match &transport {
                     McpTransport::Stdio { command, .. } => Path::new(command).file_name()
                         .and_then(|name| name.to_str()).filter(|name| valid_name(name)).map(str::to_owned),
-                    McpTransport::Http { url, .. } => reqwest::Url::parse(url).ok()
+                    McpTransport::Http { url, .. } | McpTransport::OAuth { url, .. } => reqwest::Url::parse(url).ok()
                         .map(|parsed| parsed.origin().ascii_serialization()),
                 };
                 view.servers.push(ServerView {
@@ -946,7 +958,7 @@ fn load_servers(
                     enabled: true,
                     transport: match transport {
                         McpTransport::Stdio { .. } => "stdio",
-                        McpTransport::Http { .. } => "http",
+                        McpTransport::Http { .. } | McpTransport::OAuth { .. } => "http",
                     },
                 });
                 output.push(McpServer {

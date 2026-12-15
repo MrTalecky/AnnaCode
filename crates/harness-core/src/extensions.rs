@@ -90,7 +90,10 @@ pub struct McpServer {
     pub transport: McpTransport,
 }
 
+pub type McpBearer = Box<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> + Send + Sync>;
+
 pub enum McpTransport {
+    OAuth { url: String, bearer: McpBearer },
     Stdio {
         command: String,
         args: Vec<String>,
@@ -884,7 +887,7 @@ impl McpServer {
             McpTransport::Stdio { command, args, .. } => {
                 format!("Run in {}\n{}", self.root.display(), json!([command, args]))
             }
-            McpTransport::Http { url, .. } => url.clone(),
+            McpTransport::Http { url, .. } | McpTransport::OAuth { url, .. } => url.clone(),
         }
     }
 
@@ -940,7 +943,17 @@ impl McpServer {
                     .await
                     .map_err(initialize_failure)
             }
-            McpTransport::Http { url, headers } => {
+            McpTransport::Http { url, .. } | McpTransport::OAuth { url, .. } => {
+                let auth;
+                let headers = match &self.transport {
+                    McpTransport::Http { headers, .. } => headers,
+                    McpTransport::OAuth { bearer, .. } => {
+                        let token = bearer().await?;
+                        auth = BTreeMap::from([("Authorization".to_owned(), format!("Bearer {token}"))]);
+                        &auth
+                    }
+                    _ => unreachable!(),
+                };
                 let mut defaults = mcp_http::header::HeaderMap::new();
                 for (name, value) in headers {
                     let name = mcp_http::header::HeaderName::from_bytes(name.as_bytes())

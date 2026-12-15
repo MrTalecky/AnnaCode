@@ -456,7 +456,17 @@ export function attachPreviewFeedback(sessionId: string, project: string, png: s
 
 
 
+export function connectService(service: string, token: string, host: string, request: string) {
+  return invoke<LocalPlugin>('connect_service', { service, token, host, request });
+}
+
+export function cancelService(request: string) {
+  return invoke<void>('cancel_service', { request });
+}
+
 export type LocalPlugin = {
+  service?: string | null;
+  inspectedTools?: McpToolMetadata[];
   installed?: boolean;
   folder: string;
   name: string;

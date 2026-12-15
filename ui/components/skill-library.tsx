@@ -11,16 +11,16 @@ import { MarkdownReply } from './markdown-reply';
 type Document = Awaited<ReturnType<typeof readPluginSkill>> & { id: string };
 const blank = { name: '', description: '', instructions: '' };
 
-export function SkillLibrary({ plugins, busy, onToggle, onUse, onRefresh, create }: {
+export function SkillLibrary({ plugins, busy, onToggle, onUse, onRefresh, create, initial, template }: {
   plugins: LocalPlugin[];
   busy: boolean;
   onToggle: (plugin: LocalPlugin, enabled: boolean) => void;
   onUse: (skill: SelectedSkill) => void;
   onRefresh: (plugins: LocalPlugin[]) => void;
-  create: number;
+  create: number; initial?: string; template?: SkillProposal;
 }) {
   const items = plugins.flatMap(plugin => plugin.skills.map(skill => ({ plugin, skill })));
-  const [selected, select] = useState('');
+  const [selected, select] = useState(initial ?? '');
   const current = items.find(item => item.skill.id === selected) ?? items[0];
   const id = current?.skill.id;
   const folder = current?.plugin.folder;
@@ -35,7 +35,7 @@ export function SkillLibrary({ plugins, busy, onToggle, onUse, onRefresh, create
     setError('');
     setMode('preview');
   }
-  useEffect(() => { if (create && !draft) start(); }, [create]);
+  useEffect(() => { if (create && !draft) setDraft(template ?? blank); }, [create]);
   useEffect(() => {
     if (!id || !folder || editing) return;
     let active = true;

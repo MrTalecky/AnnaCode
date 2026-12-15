@@ -222,6 +222,15 @@ try {
             return context;
           }
           if(command==='read_plugin_skill')return {...window.personal,source:'---\nname: notes-test\n---\n# Notes',revision:'abc'};
+          if(command==='connect_service'){
+            if(args.service==='github') throw new Error('Check your token');
+            if(args.service==='linear') return new Promise(resolve=>window.endLogin=resolve);
+            if(args.service!=='deepwiki')throw new Error('Unexpected service');
+            window.installed={installed:true,service:'deepwiki',inspectedTools:[{name:'read_wiki_structure',description:'Read structure',schemaBytes:200}],name:'deepwiki',displayName:'DeepWiki',folder:'/tmp/directory-service',
+              enabled:true,issues:[],agents:[],skills:[],servers:[{id:'service:deepwiki',label:'deepwiki',transport:'http',enabled:true,destination:'https://mcp.deepwiki.com'}]};
+            return window.installed;
+          }
+          if(command==='cancel_service'){window.endLogin?.(null);window.didCancel=true;return;}
           if(command==='install_package') {
             window.installed={installed:true,folder:'/tmp/fixture-installed',name:'sample',enabled:false,
               issues:[],agents:[],skills:args.mcp?[]:[{name:'brief',description:'Draft a brief',id:'sample:brief'}],
@@ -230,7 +239,7 @@ try {
           }
           if(command==='set_plugin_enabled' && window.installed?.folder===args.folder){window.installed.enabled=args.enabled;return;}
           if(command==='remove_plugin' && window.installed?.folder===args.folder){window.installed=null;return;}
-          if(command==='list_plugins')return [...(window.installed?[window.installed]:[]),...(window.personal ? [{folder:'/tmp/notes-test',enabled:true,name:'notes-test',skills:[{...window.personal,id:'personal:notes-test'}],agents:[],servers:[],issues:[]}] : []),{folder:'/tmp/plugin',name:'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
+          if(command==='list_plugins')return [...(window.galleryPlugins||[]),...(window.installed?[window.installed]:[]),...(window.personal ? [{folder:'/tmp/notes-test',enabled:true,name:'notes-test',skills:[{...window.personal,id:'personal:notes-test'}],agents:[],servers:[],issues:[]}] : []),{folder:'/tmp/plugin',name:window.galleryPlugins?'Project documentation':'Docs fixture',enabled:true,servers:[{id:'fixture:docs',label:'Docs',transport:'stdio',enabled:true,disabled_tools:JSON.parse(localStorage.getItem('fixture/disabled')||'[]')}],agents:[],skills:[],issues:[]}];
           if(command==='inspect_connector_tools')return [{name:'lookup',description:'Search docs.',schemaBytes:312}];
           if(command==='set_connector_tool_enabled'){localStorage.setItem('fixture/disabled',JSON.stringify(args.enabled?[]:[args.name]));return;}
           if(command==='source_icon')return null;
@@ -646,6 +655,17 @@ try {
         await page.getByRole('menuitemcheckbox',{name:'Agents',exact:true}).click();
         const panel = page.getByRole('complementary',{name:'Agents'});
         await panel.getByText('4 running').waitFor();
+        const recents = page.locator('[id$="-recent"]');
+        assert.match(await recents.first().textContent(), /Alpha session/);
+        await page.keyboard.press('Meta+k');
+        const palette = page.getByRole('dialog',{name:'Search workspace'});
+        await palette.waitFor();
+        if (process.env.ANNACODE_QA_SCREENSHOTS) {
+          await page.waitForTimeout(300);
+          await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-recents.png'});
+        }
+        assert.match(await palette.getByRole('option').first().textContent(), /Alpha session/);
+        await page.keyboard.press('Escape');
         const routed = await page.evaluate(()=>window.agentRequest.connection);
         assert.equal(routed.model,'alpha-project');
         assert.ok(!JSON.stringify(routed).includes('fixture-key'));
@@ -844,7 +864,40 @@ try {
         await dialog.getByRole('combobox',{name:'Session type'}).click();
         await page.getByRole('option',{name:'Chat',exact:true}).click();
         await dialog.getByText('All models',{exact:true}).last().waitFor();
-        await click(dialog,'Close dialog');
+        await page.evaluate(()=>{
+          document.documentElement.dataset.theme='dark';
+          window.galleryPlugins=['GitHub','Notion','Linear','Figma','weekly-report','design-review','project-brief','release-checklist','copy-review'].map((name,i)=>({
+            name,displayName:name,folder:'/sample/'+name,enabled:true,issues:[],agents:[],
+            service:i<4?name.toLowerCase():undefined,servers:i<4?[{label:name,id:'service:'+name,transport:'http',enabled:true}]:[],
+            skills:i<4?[]:[{name,id:'personal:'+name,description:name}]
+          }));
+        });
+        await click(dialog,'Plugins');
+        await dialog.locator('.installed-list').first().waitFor();
+        await snap('settings-plugins');
+        await click(dialog,'Skills');
+        await snap('settings-skills');
+        await click(dialog,'Find and add more plugins');
+        await page.locator('.directory-grid').first().waitFor();
+        await page.mouse.move(1,1);
+        await snap('plugins');
+        await click(page.getByRole('main'),'Add local plugin or skill');
+        await snap('add');
+        await page.keyboard.press('Escape');
+        await click(page.getByRole('main'),'Skills');
+        await snap('skills');
+        {
+          const area = page.getByRole('main');
+          await area.locator('.directory-entry').filter({hasText:'test-plan'}).click();
+          assert.equal(await area.getByLabel('Name',{exact:true}).inputValue(),'test-plan');
+          await snap('template');
+          await click(area,'Back to plugins');
+        }
+        await click(page.getByRole('main'),'Show all');
+        await page.getByText('copy-review',{exact:true}).waitFor();
+        await page.evaluate(()=>{delete window.galleryPlugins;document.documentElement.dataset.theme='light'});
+        await click(page.getByRole('main'),'Plugin options');
+        await page.getByRole('menuitem',{name:'Refresh plugins'}).click();
         await click(nav,'Search');
         const search = page.getByRole('dialog',{name:'Search workspace'});
         await snap('search');
@@ -858,16 +911,41 @@ try {
         await click(nav,'Plugins');
         const main = page.getByRole('main');
         await click(main,'Connectors');
-        await main.locator('.mcp-server summary').first().click();
+        await main.locator('.installed-list .plugin-summary').first().click();
         await click(main,'Connect and inspect tools');
         await main.getByRole('switch',{name:'Allow tool lookup'}).waitFor();
         await snap('connectors');
+        await click(main,'Back to plugins');
+        await snap('available-services');
+        await click(main,'Connect GitHub');
+        const serviceDialog=page.getByRole('dialog');
+        await serviceDialog.getByLabel('Personal access token').fill('demo');
+        await snap('github-service');
+        await click(serviceDialog,'Connect');
+        await serviceDialog.getByText(/Check your token/).waitFor();
+        await click(serviceDialog,'Cancel');
+        await click(main,'Connect Linear');
+        await click(serviceDialog,'Continue in browser');
+        await serviceDialog.getByText(/Complete sign-in/).waitFor();
+        await click(serviceDialog,'Cancel');
+        await page.waitForFunction(()=>window.didCancel);
+        await main.getByRole('searchbox').fill('deepwiki');
+        await click(main,'Connect DeepWiki');
+        await click(serviceDialog,'Connect');
+        await main.locator('.mcp-server[open]').getByText('DeepWiki',{exact:true}).first().waitFor();
+        await main.getByRole('switch',{name:'Allow tool read_wiki_structure'}).waitFor();
+        await click(main,'Disconnect…');
+        await click(serviceDialog,'Disconnect');
+        await main.getByRole('button',{name:'Connect DeepWiki'}).waitFor();
+        await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+        await snap('available-services-dark');
+        await page.evaluate(()=>document.documentElement.dataset.theme='light');
         for (const item of ['Install plugin or skill…','Import MCP configuration…']) {
           await click(main,'Add local plugin or skill');
           await page.getByRole('menuitem',{name:item}).click();
           await main.locator('.package-review').getByText(/Installed · Disabled/).waitFor();
           await main.locator('.plugin-components').getByText(/https:\/\/example.test/).first().waitFor();
-          assert.ok(await main.locator('svg[data-brand=github]').count()>0);
+          assert.ok(await main.locator('[data-brand=github]').count()>0);
           await snap('package-review');
           await page.evaluate(()=>document.documentElement.dataset.theme='dark');
           await snap('package-review-dark');
@@ -894,7 +972,7 @@ try {
         const menu = main.getByRole('group',{name:'Plugin type'});
         const skillsTab = await menu.getByRole('button',{name:'Skills'}).boundingBox();
         const connectorTab = await menu.getByRole('button',{name:'Connectors'}).boundingBox();
-        assert.equal(skillsTab.x, connectorTab.x);
+        assert.equal(skillsTab.y, connectorTab.y);
         await click(main,'Plugin options');
         await page.getByRole('menuitem',{name:'Refresh plugins'}).press('Escape');
         await page.setViewportSize({width:980,height:700});
@@ -1439,7 +1517,7 @@ try {
         }
         await dialog.getByRole('button',{name:'Plugins',exact:true}).click();
         await dialog.getByText('Docs fixture',{exact:true}).waitFor();
-        await dialog.getByRole('button',{name:'Open Plugins'}).click();
+        await dialog.getByRole('button',{name:'Find and add more plugins'}).click();
         await page.getByRole('heading',{name:'Your plugins'}).waitFor();
         console.log(engine+': Appearance, Privacy and Plugins passed');
         continue;
@@ -3102,10 +3180,8 @@ try {
 
       await nav.getByRole('button',{name:'Plugins',exact:true}).click();
       await main.getByRole('heading',{name:'Your plugins'}).waitFor();
-      await main.getByRole('button',{name:'Show all',exact:true}).click();
       await main.getByRole('button',{name:'Actions for plugin Docs fixture'}).waitFor();
-      await main.getByRole('button',{name:'Show fewer'}).click();
-      await main.getByRole('button',{name:/Docs Manage tools/}).click();
+      await main.locator('.installed-list .plugin-summary').first().click();
       await main.locator('details.mcp-server[open]').getByText('Docs',{exact:true}).first().waitFor();
       await main.getByRole('group',{name:'Plugin type'}).getByRole('button',{name:'All',exact:true}).click();
       await main.getByRole('searchbox',{name:'Search plugins and skills'}).fill('missing-plugin');
