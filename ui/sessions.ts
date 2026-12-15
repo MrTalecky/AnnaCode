@@ -130,6 +130,7 @@ export type Chat = {
   queuePaused?: boolean;
   preset: Preset;
   connection: Connection;
+  agentRoutes?: import('./desktop').AgentRoutes;
   recentModels?: ModelSelection[];
   artifactPreview?: Artifact;
   entries: Entry[];

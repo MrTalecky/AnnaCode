@@ -230,7 +230,13 @@ pub struct RuntimeUsage {
     pub rate_limits: Option<(u64, RateLimits)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentRole { Explorer, Editor, Local, Verifier }
+
 pub trait Provider: Send + Sync {
+    fn agent_provider(&self, _role: AgentRole) -> Option<&Self> { None }
+
     fn model_policy(&self) -> ModelPolicy { ModelPolicy::default() }
     fn model_id(&self) -> &str { "" }
     fn context_window(&self) -> Option<u32> { None }
@@ -8911,6 +8917,48 @@ exit 7
         );
         assert!(events.iter().any(|event| matches!(event,
             Event::SubagentActivity { id, event: SubagentEvent::ToolFinished { result, .. } } if id == "explorer-1" && result == "old")));
+    }
+
+    #[tokio::test]
+    async fn routed_explorer_uses_its_own_model_and_shares_the_parent_budget() {
+        struct Routed(Option<Box<Routed>>);
+        impl Provider for Routed {
+            fn agent_provider(&self, role: AgentRole) -> Option<&Self> {
+                if role == AgentRole::Explorer { self.0.as_deref() } else { None }
+            }
+            fn model_id(&self) -> &str {
+                if self.0.is_some() { "primary" } else { "reader" }
+            }
+            fn context_window(&self) -> Option<u32> { Some(131072) }
+            async fn complete(&self, history: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send)
+                -> Result<Reply, String>
+            {
+                match history.last() {
+                    Some(Message::User(task)) if task == "Read the marker" => {
+                        assert_eq!(self.model_id(), "reader");
+                        Ok(Reply { text: "Marker found".into(), ..Default::default() })
+                    }
+                    _ => panic!("unexpected request"),
+                }
+            }
+        }
+        let provider = Routed(Some(Box::new(Routed(None))));
+        let host = ExplorerHost::default();
+        let limit = request_budget::take_from_prompt(&mut "/budget 1\nExplore".to_owned()).unwrap();
+        let budget = request_budget::BudgetedProvider::new(&provider, &host, limit, Some(64000), None).unwrap();
+        assert_eq!(budget.agent_provider(AgentRole::Explorer).unwrap().context_window(), Some(131072));
+        assert!(budget.agent_provider(AgentRole::Editor).is_none());
+        let folder = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(folder.path()).unwrap();
+        let cancel = CancellationToken::new();
+        let mut count = 0;
+        subagent::run_batch(&budget, Some(&workspace), None, &host, &cancel,
+            vec![delegate_call("read", "Read the marker")], &mut count, None, || true, |_| Ok(())).await.unwrap();
+        assert_eq!(budget.remaining(), Some(0));
+        assert!(host.events.lock().unwrap().iter().any(|e| matches!(e,
+            Event::SubagentActivity { event: SubagentEvent::ModelRequested { model, .. }, .. }
+                if model == "reader")));
+        assert!(budget.complete(&[], &[], |_| {}).await.is_err());
     }
 
     #[derive(Default)]

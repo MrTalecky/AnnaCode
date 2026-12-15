@@ -30,6 +30,7 @@ pub enum SubagentEvent {
         text: String,
     },
     ModelRequested {
+        model: String,
         round: usize,
     },
     ToolStarted {
@@ -402,6 +403,8 @@ async fn run_agent(
     review: Option<(&ReviewStore, &String)>,
     patch: &mut Option<String>,
 ) -> Result<String, String> {
+    let role = if job.review_id.is_some() { crate::AgentRole::Editor } else { crate::AgentRole::Explorer };
+    let provider = provider.agent_provider(role).unwrap_or(provider);
     let cancel = &job.token;
     let Job {
         token: _,
@@ -556,6 +559,7 @@ pub(crate) async fn run_local(
     if cancel.is_cancelled() {
         return Err("Turn canceled.".into());
     }
+    let provider = provider.agent_provider(crate::AgentRole::Local).unwrap_or(provider);
     let id = "local-agent";
     let cancel = &cancel.child_token();
     host.register_subagent(id, cancel.clone());
@@ -642,7 +646,7 @@ pub(crate) async fn run_context(
                 text.push_str("\nReturn to the delegated task. Reuse earlier observations, check only missing evidence or report a concrete blocker.");
             }
         }
-        emit(SubagentEvent::ModelRequested { round });
+        emit(SubagentEvent::ModelRequested { round, model: provider.model_id().to_owned() });
         let reply = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err("Turn canceled.".into()),

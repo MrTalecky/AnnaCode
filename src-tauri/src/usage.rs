@@ -1,5 +1,5 @@
 use std::{
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -162,9 +162,11 @@ fn now() -> u64 {
 
 pub(crate) struct Recorder<'a, P> {
     provider: &'a P,
-    turn: Option<Mutex<TurnUsage>>,
+    routes: Vec<(harness_core::AgentRole, Self)>,
+    window: Option<u32>,
+    turn: Option<Arc<Mutex<TurnUsage>>>,
     snapshot: Option<std::path::PathBuf>,
-    checkpoint: Mutex<Instant>,
+    checkpoint: Arc<Mutex<Instant>>,
 }
 
 impl<'a, P: Provider> Recorder<'a, P> {
@@ -187,7 +189,18 @@ impl<'a, P: Provider> Recorder<'a, P> {
                 super::background::save(path, turn)?;
             }
         }
-        Ok(Self { provider, turn: turn.map(Mutex::new), snapshot, checkpoint: Mutex::new(Instant::now()) })
+        Ok(Self { provider, turn: turn.map(|t| Arc::new(Mutex::new(t))), snapshot,
+            routes: Vec::new(), window: None, checkpoint: Arc::new(Mutex::new(Instant::now())) })
+    }
+
+    pub(crate) fn with_agents(mut self, agents: &'a [(harness_core::AgentRole, P, u32)]) -> Self {
+        for (role, provider, window) in agents {
+            self.routes.push((*role, Self {
+                provider, routes: Vec::new(), window: Some(*window),
+                turn: self.turn.clone(), snapshot: self.snapshot.clone(), checkpoint: self.checkpoint.clone(),
+            }));
+        }
+        self
     }
 
     pub(crate) fn finish(self) -> Option<TurnUsage> {
@@ -197,9 +210,32 @@ impl<'a, P: Provider> Recorder<'a, P> {
         {
             turn.lock().expect("usage state").active_time_incomplete = true;
         }
+        drop(self.routes);
         self.turn
+            .and_then(Arc::into_inner)
             .map(|turn| turn.into_inner().expect("usage state"))
             .filter(|turn| turn.attempts > 0)
+    }
+
+    fn begin_request(&self) -> Result<(), String> {
+        self.update(|turn| {
+            turn.attempts += 1;
+            if self.window.is_some() && turn.model.provider != "Multiple models" {
+                turn.model.name.push_str(" + agents");
+                turn.model.key.push_str("-agents");
+                turn.model.provider = "Multiple models".into();
+            }
+        })
+    }
+
+    fn record_reply(&self, reply: &Reply) -> Result<(), String> {
+        self.update(|turn| {
+            let limits = turn.rate_limits.take();
+            turn.complete(&reply.usage);
+            if self.window.is_some() || reply.usage.rate_limits.is_none() {
+                turn.rate_limits = limits;
+            }
+        })
     }
 
     fn update(&self, record: impl FnOnce(&mut TurnUsage)) -> Result<(), String> {
@@ -220,6 +256,10 @@ impl<'a, P: Provider> Recorder<'a, P> {
 }
 
 impl<P: Provider> Provider for Recorder<'_, P> {
+    fn agent_provider(&self, role: harness_core::AgentRole) -> Option<&Self> {
+        self.routes.iter().find(|(key, _)| *key == role).map(|(_, child)| child)
+    }
+    fn context_window(&self) -> Option<u32> { self.window.or_else(|| self.provider.context_window()) }
     fn model_policy(&self) -> harness_core::ModelPolicy { self.provider.model_policy() }
     fn model_id(&self) -> &str { self.provider.model_id() }
 
@@ -266,10 +306,10 @@ impl<P: Provider> Provider for Recorder<'_, P> {
         tools: &[ToolSpec],
         on_text: impl FnMut(&str) + Send,
     ) -> Result<Reply, String> {
-        self.update(|turn| turn.attempts += 1)?;
+        self.begin_request()?;
         let result = self.provider.complete(history, tools, on_text).await;
         if let Ok(reply) = &result {
-            self.update(|turn| turn.complete(&reply.usage))?;
+            self.record_reply(reply)?;
         }
         result
     }
@@ -280,13 +320,13 @@ impl<P: Provider> Provider for Recorder<'_, P> {
         tools: &[ToolSpec],
         on_delta: impl FnMut(ProviderDelta<'_>) + Send,
     ) -> Result<Reply, String> {
-        self.update(|turn| turn.attempts += 1)?;
+        self.begin_request()?;
         let result = self
             .provider
             .complete_streaming(history, tools, on_delta)
             .await;
         if let Ok(reply) = &result {
-            self.update(|turn| turn.complete(&reply.usage))?;
+            self.record_reply(reply)?;
         }
         result
     }
@@ -325,6 +365,36 @@ pub(crate) fn list_usage(state: State<'_, AppState>) -> UsageSnapshot {
 mod tests {
     use super::*;
     use crate::Session;
+
+    #[tokio::test]
+    async fn routing_shares_usage_but_keeps_children_isolated() {
+        use harness_core::AgentRole::*;
+        struct Fixture(&'static str);
+        impl Provider for Fixture {
+            fn model_id(&self) -> &str { self.0 }
+            async fn complete(&self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send)
+                -> Result<Reply, String>
+            {
+                Ok(Reply { text: self.0.into(), ..Default::default() })
+            }
+        }
+        let connection: Connection = serde_json::from_value(serde_json::json!({
+            "baseUrl":"http://localhost:9999", "model":"parent"
+        })).unwrap();
+        let routes = [(Local, Fixture("local"), 8192), (Editor, Fixture("editor"), 16384),
+            (Verifier, Fixture("check"), 32000), (Explorer, Fixture("read"), 131072)];
+        let parent = Recorder::new(&Fixture("parent"), Some(&connection), None).unwrap().with_agents(&routes);
+        for (role, fixture, limit) in &routes {
+            let child = parent.agent_provider(*role).unwrap();
+            assert_eq!(child.context_window(), Some(*limit));
+            assert!(child.agent_provider(*role).is_none());
+            assert_eq!(child.complete(&[], &[], |_| {}).await.unwrap().text, fixture.0);
+        }
+        assert_eq!(parent.complete(&[], &[], |_| {}).await.unwrap().text, "parent");
+        let usage = parent.finish().unwrap();
+        assert_eq!((usage.attempts, usage.completed), (5, 5));
+        assert_eq!(usage.model.provider, "Multiple models");
+    }
 
     #[test]
     fn cost_and_rate_limits_survive_usage_serialization() {

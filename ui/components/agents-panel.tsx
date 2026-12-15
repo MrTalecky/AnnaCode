@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronRight, Square, X } from 'lucide-react';
+import { Settings2, Check, ChevronRight, Square, X } from 'lucide-react';
 import { Button } from './arc/button/button';
 import { Subagent } from './thought-line';
 import { toolLabel, type SubagentActivity } from '../activity-trace';
@@ -133,8 +133,8 @@ function AgentRow({ row, session, turn, onReview }: {
   </li>;
 }
 
-export function AgentsPanel({ title, rows, session, turn, onClose, onReview }: {
-  title: string; rows: Row[]; session: string; turn?: string; onClose: () => void; onReview: (id: string) => void;
+export function AgentsPanel({ onRouting, title, rows, session, turn, onClose, onReview }: {
+  onRouting: (trigger: HTMLElement) => void; title: string; rows: Row[]; session: string; turn?: string; onClose: () => void; onReview: (id: string) => void;
 }) {
   const running = rows.filter(row => row.active);
   const history = rows.filter(row => !row.active);
@@ -166,6 +166,7 @@ export function AgentsPanel({ title, rows, session, turn, onClose, onReview }: {
   return <aside className="changes-panel agents-panel" aria-label="Agents">
     <header className="changes-heading"><h2>Agents</h2>
       <span role="status" aria-atomic="true">{running.length} running</span>
+      <Button variant="ghost" size="sm" aria-label="Agent routing" title="Agent routing" onClick={e => onRouting(e.currentTarget)}><Settings2 size={16}/></Button>
       <Button variant="ghost" size="sm" aria-label="Close agents" onClick={onClose}><X size={16}/></Button>
     </header>
     <div className="agent-scroll">

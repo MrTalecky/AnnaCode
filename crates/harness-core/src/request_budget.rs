@@ -72,10 +72,11 @@ pub(super) struct BudgetedProvider<'a, P, H> {
     inner: &'a P,
     host: &'a H,
     limit: Option<u64>,
-    remaining: Mutex<u64>,
+    routes: Vec<(crate::AgentRole, Self)>,
+    remaining: std::sync::Arc<Mutex<u64>>,
     checkpoint: Option<(PathBuf, Option<u64>)>,
     deadline: Option<Instant>,
-    denied: AtomicBool,
+    denied: std::sync::Arc<AtomicBool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -147,16 +148,31 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
             (None, None) => None,
             _ => return Err("The time limit differs from the saved background budget.".into()),
         };
-        Ok(Self {
+        let mut root = Self {
+            routes: Vec::new(),
             context_window,
             inner,
             host,
             limit,
-            remaining: Mutex::new(checkpoint.remaining.min(limit.unwrap_or_default())),
+            remaining: Mutex::new(checkpoint.remaining.min(limit.unwrap_or_default())).into(),
             deadline,
             checkpoint: path.map(|path| (path, checkpoint.deadline_ms)),
-            denied: AtomicBool::new(false),
-        })
+            denied: AtomicBool::new(false).into(),
+        };
+        // Children have independent contexts but consume the same turn budget.
+        use crate::AgentRole::*;
+        for role in [Explorer, Editor, Local, Verifier] {
+            if let Some(child) = inner.agent_provider(role) {
+                root.routes.push((role, Self {
+                    inner: child, host, limit, deadline, routes: Vec::new(),
+                    context_window: child.context_window(),
+                    checkpoint: root.checkpoint.clone(),
+                    remaining: root.remaining.clone(),
+                    denied: root.denied.clone(),
+                }));
+            }
+        }
+        Ok(root)
     }
 
     pub(super) fn time_remaining(&self) -> Option<Duration> {
@@ -224,6 +240,10 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
 }
 
 impl<P: Provider, H: Host> Provider for BudgetedProvider<'_, P, H> {
+    fn agent_provider(&self, role: crate::AgentRole) -> Option<&Self> {
+        self.routes.iter().find(|(key, _)| *key == role).map(|(_, child)| child)
+    }
+
     fn model_policy(&self) -> crate::ModelPolicy { self.inner.model_policy() }
     fn model_id(&self) -> &str { self.inner.model_id() }
     fn context_window(&self) -> Option<u32> { self.context_window }

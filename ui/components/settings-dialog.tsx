@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
+import { Network, Check, ChevronRight, Download, ChartNoAxesColumn, Code2, FlaskConical, Ghost, Keyboard, Monitor, Moon, Palette, Plug, Search, Settings2, Shield, Sparkles, Sun, UserRound } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { productCounts, listPlugins, type LocalPlugin, exportConversation, providerKeyStatus, type CredentialTarget, type DictationLanguage, type WebSearchMode } from '../desktop';
@@ -16,6 +16,7 @@ import { motionTokens } from './arc/lib/motion-tokens';
 import { Textarea } from './arc/textarea/textarea';
 import type { ThemePreference } from './arc/user-menu/user-menu';
 import type { ComposerPreferences } from './composer';
+import { AgentRouting } from './agent-routing';
 import { ModelFields, ProviderCredentials } from './model-dialog';
 import { OptimizationPanel } from './optimization-panel';
 import { UsageSettings } from './usage-settings';
@@ -27,6 +28,7 @@ const sections = [
   { id: 'appearance', label: 'Appearance', icon: Palette, search: 'theme scheme anna paper slate palette accent colors fonts interface response transcript width motion contrast accessibility dark light' },
   { id: 'assistant', label: 'Assistant', icon: Sparkles, search: 'instructions memory preferences personalization writing profile tone import export' },
   { id: 'models', label: 'Models & API keys', icon: Settings2, search: 'model connection provider harness guided standard slow timeout key endpoint ollama anthropic openai context code brave search web' },
+  { id: 'agents', label: 'Agents', icon: Network, search: 'subagent model routing explorer editor local verifier inherit' },
   { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn, search: 'tokens requests sessions models limits telemetry consumption billing cost' },
   { id: 'composer', label: 'Composer', icon: Code2, search: 'dictation language microphone send enter keyboard' },
   { id: 'privacy', label: 'Privacy', icon: Shield, search: 'statistics analytics incognito data history past chats reference local provider' },
@@ -238,7 +240,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
   const sectionId = useId();
   const current = sections.find(item => item.id === tab);
   const term = query.trim().toLocaleLowerCase();
-  const matches = sections.filter(item => (item.id !== 'updates' || updates.supported) && `${item.label} ${item.search}`.toLocaleLowerCase().includes(term));
+  const matches = sections.filter(item => (item.id !== 'agents' || (!incognito && chat.mode === 'code')) && (item.id !== 'updates' || updates.supported) && `${item.label} ${item.search}`.toLocaleLowerCase().includes(term));
   const selected = matches.find(item => item.id === tab) ?? matches[0];
   const scroll = useRef<HTMLDivElement>(null);
 
@@ -273,6 +275,9 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
         <ModelFields key={chat.id} chat={chat} busy={busy} onUpdate={onModel} />
         {!incognito && <WebSearchSettings selected={preferences.webSearchMode} busy={busy}
           onChange={webSearchMode => onPreferences({ webSearchMode })} />}</>;
+      break;
+    case 'agents':
+      content = <AgentRouting key={chat.id} chat={chat} busy={busy} onUpdate={onModel} />;
       break;
     case 'usage':
       content = tab && <UsageSettings chats={chats} />;

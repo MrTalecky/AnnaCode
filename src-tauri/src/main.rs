@@ -1318,7 +1318,8 @@ async fn execute_turn(
     let provider = connection.connect(&state.model_profiles)?;
     let context_window = connection.context_limit(&state.model_profiles)?;
     let identity = connection.identity();
-    let metered = usage::Recorder::new(&provider, (!private).then_some(&connection), state.recovery_directory.as_deref())?;
+    let agents = if private || connection.chat_only { Vec::new() } else { connection.connect_agents(&state.model_profiles)? };
+    let metered = usage::Recorder::new(&provider, (!private).then_some(&connection), state.recovery_directory.as_deref())?.with_agents(&agents);
     let cancel = CancellationToken::new();
     let (steering_sender, steering_receiver) = mpsc::channel(1);
     let history = (!state.worker && !private && !connection.chat_only && !history_reference_off)

@@ -325,6 +325,7 @@ try {
               for (let i=1;i<=4;i++) {
                 const id='explorer-'+i;
                 args.events.onmessage({type:'subagent_started',id,parent_call_id:id,title:'Explore '+i,task:'Read marker '+i});
+                args.events.onmessage({type:'subagent_activity',id,event:{type:'model_requested',round:1,model:args.connection.agentRoutes?.explorer?.model}});
 
                 args.events.onmessage({type:'subagent_activity',id,event:{type:'tool_started',id:'read',name:'read_file',input:'{}'}});
               }
@@ -513,6 +514,12 @@ try {
             } else window.documentText=args.text;
             return {status:'saved'};
           }
+          if(command==='provider_key_status') return !!window.routeKey;
+          if(command==='set_provider_key') { window.routeKey=args.target; return; }
+          if(command==='probe_model') {
+            window.routeProbe=args.connection;
+            return {streaming:true,tools:true,detail:'Test completed.'};
+          }
           if(command==='list_model_profiles') return ['Everyday', 'Extended', 'Local', 'Fast', 'Deep'].map(name=>({
             id:name.toLowerCase(),name,model:name.toLowerCase()+'-fixture',contextWindow:32000,
             baseUrl:'http://127.0.0.1:11478/v1',apiKeyEnv:null,input:['text'],
@@ -600,12 +607,50 @@ try {
       const alphaInput=alpha.getByRole('textbox',{name:'Task'});
       const betaInput=beta.getByRole('textbox',{name:'Task'});
 
+        await alphaInput.fill('Запусти сабагентов');
+        await alpha.getByText('Выбрать модели для сабагентов').waitFor();
+        if (process.env.AGENT_CAPTURE) await page.screenshot({path:'/tmp/routing-tip-'+engine+'.png'});
+        await alphaInput.fill('/parallel\nRead two files');
+        await alpha.locator('.agent-routing-tip button').first().click();
+        const routing = page.getByRole('dialog',{name:'Settings'});
+        await routing.getByText('Model routing').waitFor();
+        const explorer = routing.locator('.setting-row').filter({hasText:'Explorer'}).getByRole('combobox');
+        await explorer.click();
+        await page.getByRole('option',{name:'Fast',exact:true}).click();
+        await routing.getByPlaceholder('Paste an API key').fill('fixture-key');
+        await routing.getByRole('button',{name:'Save key'}).click();
+        await routing.getByPlaceholder('Saved in Keychain').waitFor();
+        await routing.getByRole('button',{name:'Test connection'}).click();
+        await routing.getByText('Tools work').waitFor();
+        assert.deepEqual(await page.evaluate(()=>window.routeKey),{kind:'custom',baseUrl:'http://127.0.0.1:11478/v1'});
+        assert.equal(await page.evaluate(()=>window.routeProbe.model),'fast-fixture');
+        if (process.env.AGENT_CAPTURE) {
+          await page.screenshot({path:'/tmp/routing-'+engine+'.png'});
+          await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+          await page.screenshot({path:'/tmp/routing-dark-'+engine+'.png'});
+          await page.evaluate(()=>document.documentElement.dataset.theme='light');
+        }
+        await page.keyboard.press('Escape');
+        await routing.waitFor({state:'hidden'});
         await alphaInput.fill('Agents fixture');
         await alpha.getByRole('button',{name:'Send',exact:true}).click();
         await actions.getByRole('button',{name:'Workspace panels'}).click();
         await page.getByRole('menuitemcheckbox',{name:'Agents',exact:true}).click();
         const panel = page.getByRole('complementary',{name:'Agents'});
         await panel.getByText('4 running').waitFor();
+        const routed = await page.evaluate(()=>window.agentRequest.connection);
+        assert.equal(routed.model,'alpha-project');
+        assert.ok(!JSON.stringify(routed).includes('fixture-key'));
+        assert.deepEqual(routed.agentRoutes,{explorer:{profileId:'fast',baseUrl:'http://127.0.0.1:11478/v1',model:'fast-fixture'}});
+        assert.equal(await alpha.locator('.agent-routing-tip').count(),0);
+        await panel.getByText('fast-fixture',{exact:false}).first().waitFor();
+        await panel.getByRole('button',{name:'Agent routing'}).click();
+        await routing.getByText(/Changes apply on the next turn/).waitFor();
+        await routing.getByRole('button',{name:'Reset all to Inherit'}).click();
+        await page.keyboard.press('Escape');
+        await routing.waitFor({state:'hidden'});
+        await alpha.getByRole('button',{name:'Dismiss routing tip'}).click();
+        assert.equal(await alpha.locator('.agent-routing-tip').count(),0);
         assert.equal(await panel.locator('.metric-missing').count(),2);
         const report = (i,cost) => page.evaluate(([i,cost])=>window.agentRequest.events.onmessage({
           type:'subagent_activity',id:'explorer-'+i,event:{type:'usage',tokens:1000,cost,context_percent:3}

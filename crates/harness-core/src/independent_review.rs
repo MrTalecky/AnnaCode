@@ -285,6 +285,7 @@ pub(crate) async fn review(
     attachments: &[Attachment],
     input: Candidate<'_>,
 ) -> Result<ReviewOutcome, String> {
+    let provider = provider.agent_provider(crate::AgentRole::Verifier).unwrap_or(provider);
     let russian = task
         .chars()
         .any(|character| matches!(character, 'А'..='я' | 'ё' | 'Ё'));

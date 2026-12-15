@@ -279,7 +279,7 @@ export function addSubagentEvent(agent: SubagentActivity, event: SubagentEvent, 
       return { ...agent, tokens: sum(agent.tokens, event.tokens), cost: sum(agent.cost, event.cost), contextPercent: event.context_percent };
     }
     case 'model_requested':
-      return { ...agent, steps: [...agent.steps, { id, kind: 'model', at, round: event.round }] };
+      return { ...agent, model: event.model || agent.model, steps: [...agent.steps, { id, kind: 'model', at, round: event.round }] };
     case 'reasoning':
       return { ...agent, steps: recordReasoning(agent.steps, id, event.text, at) };
     case 'tool_started':

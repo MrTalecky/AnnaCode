@@ -333,6 +333,23 @@ local-example:
 ";
 
     #[test]
+    fn routing_rejects_a_changed_endpoint_before_resolving_credentials() {
+        let profiles = ModelProfiles::parse(YAML).unwrap();
+        let connection: crate::providers::Connection = serde_json::from_value(json!({
+            "baseUrl": "https://main.example.test", "model": "primary",
+            "agentRoutes": {"explorer": {
+                "profileId": "local-example/fixture_model",
+                "baseUrl": "https://old.example.test/api", "model": "fixture_model"
+            }}
+        })).unwrap();
+        let error = connection.connect_agents(&profiles).err().unwrap();
+        assert!(error.contains("Explorer"));
+        let mut value = serde_json::to_value(connection).unwrap();
+        value["agentRoutes"]["invented"] = value["agentRoutes"]["explorer"].clone();
+        assert!(serde_json::from_value::<crate::providers::Connection>(value).is_err());
+    }
+
+    #[test]
     fn accepts_the_omp_key_field_as_an_environment_reference() {
         let config = YAML.replace("apiKeyEnv:", "apiKey:");
         let profiles = ModelProfiles::parse(&config).unwrap();

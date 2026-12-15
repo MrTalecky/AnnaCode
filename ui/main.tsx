@@ -1572,6 +1572,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const previousMessage = chat.entries.find(entry => entry.kind === 'user');
     const first = !incognito && !chat.renamed && !previousMessage;
     const connection = modelConnection(chat);
+    if (!incognito && !connection.chatOnly && chat.mode === 'code') connection.agentRoutes = chat.agentRoutes;
     activeTurns.current.set(chatId, input.id);
     if (!incognito && chat.mode === 'code' && chat.useWorktree && !chat.worktree) {
       setMenuError('');
@@ -2678,6 +2679,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       {(workspacePanelOpen || (splitChat && parkedDock)) && <div className="changes-panel workspace-dock" hidden={!workspacePanelOpen} data-owner={chat.id}>
       {contextOpen && <SessionContext chat={chat} live={state} onClose={() => animatePanels(() => setContextVisible(false))}/>}
       {agentsOpen && <AgentsPanel title={chat.title} key={chat.id} session={chat.id} rows={agentRows}
+        onRouting={trigger => openSettings('agents', trigger, chat.id)}
         turn={activeTurns.current.get(chat.id)} onClose={toggleAgents} onReview={openChanges}/>}
       {(!combinedDock || dockAway) && dockPreview}
       {!hasProjectDock && sidePane}

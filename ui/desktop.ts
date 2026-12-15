@@ -95,7 +95,7 @@ export type SourceRoute = {
 
 export type SubagentEvent =
   | { type: 'usage'; tokens: number | null; cost: number | null; context_percent: number | null }
-  | { type: 'model_requested'; round: number }
+  | { type: 'model_requested'; round: number; model?: string }
   | { type: 'reasoning'; text: string }
   | { type: 'tool_started'; id: string; name: string; input: string }
   | { type: 'tool_finished'; id: string; result: string; status?: ToolStatus };
@@ -226,7 +226,9 @@ export type ModelPolicy = {
   summarySecs: number;
 };
 export type Connection = { policy?: ModelPolicy; baseUrl: string; model: string; chatOnly?: boolean; contextWindow?: ContextWindow; profileId?: string; profileName?: string; reasoningEffort?: string };
-export type ProviderConnection = Omit<Connection, 'contextWindow' | 'profileName'> & { provider: CloudProvider | null; contextTokens?: number; catalog: 'ollama' | 'lmstudio' | 'custom' | null };
+export type AgentRoutes = Partial<Record<'explorer' | 'editor' | 'local' | 'verifier',
+  { profileId: string; baseUrl: string; model: string }>>;
+export type ProviderConnection = Omit<Connection, 'contextWindow' | 'profileName'> & { agentRoutes?: AgentRoutes; provider: CloudProvider | null; contextTokens?: number; catalog: 'ollama' | 'lmstudio' | 'custom' | null };
 export type ModelProbe = { streaming: boolean; tools: boolean; detail: string; context_tokens: number | null };
 export type DecisionAnswer = number | 'skip' | { text: string };
 export type AgentDecision = {

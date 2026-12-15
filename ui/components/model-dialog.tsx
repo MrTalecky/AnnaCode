@@ -71,8 +71,8 @@ export function ProviderCredentials({ target, label = 'API key', disabled, onCha
   </section>;
 }
 
-function ConnectionTest({ connection, disabled, applied, onApply }: {
-  connection: ProviderConnection; disabled: boolean; applied?: number; onApply: (tokens: number) => void;
+export function ConnectionTest({ connection, disabled, applied, onApply }: {
+  connection: ProviderConnection; disabled: boolean; applied?: number; onApply?: (tokens: number) => void;
 }) {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<ModelProbe>();
@@ -103,7 +103,7 @@ function ConnectionTest({ connection, disabled, applied, onApply }: {
         <Badge size="sm" tone={result.tools ? 'success' : 'neutral'}>{result.tools ? 'Tools work' : 'Tools unconfirmed'}</Badge>
       </div>
       <span className="subtle">{result.detail}</span>
-      {result.context_tokens && <div className="provider-actions">
+      {onApply && result.context_tokens && <div className="provider-actions">
         <span className="subtle">Reported context {result.context_tokens.toLocaleString()} tokens</span>
         <Button type="button" size="sm" variant="ghost" disabled={disabled || result.context_tokens === applied}
           onClick={() => { if (result.context_tokens) onApply(result.context_tokens); }}>Apply limit</Button>

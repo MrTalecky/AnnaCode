@@ -141,7 +141,7 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
   onProject?: (action: 'choose-project' | 'create-project') => void; onComposerSettings: () => void;
   sources: Pick<WorkspacePreferences, 'useMemory' | 'referenceHistory' | 'webSearchMode'>;
   onSourcePreferences: (updates: Partial<WorkspacePreferences>) => void;
-  onSourceSettings: (tab: 'assistant' | 'models', trigger?: HTMLElement) => void;
+  onSourceSettings: (tab: 'assistant' | 'models' | 'agents', trigger?: HTMLElement) => void;
   onManagePlugins: () => void;
   team: ReturnType<typeof sessionAgents>;
   onOpenAgents: () => void;
@@ -488,6 +488,11 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
             {designStart ? <><SendHorizontal size={14} />Send</> : chat.design && !live.running ? <CornerDownLeft size={17}/> : <SendGlyph busy={live.running} />}
           </Button>;
   const code = chat.mode === 'code';
+  const [routingHidden, hideRouting] = useState(() => localStorage.getItem('anna.hideRoutingTip') === '1');
+  const routingRu = /[а-яё]/iu.test(chat.prompt) || russianBudget;
+  const showRouting = code && !incognito && !question && !chat.connection.chatOnly && !routingHidden
+    && !Object.keys(chat.agentRoutes ?? {}).length
+    && (team.length > 0 || /(?:^|\s)(?:\/parallel(?=\s|$)|sub[ -]?agents?\b|(?:саб|суб)[ -]?агент[а-я]*)/iu.test(chat.prompt));
   const usage = latestTrace?.contextUsage;
   const percent = usage?.limit ? Math.min(100, 100 * usage.estimated / usage.limit) : 0;
   const contextLabel = usage
@@ -733,6 +738,13 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
         ? 'Продолжи актуальное поручение с первого незавершённого шага.'
         : 'Continue the current task from its first unfinished step.', budget))}
       onDetails={() => openBudgetDetails(latestTrace.id)} />}
+    {showRouting && <div className="agent-routing-tip">
+      <Button type="button" size="sm" variant="ghost" onClick={event => onSourceSettings('agents', event.currentTarget)}>
+        {routingRu ? 'Выбрать модели для сабагентов' : 'Choose models for subagents'}
+      </Button>
+      <Button type="button" size="sm" variant="ghost" aria-label={routingRu ? 'Скрыть подсказку' : 'Dismiss routing tip'}
+        onClick={() => { hideRouting(true); localStorage.setItem('anna.hideRoutingTip', '1'); }}><X size={14} aria-hidden="true" /></Button>
+    </div>}
     {live.running && <AgentProgress russian={russianBudget} rows={team} title={chat.title} onOpen={onOpenAgents}
       fallback={<ComposerActivity entries={chat.entries} live={live} transcript={transcript} />} />}
     <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}

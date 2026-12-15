@@ -87,6 +87,14 @@ pub(crate) fn optimization_key() -> Result<String, String> {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AgentRoute {
+    profile_id: String,
+    base_url: String,
+    model: String,
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Connection {
     #[serde(default)]
@@ -100,6 +108,8 @@ pub(crate) struct Connection {
     pub context_tokens: Option<u32>,
     pub profile_id: Option<String>,
     pub reasoning_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub agent_routes: std::collections::BTreeMap<harness_core::AgentRole, AgentRoute>,
 }
 
 impl Connection {
@@ -130,6 +140,23 @@ impl Connection {
             ModelProvider::OpenAi(p) => p.with_policy(self.policy).map(ModelProvider::OpenAi),
             ModelProvider::Anthropic(p) => p.with_policy(self.policy).map(ModelProvider::Anthropic),
         }
+    }
+
+    pub(crate) fn connect_agents(&self, profiles: &ModelProfiles)
+        -> Result<Vec<(harness_core::AgentRole, ModelProvider, u32)>, String>
+    {
+        self.agent_routes.iter().map(|(&role, route)| {
+            // Pin the selected destination, even if the YAML is later edited.
+            let profile = profiles.select(&route.profile_id, &route.base_url, &route.model)
+                .map_err(|_| format!("Check the {role:?} profile in Settings → Agents or choose Inherit."))?;
+            let child = Connection {
+                base_url: route.base_url.clone(), model: route.model.clone(),
+                profile_id: Some(route.profile_id.clone()), reasoning_effort: None,
+                provider: None, catalog: None, policy: Default::default(),
+                context_tokens: None, chat_only: false, agent_routes: Default::default(),
+            };
+            Ok((role, child.connect(profiles)?, profile.context_window()))
+        }).collect()
     }
 
     fn connect_base(&self, profiles: &ModelProfiles) -> Result<ModelProvider, String> {
