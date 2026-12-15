@@ -10,7 +10,7 @@ const groups = [
 const count = scenarios.length;
 const indexOf = id => scenarios.findIndex(item => item.id === id);
 const schemes = ['Anna', 'Paper', 'Slate'];
-const image = (view, dark, scheme) => (view.id === 'agents' ? '/images/v0116/' : '/images/v0110/') + scheme.toLowerCase() + '-' + view.id + (dark ? '-dark' : '-light');
+const image = (view, dark, scheme) => (['plugins','skill','mcp'].includes(view.id) ? '/images/extensions/' : view.id === 'agents' ? '/images/v0116/' : '/images/v0110/') + scheme.toLowerCase() + '-' + view.id + (dark ? '-dark' : '-light');
 const number = n => String(n).padStart(2, '0');
 
 // Keep the previous frame visible while the next screenshot loads.
@@ -250,7 +250,7 @@ export function Workspace({ current, choose, mode, openViewer, closeViewer, dark
       <a href={image(view, dark, scheme) + '-retina.png'}>Full size <ArrowUpRight size={14}/></a>
     </div>
     <a className="all-shots" href={repository + '/releases/download/v' + galleryVersion + '/AnnaCode-' + galleryVersion + '-screenshots.zip'}>
-      <ArrowDownToLine size={15}/> All {count * 2 * schemes.length} screenshots <span>PNG · 2880 × 1800</span>
+      <ArrowDownToLine size={15}/> Screenshot archive · v{galleryVersion} <span>PNG · 2880 × 1800</span>
     </a>
     {mode && <Viewer current={current} scheme={scheme} switcher={switcher} choose={choose} dark={dark} theme={theme} close={closeViewer} autoplay={mode === 'tour'}/>}
   </section>;
