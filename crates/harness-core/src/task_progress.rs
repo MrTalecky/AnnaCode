@@ -32,14 +32,14 @@ enum Status {
 pub(crate) fn spec() -> ToolSpec {
     ToolSpec {
         name: TOOL,
-        description: "Save the current goal and ordered progress for a long Code task. Update on meaningful milestones or changes in approach. This records your notes; it does not verify completion. Omit for short tasks.",
+        description: "Save the current goal and ordered progress for a long Code task. Update on meaningful milestones or changes in approach. These notes cannot verify completion. Keep evidence to one short line per step (180 characters maximum). Omit for short tasks.",
         schema: json!({"type":"object","properties":{
             "goal":{"type":"string","maxLength":240},
             "steps":{"type":"array","minItems":1,"maxItems":8,"items":{
                 "type":"object","properties":{
                     "title":{"type":"string","maxLength":120},
                     "status":{"type":"string","enum":["pending","in_progress","reported_done","blocked"]},
-                    "evidence":{"type":"string","maxLength":180,"description":"What you observed, the tool outcome or the specific blocker. Required for reported_done and blocked."}
+                    "evidence":{"type":"string","maxLength":180,"description":"Required for reported_done and blocked. One line, at most 180 characters. Give only the observed result or blocker. Omit command transcripts and repeated task details."}
                 },"required":["title","status"],"additionalProperties":false
             }}
         },"required":["goal","steps"],"additionalProperties":false}),

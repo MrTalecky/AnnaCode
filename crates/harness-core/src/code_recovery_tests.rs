@@ -261,7 +261,7 @@ async fn luna_small_long_resume_after_tool_timeout() {
 
 async fn long_go_resume(inject: bool, auto: bool, window: u32) {
     use std::sync::atomic::{AtomicBool, Ordering};
-    struct InterruptOnce(OpenAiProvider, AtomicBool);
+    struct InterruptOnce(OpenAiProvider, AtomicBool, AtomicBool);
     impl Provider for InterruptOnce {
         fn model_id(&self) -> &str { self.0.model_id() }
         async fn complete(&self, messages: &[Message], tools: &[ToolSpec], delta: impl FnMut(&str) + Send) -> Result<Reply,String> {
@@ -269,7 +269,22 @@ async fn long_go_resume(inject: bool, auto: bool, window: u32) {
                 && self.1.swap(false,Ordering::SeqCst) {
                 return Err("The model response timed out.".into());
             }
-            self.0.complete(messages, tools, delta).await
+            let mut reply = self.0.complete(messages, tools, delta).await?;
+            // Inject the noncanonical JSON observed on another provider, once.
+            if self.2.load(Ordering::SeqCst) {
+                for call in &mut reply.calls {
+                    if call.name != "run_check" { continue; }
+                    let mut args = serde_json::from_str::<Value>(&call.arguments).unwrap();
+                    if let Some(original) = args.as_object_mut().unwrap().remove("args") {
+                        args["arguments"] = Value::String(original.to_string());
+                        args["cwd"] = json!(".");
+                        call.arguments = args.to_string();
+                        self.2.store(false,Ordering::SeqCst);
+                        break;
+                    }
+                }
+            }
+            Ok(reply)
         }
     }
     struct Fixture(Mutex<Vec<Event>>);
@@ -322,12 +337,13 @@ func TestService(t *testing.T) {
     }
     let key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap();
     let luna = OpenAiProvider::new("https://openrouter.ai/api/v1","openai/gpt-6-luna").unwrap().with_api_key(&key).unwrap();
-    let luna = InterruptOnce(luna, AtomicBool::new(inject));
+    let luna = InterruptOnce(luna, AtomicBool::new(inject), AtomicBool::new(auto));
     let host = Fixture(Mutex::default());
     let turn = tokio::time::timeout(std::time::Duration::from_secs(120),
         run_session(&luna, Some(&workspace), &history, input("/budget 20\n/resume"), &host, CancellationToken::new(),
             Extensions {resume_code_journal:true,auto_code_context:auto,context_window:Some(window), ..options(dir.path())})).await.unwrap().unwrap();
     if auto {
+        assert!(!luna.2.load(Ordering::SeqCst));
         assert!(host.0.lock().unwrap().iter().any(|e| matches!(e, Event::Progress{text} if text.contains("fresh context"))));
     } else {
         assert!(host.0.lock().unwrap().iter().any(|e| matches!(e, Event::ContextCompacted {..})));
@@ -2077,4 +2093,103 @@ async fn passing_unrelated_test_cannot_complete_requested_check() {
         assert_eq!(turn.paused, target != "requested", "{:?}", turn.messages.last());
         assert_eq!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text=="Verified."), target=="requested");
     }
+}
+
+async fn resume_paths(live: bool) {
+    struct Offline;
+    impl Provider for Offline {
+        async fn complete(&self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply,String> {
+            Err("Could not connect to the model provider.".into())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join("artifacts/lab")).unwrap();
+    std::fs::create_dir_all(project.join("bin")).unwrap();
+    std::fs::write(project.join("artifacts/lab/demo-worker"), "Wren-751").unwrap();
+    std::fs::write(project.join("bin/service"), "Lime-934").unwrap();
+    let w = Workspace::open(&project).unwrap();
+    let file = dir.path().join("journal.json");
+    let prompt = "Report both marker strings from the worker path in the saved script observations and the successful service build target. Both are plain text. /repo and /src map to this workspace root. Use read_file on the two relative paths. No scans, commands or edits.";
+    let mut j = code_journal::Journal::open(file.clone(),w.path(),"fixture".into(),"original",prompt,false).unwrap();
+    let mut seed = |name:&str, args: Value, result:&str| {
+        j.findings_mut().observe(&ToolCall{id:"seed".into(),name:name.into(),arguments:args.to_string()},ToolStatus::Succeeded,result);
+    };
+    seed("read_file",json!({"path":"tools/check.sh"}),"WORKER='/repo/artifacts/lab/demo-worker'");
+    seed("run_check",json!({"executable":"docker","args":["exec","lab","go","build","-o","/src/bin/service"]}),"exit status: 0\n");
+    for n in 0..5 {
+        seed("run_check",json!({"executable":"find","args":[".","-name",format!("other-{n}")]}),"exit status: 0\n");
+    }
+    let plan = task_progress::record(&json!({"goal":"Collect markers","steps":[{"title":"Read both marker strings","status":"in_progress"}]}).to_string()).unwrap();
+    j.save(Some(&plan),&workspace::CheckResults::default()).unwrap();
+    drop(j);
+    let host = ReviewTrace::default();
+    let opts = || Extensions {resume_code_journal:true, auto_code_context:true, context_window:Some(32000), ..options(dir.path())};
+    let pause = run_session(&Offline,Some(&w),&[],input("/resume"),&host,CancellationToken::new(),opts()).await.unwrap();
+    assert!(pause.paused);
+    let saved = code_journal::Journal::open(file,w.path(),"fixture".into(),"next","/resume",true).unwrap();
+    let notes = saved.findings().guidance().unwrap();
+    for required in ["connect_failed","/repo/artifacts/lab/demo-worker","/src/bin/service","Stop scanning"] {
+        assert!(notes.contains(required),"{notes}");
+    }
+    assert!(saved.progress().unwrap().contains("Read both marker strings"));
+    if !live { return; }
+    let key = std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").unwrap();
+    let luna = OpenAiProvider::new("https://openrouter.ai/api/v1","openai/gpt-6-luna").unwrap().with_api_key(&key).unwrap();
+    let turn = tokio::time::timeout(std::time::Duration::from_secs(180),
+        run_session(&luna,Some(&w),&[],input("/budget 14\n/resume"),&host,CancellationToken::new(),opts())).await.unwrap().unwrap();
+    if let Some(Message::Assistant(r)) = turn.messages.last() { eprintln!("resume paused={} answer={}",turn.paused,r.text); }
+    let events = host.0.lock().unwrap();
+    for event in events.iter() {
+        if let Event::ToolFinished{name,status,..}=event { eprintln!("{name} {status:?}"); }
+    }
+    assert!(!events.iter().any(|e| matches!(e, Event::ToolStarted{name,..} if matches!(name.as_str(),"run_check"|"list_files"|"search_files"))));
+    assert_eq!(events.iter().filter(|e| matches!(e,Event::ToolFinished{name,status:ToolStatus::Succeeded,..} if name=="read_file")).count(),2);
+    assert!(!turn.paused);
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text.contains("Wren-751") && r.text.contains("Lime-934")));
+}
+
+#[tokio::test]
+async fn offline_resume_preserves_findings_and_step() { resume_paths(false).await; }
+
+#[tokio::test]
+#[ignore = "Live Luna, synthetic paths and injected disconnect"]
+async fn luna_restores_paths_after_disconnect() { resume_paths(true).await; }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn varied_empty_searches_pause_the_open_step_before_another_command() {
+    struct SearchOnly(Mutex<usize>);
+    impl Host for SearchOnly {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool {
+            assert!(p.details.contains("/find\nArguments: [\".\",\"-name\",\"missing-"));
+            *self.0.lock().unwrap() += 1;
+            true
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let w = Workspace::open(&app).unwrap();
+    let host = SearchOnly(Mutex::default());
+    let load = Reply {
+        calls: vec![ToolCall {id:"load".into(),name:"load_tools".into(),
+            arguments:json!({"names":["record_task_progress","run_check"]}).to_string()}],
+        ..Reply::default()
+    };
+    let replies = [load,checkpoint("in_progress")].into_iter().chain((0..13).map(|n| Reply {
+        calls: vec![ToolCall {
+            id: format!("search-{n}"),
+            name: "run_check".into(),
+            arguments: json!({"executable":"find","arguments":[".","-name",format!("missing-{n}")],"cwd":"."}).to_string(),
+        }],
+        ..Default::default()
+    }));
+    let provider = ScriptedProvider::new(replies);
+    let turn = run_session(&provider,Some(&w),&[],input("Locate the marker using find. Do not edit files."),&host,
+        CancellationToken::new(),options(root.path())).await.unwrap();
+    assert!(turn.paused);
+    assert_eq!(*host.0.lock().unwrap(),12);
+    assert!(matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("Read marker.txt") && r.text.contains("Search has not advanced")));
 }

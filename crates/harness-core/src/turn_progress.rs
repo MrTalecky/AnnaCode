@@ -180,6 +180,11 @@ pub fn normalize(call: &mut ToolCall) {
         call.arguments = serde_json::Value::Object(obj).to_string();
         return;
     }
+    // Only "." is unambiguously the existing working directory. Never
+    // drop another directory, infer a shell invocation or shorten a path.
+    if obj.get("cwd").and_then(|v| v.as_str()) == Some(".") {
+        obj.remove("cwd");
+    }
     // Text is the only native format. Leave any other format for validation.
     if obj.get("output_format").and_then(|v| v.as_str()) == Some("text") {
         obj.remove("output_format");

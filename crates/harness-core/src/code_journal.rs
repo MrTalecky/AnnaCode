@@ -24,6 +24,8 @@ struct Snapshot {
     task: String,
     original_request: String,
     #[serde(default)]
+    findings: crate::code_findings::Findings,
+    #[serde(default)]
     contract: Option<crate::code_contract::Spec>,
     progress: Option<String>,
     #[serde(default)]
@@ -289,7 +291,7 @@ impl Journal {
     ) -> Result<Self, String> {
         let current = git_ref(workspace)?;
         if resume && path.try_exists().map_err(|e| e.to_string())? {
-            let snapshot = read(&path).ok_or("Cannot read saved Code progress. Inspect the workspace before starting a new task.")?;
+            let mut snapshot = read(&path).ok_or("Cannot read saved Code progress. Inspect the workspace before starting a new task.")?;
             if snapshot.workspace != workspace || snapshot.provider != provider {
                 return Err(
                     "Resume in the original workspace with the original model and connection."
@@ -305,6 +307,7 @@ impl Journal {
                         .unwrap_or("a workspace without a recorded Git branch")
                 ));
             }
+            snapshot.findings.resume(head(workspace) != snapshot.head);
             return Ok(Self {
                 path,
                 snapshot,
@@ -330,6 +333,7 @@ impl Journal {
                 last_edit: None,
                 reports: Vec::new(),
                 original_request,
+                findings: Default::default(),
                 contract: Some(crate::code_contract::Spec::from_request(request)),
                 progress: None,
                 checks: Vec::new(),
@@ -338,6 +342,16 @@ impl Journal {
         };
         journal.persist()?;
         Ok(journal)
+    }
+
+    pub fn findings(&self) -> &crate::code_findings::Findings { &self.snapshot.findings }
+    pub fn findings_mut(&mut self) -> &mut crate::code_findings::Findings { &mut self.snapshot.findings }
+
+    // Reads cannot change HEAD or check receipts. Preserve the saved revision
+    // so an external checkout change still invalidates observations on resume.
+    pub fn save_observations(&mut self) -> Result<(), String> {
+        self.snapshot.finished = false;
+        self.persist()
     }
 
     pub fn progress(&self) -> Option<&str> {
@@ -475,10 +489,18 @@ impl Journal {
         self.snapshot.pending_check = true;
     }
 
+    fn refresh_head(&mut self) {
+        let revision = head(&self.snapshot.workspace);
+        if revision != self.snapshot.head {
+            self.snapshot.findings = Default::default();
+            self.snapshot.head = revision;
+        }
+    }
+
     pub fn finish(&mut self, pending: bool) -> Result<(), String> {
         self.snapshot.finished = !pending;
         self.snapshot.pending_check = pending;
-        self.snapshot.head = head(&self.snapshot.workspace);
+        self.refresh_head();
         self.persist()
     }
 
@@ -492,7 +514,7 @@ impl Journal {
         if let Some(progress) = progress {
             self.snapshot.progress = Some(progress.to_owned());
         }
-        self.snapshot.head = head(&self.snapshot.workspace);
+        self.refresh_head();
         self.snapshot.finished = false;
         self.snapshot.checks = checks.snapshot();
         self.persist()

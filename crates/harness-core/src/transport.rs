@@ -57,6 +57,17 @@ pub(crate) fn timed_out(error: &str) -> bool {
         .iter().any(|prefix| error.starts_with(prefix))
 }
 
+// Stable, low-cardinality diagnostics. Do not echo provider messages/URLs.
+pub(crate) fn interruption_kind(error: &str) -> &'static str {
+    if error.starts_with(FIRST) { "first_event_timeout" }
+    else if error.starts_with(IDLE) { "stream_idle" }
+    else if error == UNFINISHED { "round_deadline" }
+    else if error.starts_with("Could not connect") { "connect_failed" }
+    else if error.starts_with("The model response was interrupted.") { "stream_interrupted" }
+    else if timed_out(error) { "provider_timeout" }
+    else { "request_failed" }
+}
+
 pub(crate) fn interrupted(error: &str) -> bool {
     [
         FIRST,
@@ -285,5 +296,20 @@ mod tests {
             assert!(!error.contains(&url));
             server.abort();
         }
+    }
+}
+
+#[test]
+fn interruptions_have_bounded_diagnostics() {
+    for (error, kind) in [
+        (FIRST, "first_event_timeout"),
+        (IDLE, "stream_idle"),
+        (UNFINISHED, "round_deadline"),
+        ("Could not connect to the model provider. private", "connect_failed"),
+        ("The model response was interrupted. private", "stream_interrupted"),
+        ("The model provider timed out", "provider_timeout"),
+        ("The request to the model provider failed. private", "request_failed"),
+    ] {
+        assert_eq!(interruption_kind(error), kind);
     }
 }

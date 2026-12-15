@@ -714,8 +714,10 @@ pub(super) fn resolve_project_command(
     executable: &str,
     args: &[String],
 ) -> Result<PathBuf, String> {
-    if !valid_executable_name(executable)
-        || args.len() > 32
+    if !valid_executable_name(executable) {
+        return Err("run_check requires a bare executable name on PATH, not an absolute path or a shell command. Use args as an array of literal strings. No command ran.".into());
+    }
+    if args.len() > 32
         || args
             .iter()
             .any(|arg| arg.len() > 2048 || arg.contains('\0'))
@@ -1334,7 +1336,9 @@ impl CheckResults {
             self.input = input.to_owned();
             self.passed.clear();
         }
-        let mut check: Check = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
+        let mut check: Check = serde_json::from_str(&call.arguments).map_err(|error| {
+            format!("{error}. No command ran. run_check uses executable and args in the active workspace. For another directory use a supported tool-specific path argument or request a workspace switch. Never drop a required cwd.")
+        })?;
         let executable = resolve_project_command(&check.executable, &check.args)?;
         // A different wait limit does not invalidate a completed pytest result.
         let timeout = check.timeout_seconds.take().unwrap_or(60);

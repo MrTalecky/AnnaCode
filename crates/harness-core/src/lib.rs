@@ -10,6 +10,7 @@ mod communication;
 mod code_journal;
 mod code_completion;
 mod code_contract;
+mod code_findings;
 mod go_evidence;
 mod design_guidance;
 mod deployment;
@@ -1391,7 +1392,8 @@ pub async fn run_session(
         let replaying = recovery.as_ref().map(background_recovery::Journal::has_next).transpose()?.unwrap_or(false);
         let user_budget_exhausted = pause_for_user_budget || provider.denied()
             || (recovery.is_none() && provider.exhausted());
-        let stalled = !replaying && (progress.stalled(messages.len()) || completion_gate.contract.stalled());
+        let scanning = open_step.is_some() && code_journal.as_ref().is_some_and(|j| j.findings().stalled());
+        let stalled = !replaying && (scanning || progress.stalled(messages.len()) || completion_gate.contract.stalled());
         if stalled || pause_after_empty_reply || user_budget_exhausted {
             let (prompt, _) = latest_user_message(&messages);
             let russian = prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
@@ -1427,7 +1429,7 @@ pub async fn run_session(
                 text.push_str("\nThe working turn is paused. Use the actual tool results and messages to write a short progress report in the user's language. Say what was verified, what remains, and where to resume. Cite directly relevant files when supported by the evidence. Do not claim incomplete work finished. Do not call tools. Skip greetings and activity counts.");
             }
             host.emit(Event::ResponseStarted);
-            let report = if completion_gate.contract.stalled() || user_budget_exhausted || (pause_after_empty_reply && language_retry) {
+            let report = if scanning || completion_gate.contract.stalled() || user_budget_exhausted || (pause_after_empty_reply && language_retry) {
                 None
             } else {
                 tokio::select! {
@@ -1442,6 +1444,10 @@ pub async fn run_session(
                 None => notice.to_owned(),
             };
             if stalled {
+                if scanning {
+                    text.push_str(if russian { "\nПоиск не продвинул текущий шаг. При продолжении проверьте найденные пути и соответствие папок контейнера." }
+                        else { "\nSearch has not advanced the step. Check the discovered paths and container mappings on resume." });
+                }
                 if let Some(journal) = &mut code_journal {
                     journal.save(None, &check_results)?;
                 }
@@ -1522,6 +1528,9 @@ pub async fn run_session(
             if let Some(saved) = code_journal.as_ref().filter(|j| j.resumed()) {
                 if open_step.is_some() {
                     deferred.automatic(task_progress::TOOL, "resumed plan", &mut tools, saved.request(), host);
+                }
+                if saved.request().contains("read_file") {
+                    deferred.automatic("read_file", "explicit file read on resume", &mut tools, saved.request(), host);
                 }
                 if completion_gate.has_edits() {
                     deferred.automatic("run_check", "verify resumed edits", &mut tools, saved.request(), host);
@@ -2254,6 +2263,7 @@ pub async fn run_session(
         if let Some(Message::System(text)) = request.first_mut() {
             if verify_code_completion {
                 text.push_str("\nUse the simplest solution that meets the request. Match local conventions. Change only necessary lines, preserve unrelated work and avoid speculative features. State material assumptions. Ask only when ambiguity changes the outcome or safety.");
+                text.push_str("\nFor run_check use a bare executable on PATH and args as an array of literal strings. It runs in the active workspace. Never pass cwd or silently change the intended directory. Verify workspace, revision and host/container mapping before using previous build targets. A failed dependency check is not a passing test.");
                 if completion_gate.contract.spec.active() {
                     text.push_str("\nMap requested outcomes to verifiable steps. Check the actual diff against the goal before delivery. Only mark an outcome complete with matching evidence.");
                 }
@@ -2280,6 +2290,12 @@ pub async fn run_session(
                 request.iter_mut().rev().find(|m| matches!(m, Message::User(_) | Message::UserWithFiles { .. }))
         {
             prompt.push_str(&completion_gate.contract.guidance());
+        }
+        if let Some(notes) = code_journal.as_ref().and_then(|j| j.findings().guidance())
+            && let Some(Message::User(prompt) | Message::UserWithFiles { text: prompt, .. }) =
+                request.iter_mut().rev().find(|m| matches!(m, Message::User(_) | Message::UserWithFiles { .. }))
+        {
+            prompt.push_str(&notes);
         }
         if let Some(output) = restored_check.take()
             && current_input == input.id && work_requests == 1
@@ -2385,7 +2401,10 @@ pub async fn run_session(
                         && partial.is_empty() && timeout_retry_for.as_ref() != Some(&current_input)
                         && recovery.is_none() && !provider.exhausted() && !provider.denied()
                         && host.unresolved_source_writes().is_empty() => {
-                        if let Some(journal) = &mut code_journal { journal.save(None, &check_results)?; }
+                        if let Some(journal) = &mut code_journal {
+                            journal.findings_mut().interrupted(transport::interruption_kind(&error));
+                            journal.save(None, &check_results)?;
+                        }
                         timeout_retry_for = Some(current_input.clone());
                         recovering_timeout = true;
                         let ru = recovery_ru;
@@ -2395,8 +2414,10 @@ pub async fn run_session(
                         continue;
                     }
                     Err(error) if error == transport::UNFINISHED || transport::interrupted(&error) && !background
-                        && (retrying || current_results() > 0 || (workspace.is_some() && transport::timed_out(&error))) => {
+                        && (retrying || current_results() > 0 || (workspace.is_some() && (code_journal.is_some() || transport::timed_out(&error)))) => {
                         let ru = recovery_ru;
+                        let reason = transport::interruption_kind(&error);
+                        if let Some(journal) = &mut code_journal { journal.findings_mut().interrupted(reason); }
                         let mut text = match (ru, transport::timed_out(&error)) {
                             (true,_) if error == transport::UNFINISHED => "Модель слишком долго не завершала ответ или вызов инструмента. Запрос остановлен без повтора.",
                             (false,_) if error == transport::UNFINISHED => "The model did not finish an answer or tool call in time. Stopped without retrying.",
@@ -2413,6 +2434,7 @@ pub async fn run_session(
                             text.push_str(if ru { " Проверьте выполненные шаги перед продолжением." }
                                 else { " Paused. Review the completed steps before continuing." });
                         }
+                        text.push_str(&format!("\n{} · {reason}", if ru {"Этап соединения"} else {"Transport stage"}));
                         let count = current_results();
                         if count > 0 {
                             text.push_str(if ru { "\nПолучено результатов инструментов — " } else { "\nTool results received — " });
@@ -2502,6 +2524,9 @@ pub async fn run_session(
                 }
                 if generated && reply.anthropic_blocks.is_empty() {
                     for call in &mut reply.calls {
+                        if verify_code_completion && call.name == "run_check" {
+                            turn_progress::normalize(call);
+                        }
                         turn_progress::normalize_lists(call);
                     }
                 }
@@ -3337,6 +3362,7 @@ pub async fn run_session(
             } else if call.name == task_progress::TOOL && task_progress {
                 task_progress::record(&call.arguments).map_err(ToolFailure::from).and_then(|progress| {
                     if let Some(journal) = &mut code_journal {
+                        journal.findings_mut().observe(&call, ToolStatus::Succeeded, &progress);
                         journal.save(Some(&progress), &check_results)?;
                     }
                     let next = task_progress::open_step(&progress);
@@ -3858,11 +3884,6 @@ pub async fn run_session(
                     };
                     journal.command(&call, version_before.clone().filter(|_|unchanged), outcome);
                 }
-                if let Some(journal) = &mut code_journal
-                    && let Err(error) = journal.save(None, &check_results)
-                {
-                    host.emit(Event::Progress { text: error });
-                }
                 result
             } else if let Some(workspace) = workspace {
                 workspace::execute(workspace, &call, host, &cancel).await
@@ -3877,6 +3898,17 @@ pub async fn run_session(
                 deferred.automatic("replace_text", "preview repair is active", &mut tools, latest, host);
             }
             let (status, result) = tool_result::report(result);
+            if let Some(journal) = &mut code_journal && call.name != task_progress::TOOL {
+                journal.findings_mut().observe(&call, status, &result);
+                let saved = match call.name.as_str() {
+                    "run_check" => journal.save(None, &check_results),
+                    "read_file" | "read_saved_file" | "read_check_output" if status == ToolStatus::Succeeded => journal.save_observations(),
+                    _ => Ok(()),
+                };
+                if let Err(error) = saved {
+                    host.emit(Event::Progress { text: error });
+                }
+            }
             if call.name == "replace_text" && matches!(status, ToolStatus::Succeeded)
                 && let Some(journal) = &mut code_journal
                 && let Ok(args) = serde_json::from_str::<Value>(&call.arguments)
