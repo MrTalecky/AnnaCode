@@ -3,6 +3,7 @@
 In **Plugins → Connectors**, search for a service, select its row and review the destination. AnnaCode checks the server’s tool list before enabling it. Turn off any tools you don’t want available to the agent. Use **Refresh tools** to check the connection again.
 
 - For a first test, choose **DeepWiki** under **Available connectors**. Ask “Use DeepWiki to show the documentation structure of facebook/react.” OpenAI Docs and Cloudflare Docs also work without an account. Queries go to the selected service.
+- **Context7** provides public library documentation. Search for Context7, inspect the server tools, then ask “Use Context7 to look up the React useState reference.” Review the query before allowing it. Keep private code and project details out of public documentation requests.
 - **Canva**, **Linear** and **Notion** open your browser for authorization. Canva and Linear request read access. Review the permissions offered by Notion before granting access. Your workspace may restrict third-party clients. Return to AnnaCode after signing in.
 - **GitHub** uses a personal access token and requests read-only repository, issue and pull request tools. Limit the token to the repositories you need.
 - **GitLab** accepts an HTTPS origin such as `https://gitlab.com`. Confirm that your instance supports MCP and the token has MCP Tool Execute and the required resource permissions.

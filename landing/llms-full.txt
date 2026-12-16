@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.32/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.34/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -93,6 +93,8 @@ Menus and settings stay in English. The model is asked to use the language of yo
 ## Partial web results
 
 For a request such as “Find examples of learning dashboards with practice exercises”, AnnaCode can return a partial selection when only some pages open. If a draft repeatedly mixes cited examples with unsupported prose, AnnaCode can submit the separately cited lines for another evidence check. Only supported results are shown as findings. When that fails, you may see links to pages the reader opened, marked as unverified leads. A link alone does not establish that the product matches your request.
+
+When you compare two sources and only one opens, look for a note about the missing page. AnnaCode can keep the facts that passed review, with their citations. A dated price is evidence for that date. If a current price cannot be verified, treat it as unknown.
 
 Requests for a complete list still need coverage of the full list. A search quota or a page denying anonymous access does not prove that no results exist.
 
@@ -156,7 +158,9 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.32/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.34/docs/desktop-guide.md#code-task-contracts)
+
+When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
 ## Verify a fix against an older commit
 
@@ -175,6 +179,7 @@ Published guide: https://annacode.dev/docs/connectors/
 In **Plugins → Connectors**, search for a service, select its row and review the destination. AnnaCode checks the server’s tool list before enabling it. Turn off any tools you don’t want available to the agent. Use **Refresh tools** to check the connection again.
 
 - For a first test, choose **DeepWiki** under **Available connectors**. Ask “Use DeepWiki to show the documentation structure of facebook/react.” OpenAI Docs and Cloudflare Docs also work without an account. Queries go to the selected service.
+- **Context7** provides public library documentation. Search for Context7, inspect the server tools, then ask “Use Context7 to look up the React useState reference.” Review the query before allowing it. Keep private code and project details out of public documentation requests.
 - **Canva**, **Linear** and **Notion** open your browser for authorization. Canva and Linear request read access. Review the permissions offered by Notion before granting access. Your workspace may restrict third-party clients. Return to AnnaCode after signing in.
 - **GitHub** uses a personal access token and requests read-only repository, issue and pull request tools. Limit the token to the repositories you need.
 - **GitLab** accepts an HTTPS origin such as `https://gitlab.com`. Confirm that your instance supports MCP and the token has MCP Tool Execute and the required resource permissions.
@@ -252,7 +257,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.32/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.34/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -268,7 +273,7 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.32**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.34**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
 New in this preview · [Browse skill templates](https://annacode.dev/docs/plugins/), [connect a service](https://annacode.dev/docs/connectors/) and [find running sessions](https://annacode.dev/docs/parallel-sessions/).
 
