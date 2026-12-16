@@ -129,10 +129,11 @@ export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], st
   const suites = [...new Set(runs.map(run => run.command).filter(cmd =>
     /^(?:(?:npm|yarn|pnpm|bun|cargo|go|swift|dotnet|make) (?:run )?(?:test|check|lint|vet)|pytest|python[\d.]* -m (?:pytest|unittest))(?: |$)/u.test(cmd)))];
   for (const suite of suites.slice(-15)) if (!checks.includes(suite)) checks.push(suite);
-  const currentPythonTest = evidence.current_python_test?.trim().replace(/\s+/gu, ' ');
-  const matchesCurrentPythonTest = (expected: string) =>
-    currentPythonTest === expected;
-  if (currentPythonTest && !checks.some(matchesCurrentPythonTest)) checks.push(currentPythonTest);
+  const probe = evidence.current_independent_review && evidence.current_probe;
+  const reviewed = evidence.current_independent_review ? evidence.current_checks ?? [] : [];
+  const current = new Set([...reviewed, evidence.current_python_test]
+    .flatMap(name => name ? [name.trim().replace(/\s+/gu, ' ')] : []));
+  for (const name of current) if (!checks.includes(name)) checks.push(name);
   const contract: Contract = {
     baselineSha: '', goal: tasks.at(-1) ?? null, allow, deny: [],
     requiredChecks: [], budget: { maxToolCalls: 0, maxFilesChanged: 0, maxChurnPct: 0 }, thresholds: {},
@@ -155,20 +156,20 @@ export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], st
       status: findings.length ? 'issue' : complete && scope.status === 'pass' ? 'confirmed' : 'unknown',
       details: [`Allowed · ${allow.join(', ')}`, ...findings.slice(0, 25).map(finding => `Outside scope · ${finding.path}`)],
     });
-  } else {
+  } else if ((!probe && !reviewed.length) || !complete || evidence.file_count || incompleteScope) {
     rows.push({ label: 'File scope unverified', status: 'unknown', details: ['Declare a scope with “Allowed files: src/**” to compare it.'] });
   }
   if (ci) rows.push({ label: 'CI pipeline', status: 'unknown', details: ['Local tests cannot confirm a remote pipeline. Check the pipeline for the requested commit.'] });
   if (unsupported || suites.length > 15) rows.push({ label: 'Unrecognized requirement', status: 'unknown', details: ['List each command on a separate line using “Required check: npm test”.'] });
   for (const expected of checks) {
-    if (matchesCurrentPythonTest(expected)) {
-      rows.push({ label: expected, status: 'confirmed', details: [`Passed on current files · ${currentPythonTest}`] });
+    const matching = runs.filter(run => run.command === expected);
+    const last = matching.at(-1);
+    if (current.has(expected) && (!last || (!last.stale && last.status === 'succeeded'))) {
+      rows.push({ label: expected, status: 'confirmed', details: [`Passed on current files · ${expected}`] });
       continue;
     }
     // Match command boundaries before handing events to Blastcheck, which uses
     // substring matching. For example npm test:watch is not npm test.
-    const matching = runs.filter(run => run.command === expected);
-    const last = matching.at(-1);
     if (!last || last.stale || last.status === 'unknown') {
       rows.push({ label: expected, status: 'unknown', details: [last?.stale ? 'Files changed after this check.' : 'No completed run with an exit code was recorded.'] });
       continue;
@@ -188,7 +189,11 @@ export function codeAuditReport(evidence: CodeAuditEvidence, tasks: string[], st
         : python ? 'Current Python files could not be verified.' : 'No matching verification result.'],
     });
   }
-  if (!checks.length) {
+  if (probe) rows.push({
+    label: `Docker probe · ${probe.checks}/${probe.checks}`, status: 'confirmed',
+    details: [`SHA · ${probe.head}`, 'No ACK during the write error. Control ACK received after recovery.'],
+  });
+  if (!checks.length && (!probe || runs.some(run => !run.stale && run.status !== 'succeeded'))) {
     rows.push({
       label: runs.length ? 'Commands recorded' : 'No check commands recorded',
       status: runs.some(run => !run.stale && run.status === 'failed') ? 'issue' : 'unknown',

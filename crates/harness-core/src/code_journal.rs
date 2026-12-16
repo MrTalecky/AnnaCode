@@ -26,6 +26,8 @@ struct Snapshot {
     task: String,
     original_request: String,
     #[serde(default)]
+    reads: Option<crate::code_routing::Reads>,
+    #[serde(default)]
     findings: crate::code_findings::Findings,
     #[serde(default)]
     contract: Option<crate::code_contract::Spec>,
@@ -38,6 +40,9 @@ struct Snapshot {
     last_command: Option<CommandRecord>,
     #[serde(default)]
     probe: crate::probe_evidence::Evidence,
+    // A crash after dispatch may leave files without a verified exit status.
+    #[serde(default)]
+    probe_in_flight: bool,
     // One most recent result per explicitly requested check. Never replay
     // commands from this map. A receipt requires independent input validation.
     #[serde(default)]
@@ -46,6 +51,8 @@ struct Snapshot {
     review_gap: Option<String>,
     #[serde(default)]
     strategy: crate::code_strategy::Strategy,
+    #[serde(default)]
+    progress_evidence: crate::code_contract::Progress,
     #[serde(default)]
     finished: bool,
     #[serde(default)]
@@ -204,7 +211,13 @@ pub(crate) async fn status(
         stale |=
             record.version.is_none() || record.version != checkout.review_version(cancel).await;
     }
-    let mut text = if stale {
+    if saved.probe.receipt.is_some() {
+        stale |= checkout.review_version(cancel).await.as_deref()
+            .and_then(|v| saved.probe.current(workspace, v)).is_none();
+    }
+    let mut text = if saved.probe_in_flight {
+        probe_uncertain(russian).to_owned()
+    } else if stale {
         if russian {
             "Ревизия изменилась или файлы не совпадают со снимком. Нужна повторная проверка."
         } else {
@@ -245,7 +258,7 @@ pub(crate) async fn status(
     if let Some(edit) = saved.last_edit {
         text.push_str(&format!(" {edit}."));
     }
-    if let Some(c) = saved.last_command {
+    if let Some(c) = saved.last_command.filter(|_| !stale && !saved.probe_in_flight) {
         let label = if russian {
             "Последняя попытка"
         } else {
@@ -258,7 +271,10 @@ pub(crate) async fn status(
             c.head.as_deref().unwrap_or("—")
         ));
     }
-    if saved.pending_check {
+    if !stale && !saved.probe_in_flight && let Some(proof) = &saved.probe.receipt {
+        text.push(' ');
+        text.push_str(&proof.description(russian));
+    } else if saved.pending_check {
         text.push_str(if russian {
             " Нужна проверка."
         } else {
@@ -266,7 +282,7 @@ pub(crate) async fn status(
         });
     }
     let paused = !saved.finished || stale;
-    if paused && !running {
+    if paused && !running && !saved.probe_in_flight {
         text.push_str(if russian {
             " Для продолжения введите /resume."
         } else {
@@ -274,6 +290,14 @@ pub(crate) async fn status(
         });
     }
     Some((text, paused))
+}
+
+pub fn probe_uncertain(russian: bool) -> &'static str {
+    if russian {
+        "Исход команды стенда неизвестен. Автоповтор остановлен. Проверьте состояние контейнера и файлы результата перед новым запуском."
+    } else {
+        "Dashboard command outcome unknown. Automatic replay stopped. Inspect the container and output files before requesting a new run."
+    }
 }
 
 pub fn can_resume(path: &Path, workspace: &Path, provider: &str) -> bool {
@@ -348,9 +372,11 @@ impl Journal {
                 head: head(workspace),
                 last_command: None,
                 probe: Default::default(),
+                probe_in_flight: false,
                 outcomes: Default::default(),
                 review_gap: None,
                 strategy: Default::default(),
+                progress_evidence: Default::default(),
                 finished: false,
                 pending_check: false,
                 git_ref: current,
@@ -358,6 +384,7 @@ impl Journal {
                 group: Default::default(),
                 reports: Vec::new(),
                 original_request,
+                reads: None,
                 findings: Default::default(),
                 contract: Some(crate::code_contract::Spec::from_request(request)),
                 progress: None,
@@ -407,6 +434,19 @@ impl Journal {
 
     pub fn probe(&self) -> &crate::probe_evidence::Evidence { &self.snapshot.probe }
 
+    pub fn probe_in_flight(&self) -> bool { self.snapshot.probe_in_flight }
+
+    pub fn begin_probe(&mut self) -> Result<(), String> {
+        self.snapshot.probe_in_flight = true;
+        self.snapshot.probe.receipt = None;
+        self.snapshot.finished = false;
+        self.snapshot.pending_check = true;
+        self.persist()
+    }
+
+    // Persist together with the outcome and its evidence, never before.
+    pub fn resolve_probe(&mut self) { self.snapshot.probe_in_flight = false; }
+
     pub fn set_probe(&mut self, evidence: &crate::probe_evidence::Evidence) {
         self.snapshot.probe = evidence.clone();
     }
@@ -437,6 +477,14 @@ impl Journal {
         self.snapshot.contract.clone().unwrap_or_else(|| crate::code_contract::Spec::from_request(self.request()))
     }
 
+    pub fn reads(&self) -> Option<crate::code_routing::Reads> {
+        self.snapshot.reads.clone()
+    }
+    pub fn store_reads(&mut self,reads:Option<&crate::code_routing::Reads>) -> Result<(),String>{
+        self.snapshot.reads=reads.cloned();
+        self.persist()
+    }
+
     pub fn request(&self) -> &str {
         &self.snapshot.original_request
     }
@@ -453,6 +501,11 @@ impl Journal {
                 .as_deref()
                 .and_then(|progress| serde_json::from_str::<serde_json::Value>(progress).ok())
                 .is_some_and(|progress| progress["first_unfinished"].is_u64())
+    }
+
+    pub fn progress_evidence(&self) -> crate::code_contract::Progress {self.snapshot.progress_evidence.clone()}
+    pub fn set_progress_evidence(&mut self, evidence:&crate::code_contract::Progress) {
+        self.snapshot.progress_evidence=evidence.clone();
     }
 
     pub fn strategy(&self) -> &crate::code_strategy::Strategy { &self.snapshot.strategy }

@@ -24,7 +24,7 @@ if [ "${ANNACODE_SIGN_UPDATE:-}" = 1 ]; then
     unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
     node test/web-diagnostics.mjs
     cargo test --locked -p harness-core --lib -- \
-      repeated_missing_citation example_search_ discovery_tests \
+      web_repair_ repeated_missing_citation example_search_ discovery_tests \
       repairs_uncited_secondary_web_claim exhaustive_web_answer
   )
   set -- --config '{"bundle":{"createUpdaterArtifacts":true}}' "$@"

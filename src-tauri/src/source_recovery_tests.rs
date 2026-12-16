@@ -58,7 +58,7 @@ fn host(state: &AppState) -> DesktopHost<'_> {
     }
 }
 
-fn call(id: &str, name: &str, arguments: Value) -> ToolCall {
+pub(crate) fn call(id: &str, name: &str, arguments: Value) -> ToolCall {
     ToolCall {
         id: id.into(),
         name: name.into(),
@@ -94,10 +94,10 @@ fn invoke(id: &str, tool: &str, arguments: Value) -> ToolCall {
     )
 }
 
-struct Script(Mutex<VecDeque<Vec<ToolCall>>>);
+pub(crate) struct Script(Mutex<VecDeque<Vec<ToolCall>>>);
 
 impl Script {
-    fn new<const N: usize>(calls: [Vec<ToolCall>; N]) -> Self {
+    pub(crate) fn new<const N: usize>(calls: [Vec<ToolCall>; N]) -> Self {
         Self(Mutex::new(VecDeque::from(calls)))
     }
 }
@@ -154,7 +154,7 @@ async fn run(
     .await
 }
 
-fn result<'a>(messages: &'a [Message], id: &str) -> &'a str {
+pub(crate) fn result<'a>(messages: &'a [Message], id: &str) -> &'a str {
     messages
         .iter()
         .find_map(|message| match message {

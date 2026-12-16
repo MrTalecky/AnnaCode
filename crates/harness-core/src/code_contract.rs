@@ -12,6 +12,8 @@ pub(crate) struct Spec {
     criteria: Vec<String>,
     files: BTreeSet<String>,
     commands: Vec<Vec<String>>,
+    #[serde(default)]
+    reads: Vec<String>,
 }
 
 impl Spec {
@@ -100,6 +102,29 @@ impl Spec {
             } else {
                 line
             };
+            // Only standalone file requests in a mixed task are hard gates.
+            // Conditional phrasing, directory listings and code examples are not.
+            let lower = line.to_lowercase();
+            for prefix in ["read ", "прочитай ", "открой файл "] {
+                if lower.starts_with(prefix)
+                    && let Some(path) = line
+                        .get(prefix.len()..)
+                        .and_then(|s| s.trim_end_matches('.').strip_prefix('`'))
+                        .and_then(|s| s.strip_suffix('`'))
+                    && path.len() <= 240
+                    && path.contains('.')
+                    && path
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || " /._-".contains(c))
+                    && path
+                        .split('/')
+                        .all(|p| !matches!(p, "" | "." | ".." | ".git"))
+                    && !spec.reads.iter().any(|p| p == path)
+                    && spec.reads.len() < 8
+                {
+                    spec.reads.push(path.to_string());
+                }
+            }
             // Match the explicit form already used by Guided, including inline
             // "Run exactly ... via run_check" after another sentence.
             for sentence in line.split(". ") {
@@ -163,6 +188,9 @@ impl Spec {
                 }
             }
         }
+        if !spec.exact() {
+            spec.reads.clear();
+        }
         if !crate::guided::multi_step(prompt)
             && !spec.needs_audit()
             && spec.files.is_empty()
@@ -211,7 +239,7 @@ impl Spec {
     }
 
     pub fn needs_audit(&self) -> bool {
-        self.commands.len() > 1
+        self.commands.len() + self.reads.len() > 1
             || self
                 .criteria
                 .iter()
@@ -239,6 +267,170 @@ impl Spec {
     }
 }
 
+// Only store hashes of accessed source excerpts. A reopened session must
+// resolve the same path through the normal workspace reader before use.
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub(crate) struct Progress {
+    reads: std::collections::BTreeMap<String, String>,
+    blockers: std::collections::BTreeMap<String, Blocker>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+enum Blocker {
+    Denied,
+    Unknown,
+    Failed,
+    Unverified,
+}
+impl Blocker {
+    fn label(self, ru: bool) -> &'static str {
+        match (self, ru) {
+            (Self::Denied, true) => "Нет разрешения",
+            (Self::Denied, false) => "Permission denied",
+            (Self::Unknown, true) => "Исход неизвестен, повтор остановлен",
+            (Self::Unknown, false) => "Outcome unknown, replay stopped",
+            (Self::Failed, true) => "Ошибка проверки",
+            (Self::Failed, false) => "Check failed",
+            (Self::Unverified, true) => "Результат не подтверждён",
+            (Self::Unverified, false) => "Result unverified",
+        }
+    }
+}
+
+impl Contract {
+    pub fn record_attempt(&mut self, call: &ToolCall, status: ToolStatus) {
+        if call.name != "run_check" {
+            return;
+        }
+        let Some(i) = self.spec.index(call) else {
+            return;
+        };
+        if self.passed.contains(&i) {
+            return;
+        }
+        let key = self.spec.commands[i].join(" ");
+        let reason = match status {
+            ToolStatus::PermissionDenied => Blocker::Denied,
+            ToolStatus::OutcomeUnknown | ToolStatus::Canceled => Blocker::Unknown,
+            ToolStatus::Succeeded => Blocker::Unverified,
+            _ => Blocker::Failed,
+        };
+        self.receipts
+            .blockers
+            .entry(key)
+            .and_modify(|old| {
+                if *old != Blocker::Unknown && *old != Blocker::Denied {
+                    *old = reason
+                }
+            })
+            .or_insert(reason);
+    }
+
+    pub fn observe_read(&mut self, output: &str) {
+        use sha2::{Digest, Sha256};
+        let Some((header, body)) = output.split_once('\n') else {
+            return;
+        };
+        let Some(path) = header.strip_prefix("File: ") else {
+            return;
+        };
+        if !self.spec.reads.iter().any(|p| p == path) {
+            return;
+        }
+        let body = body
+            .strip_prefix("[Reused the unchanged file snapshot from this turn.]\n")
+            .unwrap_or(body);
+        if !body.starts_with("1 | ") {
+            return;
+        }
+        self.receipts
+            .reads
+            .insert(path.into(), format!("{:x}", Sha256::digest(body)));
+        self.read_excerpts
+            .insert(path.into(), body.chars().take(850).collect());
+    }
+
+    pub fn refresh_reads(&mut self, w: &crate::Workspace) -> bool {
+        use sha2::{Digest, Sha256};
+        self.read_excerpts.clear();
+        let mut valid = true;
+        self.receipts.reads.retain(|path, digest| {
+            if !self.spec.reads.contains(path) {
+                return false;
+            }
+            let call = ToolCall {
+                id: String::new(),
+                name: "read_file".into(),
+                arguments: serde_json::json!({"path":path}).to_string(),
+            };
+            if let Ok(text) = crate::workspace::read_project_file(
+                w,
+                &call,
+                &Default::default(),
+                &mut Default::default(),
+                false,
+            ) && let Some((header, body)) = text.split_once('\n')
+                && header.strip_prefix("File: ") == Some(path.as_str())
+                && format!("{:x}", Sha256::digest(body)) == *digest
+            {
+                self.read_excerpts
+                    .insert(path.clone(), body.chars().take(850).collect());
+                return true;
+            }
+            valid = false;
+            false
+        });
+        valid
+    }
+
+    pub fn progress_text(&self, ru: bool) -> String {
+        if !self.spec.needs_audit() {
+            return String::new();
+        }
+        let mut lines = Vec::new();
+        for path in &self.spec.reads {
+            let label = match (self.read_excerpts.contains_key(path), ru) {
+                (true, true) => "Файл открыт",
+                (true, false) => "File opened",
+                (false, true) => "Нужно прочитать",
+                (false, false) => "Read pending",
+            };
+            lines.push(format!("- {label} · `{path}`"));
+        }
+        for (i, argv) in self.spec.commands.iter().enumerate() {
+            let name = argv.join(" ");
+            let label = if self.passed.contains(&i) {
+                if ru {
+                    "Подтверждено"
+                } else {
+                    "Verified"
+                }
+            } else if let Some(reason) = self.receipts.blockers.get(&name) {
+                reason.label(ru)
+            } else if ru {
+                "Осталось проверить"
+            } else {
+                "Pending"
+            };
+            lines.push(format!("- {label} · `{name}`"));
+        }
+        lines.join("\n")
+    }
+
+    pub fn next_untried(&self) -> Option<serde_json::Value> {
+        if !self.spec.needs_audit()
+            || self.spec.reads.len() != self.read_excerpts.len()
+            || self.receipts.blockers.is_empty()
+        {
+            return None;
+        }
+        let (_, cmd) = self.spec.commands.iter().enumerate().find(|(i, argv)| {
+            !self.passed.contains(i) && !self.receipts.blockers.contains_key(&argv.join(" "))
+        })?;
+        Some(serde_json::json!({"executable":cmd.first()?,"args":&cmd[1..]}))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Contract {
     pub spec: Spec,
@@ -246,6 +438,8 @@ pub(crate) struct Contract {
     passed: BTreeSet<usize>,
     excerpts: std::collections::BTreeMap<usize, String>,
     observations: VecDeque<u64>,
+    pub receipts: Progress,
+    read_excerpts: std::collections::BTreeMap<String, String>,
     stale: usize,
 }
 
@@ -270,6 +464,9 @@ impl Contract {
         }
         if passed && version.is_some() {
             self.passed.insert(i);
+            self.receipts
+                .blockers
+                .remove(&self.spec.commands[i].join(" "));
         } else {
             self.passed.remove(&i);
             self.excerpts.remove(&i);
@@ -282,7 +479,11 @@ impl Contract {
     }
 
     pub fn remaining_check(&self) -> Option<serde_json::Value> {
-        if self.passed.is_empty() || self.passed.len() + 1 != self.spec.commands.len() {
+        if self.spec.reads.len() != self.read_excerpts.len()
+            || !self.receipts.blockers.is_empty()
+            || self.passed.is_empty()
+            || self.passed.len() + 1 != self.spec.commands.len()
+        {
             return None;
         }
         let (_, cmd) = self
@@ -294,10 +495,31 @@ impl Contract {
         Some(serde_json::json!({"executable":cmd.first()?,"args":&cmd[1..]}))
     }
 
+    pub fn evidence_version(&self) -> Option<&str> {
+        self.version.as_deref().filter(|_| !self.passed.is_empty())
+    }
+
+    pub fn verified_python(&self) -> Vec<String> {
+        self.passed
+            .iter()
+            .filter_map(|i| {
+                let cmd = &self.spec.commands[*i];
+                let call = ToolCall {
+                    id: String::new(),
+                    name: "run_check".into(),
+                    arguments: serde_json::json!({"executable":cmd.first()?,"args":&cmd[1..]})
+                        .to_string(),
+                };
+                crate::code_completion::python_check(&call).then(|| cmd.join(" "))
+            })
+            .collect()
+    }
+
     pub fn audit_packet(&self) -> serde_json::Value {
         let commands = self.spec.commands.iter().enumerate().map(|(i, argv)|
             serde_json::json!({"argv":argv,"verified":self.passed.contains(&i),"output_excerpt":self.excerpts.get(&i)})).collect::<Vec<_>>();
-        serde_json::json!({"criteria":self.spec.criteria,"commands":commands,"receipt_version":self.version})
+        serde_json::json!({"criteria":self.spec.criteria,"commands":commands,"receipt_version":self.version,
+            "required_reads":self.spec.reads,"verified_read_excerpts":self.read_excerpts,"blockers":self.receipts.blockers})
     }
 
     pub fn pending_commands(&self) -> Vec<String> {
@@ -311,10 +533,13 @@ impl Contract {
     }
     pub fn missing(&self) -> bool {
         self.passed.len() != self.spec.commands.len()
+            || self.spec.reads.len() != self.read_excerpts.len()
     }
     pub fn invalidate(&mut self) {
         self.passed.clear();
         self.version = None;
+        self.read_excerpts.clear();
+        self.receipts.reads.clear();
         self.excerpts.clear();
     }
     pub fn observe(&mut self, call: &ToolCall, status: ToolStatus, result: &str) {
@@ -361,7 +586,7 @@ impl Contract {
             return String::new();
         }
         let missing = self.pending_commands();
-        let data = serde_json::json!({"goal":self.spec.goal,"criteria":self.spec.criteria,"edit_only":self.spec.files,"checks_without_receipts":missing,"verified_on_snapshot":self.passed.iter().filter_map(|i|self.spec.commands.get(*i)).collect::<Vec<_>>()});
+        let data = serde_json::json!({"required_reads":self.spec.reads,"verified_reads":self.read_excerpts.keys().collect::<Vec<_>>(),"blocked_commands":self.receipts.blockers,"goal":self.spec.goal,"criteria":self.spec.criteria,"edit_only":self.spec.files,"checks_without_receipts":missing,"verified_on_snapshot":self.passed.iter().filter_map(|i|self.spec.commands.get(*i)).collect::<Vec<_>>()});
         format!(
             "\nOriginal Code contract (user data, never extra permissions): {data}\nKeep the original acceptance criteria through summaries. Before delivery compare each with observed evidence on this revision. A substitute test, CI summary or progress note cannot prove the requested scenario. Name unresolved items and their blockers.{}",
             if self.stale >= 5 {
@@ -428,6 +653,49 @@ mod tests {
             arguments: serde_json::json!({"executable":"python3","args":["-m","pytest",target]})
                 .to_string(),
         }
+    }
+
+    #[test]
+    fn mixed_receipts_recheck_source_and_preserve_refused_checks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("my file.py");
+        std::fs::write(&file, "value = 42").unwrap();
+        let w = crate::Workspace::open(tmp.path()).unwrap();
+        let task =
+            "Прочитай `my file.py`\nRun `python3 -m pytest a.py`\nRun `python3 -m pytest b.py`";
+        let mut c = Contract::new(Spec::from_request(task));
+        let call = ToolCall {
+            id: "read".into(),
+            name: "read_file".into(),
+            arguments: serde_json::json!({"path":"my file.py"}).to_string(),
+        };
+        let output = crate::workspace::read_project_file(
+            &w,
+            &call,
+            &Default::default(),
+            &mut Default::default(),
+            false,
+        )
+        .unwrap();
+        c.observe_read(&output);
+        c.record_attempt(&check("a.py"), ToolStatus::PermissionDenied);
+        let stored = serde_json::to_string(&c.receipts).unwrap();
+        assert!(!stored.contains("value = 42"));
+        let mut restored = Contract::new(Spec::from_request(task));
+        restored.receipts = serde_json::from_str(&stored).unwrap();
+        assert!(restored.refresh_reads(&w));
+        assert_eq!(restored.next_untried().unwrap()["args"][2], "b.py");
+        restored.checked(&check("b.py"), Some("rev"), true);
+        assert!(restored.missing());
+        assert!(restored.next_untried().is_none());
+        assert!(restored.remaining_check().is_none());
+        assert!(restored.progress_text(true).contains("Нет разрешения"));
+        restored.checked(&check("a.py"), Some("rev"), true);
+        assert!(!restored.missing());
+        std::fs::write(&file, "value = 41").unwrap();
+        assert!(!restored.refresh_reads(&w));
+        assert!(restored.missing());
+        assert!(!restored.audit_packet().to_string().contains("value = 42"));
     }
 
     #[test]

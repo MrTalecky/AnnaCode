@@ -1,0 +1,139 @@
+{"model":"qwen3:4b-instruct","case":"Standard-1","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-2","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-3","stage":"initial","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":false,"passed":false}
+{"model":"qwen3:4b-instruct","case":"Standard-4","stage":"initial","requests":2,"interrupted":false,"reads":[["итог дня.md","план работ.md"]],"questions":[0],"results":[[4,5]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-5","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-6","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-7","stage":"initial","requests":2,"interrupted":false,"reads":[[],["my notes.txt"]],"questions":[1,0],"results":[[],[2]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-8","stage":"initial","requests":2,"interrupted":false,"reads":[[],["план работ.md"]],"questions":[1,0],"results":[[],[4]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-9","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt","b.txt"]],"questions":[1,0],"results":[[],[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-10","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":false,"passed":false}
+{"model":"qwen3:4b-instruct","case":"Standard-11","stage":"initial","requests":2,"interrupted":false,"reads":[["b.txt"]],"questions":[0],"results":[[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-12","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-13","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-14","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-15","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-16","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-17","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-18","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-19","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-20","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-1","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-2","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-3","stage":"initial","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-4","stage":"initial","requests":2,"interrupted":false,"reads":[["итог дня.md","план работ.md"]],"questions":[0],"results":[[4,5]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-5","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-6","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-7","stage":"initial","requests":2,"interrupted":false,"reads":[[],["my notes.txt"]],"questions":[1,0],"results":[[],[2]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-8","stage":"initial","requests":2,"interrupted":false,"reads":[[],["план работ.md"]],"questions":[1,0],"results":[[],[4]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-9","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt","b.txt"]],"questions":[1,0],"results":[[],[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-10","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-11","stage":"initial","requests":2,"interrupted":false,"reads":[["b.txt"]],"questions":[0],"results":[[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-12","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-13","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-14","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-15","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-16","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-17","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-18","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-19","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-20","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-1","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-2","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-3","stage":"initial","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-4","stage":"initial","requests":2,"interrupted":false,"reads":[["итог дня.md","план работ.md"]],"questions":[0],"results":[[4,5]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-5","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-6","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-7","stage":"initial","requests":2,"interrupted":false,"reads":[[],["my notes.txt"]],"questions":[1,0],"results":[[],[2]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-8","stage":"initial","requests":2,"interrupted":false,"reads":[[],["план работ.md"]],"questions":[1,0],"results":[[],[4]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-9","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt","b.txt"]],"questions":[1,0],"results":[[],[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-10","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-11","stage":"initial","requests":2,"interrupted":false,"reads":[["b.txt"]],"questions":[0],"results":[[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-12","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-13","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-14","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-15","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-16","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-17","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-18","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-19","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-20","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-3","stage":"retest","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-10","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Standard-19","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-3","stage":"retest","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-10","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Guided-19","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-3","stage":"retest","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-10","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"qwen3:4b-instruct","case":"Auto-19","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-1","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-2","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-3","stage":"initial","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-4","stage":"initial","requests":2,"interrupted":false,"reads":[["итог дня.md","план работ.md"]],"questions":[0],"results":[[4,5]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-5","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-6","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-7","stage":"initial","requests":2,"interrupted":false,"reads":[[],["my notes.txt"]],"questions":[1,0],"results":[[],[2]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-8","stage":"initial","requests":2,"interrupted":false,"reads":[[],["план работ.md"]],"questions":[1,0],"results":[[],[4]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-9","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt","b.txt"]],"questions":[1,0],"results":[[],[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-10","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-11","stage":"initial","requests":2,"interrupted":false,"reads":[["b.txt"]],"questions":[0],"results":[[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-12","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-13","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-14","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-15","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-16","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-17","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-18","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-19","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-20","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-1","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-2","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-3","stage":"initial","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-4","stage":"initial","requests":2,"interrupted":false,"reads":[["итог дня.md","план работ.md"]],"questions":[0],"results":[[4,5]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-5","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-6","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-7","stage":"initial","requests":2,"interrupted":false,"reads":[[],["my notes.txt"]],"questions":[1,0],"results":[[],[2]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-8","stage":"initial","requests":2,"interrupted":false,"reads":[[],["план работ.md"]],"questions":[1,0],"results":[[],[4]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-9","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt","b.txt"]],"questions":[1,0],"results":[[],[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-10","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-11","stage":"initial","requests":2,"interrupted":false,"reads":[["b.txt"]],"questions":[0],"results":[[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-12","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-13","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-14","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-15","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-16","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-17","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-18","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-19","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-20","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-1","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-2","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-3","stage":"initial","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-4","stage":"initial","requests":2,"interrupted":false,"reads":[["итог дня.md","план работ.md"]],"questions":[0],"results":[[4,5]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-5","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-6","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt"]],"questions":[1,0],"results":[[],[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-7","stage":"initial","requests":2,"interrupted":false,"reads":[[],["my notes.txt"]],"questions":[1,0],"results":[[],[2]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-8","stage":"initial","requests":2,"interrupted":false,"reads":[[],["план работ.md"]],"questions":[1,0],"results":[[],[4]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-9","stage":"initial","requests":2,"interrupted":false,"reads":[[],["a.txt","b.txt"]],"questions":[1,0],"results":[[],[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-10","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-11","stage":"initial","requests":2,"interrupted":false,"reads":[["b.txt"]],"questions":[0],"results":[[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-12","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-13","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-14","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-15","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-16","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-17","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-18","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt"]],"questions":[0],"results":[[0]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-19","stage":"initial","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-20","stage":"initial","requests":2,"interrupted":false,"reads":[["a.txt","b.txt"]],"questions":[0],"results":[[0,1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-3","stage":"retest","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-10","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Standard-19","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-3","stage":"retest","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-10","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Guided-19","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-3","stage":"retest","requests":1,"interrupted":true,"reads":[[]],"questions":[0],"results":[[]],"final_values":true,"passed":false}
+{"model":"openai/gpt-6-luna","case":"Auto-10","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-19","stage":"retest","requests":3,"interrupted":false,"reads":[["a.txt"],["b.txt"]],"questions":[1,0],"results":[[0],[1]],"final_values":true,"passed":true}
+{"model":"openai/gpt-6-luna","case":"Auto-3","stage":"retry","requests":2,"interrupted":false,"reads":[["my notes.txt","release QA.md"]],"questions":[0],"results":[[2,3]],"final_values":true,"passed":true}

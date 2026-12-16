@@ -493,8 +493,9 @@ pub(crate) fn supply_read_path(reply: &mut Reply, prompt: &str) -> bool {
         );
     if !direct
         || words.any(|w| {
-            w.trim_end_matches(['.', ',', '?', '!'])
-                .contains(['.', '/', '\\'])
+            let word = w.trim_end_matches(['.', ',', '?', '!']);
+            word.contains(['.', '/', '\\']) || matches!(word.to_lowercase().as_str(),
+                "not" | "don't" | "skip" | "unless" | "before" | "if" | "не" | "если" | "спроси")
         })
     {
         return false;

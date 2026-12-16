@@ -7,7 +7,7 @@ import { Dialog, DialogContent } from './arc/dialog/dialog';
 import { installPackage, importPlugin, listPlugins, removePlugin, setConnectorEnabled, setPluginEnabled, type LocalPlugin } from '../desktop';
 import type { SelectedSkill } from '../sessions';
 import { GitHubInstaller } from './github-installer';
-import { ServiceDirectory } from './service-directory';
+import { ServiceDirectory, usesServiceAccount } from './service-directory';
 import { McpServers } from './mcp-servers';
 import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
@@ -230,8 +230,9 @@ export function PluginCatalog({ settings, browse, customize, project, connector,
     </div>
     {error && <p className="activity-error" role="alert">{error}</p>}
     <Dialog open={!!removing} onOpenChange={open => { if (!open) setRemoving(undefined); }}>
-      <DialogContent title={removing?.service ? "Disconnect account?" : "Uninstall package?"} aria-describedby={undefined}>
-        {removing?.service ? <p>Remove {removing.displayName} from AnnaCode and delete its settings from Keychain. To revoke authorization at the provider, use the provider’s account settings.</p> :
+      <DialogContent title={removing?.service ? `Disconnect ${removing.displayName || removing.name}?` : "Uninstall package?"} aria-describedby={undefined}>
+        {removing?.service ? <p>Remove {removing.displayName || removing.name} and its local settings from AnnaCode.
+          {usesServiceAccount(removing.service) && ' Saved credentials will be deleted from Keychain. To revoke access, use the provider’s account settings.'}</p> :
           <p>Remove the installed copy of {removing?.displayName || removing?.name} and its settings. The original file stays on disk.</p>}
         <div className="provider-actions">
           <Button variant="secondary" disabled={busy} onClick={() => setRemoving(undefined)}>Cancel</Button>

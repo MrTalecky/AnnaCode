@@ -46,13 +46,24 @@ fn provider(id: &str) -> Result<Provider, String> {
     Ok(Provider { name, url, scope })
 }
 
+const PUBLIC_SERVICES: [&str; 4] = ["context7", "deepwiki", "openai-docs", "cloudflare-docs"];
+
+// Only these exact built-in definitions can be reconstructed without a vault.
+// Never infer a public installation from an arbitrary plugin name or URL.
+pub(super) fn public_config(id: &str) -> Option<Value> {
+    if !PUBLIC_SERVICES.contains(&id) {
+        return None;
+    }
+    let p = provider(id).ok()?;
+    let bare = json!({"url": p.url});
+    (p.scope.is_none() && config(id, &p, "", "").ok()? == bare).then_some(bare)
+}
+
 pub(super) fn public_service(url: &str) -> Option<(&'static str, &'static str)> {
-    ["context7", "deepwiki", "openai-docs", "cloudflare-docs"]
-        .into_iter()
-        .find_map(|id| {
-            let p = provider(id).ok()?;
-            (p.url == url).then_some((id, p.name))
-        })
+    PUBLIC_SERVICES.into_iter().find_map(|id| {
+        let p = provider(id).ok()?;
+        (p.url == url).then_some((id, p.name))
+    })
 }
 
 fn origin(p: &Provider) -> String {
@@ -505,7 +516,189 @@ mod tests {
             "rotation"
         );
     }
-    #[cfg(target_os = "macos")]
+    #[test]
+    fn public_installations_use_only_the_catalog_definition() {
+        for id in PUBLIC_SERVICES {
+            let p = provider(id).unwrap();
+            assert_eq!(public_config(id), Some(json!({"url":p.url})));
+            assert_eq!(public_service(p.url), Some((id, p.name)));
+        }
+        for id in ["github", "gitlab", "linear", "notion", "figma", "local"] {
+            assert!(public_config(id).is_none());
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".claude-plugin")).unwrap();
+        std::fs::write(root.join(MANIFEST), r#"{"name":"context7"}"#).unwrap();
+        std::fs::write(
+            root.join(".mcp.json"),
+            r#"{"extra":{"url":"https://example.org/mcp"}}"#,
+        )
+        .unwrap();
+        let mut entry = Installation {
+            root,
+            protected_mcp: false,
+            installed_digest: Some("service:context7".into()),
+            enabled: true,
+            personal_name: None,
+            disabled_servers: Default::default(),
+            disabled_tools: Default::default(),
+        };
+        let package = inspect(&entry).unwrap();
+        assert_eq!(package.servers.len(), 1);
+        assert!(
+            matches!(&package.servers[0].transport, McpTransport::Http {url, headers} if url=="https://mcp.context7.com/mcp" && headers.is_empty())
+        );
+        entry.installed_digest = Some("service:github".into());
+        assert!(inspect(&entry).is_err());
+        entry.installed_digest = None;
+        assert!(inspect(&entry).unwrap().servers[0].id.ends_with(":extra"));
+    }
+
+    #[tokio::test]
+    #[ignore = "Calls the public Context7 MCP server, without credentials"]
+    async fn context7_read_deny_and_disconnect() {
+        use crate::source_recovery_tests::{Script, call, result};
+        use harness_core::{Event, Host, Permission, TurnInput, Workspace, run_session};
+
+        const URL: &str = "https://mcp.context7.com/mcp";
+        const QUERY: &str = "When does useEffect run its cleanup function?";
+        struct Review {
+            allow: bool,
+            server: String,
+            requests: Mutex<Vec<String>>,
+        }
+        impl Host for Review {
+            fn emit(&self, _: Event) {}
+            async fn approve(&self, p: Permission) -> bool {
+                let mut requests = self.requests.lock().unwrap();
+                requests.push(p.title.clone());
+                match requests.len() {
+                    1 => {
+                        p.title == format!("Connect to MCP server {}", self.server)
+                            && p.details == URL
+                    }
+                    2 => {
+                        p.title == "Call MCP tool query-docs"
+                            && p.details
+                                .starts_with(&format!("{}\n{URL}\n\n", self.server))
+                            && p.details.contains(QUERY)
+                            && self.allow
+                    }
+                    _ => false,
+                }
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("sessions.json");
+        let project = tmp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let workspace = Workspace::open(&project).unwrap();
+        let state = AppState::load(data.clone()).unwrap();
+        let view = install::service(
+            &state,
+            "context7",
+            "Context7",
+            public_config("context7").unwrap(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let server = &view.servers[0].id;
+        drop(state);
+
+        let runtime = |state: &AppState| {
+            let entries = state.store.lock().unwrap().plugins.clone();
+            let revision = state.extensions_revision.lock().unwrap().clone();
+            let mut options = turn_extensions(entries, revision, None, false);
+            options.context_window = Some(65_536);
+            options.web_search_disabled = true;
+            options
+        };
+        let state = AppState::load(data.clone()).unwrap();
+        assert!(!state.store.lock().unwrap().plugins[0].protected_mcp);
+        for allow in [true, false] {
+            let host = Review {
+                allow,
+                server: server.clone(),
+                requests: Mutex::default(),
+            };
+            let query = |id| {
+                call(
+                    id,
+                    "mcp_call",
+                    json!({
+                        "route_id":"source-1","server":server,"name":"query-docs",
+                        "arguments":{"libraryId":"/react/react","query":QUERY}
+                    }),
+                )
+            };
+            let provider = Script::new([
+                vec![call(
+                    "catalog",
+                    "catalog_capabilities",
+                    json!({"query":"context7","operation":"read"}),
+                )],
+                vec![call(
+                    "route",
+                    "route_source",
+                    json!({"source":"user_data","operation":"read","target":"React useEffect cleanup","service":server}),
+                )],
+                vec![call(
+                    "list",
+                    "mcp_tools",
+                    json!({"route_id":"source-1","server":server}),
+                )],
+                vec![query("read")],
+                if allow { vec![] } else { vec![query("repeat")] },
+            ]);
+            let turn = run_session(
+                &provider,
+                Some(&workspace),
+                &[],
+                TurnInput {
+                    id: "docs".into(),
+                    prompt: "Use Context7 to read React documentation about useEffect cleanup."
+                        .into(),
+                    plan: false,
+                },
+                &host,
+                CancellationToken::new(),
+                runtime(&state),
+            )
+            .await
+            .unwrap();
+            assert!(result(&turn.messages, "catalog").contains(server));
+            assert!(result(&turn.messages, "list").contains("query-docs"));
+            let answer = result(&turn.messages, "read");
+            assert_eq!(host.requests.lock().unwrap().len(), 2, "allow={allow}");
+            if allow {
+                let docs: Value = serde_json::from_str(answer).unwrap();
+                assert_ne!(docs["isError"], true);
+                let content = docs["content"].to_string().to_lowercase();
+                assert!(content.contains("useeffect") && content.contains("cleanup"));
+            } else {
+                assert!(answer.contains("Permission denied"));
+                assert!(
+                    result(&turn.messages, "repeat")
+                        .contains("current access decision still applies")
+                );
+            }
+        }
+        let active = runtime(&state);
+        update_connector(&state, &view.folder, server, false).unwrap();
+        assert!(active.revision.is_cancelled());
+        let state = AppState::load(data.clone()).unwrap();
+        assert!(runtime(&state).servers.is_empty());
+        update_connector(&state, &view.folder, server, true).unwrap();
+        assert_eq!(runtime(&state).servers.len(), 1);
+        remove_registered(&state, view.folder.clone()).unwrap();
+        assert!(!Path::new(&view.folder).exists());
+        let final_state = AppState::load(data).unwrap();
+        assert!(runtime(&final_state).capabilities.is_empty());
+        assert!(runtime(&final_state).servers.is_empty());
+    }
+
     #[tokio::test]
     #[ignore = "Public read-only service check"]
     async fn public_directory_connect() {

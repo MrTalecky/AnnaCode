@@ -424,7 +424,7 @@ fn archived_code_evidence(
                 let denied = result.starts_with("Tool error: Permission denied.");
                 let executed = result.starts_with("exit status:")
                     || result.starts_with("Tool error: exit status:")
-                    || result.starts_with("[Reused a successful pytest run");
+                    || crate::workspace::reused_result(result).is_some();
                 let label = if denied { "not started (permission denied)" }
                     else if executed { "execution result" }
                     else { "attempt without a recorded exit code" };

@@ -40,6 +40,11 @@ const services: Service[] = [
     detail: 'Search public documentation without granting access to your Cloudflare account.' },
 ];
 
+export function usesServiceAccount(id: string) {
+  const method = services.find(service => service.id === id)?.method;
+  return method === 'browser' || method === 'token';
+}
+
 // Only a direct request for a known public connector can open this confirmation.
 // Never interpret arbitrary package names, shell commands or model output as installers.
 export function requestedConnector(text: string) {
@@ -135,7 +140,7 @@ export function ServiceDirectory({ plugins, term, busy, onConnected, proposal, o
             <div className="service-endpoint"><ConnectorGlyph label={selected.name} size={17}/>{selected.host}</div>}
           {selected.method === 'token' && <Input ref={input} required disabled={waiting} autoComplete="off" spellCheck={false}
             label={selected.id === 'slack' ? 'Slack MCP user token' : 'Personal access token'} type="password"/>}
-          {ru ? <small>Сначала проверю список инструментов. После подключения их можно отключать по отдельности.</small> : <small>{selected.method === 'browser' || selected.method === 'token' ? 'Credentials stay in macOS Keychain. ' : ''}
+          {ru ? <small>Сначала проверю список инструментов. После подключения их можно отключать по отдельности.</small> : <small>{usesServiceAccount(selected.id) ? 'Credentials stay in macOS Keychain. ' : ''}
             Connecting checks the tool list and enables the connector. You can turn individual tools off.</small>}
           {waiting && <small role="status">{ru ? 'Проверяю инструменты…' : selected.method === 'browser' ? 'Complete sign-in in your browser. Waiting for tools…' : 'Checking available tools…'}</small>}
           {error && <Alert tone="danger" title={error}/>}

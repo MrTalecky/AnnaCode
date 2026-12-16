@@ -106,6 +106,8 @@ impl Snapshot {
     pub(super) fn compare(before: Option<Self>, after: Option<Self>) -> CodeAuditEvidence {
         let (Some(before), Some(after)) = (before, after) else {
             return CodeAuditEvidence {
+                current_checks: Vec::new(),
+                current_probe: None,
                 current_python_test: None,
                 current_independent_review: false,
                 coverage: "unavailable".into(),
@@ -135,6 +137,8 @@ impl Snapshot {
             });
         }
         CodeAuditEvidence {
+            current_checks: Vec::new(),
+            current_probe: None,
             current_python_test: None,
             current_independent_review: false,
             coverage: if incomplete { "partial" } else { "complete" }.into(),

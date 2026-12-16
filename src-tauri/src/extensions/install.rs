@@ -192,12 +192,14 @@ pub(super) async fn service(
         serde_json::json!({"name":id,"displayName":name}).to_string(),
     )
     .map_err(|e| e.to_string())?;
-    save_servers(&root, &serde_json::json!({(id):config}))?;
-    stage.secured = true;
+    if directory::public_config(id).as_ref() != Some(&config) {
+        save_servers(&root, &serde_json::json!({(id):config}))?;
+        stage.secured = true;
+    }
     let entry = Installation {
         root,
         installed_digest: Some(format!("service:{id}")),
-        protected_mcp: true,
+        protected_mcp: stage.secured,
         personal_name: None,
         enabled: true,
         disabled_servers: Default::default(),

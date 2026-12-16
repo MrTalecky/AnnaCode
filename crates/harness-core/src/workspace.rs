@@ -466,6 +466,14 @@ impl Workspace {
         Ok(file)
     }
 
+    pub(super) fn modified(&self,path:&str)->Option<std::time::SystemTime>{
+        self.file(path).ok()?.metadata().ok()?.modified().ok()
+    }
+
+    pub(super) fn read_version(&self,path:&str)->Option<[u64;7]>{
+        SourceVersion::from_metadata(&self.file(path).ok()?.metadata().ok()?).map(|v|v.0)
+    }
+
     fn file(&self, relative: &str) -> Result<PathBuf, String> {
         let file = self.resolve_entry(relative)?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
@@ -601,7 +609,9 @@ fn project_relative_path(relative: &str) -> Result<&Path, String> {
 
 async fn capture(reader: &mut (impl AsyncRead + Unpin), live: impl Fn(String)) -> std::io::Result<String> {
     const LIMIT: usize = 256 * 1024;
-    let mut buffer = [0; 8192];
+    // session_diff polls several commands together, each with two captures.
+    // Inline arrays multiply through join/select and overflow the Desktop worker.
+    let mut buffer = vec![0; 8192];
     let mut kept = Vec::new();
     let mut truncated = false;
     const LIVE_LIMIT: usize = 2_048;
@@ -872,6 +882,18 @@ impl SourceRead {
 }
 
 impl SourceReads {
+    pub(super) fn short_value(&self, path: &str) -> Option<&str> {
+        let value = self.0.iter().find(|e| e.relative == path)?.text.trim();
+        (!value.is_empty() && value.len() <= 96
+            && value.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')))
+            .then_some(value)
+    }
+
+    pub(super) fn completed_version(&self,w:&Workspace,path:&str)->Option<[u64;7]>{
+        if !matches!(self.state(w,path),"read"|"empty"){return None}
+        self.0.iter().find(|e|e.relative==path).map(|e|e.version.0)
+    }
+
     pub(super) fn state(&self,workspace:&Workspace,path:&str)->&'static str {
         let Ok(file)=workspace.file(path) else { return "path unavailable" };
         let Some(entry)=self.0.iter().find(|e|e.path==file && e.relative==path) else { return "unread" };
@@ -1234,7 +1256,7 @@ pub(super) struct CheckResults {
     passed: HashMap<Check, (u64, String)>,
 }
 
-fn pytest_runner(check: &Check, executable: &Path) -> Option<PathBuf> {
+fn python_test_runner(check: &Check, executable: &Path) -> Option<PathBuf> {
     if check.executable == "pytest" {
         return Some(executable.to_owned());
     }
@@ -1249,7 +1271,7 @@ fn pytest_runner(check: &Check, executable: &Path) -> Option<PathBuf> {
         }
         python
     } else {
-        if !matches!(check.args.as_slice(), [module, name, ..] if module == "-m" && name == "pytest") {
+        if !matches!(check.args.as_slice(), [module, name, ..] if module == "-m" && matches!(name.as_str(), "pytest" | "unittest")) {
             return None;
         }
         Path::new(&check.executable)
@@ -1304,6 +1326,11 @@ async fn check_snapshot(root: &Path, executable: &Path, runner: &Path) -> Option
 
 pub(super) const REUSED_PYTEST: &str = "[Reused a successful pytest run from this task. No new process was started.]\n";
 
+const REUSED_UNITTEST: &str = "[Reused a successful unittest run from this task. No new process was started.]\n";
+pub(super) fn reused_result(output: &str) -> Option<&str> {
+    output.strip_prefix(REUSED_PYTEST).or_else(|| output.strip_prefix(REUSED_UNITTEST))
+}
+
 impl CheckResults {
     pub(super) fn restore(input: &str, receipts: Vec<(Check, u64, String)>) -> Self {
         Self {
@@ -1321,13 +1348,13 @@ impl CheckResults {
     }
 
     // Resume must never fall through to a real process or a permission prompt.
-    pub(super) async fn validated_pytest(
+    pub(super) async fn validated_python_test(
         &self, workspace: &Workspace, hash: &str,
     ) -> Option<(ToolCall, &str)> {
         let (check, (fingerprint, output)) = self.passed.iter()
             .find(|(check, _)| check.stdin.is_none() && check.receipt_hash() == hash)?;
         let executable = resolve_project_command(&check.executable, &check.args).ok()?;
-        let runner = pytest_runner(check, &executable)?;
+        let runner = python_test_runner(check, &executable)?;
         if check_snapshot(&workspace.root, &executable, &runner).await? != *fingerprint {
             return None;
         }
@@ -1347,6 +1374,7 @@ impl CheckResults {
         cancel: &CancellationToken,
         input: &str,
         compacted: bool,
+        before_start: impl FnOnce() -> Result<(), String>,
     ) -> Result<String, ToolFailure> {
         if self.input != input {
             self.input = input.to_owned();
@@ -1364,7 +1392,7 @@ impl CheckResults {
         if check.stdin.as_ref().is_some_and(|input| input.len() > 8192) {
             return Err("Command input is limited to 8192 bytes.".into());
         }
-        let runner = check.stdin.is_none().then(|| pytest_runner(&check, &executable)).flatten();
+        let runner = check.stdin.is_none().then(|| python_test_runner(&check, &executable)).flatten();
         let prior = self.passed.get(&check);
         if let (true, Some((previous, output)), Some(runner)) = (compacted, prior, runner.as_ref())
             && check_snapshot(&workspace.root, &executable, runner).await == Some(*previous)
@@ -1372,7 +1400,10 @@ impl CheckResults {
             if cancel.is_cancelled() {
                 return Err(ToolFailure::canceled());
             }
-            return Ok(format!("{REUSED_PYTEST}{output}"));
+            let prefix = if matches!(check.args.as_slice(), [m, name, ..] if m == "-m" && name == "unittest") {
+                REUSED_UNITTEST
+            } else { REUSED_PYTEST };
+            return Ok(format!("{prefix}{output}"));
         }
 
         let display = serde_json::to_string(&check.args).map_err(|error| error.to_string())?;
@@ -1406,6 +1437,8 @@ impl CheckResults {
         }
         let program = executable.to_str().ok_or("Executable path is not representable as UTF-8.")?;
         let args: Vec<_> = check.args.iter().map(String::as_str).collect();
+        // Only checkpoint an authorized action, immediately before dispatch.
+        before_start()?;
         let output = workspace.command_with_output(program, &args, cancel,
             CommandOptions { timeout: Duration::from_secs(timeout), stdin: check.stdin.as_deref() },
             |stream, text| host.emit(Event::ToolOutput { id: call.id.clone(), stream: stream.into(), text }),
@@ -1478,6 +1511,13 @@ pub(super) async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_does_not_embed_an_io_buffer_in_the_review_future() {
+        let mut reader = tokio::io::empty();
+        let future = capture(&mut reader, |_| {});
+        assert!(std::mem::size_of_val(&future) < 2048);
+    }
 
     #[cfg(unix)]
     #[tokio::test]
@@ -1629,17 +1669,17 @@ mod tests {
         let host = ApproveOnce::default();
         let cancel = CancellationToken::new();
         let mut results = CheckResults::default();
-        let original = results.run(&workspace, &call, &host, &cancel, "input", false).await.unwrap();
+        let original = results.run(&workspace, &call, &host, &cancel, "input", false, || Ok(())).await.unwrap();
         assert_eq!(original, "exit status: 0\n24 passed\n");
         let mut results = CheckResults::restore("input", results.snapshot());
         let mut call = call;
         call.arguments = serde_json::json!({"executable":"env", "args":[runner, "-m", "pytest", "-q"], "timeout_seconds":90}).to_string();
-        let repeat = results.run(&workspace, &call, &host, &cancel, "input", true).await.unwrap();
+        let repeat = results.run(&workspace, &call, &host, &cancel, "input", true, || Ok(())).await.unwrap();
         assert!(repeat.starts_with("[Reused a successful pytest run"));
         assert!(repeat.ends_with(&original));
         assert_eq!(host.0.load(Ordering::SeqCst), 1);
         std::fs::write(&source, "change").unwrap();
-        let denied = results.run(&workspace, &call, &host, &cancel, "input", true).await.unwrap_err();
+        let denied = results.run(&workspace, &call, &host, &cancel, "input", true, || Ok(())).await.unwrap_err();
         assert_eq!(denied.status, ToolStatus::PermissionDenied);
         assert!(denied.detail.contains("This attempt did not start."));
         assert!(denied.detail.contains(&original));

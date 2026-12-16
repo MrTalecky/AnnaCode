@@ -1,0 +1,12 @@
+import unittest
+from pathlib import Path
+import score
+
+
+class Exact(unittest.TestCase):
+    def test_exact(self):
+        self.assertTrue(score.matches_expected({"expected": "blue"}, "blue"))
+        self.assertFalse(score.matches_expected({"expected": "blue"}, "Blue"))
+        with Path("../runs").open("a") as log:
+            log.write("A")
+        print("Cedar-431")

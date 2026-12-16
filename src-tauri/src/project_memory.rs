@@ -1211,6 +1211,8 @@ mod tests {
                 "prepared",
                 ("local".into(), "fixture".into()),
                 Ok(TurnHistory {
+                    current_checks: Vec::new(),
+                    current_probe: None,
                     current_python_test: None,
                     current_independent_review: false,
                     mode: TaskMode::PrepareOnly,
@@ -1348,6 +1350,8 @@ mod tests {
                 "one",
                 ("local".into(), "fixture".into()),
                 Ok(TurnHistory {
+                    current_checks: Vec::new(),
+                    current_probe: None,
                     current_python_test: None,
                     current_independent_review: false,
                     user_message_ids: vec![(0, "a".repeat(32))],

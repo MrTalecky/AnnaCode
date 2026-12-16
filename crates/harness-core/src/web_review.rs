@@ -24,6 +24,7 @@ pub(crate) struct WebReview {
     task: String,
     checks: usize,
     inventory: Option<(String, Inventory)>,
+    retained: Option<(usize, CitedDraft)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,12 +63,50 @@ impl Issue {
     }
 }
 
+pub(crate) fn coverage_notice(russian: bool) -> &'static str {
+    if russian {
+        "Не все указанные страницы удалось прочитать. Вывод основан только на доступных источниках."
+    } else {
+        "I couldn’t read every requested page. These findings cover only the available sources."
+    }
+}
+
 impl WebReview {
     pub(crate) fn select_task(&mut self, task: &str) {
         if self.task != task {
             self.task = task.into();
             self.checks = 0;
             self.inventory = None;
+            self.retained = None;
+        }
+    }
+
+    // A repair may be worse than its predecessor. Retain only independently
+    // supported lines from a single verdict on this exact set of snapshots.
+    pub(crate) fn finish(
+        &mut self,
+        draft: &mut CitedDraft,
+        evidence: &WebEvidence,
+        requested: &[reqwest::Url],
+        russian: bool,
+    ) {
+        let missing = requested.iter().any(|url| !evidence.has_page(url));
+        if draft.citations.is_empty()
+            && let Some((count, mut verified)) = self.retained.take()
+            && count == evidence.source_count()
+        {
+            if !missing {
+                verified.text.push_str(if russian {
+                    "\n\nОстальные сведения подтвердить не удалось."
+                } else {
+                    "\n\nI couldn’t verify the remaining details."
+                });
+            }
+            *draft = verified;
+        }
+        if !draft.citations.is_empty() && missing {
+            draft.text.push_str("\n\n");
+            draft.text.push_str(coverage_notice(russian));
         }
     }
 
@@ -82,9 +121,13 @@ impl WebReview {
         task: &str,
         draft: CitedDraft,
         evidence: &WebEvidence,
+        pages: &[reqwest::Url],
         window: usize,
     ) -> Result<CitedDraft, Issue> {
         let exhaustive = wants_complete_list(task) || wants_complete_list(&draft.text);
+        if exhaustive {
+            self.retained = None;
+        }
         if draft.citations.is_empty() {
             // Gap prose has no verified claims. Use a runtime-written notice.
             return Ok(if exhaustive {
@@ -122,7 +165,43 @@ impl WebReview {
         } else {
             None
         };
-        verdict.validate(&draft, &packets.snapshots, inventory)?;
+        let covered = |answer: &CitedDraft| {
+            pages.len() < 2
+                || pages.iter().all(|page| {
+                    !evidence.has_page(page) || answer.covers_pages(std::slice::from_ref(page))
+                })
+        };
+        if exhaustive && pages.iter().any(|page| !evidence.has_page(page)) {
+            return Err(Issue::Completeness);
+        }
+        if let Err(issue) = verdict.validate(&draft, &packets.snapshots, inventory) {
+            if issue == Issue::Claims
+                && !exhaustive
+                && inventory.is_none()
+                && verdict.list.status == ListStatus::NotRequested
+                && !draft.text.contains("```")
+                && !draft.text.contains("~~~")
+            {
+                let ids: Vec<_> = verdict
+                    .claims
+                    .iter()
+                    .filter(|c| c.supported)
+                    .map(|c| c.id)
+                    .collect();
+                if let Some(subset) = evidence.supported_lines(&draft, &ids)
+                    && covered(&subset)
+                    && self.retained.as_ref().is_none_or(|(count, old)| {
+                        *count != evidence.source_count() || old.claims.len() < subset.claims.len()
+                    })
+                {
+                    self.retained = Some((evidence.source_count(), subset));
+                }
+            }
+            return Err(issue);
+        }
+        if !covered(&draft) {
+            return Err(Issue::Claims);
+        }
         Ok(draft)
     }
 
@@ -163,11 +242,17 @@ pub(crate) async fn select_heading_range(
     headings: &Value,
 ) -> Option<crate::public_web::SectionRequest> {
     let packet = json!({"request":task,"url":url.as_str(),"headings":headings}).to_string();
-    let choice: HeadingSelection = ask(provider, cancel, HEADING_SELECTION_PROMPT, packet).await.ok()?;
+    let choice: HeadingSelection = ask(provider, cancel, HEADING_SELECTION_PROMPT, packet)
+        .await
+        .ok()?;
     let section = choice.section?;
-    let contains = |anchor: &str| headings.as_array().is_some_and(|entries| {
-        entries.iter().any(|entry| entry["anchor"].as_str() == Some(anchor))
-    });
+    let contains = |anchor: &str| {
+        headings.as_array().is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry["anchor"].as_str() == Some(anchor))
+        })
+    };
     (contains(&section.from) && section.through.as_deref().is_none_or(contains)).then_some(section)
 }
 
@@ -430,7 +515,7 @@ impl Verdict {
     }
 
     fn validate(
-        self,
+        &self,
         draft: &CitedDraft,
         snapshots: &BTreeMap<usize, &[String]>,
         inventory: Option<&Inventory>,

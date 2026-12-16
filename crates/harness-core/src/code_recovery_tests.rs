@@ -1925,7 +1925,7 @@ async fn resume_confirms_only_an_unchanged_last_pytest_without_another_tool_call
         .unwrap();
         journal.record_edit("limit.txt", &checks).unwrap();
         checks
-            .run(&w, &call, &Allow, &cancel, "task", false)
+            .run(&w, &call, &Allow, &cancel, "task", false, || Ok(()))
             .await
             .unwrap();
         if change == "other command" {
@@ -2329,7 +2329,7 @@ async fn multi_goal_resume_live() {
             .to_string(),
     };
     let out = checks
-        .run(&w, &cmd("test_a.py"), &host, &cancel, "task", false)
+        .run(&w, &cmd("test_a.py"), &host, &cancel, "task", false, || Ok(()))
         .await
         .unwrap();
     assert!(out.contains("Moss-493"));
@@ -2999,4 +2999,60 @@ async fn group_editor_timeout_after_edit_keeps_one_patch() {
     assert!(g.prior("delegate_code", "Change note").is_some());
     assert!(g.packet(json!({}))["assignments"][0]["isolated_patch_excerpt"].as_str().unwrap().contains("+after"));
     assert_eq!(g.packet(json!({}))["assignments"][0]["status"], "failed");
+}
+
+#[path = "read_scope_tests.rs"]
+mod read_scope_tests;
+
+#[tokio::test]
+async fn resumed_multi_goal_keeps_language_and_only_prompts_for_available_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("app");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("marker.txt"), "Found").unwrap();
+    let workspace = Workspace::open(&project).unwrap();
+    let task = "Проверь модуль и отчитайся.\n1. Прочитай `marker.txt`\n2. Запусти `pytest test_marker.py`";
+    let mut journal = code_journal::Journal::open(
+        dir.path().join("journal.json"),
+        workspace.path(),
+        "fixture".into(),
+        "first",
+        task,
+        false,
+    ).unwrap();
+    journal.save(None, &workspace::CheckResults::default()).unwrap();
+    drop(journal);
+    let provider = ScriptedProvider::new([Reply {
+        calls: vec![ToolCall {
+            id: "read".into(),
+            name: "read_file".into(),
+            arguments: json!({"path":"marker.txt"}).to_string(),
+        }],
+        ..Reply::default()
+    }]);
+    let turn = run_session(
+        &provider,
+        Some(&workspace),
+        &[],
+        input("/budget 1\n/resume"),
+        &ReviewTrace::default(),
+        CancellationToken::new(),
+        Extensions {
+            defer_builtin_tools: false,
+            resume_code_journal: true,
+            ..options(dir.path())
+        },
+    ).await.unwrap();
+    let requests = provider.requests.lock().unwrap();
+    let (messages, tools) = &requests[0];
+    assert!(!tools.contains(&task_progress::TOOL));
+    assert!(matches!(&messages[0], Message::System(s) if s.contains(prose::Language::Russian.instruction())));
+    assert!(messages.iter().any(|m| matches!(m, Message::User(s)
+        if s.contains("test_marker.py") && !s.contains("/resume")
+            && s.contains(prose::Language::Russian.instruction()))));
+    assert!(turn.messages.iter().any(|m| matches!(m, Message::User(s) if s == "/resume")));
+    assert!(!messages.iter().any(|m| matches!(m, Message::User(s) | Message::System(s) if s.contains("Update record_task_progress"))));
+    assert!(turn.paused);
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(r))
+        if r.text.contains("Достигнут заданный бюджет") && r.text.contains("test_marker.py")));
 }

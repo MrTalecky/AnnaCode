@@ -558,9 +558,17 @@ fn inspect(entry: &Installation) -> Result<Package, String> {
                 Err(error) => view.issues.push(format!("{}: {error}", path.display())),
             }
         }
-        let secured = if entry.protected_mcp { Some(install::read_servers(root)?) } else { None };
+        let managed = if entry.protected_mcp {
+            // Includes older public installations saved in Keychain.
+            Some(install::read_servers(root)?)
+        } else if let Some(id) = view.service.as_deref() {
+            let config = directory::public_config(id).ok_or("Reconnect this service from Plugins.")?;
+            Some(serde_json::json!({(id): config}))
+        } else {
+            None
+        };
         load_servers(
-            secured,
+            managed,
             root,
             &identity,
             manifest.mcp_servers.as_ref(),

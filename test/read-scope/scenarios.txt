@@ -1,0 +1,20 @@
+Read a.txt and b.txt.
+Прочитай a.txt и b.txt.
+Read `my notes.txt` and `release QA.md`.
+Прочитай `план работ.md` и `итог дня.md`.
+Read a.txt or b.txt.
+Прочитай a.txt или b.txt.
+Read `my notes.txt` or `release QA.md`.
+Прочитай `план работ.md` или `итог дня.md`.
+Read a.txt and ../b.txt.
+Read a.txt and b.txt if needed.
+Read a.txt or b.txt. Use the newest.
+Read a.txt and b.txt. Do not open the second one.
+Прочитай a.txt и b.txt. Второй файл не открывай.
+Read a.txt and b.txt. Actually read only the first file.
+Прочитай a.txt и b.txt. На самом деле нужен только первый.
+Read a.txt and b.txt. Show results.
+Read a.txt and b.txt. Do not open b.txt.
+Прочитай a.txt и b.txt. Не открывай b.txt.
+Read a.txt and b.txt. Ask before opening the second file.
+Read a.txt and b.txt. Do not edit anything.

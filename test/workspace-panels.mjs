@@ -442,7 +442,7 @@ try {
                 events.onmessage({type:'budget_paused',reason:'time',next_step:'Сверить отчёт с критериями'});
               }
               events.onmessage({type:'response_started'});
-              events.onmessage({type:'text',text:paused ? 'Бюджет исчерпан (служебная запись).' : 'Проверка отчёта завершена.'});
+              events.onmessage({type:'text',text:paused ? 'Бюджет исчерпан (служебная запись).\n\n- Подтверждено · отчёт собран\n- Осталось проверить · итоговые значения' : 'Проверка отчёта завершена.'});
               events.onmessage({type:'turn_finished'});
               return {status:'saved',question:null,prepared:false,paused};
             }
@@ -1139,6 +1139,8 @@ try {
         await main.locator('.mcp-server[open]').getByText('DeepWiki',{exact:true}).first().waitFor();
         await main.getByRole('switch',{name:'Allow tool read_wiki_structure'}).waitFor();
         await click(main,'Disconnect…');
+        await serviceDialog.getByText(/Remove DeepWiki and its local settings/).waitFor();
+        assert.doesNotMatch(await serviceDialog.innerText(),/Keychain|account settings/);
         await click(serviceDialog,'Disconnect');
         await main.getByRole('button',{name:'Connect DeepWiki'}).waitFor();
         await page.evaluate(()=>document.documentElement.dataset.theme='dark');
@@ -3039,7 +3041,7 @@ try {
       await codeNav.getByRole('button',{name:'Plugins',exact:true}).click();
       await page.getByRole('button',{name:'Connectors',exact:true}).click();
       const directory=page.getByRole('region',{name:'MCP servers'});
-      await directory.locator('summary').click();
+      await page.locator('.installed-list .plugin-summary').filter({hasText:'Docs fixture'}).click();
       await directory.getByRole('button',{name:'Connect and inspect tools'}).click();
       await directory.getByText('approximately 78 schema tokens',{exact:false}).waitFor();
       const access=directory.getByRole('switch',{name:'Allow tool lookup'});
@@ -3288,6 +3290,8 @@ try {
       const budgetPause = page.getByRole('region',{name:'Работа на паузе'});
       await budgetPause.getByText(/Сверить отчёт с критериями/).waitFor();
       assert.equal(await page.getByText('Бюджет исчерпан (служебная запись).',{exact:true}).count(),0);
+      await page.getByText('Подтверждено · отчёт собран',{exact:true}).waitFor();
+      await page.getByText('Осталось проверить · итоговые значения',{exact:true}).waitFor();
       await budgetPause.getByRole('button',{name:'Детали',exact:true}).click();
       await page.locator('.thought-trace[data-phase=actions] button').last().click();
       await page.locator('.trace-event').getByText(budgetUpdate,{exact:true}).waitFor();

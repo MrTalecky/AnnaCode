@@ -1,0 +1,13 @@
+from pathlib import Path
+import pytest
+import score
+
+
+def test_duplicate(tmp_path):
+    source = tmp_path / "cases.jsonl"
+    source.write_text('{"id":"a"}\n{"id":"a"}\n')
+    with pytest.raises(ValueError, match="Duplicate case"):
+        score.records(source)
+    with Path("../runs").open("a") as log:
+        log.write("B")
+    print("Birch-729")

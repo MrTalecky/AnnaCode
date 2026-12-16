@@ -22,4 +22,25 @@ assert.equal(audit([run('npm',['test','--help'])]),'unverified');
 assert.equal(audit([run(),run('npm',['test'],'failed','exit status: 1')]),'fail');
 assert.equal(audit([run('npm',['test'],'failed','permission denied')]),'unverified');
 assert.equal(audit([run()],'',{...files,files:[{path:'other/map.ts',change:'added'}]}),'fail');
+
+const resumed = {
+  coverage: 'complete', file_count: 0, files: [], current_independent_review: true,
+  current_probe: { head: 'a'.repeat(40), checks: 8 },
+};
+const recovered = codeAuditReport(resumed, ['/resume'], []);
+assert.equal(recovered.verdict, 'pass');
+assert.ok(recovered.rows.some(row => row.label === 'Docker probe · 8/8' && row.status === 'confirmed'));
+assert.ok(!recovered.rows.some(row => row.label === 'No check commands recorded'));
+assert.equal(audit([], '', resumed, 'Required check: npm test'), 'unverified');
+assert.equal(audit([], '', {...resumed, current_probe: undefined}, '/resume'), 'unverified');
+assert.equal(audit([], '', {...resumed, coverage:'partial'}, '/resume'), 'unverified');
+assert.equal(audit([run('npm',['test'],'failed','exit status: 1')], '', resumed, '/resume'), 'fail');
+const multi = { ...resumed, current_probe: undefined,
+  current_checks: ['python3 -m unittest -v test_exact.py', 'python3 -m pytest -q -s test_duplicate.py'] };
+const acrossRestart = codeAuditReport(multi, ['/resume'], []);
+assert.equal(acrossRestart.verdict, 'pass');
+assert.deepEqual(acrossRestart.rows.filter(row => row.label.startsWith('python3') && row.status === 'confirmed')
+  .map(row => row.label), multi.current_checks);
+assert.equal(audit([], '', {...multi, current_independent_review:false}, '/resume'), 'unverified');
+assert.equal(audit([run('python3',['-m','pytest','-q','-s','test_duplicate.py'],'failed','exit status: 1')], '', multi, '/resume'), 'fail');
 console.log('Task check evidence tests passed');

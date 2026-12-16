@@ -84,8 +84,15 @@ pub(super) struct Receipt {
     binary: PathBuf,
     sha: String,
     count: usize,
+    // None for old journals and when no explicit git status was observed.
+    #[serde(default)]
+    status_clean: Option<bool>,
 }
 impl Receipt {
+    pub fn audit(&self) -> crate::ProbeAudit {
+        crate::ProbeAudit { head: self.head.clone(), checks: self.count }
+    }
+
     pub fn description(&self, ru: bool) -> String {
         let label = if ru {
             "Проверки стенда пройдены"
@@ -98,8 +105,32 @@ impl Receipt {
             self.report.display()
         )
     }
+    pub fn observe_status(&mut self, call: &ToolCall, output: &str) {
+        let Ok(check) = serde_json::from_str::<Check>(&call.arguments) else {
+            return;
+        };
+        if check.executable == "git"
+            && check.stdin.is_none()
+            && matches!(check.args.as_slice(), [cmd, flag] if cmd == "status" && matches!(flag.as_str(), "--short" | "--porcelain"))
+            && let Some(body) = output.strip_prefix("exit status: 0\n")
+        {
+            self.status_clean = Some(body.trim().is_empty());
+        }
+    }
+
     pub fn summary(&self) -> String {
-        serde_json::json!({"head":self.head,"report":self.report,"binary_sha256":self.sha,"verdict":"passed","checks_passed":self.count,"no_ack_during_error":true,"control_passed":true,"event_ack":null}).to_string()
+        // These are facts checked by observe()/passed(), not model assertions.
+        // The fault is expected. Passing the probe means the fault DID occur.
+        serde_json::json!({
+            "head": self.head, "report": self.report, "binary_sha256": self.sha,
+            "completed_in_this_task": ["Docker go build succeeded", "Docker probe.py ran with that exact binary"],
+            "verdict":"passed", "checks_passed":self.count, "checks_total":self.count,
+            "real_write_error":true, "event_ack":null, "no_ack_during_error":true,
+            "readiness_failed_closed":true, "control_passed":true, "control_ack_present":true,
+            "readiness_recovered":true,
+            "interpretation":"A real write error was triggered on head. No ACK was sent during the error. Control ACK was received after recovery. The failing base revision is historical.",
+            "git_status_after_probe": self.status_clean.map(|clean| if clean {"git status completed, clean"} else {"git status completed, changes present"})
+        }).to_string()
     }
     pub fn review(&self, input: &str) -> crate::independent_review::VerifiedCheck {
         crate::independent_review::VerifiedCheck {
@@ -205,8 +236,12 @@ pub(super) fn attempt(w: &Workspace, call: &ToolCall) -> Option<Attempt> {
             .any(|(s, t)| *t == cwd && Path::new(s).canonicalize().ok().as_deref() == Some(root))
     {
         let path = Path::new(dest).strip_prefix(cwd).ok()?;
-        if path.starts_with(".agent-harness") && !root.join(path).exists() {
-            return Some(Attempt::Build(path.to_owned()));
+        if path.starts_with(".agent-harness") {
+            return Some(if root.join(path).try_exists().unwrap_or(true) {
+                Attempt::Invalid
+            } else {
+                Attempt::Build(path.to_owned())
+            });
         }
     }
     let program = match args {
@@ -352,6 +387,7 @@ impl Evidence {
                     binary,
                     sha: build.digest.clone(),
                     count,
+                    status_clean: None,
                 });
             }
         }
@@ -441,6 +477,36 @@ mod tests {
             arguments: json!({"executable":"docker","args":args}).to_string(),
         }
     }
+    #[tokio::test]
+    async fn named_success_does_not_replace_a_requested_dashboard_probe() {
+        let (_tmp, w, _, _) = commits();
+        let mut gate = Gate::default();
+        gate.require_checks(
+            "Repeat the probe for EFBIG and verify no ACK.\nRun `python3 -m pytest -q test_ok.py`",
+        );
+        let check = ToolCall {
+            id: "regular".into(),
+            name: "run_check".into(),
+            arguments: json!({"executable":"python3","args":["-m","pytest","-q","test_ok.py"]})
+                .to_string(),
+        };
+        let cancel = CancellationToken::new();
+        let version = w.review_version(&cancel).await.unwrap();
+        let before = gate.before_check(&w, &check).unwrap();
+        gate.checked(
+            &w,
+            &check,
+            Some(before),
+            crate::ToolStatus::Succeeded,
+            "exit status: 0\n1 passed in 0.02s",
+        );
+        assert!(gate.confirmed(&w));
+        gate.contract.checked(&check, Some(&version), true);
+        gate.record_command_receipt(&w, Some(version));
+        assert!(!gate.contract.missing());
+        assert!(gate.needs_final_check(&w, &cancel).await);
+    }
+
     struct ResumeHost;
     impl crate::Host for ResumeHost {
         fn emit(&self, _: crate::Event) {}
@@ -448,7 +514,7 @@ mod tests {
             panic!("unexpected replay")
         }
     }
-    struct ResumeModel(std::sync::atomic::AtomicUsize);
+    struct ResumeModel(std::sync::atomic::AtomicUsize, Option<PathBuf>);
     impl crate::Provider for ResumeModel {
         async fn complete(
             &self,
@@ -474,6 +540,12 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(proof["checks_passed"], 8);
+                    assert_eq!(proof["real_write_error"], true);
+                    assert_eq!(proof["no_ack_during_error"], true);
+                    assert_eq!(proof["control_ack_present"], true);
+                    if let Some(path) = &self.1 {
+                        fs::write(path, "{}").unwrap();
+                    }
                     json!({"status":"passed","task_status":"passed","summary":"Все восемь проверок подтверждены.","revised_answer":format!("SHA {}. Проверки стенда пройдены, 8/8.",proof["head"])}).to_string()
                 }
                 _ => panic!("unexpected verification loop"),
@@ -484,6 +556,56 @@ mod tests {
             })
         }
     }
+    #[tokio::test]
+    async fn unknown_dispatch_survives_restart_without_calling_model_or_command() {
+        let (_tmp, w, _, _) = commits();
+        let store = tempfile::tempdir().unwrap();
+        let path = store.path().join("task.json");
+        let mut j = Journal::open(
+            path.clone(),
+            w.path(),
+            "model".into(),
+            "turn",
+            "Repeat the EFBIG AOF probe",
+            false,
+        )
+        .unwrap();
+        j.begin_probe().unwrap();
+        drop(j);
+        let cancel = CancellationToken::new();
+        let (status, paused) =
+            crate::code_journal::status(&path, &w, "model", false, false, &cancel)
+                .await
+                .unwrap();
+        assert!(paused && status.contains("unknown") && !status.contains("/resume"));
+        let model = ResumeModel(std::sync::atomic::AtomicUsize::new(0), None);
+        let turn = crate::run_session(
+            &model,
+            Some(&w),
+            &[],
+            crate::TurnInput {
+                id: "resume".into(),
+                prompt: "/resume".into(),
+                plan: false,
+            },
+            &ResumeHost,
+            cancel,
+            crate::Extensions {
+                code_journal: Some((path, "model".into())),
+                resume_code_journal: true,
+                verify_code_completion: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(turn.paused && !turn.current_independent_review);
+        assert!(
+            matches!(turn.messages.last(), Some(crate::Message::Assistant(r)) if r.text.contains("unknown"))
+        );
+        assert_eq!(model.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
     #[tokio::test]
     async fn dashboard_is_bound_to_build_and_current_checkout_after_resume() {
         let (_tmp, w, old, head) = commits();
@@ -635,34 +757,54 @@ mod tests {
         assert!(resumed.probe.current(root, &after.version).is_some());
         resumed.accept_probe(&w, after.version.clone());
         assert!(!resumed.needs_final_check(&w, &cancel).await);
-        let model = ResumeModel(std::sync::atomic::AtomicUsize::new(0));
-        let turn = crate::run_session(
-            &model,
-            Some(&w),
-            &[],
-            crate::TurnInput {
-                id: "resume".into(),
-                prompt: "Продолжить с этого места".into(),
-                plan: false,
-            },
-            &ResumeHost,
-            cancel.clone(),
-            crate::Extensions {
-                context_window: Some(64000),
-                code_journal: Some((store.path().join("task.json"), "model".into())),
-                resume_code_journal: true,
-                verify_code_completion: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        assert!(
-            matches!(turn.messages.last(),Some(crate::Message::Assistant(r)) if r.text.contains(&head) && r.text.contains("8/8")),
-            "{:?}",
-            turn.messages.last()
-        );
-        assert!(!turn.paused);
+        let pristine = fs::read(&path).unwrap();
+        let checkpoint = fs::read(store.path().join("task.json")).unwrap();
+        for tamper in [true, false] {
+            let model = ResumeModel(
+                std::sync::atomic::AtomicUsize::new(0),
+                tamper.then(|| path.clone()),
+            );
+            let turn = crate::run_session(
+                &model,
+                Some(&w),
+                &[],
+                crate::TurnInput {
+                    id: "resume".into(),
+                    prompt: "Продолжить с этого места".into(),
+                    plan: false,
+                },
+                &ResumeHost,
+                cancel.clone(),
+                crate::Extensions {
+                    context_window: Some(64000),
+                    code_journal: Some((store.path().join("task.json"), "model".into())),
+                    resume_code_journal: true,
+                    verify_code_completion: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            if tamper {
+                assert!(
+                    !turn.current_independent_review && turn.paused,
+                    "{:?}",
+                    turn.messages.last()
+                );
+                fs::write(&path, &pristine).unwrap();
+                fs::write(store.path().join("task.json"), &checkpoint).unwrap();
+                continue;
+            }
+            assert!(
+                matches!(turn.messages.last(),Some(crate::Message::Assistant(r)) if r.text.contains(&head) && r.text.contains("8/8")),
+                "{:?}",
+                turn.messages.last()
+            );
+            assert!(!turn.paused && turn.current_independent_review);
+            let audit = turn.current_probe.unwrap();
+            assert_eq!(audit.head, head);
+            assert_eq!(audit.checks, 8);
+        }
         resumed.require_checks("create a new commit and repeat the probe");
         assert!(resumed.needs_final_check(&w, &cancel).await);
         let partial = resumed.partial_result(&w, true);

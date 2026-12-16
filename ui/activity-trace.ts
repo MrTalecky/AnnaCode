@@ -227,7 +227,7 @@ export function toolLabel(name: string) {
 }
 
 export function reusedCheckResult(result?: string) {
-  return result?.startsWith('[Reused a successful pytest run') === true;
+  return result?.startsWith('[Reused a successful pytest run') === true || result?.startsWith('[Reused a successful unittest run') === true;
 }
 
 export function traceExtension(name: string, input: string): { kind: 'skill' | 'connector'; name: string } | undefined {

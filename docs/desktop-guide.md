@@ -420,6 +420,8 @@ The contract keeps a short goal, up to eight criteria and eight simple commands.
 
 For a request such as “Find examples of learning dashboards with practice exercises”, AnnaCode can return a partial selection when only some pages open. If a draft repeatedly mixes cited examples with unsupported prose, AnnaCode can submit the separately cited lines for another evidence check. Only supported results are shown as findings. When that fails, you may see links to pages the reader opened, marked as unverified leads. A link alone does not establish that the product matches your request.
 
+When comparing pages, AnnaCode checks whether the answer cites each readable page. If a requested page cannot be read, the answer can still include verified findings from the others with a notice about missing coverage. A retry uses the passages already opened. If the revision fails, Chat can retain individually supported claims and their citations from the same task. A dated observation can be useful even if the current value is unknown.
+
 Requests for a complete list still need coverage of the full list. A search quota or a page denying anonymous access does not prove that no results exist.
 
 When the saved trace includes web errors, Markdown export includes a short **Web diagnostics** section. It counts failed and skipped search attempts, page reads, access denials and citation issues. These counters do not include queries, page contents, rejected drafts or URLs. The conversation itself may still contain private information. Review it before sharing.

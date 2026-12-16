@@ -274,7 +274,16 @@ export function TurnEntries({ revealAll, deferHistory, code, entries, insights, 
       evidence={audit?.status === 'complete' ? audit.report.changes : undefined} onOpenFile={onProjectLink} onChanges={onChanges}/>;
     let showedChanges = false;
     for (const entry of turn) {
-      if (technicalNotes.has(entry) || entry === budgetNotice) continue;
+      if (technicalNotes.has(entry)) continue;
+      if (entry === budgetNotice && entry.kind === 'agent') {
+        // The pause card replaces only the introductory notice. Keep verified
+        // results, blockers and review findings in the conversation on resume.
+        const details = entry.text.split(/\n\n/u).slice(1).join('\n\n').trim();
+        if (details) output.push(<TraceRussian.Provider key={entry.id} value={russian}>
+          {render({ ...entry, text: details })}
+        </TraceRussian.Provider>);
+        continue;
+      }
       if (entry.kind === 'code-audit' && !shouldShowCodeAudit(steps, entry.status === 'complete' ? entry.report.changes?.file_count : 0)) continue;
       if (entry.kind === 'code-audit' && changes && !showedChanges) {
         output.push(changes);

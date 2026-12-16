@@ -15,6 +15,8 @@ const outcomes = {
 };
 
 const translations: Record<string, string> = {
+  'Docker probe': 'Проверка в Docker',
+  'No ACK during the write error. Control ACK received after recovery.': 'При ошибке записи ACK не было. После восстановления получен контрольный ACK.',
   'Declared file scope': 'Разрешённые файлы', 'File scope unverified': 'Область изменений не задана',
   'Artifact checks': 'Проверки артефактов', 'Independent review': 'Независимая проверка',
   'Commands recorded': 'Команды', 'No check commands recorded': 'Нет записанных команд проверки',

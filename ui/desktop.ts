@@ -150,7 +150,9 @@ export function runProjectScenario(project: string, id: string) {
 }
 
 export type CodeAuditEvidence = {
+  current_probe?: { head: string; checks: number };
   current_python_test?: string;
+  current_checks?: string[];
   current_independent_review?: boolean;
   coverage: 'complete' | 'partial' | 'unavailable';
   files: { path: string; change: 'added' | 'removed' | 'modified' }[];

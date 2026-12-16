@@ -87,14 +87,21 @@ impl Gate {
 
     pub fn requires_evidence(&self)->bool { self.contract.spec.exact() || self.has_edits() || (self.explicit_run && self.require_tests) || self.require_revision }
 
-    pub fn dashboard_required(&self) -> bool { self.dashboard_required && self.external_probe() }
+    pub fn dashboard_required(&self) -> bool { self.dashboard_required }
+
+    fn separate_tests(&self) -> bool {
+        self.contract.spec.exact() || !self.go_tests.is_empty() || self.require_race
+    }
 
     pub fn external_probe(&self) -> bool {
-        self.require_probe && !self.contract.spec.exact() && self.go_tests.is_empty() && !self.require_race
+        self.dashboard_required || self.require_probe && !self.separate_tests()
     }
 
     pub fn accept_probe(&mut self, workspace: &Workspace, version: String) {
-        self.receipt = workspace.completion_fingerprint(self.paths.iter().map(String::as_str));
+        // The dashboard cannot fulfill a separately requested named or race test.
+        if !self.separate_tests() {
+            self.receipt = workspace.completion_fingerprint(self.paths.iter().map(String::as_str));
+        }
         self.command_receipt = Some(version);
     }
 
@@ -105,7 +112,7 @@ impl Gate {
     }
 
     fn accepts(&self, workspace:&Workspace, call: &ToolCall) -> bool {
-        if self.dashboard_required() { return false; }
+        if self.dashboard_required() && !self.separate_tests() { return false; }
         if !self.contract.accepts(call) {return false;}
         if self.require_container && !self.contract.spec.mixed_environments() && environment(call)!="docker" {return false;}
         if !matching_context(workspace,call){return false;}
@@ -194,7 +201,7 @@ impl Gate {
     }
 
     pub async fn needs_final_check(&mut self, workspace: &Workspace, cancel: &tokio_util::sync::CancellationToken) -> bool {
-        let version = if self.watches_managed_command() || self.command_receipt.is_some() {
+        let version = if self.watches_managed_command() || self.command_receipt.is_some() || self.probe.receipt.is_some() || self.contract.evidence_version().is_some() {
             workspace.review_version(cancel).await
         } else {
             None
@@ -212,7 +219,12 @@ impl Gate {
         if self.probe.receipt.is_some() && version.as_deref().is_none_or(|v| self.probe.current(workspace.path(),v).is_none()) {
             self.command_changed();
         }
+        if self.contract.evidence_version().is_some_and(|v| Some(v) != version.as_deref()) {
+            self.contract.invalidate();
+        }
+        self.contract.refresh_reads(workspace);
         self.contract.missing() || self.needs_check(workspace) || self.revision_missing
+            || (self.dashboard_required && self.probe.receipt.is_none())
             || ((self.command_edits || self.command_receipt.is_some()) && self.command_receipt.as_deref().is_none_or(|receipt| {
                 version.as_deref() != Some(receipt)
             }))
@@ -228,7 +240,7 @@ impl Gate {
         if !self.requires_evidence() || !self.accepts(workspace,call) {
             return;
         }
-        let reused = output.starts_with(crate::workspace::REUSED_PYTEST);
+        let reused = crate::workspace::reused_result(output).is_some();
         if (status == ToolStatus::PermissionDenied || reused) && !self.needs_check(workspace) {
             return;
         }
@@ -238,7 +250,7 @@ impl Gate {
                 && workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) == Some(*fingerprint)
         });
         self.python_test_command = self.receipt.and_then(|_| {
-            if !matches!(verification_command(call), Some(CheckKind::Pytest | CheckKind::Unittest)) {
+            if !python_check(call) {
                 return None;
             }
             let check = serde_json::from_str::<Check>(&call.arguments).ok()?;
@@ -343,7 +355,7 @@ impl Gate {
 
 pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
     let Some(kind) = verification_command(call) else { return false; };
-    let output = output.strip_prefix(crate::workspace::REUSED_PYTEST).unwrap_or(output);
+    let output = crate::workspace::reused_result(output).unwrap_or(output);
     if !output.starts_with("exit status: 0\n") { return false; }
     if kind == CheckKind::Unittest {
         return unittest_passed(output);
@@ -431,6 +443,10 @@ pub(crate) fn matching_context(workspace:&Workspace,call:&ToolCall)->bool {
     }else{c.args.as_slice()};
     !args.iter().enumerate().any(|(i,a)| a.starts_with('/') && !(c.executable=="env" && i==0 && std::path::Path::new(a).canonicalize().is_ok_and(|p|p.starts_with(workspace.path()))) || a.split('/').any(|p|p=="..") || matches!(a.as_str(),"-C"|"--directory"|"--prefix"|"--cwd"|"--manifest-path"|"--rootdir"|"--project") ||
         ["GIT_DIR=","GIT_WORK_TREE=","GIT_INDEX_FILE=","GIT_COMMON_DIR=","--directory=","--prefix=","--cwd=","--manifest-path=","--rootdir=","--project=","-C"].iter().any(|prefix| a.starts_with(prefix)))
+}
+
+pub(super) fn python_check(call: &ToolCall) -> bool {
+    matches!(verification_command(call), Some(CheckKind::Pytest | CheckKind::Unittest))
 }
 
 fn verification_command(call: &ToolCall) -> Option<CheckKind> {
