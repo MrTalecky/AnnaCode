@@ -16,6 +16,7 @@ export type ToolActivity = {
   finishedAt?: number;
   browserAt?: number;
   fileAction?: FileAction;
+  designTarget?: { path: string; refining: boolean };
   extension?: ReturnType<typeof traceExtension>;
   rejectedDraft?: string;
 };

@@ -30,6 +30,12 @@ If a stream breaks after a tool has run, inspect the saved results. When Code of
 
 Public web search is available on a fresh install with a tool-capable model. Automatic search uses Exa MCP and can send the public query to Tavily once if Exa hits a limit, times out, or has a temporary error. Both use their free keyless access. A configured web-search MCP takes precedence in Automatic mode. In **Settings → Models & API keys → Web search**, choose Exa or Brave Search to pin a provider, or Off to disable public search. Brave uses an API key saved in macOS Keychain. Opening a known public page and checking current weather remain available with search off. Expand response activity to see each attempt, matching pages, and opened sources. [Exa MCP](https://exa.ai/mcp) · [Tavily keyless access](https://docs.tavily.com/documentation/keyless)
 
+## Agent activity
+
+Chat, Code and Design show the AnnaCode mark and the current action from the start of a turn. Click the thinking line to inspect available details before a tool runs. Once work begins, open the row with the lightning icon to inspect the calls and their results. An update between two groups stays in the conversation. A count such as ×3 describes calls in that group. It does not certify three successful checks.
+
+If you scroll up, look above the input for the current status. When a team is active, this area shows the team's progress. Code keeps the workspace, elapsed time and reported token counts alongside the activity. In Design, suggestions after an HTML result insert a draft that you can edit before sending.
+
 ## Sidebar
 
 - **Search** opens from either mode with Cmd+K or Ctrl+K. Search project names and paths, conversation titles and artifact names. Use the up and down arrows to select a result and Enter to open it. When the search box is empty, press Left or Right to switch result types. With text in the box, use Alt+Left or Alt+Right.

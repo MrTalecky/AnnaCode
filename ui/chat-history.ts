@@ -140,6 +140,18 @@ function originalOffset(text: string, lower: string, offset: number) {
   return original;
 }
 
+// Preserve UTF-16 offsets for the original-message reader.
+function searchable(text: string) {
+  return text.toLowerCase().replace(/[‐‑‒–−]/gu, '-');
+}
+
+function termFinder(term: string) {
+  if (!/^[a-z][a-z0-9_]+-\d+$/u.test(term)) return (text: string) => text.indexOf(term);
+  // Only ASCII identifier characters and digits pass the check above.
+  const key = new RegExp(`(?<![a-z0-9_])${term}(?![a-z0-9_])`, 'u');
+  return (text: string) => text.search(key);
+}
+
 export function pickHistory(chats: Chat[], request: HistoryRequest, originId?: string, excluded: ReadonlySet<string> = new Set()): HistoryResult {
   const origin = chats.find(chat => chat.id === originId);
   if (originId && !origin) throw new Error('The originating chat is unavailable.');
@@ -190,18 +202,21 @@ export function pickHistory(chats: Chat[], request: HistoryRequest, originId?: s
 
   const { after, before, author, offset = 0 } = request;
   dateRange(after, before);
-  const phrase = request.query.trim().toLowerCase();
+  const phrase = searchable(request.query.trim());
   const terms = [...new Set(phrase.split(/\s+/u).filter(Boolean))];
   if (!terms.length && !after && !before) return { messages: [], next_offset: null, scope };
+  const finders = terms.map(termFinder);
   const candidates = request.chat_id ? accessible.filter(chat => chat.id === request.chat_id) : accessible;
   if (request.chat_id && !candidates.length) throw new Error('This chat is outside the accessible chat history.');
   const matches = candidates.flatMap(chat => messages(chat, excluded)).flatMap(entry => {
     if (author && entry.author !== author) return [];
     if ((after || before) && (!entry.date || (after && entry.date < after) || (before && entry.date > before))) return [];
-    const content = entry.text.toLowerCase();
-    const positions = terms.map(term => content.indexOf(term));
+    const content = searchable(entry.text);
+    const positions = finders.map(find => find(content));
     if (positions.some(position => position < 0)) return [];
-    const direct = phrase ? content.indexOf(phrase) : 0;
+    const exact = phrase ? content.indexOf(phrase) : 0;
+    // A phrase inside a longer issue ID must not jump ahead of a real hit.
+    const direct = positions.every(pos => pos < exact + phrase.length) ? exact : -1;
     const matchStart = direct >= 0 ? direct : Math.min(...positions);
     return [{ entry, direct: direct >= 0, matchStart: originalOffset(entry.text, content, matchStart) }];
   }).sort((a, b) => Number(b.direct) - Number(a.direct) || (b.entry.at ?? 0) - (a.entry.at ?? 0)

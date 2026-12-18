@@ -1,0 +1,83 @@
+.turn-metadata > .agent-stages {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.ds-work .message.user:has(+ .turn-metadata .agent-stages) { margin-bottom: -11px; }
+
+.agent-stages .code-turn-metrics { flex-shrink: 1; overflow: hidden; white-space: nowrap; }
+.agent-stages .agent-current-phase { flex: none; max-width: 46%; overflow: hidden; white-space: nowrap; }
+.agent-stages .agent-stage:has(.code-turn-metrics) { container-type: inline-size; }
+@container (max-width: 460px) {
+  .agent-stages .agent-stage > button:has(.code-turn-metrics) { flex-wrap: wrap; }
+  .agent-stages .agent-stage > button .code-turn-metrics { order: 1; flex-basis: 100%; margin-inline-start: 24px; }
+}
+.agent-stages .agent-stage > button {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 11px;
+  gap: 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  color: color-mix(in srgb, var(--foreground) 74%, var(--text-secondary));
+  font-size: max(12px, var(--text-sm));
+  font-weight: 550;
+  line-height: 1.4;
+}
+.agent-stages .agent-stage > button:hover { background: color-mix(in srgb, var(--foreground) 7%, transparent); }
+.agent-stages .agent-stage > button > :is(svg,[data-slot=trace-icon]) { color: var(--text-secondary); flex: none; }
+.agent-stages .agent-stage > button > [data-slot=trace-icon] { margin-left: auto; rotate: 90deg; }
+.agent-stages .agent-stage > button[aria-expanded=true] > [data-slot=trace-icon] { rotate: 270deg; }
+.stage-title, .stage-live-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.stage-live, .agent-stages .stage-live {
+  min-width: 0;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: max(14px, var(--text-base));
+  line-height: 1.55;
+  color: color-mix(in srgb, var(--foreground) 32%, var(--text-secondary));
+}
+.agent-stages .stage-wait > button { gap: 9px; max-width: 100%; padding: 0; min-height: 24px; }
+.agent-stages .stage-wait > button > [data-slot=trace-icon] { opacity: 0; flex: none; }
+.agent-stages .stage-wait > button:is(:hover, :focus-visible, [aria-expanded=true]) > [data-slot=trace-icon] { opacity: 1; }
+.agent-stages .stage-wait > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stage-live.agent-now { font-size: var(--text-sm); gap: 6px; }
+.stage-live.agent-now .anna-thinking { zoom: .84; }
+.agent-stages .agent-stage + .stage-live { margin-top: 20px; }
+.stage-live > .anna-thinking { margin: 0; }
+.ds-checking-render { font-size: var(--text-base); color: var(--text-secondary); padding-block: 4px; }
+.stage-live .chat-context-chip { max-width: 45%; }
+.design-next { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+.design-next > button {
+  font-size: var(--text-sm);
+  font-weight: 550;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: transparent;
+  color: var(--foreground);
+  min-height: 32px;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.design-next > button:hover { background: var(--surface-muted); }
+.design-next > button:focus-visible, .agent-stages .agent-stage > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion=reduced]) .stage-live-label { animation: stage-enter 160ms ease-out; }
+  :root:not([data-motion=reduced]) .agent-stage > button > [data-slot=trace-icon] { transition: rotate 160ms ease-out; }
+}
+@keyframes stage-enter { from { opacity: .4; transform: translateY(2px); } }

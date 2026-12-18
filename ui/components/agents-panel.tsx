@@ -1,3 +1,4 @@
+import { AgentLiveLine } from './agent-stage';
 import { useEffect, useState } from 'react';
 import { Settings2, Check, ChevronRight, Square, X } from 'lucide-react';
 import { Button } from './arc/button/button';
@@ -80,7 +81,7 @@ export function AgentProgress({ russian, rows, title, onOpen, fallback, extensio
         <b>{russian ? 'Задачи' : 'Tasks'} {done}/{current.length}</b>
       </span>
       <span>{percent}%</span>
-      <span className="agent-now" role="status">{status}</span>
+      {active ? <AgentLiveLine location="team" label={status}/> : <span className="agent-now" role="status">{status}</span>}
     </button>
     <button type="button" aria-label="Hide agent progress" onClick={() => hide(current[0].group)}><X size={14}/></button>
   </div>;

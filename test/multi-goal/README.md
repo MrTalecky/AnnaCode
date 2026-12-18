@@ -106,3 +106,46 @@ The recorded sequence was AB. A follow-up check of the pause UI in the rebuilt
 bundle showed the opened file and both pending commands before Continue. This verifies the UI with real commands and
 a controlled model, separately from live provider tests. The owner's installed
 app, private workspace and corporate model were left untouched.
+
+## Stability rerun on macOS, 2026-12-18
+
+Local changes on top of 76fb097 (published preview 0.1.34). Rebuilt the
+annacode test executable. The archived-check test ran three times in a
+single process with a new temporary project, host, provider, and journal
+each time. The three English controls ran in a second process.
+
+```sh
+export ANNACODE_GOALS_MODEL=openai/gpt-6-luna
+ANNACODE_ARCHIVE_REPEATS=3 cargo test --locked -p annacode --bin annacode multi_goal_tests::multi_goal_archived_check -- --exact --ignored --nocapture
+cargo test --locked -p annacode --bin annacode multi_goal_tests::multi_goal_ -- --ignored --skip archived_check --skip interrupted_summary --nocapture --test-threads=1
+```
+
+| Case | Credential lookup (ms) | Live phase (ms) | Live compaction estimate | Requests used | Commands |
+| --- | ---: | ---: | --- | ---: | --- |
+| Archived RU 1 | 3986 | 14310 | 87,468 → 21,155 | 5/12 | AB |
+| Archived RU 2 | <1 | 14431 | 87,468 → 21,279 | 5/12 | AB |
+| Archived RU 3 | <1 | 14965 | 87,468 → 21,058 | 5/12 | AB |
+| Recompact EN | 24 | 11686 | 59,042 → 20,769 | 5/12 | AB |
+| Journal only EN | <1 | 8958 | Scripted setup only | 4/12 | AB |
+| From start EN | <1 | 17161 | 57,364 → 20,745 | 9/12 | AB |
+
+All six passed on the first attempt. Each recorded one read of score.py,
+one unittest followed by one pytest, two approvals, both markers and
+ValueError before the review, a passing review and no clarification.
+All three Russian runs archived the first raw check. The English journal-only
+control intentionally had no live summary. Live time includes local tool
+execution and review. Profile lookup uses the Keychain-backed provider
+cache and is measured before the live phase. Subsequent requests in a
+process reuse cached credentials. The 30-second lookup deadline applies
+only to the test. A lookup failure before the first request must be tracked
+separately from inference or summary failures.
+
+The failure observed on December 16 did not recur. Its cause is still
+unknown. The offline multi_goal_interrupted_summary test injects a dropped
+stream during the first summary chunk on resume. It requires a single
+ContextCompactionFailed event with the chunk and error category, no
+replacement checkpoint, the same AB sequence and the same final evidence.
+It exercises the fallback with a controlled provider and cannot establish
+that an external provider would accept an oversized uncompressed request.
+Run the offline command at the top to include it. These are harness checks
+with real local commands, not an installed-app or corporate-provider run.

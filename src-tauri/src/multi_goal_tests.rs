@@ -4,7 +4,11 @@ use harness_core::{
     ToolSpec, TurnInput, Workspace, run_session,
 };
 use serde_json::{Value, json};
-use std::{fs, sync::Mutex, time::Duration};
+use std::{
+    fs,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tokio_util::sync::CancellationToken;
 const A: &[&str] = &["-m", "unittest", "-v", "test_exact.py"];
 const B: &[&str] = &["-m", "pytest", "-q", "-s", "test_duplicate.py"];
@@ -30,6 +34,7 @@ impl Host for Local {
                 estimated_after,
                 ..
             } => eprintln!("compaction {estimated_before} -> {estimated_after}"),
+            Event::ContextCompactionFailed { error } => eprintln!("handoff failed: {error}"),
             Event::ModelBudget { remaining, limit } => eprintln!("budget {remaining}/{limit}"),
             _ => {}
         }
@@ -69,6 +74,23 @@ fn input(id: &str, prompt: &str) -> TurnInput {
     }
 }
 struct Fixture(bool);
+
+// Exercise a failure while archiving the first check on resume. Keep the
+// two real commands and the journal recovery path identical to the live run.
+struct InterruptedSummary;
+impl Provider for InterruptedSummary {
+    async fn complete(
+        &self,
+        history: &[Message],
+        tools: &[ToolSpec],
+        on_text: impl FnMut(&str) + Send,
+    ) -> Result<Reply, String> {
+        if matches!(history.get(1), Some(Message::User(t)) if t.starts_with("Prior handoff:")) {
+            return Err("The model response was interrupted. PRIVATE-DIAGNOSTIC".into());
+        }
+        Fixture(true).complete(history, tools, on_text).await
+    }
+}
 impl Provider for Fixture {
     async fn complete(
         &self,
@@ -144,7 +166,20 @@ async fn multi_goal_compact_on_resume() {
 #[tokio::test]
 #[ignore = "Requires python3 with pytest. Select the provider explicitly to use Luna."]
 async fn multi_goal_archived_check() {
-    exercise(Scenario::ArchivedCheck).await;
+    let repeats = std::env::var("ANNACODE_ARCHIVE_REPEATS")
+        .map(|s| s.parse::<usize>().expect("Repeat count must be an integer"))
+        .unwrap_or(1);
+    assert!(repeats > 0);
+    for trial in 1..=repeats {
+        eprintln!("archive trial {trial}/{repeats}");
+        exercise(Scenario::ArchivedCheck).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "Offline compaction interruption with real python3 and pytest"]
+async fn multi_goal_interrupted_summary() {
+    exercise(Scenario::Interrupted).await;
 }
 
 #[tokio::test]
@@ -161,6 +196,7 @@ enum Scenario {
     JournalOnly,
     Recompact,
     ArchivedCheck,
+    Interrupted,
     FromStart,
 }
 
@@ -235,6 +271,35 @@ fn resume_language_requires_positive_evidence() {
     assert_language("Запускаю проверку.", true);
 }
 
+// Do not consume the model timeout while macOS waits for credential access.
+// A blocked synchronous Keychain call must not hang the Tokio test runtime.
+fn luna_provider(model: &str) -> OpenAiProvider {
+    let source =
+        if std::env::var("ANNACODE_EVAL_OPENROUTER_KEY").is_ok_and(|v| !v.trim().is_empty()) {
+            "environment"
+        } else {
+            "profile"
+        };
+    let start = Instant::now();
+    eprintln!("credential lookup started source={source}");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(crate::providers::optimization_key());
+    });
+    let key = rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("Credential lookup blocked or stopped before any provider request")
+        .expect("OpenRouter profile unavailable before any provider request");
+    eprintln!(
+        "credential ready source={source} elapsed_ms={}",
+        start.elapsed().as_millis()
+    );
+    OpenAiProvider::new("https://openrouter.ai/api/v1", model)
+        .unwrap()
+        .with_api_key(&key)
+        .unwrap()
+}
+
 async fn exercise(scenario: Scenario) {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path().join("app");
@@ -256,7 +321,11 @@ async fn exercise(scenario: Scenario) {
         fs::write(app.join(name), body).unwrap();
     }
     let journal = tmp.path().join("task.json");
-    let model = std::env::var("ANNACODE_GOALS_MODEL").unwrap_or_else(|_| "offline".into());
+    let model = if scenario == Scenario::Interrupted {
+        "offline".to_owned()
+    } else {
+        std::env::var("ANNACODE_GOALS_MODEL").unwrap_or_else(|_| "offline".into())
+    };
     let ext = |resume| Extensions {
         code_journal: Some((journal.clone(), model.clone())),
         resume_code_journal: resume,
@@ -277,7 +346,7 @@ async fn exercise(scenario: Scenario) {
             ]
         })
         .collect();
-    let russian = scenario == Scenario::ArchivedCheck;
+    let russian = matches!(scenario, Scenario::ArchivedCheck | Scenario::Interrupted);
     let task = if russian { TASK_RU } else { TASK };
     let mut first_check = None;
     let resume = scenario != Scenario::FromStart;
@@ -308,7 +377,7 @@ async fn exercise(scenario: Scenario) {
         assert_eq!(fs::read_to_string(tmp.path().join("runs")).unwrap(), "A");
         let previous = match scenario {
             Scenario::Recompact => paused.messages,
-            Scenario::ArchivedCheck => {
+            Scenario::ArchivedCheck | Scenario::Interrupted => {
                 // Simulate a long diagnostic log between the first check and
                 // pause. The raw first result must fall outside the retained tail.
                 let mut messages = paused.messages;
@@ -336,7 +405,19 @@ async fn exercise(scenario: Scenario) {
     let w = Workspace::open(&app).unwrap();
     let mut options = ext(resume);
     options.defer_builtin_tools = scenario != Scenario::JournalOnly;
-    let turn = if model == "offline" {
+    let turn = if scenario == Scenario::Interrupted {
+        run_session(
+            &InterruptedSummary,
+            Some(&w),
+            &previous,
+            ctx,
+            &host,
+            CancellationToken::new(),
+            options,
+        )
+        .await
+        .unwrap()
+    } else if model == "offline" {
         run_session(
             &Fixture(true),
             Some(&w),
@@ -353,13 +434,11 @@ async fn exercise(scenario: Scenario) {
             "qwen3:4b-instruct" => OpenAiProvider::new("http://127.0.0.1:11434/v1", &model)
                 .unwrap()
                 .with_stream_usage(),
-            "openai/gpt-6-luna" => OpenAiProvider::new("https://openrouter.ai/api/v1", &model)
-                .unwrap()
-                .with_api_key(&crate::providers::optimization_key().expect("OpenRouter profile"))
-                .unwrap(),
+            "openai/gpt-6-luna" => luna_provider(&model),
             _ => panic!("Unexpected provider"),
         };
-        tokio::time::timeout(
+        let provider_start = Instant::now();
+        let outcome = tokio::time::timeout(
             Duration::from_secs(300),
             run_session(
                 &provider,
@@ -371,9 +450,13 @@ async fn exercise(scenario: Scenario) {
                 options,
             ),
         )
-        .await
-        .unwrap()
-        .unwrap()
+        .await;
+        eprintln!(
+            "live elapsed_ms={} commands={}",
+            provider_start.elapsed().as_millis(),
+            fs::read_to_string(tmp.path().join("runs")).unwrap_or_default()
+        );
+        outcome.unwrap().unwrap()
     };
     let Some(Message::Assistant(reply)) = turn.messages.last() else {
         panic!()
@@ -400,7 +483,24 @@ async fn exercise(scenario: Scenario) {
     }
     {
         let events = host.events.lock().unwrap();
-        if scenario != Scenario::JournalOnly {
+        if scenario == Scenario::Interrupted {
+            let failures: Vec<_> = events[boundary..]
+                .iter()
+                .filter_map(|e| match e {
+                    Event::ContextCompactionFailed { error } => Some(error.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                failures,
+                ["Context summary failed at chunk 1 (stream_interrupted)."]
+            );
+            assert!(
+                !events[boundary..]
+                    .iter()
+                    .any(|e| matches!(e, Event::ContextCompacted { .. }))
+            );
+        } else if scenario != Scenario::JournalOnly {
             assert_compacted(&events[boundary..]);
         }
         for event in &events[boundary..] {
@@ -412,7 +512,9 @@ async fn exercise(scenario: Scenario) {
                 assert_language(text, russian);
             }
         }
-        if let Some(index) = first_check {
+        if let Some(index) = first_check
+            && scenario != Scenario::Interrupted
+        {
             assert!(
                 events[boundary..]
                     .iter()

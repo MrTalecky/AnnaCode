@@ -59,6 +59,8 @@ pub struct Extensions {
     pub output: Option<crate::OutputChoice>,
     pub artifact_workspace: Option<crate::Workspace>,
     pub project_guidance: String,
+    /// Manual project notes and their display budget. Resolve conflicts before clipping.
+    pub project_notes: Option<(String, usize)>,
     pub project_references: String,
     pub linked_folders: HashMap<String, PathBuf>,
     pub project_files: HashMap<String, String>,

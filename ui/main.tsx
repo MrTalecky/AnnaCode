@@ -1,3 +1,4 @@
+import { webDesignTarget } from './agent-stage';
 import { chatCopy } from './chat-language';
 import { SessionContext } from './components/session-context';
 import { rejectedDestination, traceExtension } from './activity-trace';
@@ -1682,6 +1683,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     }
 
     function record(step: TraceStep) {
+      // Keep older updates in the trace, but never replay them over a later action.
+      if (trace.progress && (step.kind === 'text' || step.kind === 'user-message'
+        || step.kind === 'tool' && step.name !== 'user_message')) trace = { ...trace, progress: undefined };
       updateTrace([...trace.steps, step]);
     }
 
@@ -1932,6 +1936,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           const usesBrowser = event.name === 'inspect_preview';
           if (usesBrowser) updateLive(chatId, { status: 'Using browser' });
           record({ id: entryId, kind: 'tool', callId: event.id, name: event.name, input: traceText(event.input), extension: traceExtension(event.name, event.input), at,
+            designTarget: event.name === 'build_web_artifact' ? webDesignTarget(event.input) : undefined,
             browserAt: usesBrowser ? at : undefined, fileAction: fileAction(event.name, event.input) });
           break;
         }
@@ -2347,7 +2352,13 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             {!empty ? (
               <div className="activity-lane" key={chat.id}>
                 {projectIntro && <ProjectDate at={chat.entries.find(entry => entry.kind === 'user')?.at ?? chat.updatedAt} />}
-                <TurnEntries revealAll={messageJump?.chatId === chat.id} deferHistory={!messageJump && (primary ? followLatest.current : !scrollPositions.current.has(chat.id))} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
+                <TurnEntries design={chat.design}
+                  onDesignDraft={chat.design && !chat.archived && !state.running && !question && !chat.prompt.trim() && !chat.attachments?.length
+                    ? prompt => {
+                        updateChat(chat.id, current => current.prompt.trim() || current.attachments?.length ? {} : { prompt });
+                        focusSessionInput(chat.id);
+                      } : undefined}
+                  revealAll={messageJump?.chatId === chat.id} deferHistory={!messageJump && (primary ? followLatest.current : !scrollPositions.current.has(chat.id))} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
                   onSwitchWorkspace={chat.mode === 'code' && !incognito && !chat.archived && !state.running && !picking && !question
                     ? async (folder, draft) => {
                       if (folder === (chat.worktree ?? chat.folder)) return;

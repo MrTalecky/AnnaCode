@@ -49,6 +49,7 @@ struct Original {
     message: String,
     call: ToolCall,
     title: Option<String>,
+    excerpt: Option<String>,
 }
 
 impl Comparison {
@@ -94,6 +95,7 @@ impl Comparison {
                 message: message.into(),
                 call,
                 title: None,
+                excerpt: None,
             });
         }
         self.targets = targets;
@@ -112,6 +114,12 @@ impl Comparison {
                     && m["chat_id"] == source.chat
                     && m["message_id"] == source.message
             }) {
+                // Only complete, short originals can be used as verbatim evidence.
+                source.excerpt = m["text"].as_str().filter(|s| {
+                    data["next_offset"].is_null() && s.len() <= 512
+                        && !s.starts_with('…') && !s.ends_with('…')
+                        && !s.contains(['\n', '\r', '?'])
+                }).map(str::to_owned);
                 // Titles are untrusted metadata, never Markdown or part of the URL.
                 source.title = Some(
                     m["chat_title"]
@@ -139,6 +147,10 @@ impl Comparison {
         self.targets.iter().any(|s| s.title.is_none())
     }
 
+    pub fn verified_pair(&self) -> bool {
+        self.targets.len() == 2 && !self.pending()
+    }
+
     pub fn fallback(&mut self) -> Vec<ToolCall> {
         if self.attempted || !self.pending() {
             return vec![];
@@ -151,10 +163,124 @@ impl Comparison {
             .collect()
     }
 
-    pub fn add_requested_links(&self, prompt: &str, text: &mut String, ru: bool) -> bool {
-        if self.pending() || !wants_links(prompt)
+    // A verbose paraphrase can add causes absent from the source. When both
+    // short originals identify the change explicitly, use the primary evidence.
+    fn quoted_change(&self, prompt: &str, answer: &str, ru: bool) -> Option<String> {
+        let normalize = |text: &str| text.to_lowercase().replace(['‐', '‑', '‒', '–', '−'], "-");
+        let q = normalize(prompt);
+        if !["что изменилось", "what changed"]
+            .iter()
+            .any(|cue| q.contains(cue))
+            || [
+                "почему",
+                "объясни",
+                "подроб",
+                "причин",
+                "why",
+                "explain",
+                "detail",
+                "reason",
+                "перевед",
+                "translate",
+                "таблиц",
+                "table",
+                "json",
+            ]
+            .iter()
+            .any(|cue| q.contains(cue))
+            || q.matches('?').count() > 1
         {
+            return None;
+        }
+        let [a, b] = self.targets.as_slice() else {
+            return None;
+        };
+        let one = a.excerpt.as_deref()?;
+        let two = b.excerpt.as_deref()?;
+        // A shared issue key may precede the decision. Match only an explicit
+        // standalone assertion, never "I did not approve" or a quoted proposal.
+        let statement = |text: &str| {
+            let lower = normalize(text);
+            if let Some((key, body)) = lower.split_once(". ")
+                && let Some((prefix, number)) = key.split_once('-')
+                && !prefix.is_empty()
+                && prefix.bytes().all(|c| c.is_ascii_alphabetic())
+                && !number.is_empty()
+                && number.bytes().all(|c| c.is_ascii_digit())
+                && q.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_'))
+                    .any(|token| token == key)
+            {
+                return (key.to_owned(), body.to_owned());
+            }
+            (String::new(), lower)
+        };
+        let (key, left) = statement(one);
+        let (other, right) = statement(two);
+        if key != other || (key.is_empty() && !(answer.contains(one) && answer.contains(two))) {
+            return None;
+        }
+        let correction = |s: &str| {
+            [
+                "исправляю ",
+                "отменяю предыдущее решение",
+                "поправка:",
+                "correction:",
+                "i am correcting ",
+                "this supersedes ",
+            ]
+            .iter()
+            .any(|cue| s.starts_with(cue))
+        };
+        let approval = |s: &str| {
+            [
+                "утверждаю ",
+                "согласовано ",
+                "принимаю ",
+                "i approve ",
+                "approved: ",
+            ]
+            .iter()
+            .any(|cue| s.starts_with(cue))
+        };
+        let (old, first, new, second) = if approval(&left) && correction(&right) {
+            (a, one, b, two)
+        } else if approval(&right) && correction(&left) {
+            (b, two, a, one)
+        } else {
+            return None;
+        };
+        let line = |source: &Original, label: &str, text: &str| {
+            let escaped = text
+                .replace('\\', "\\\\")
+                .replace('[', "\\[")
+                .replace('<', "&lt;")
+                .replace('`', "\\`")
+                .replace('*', "\\*")
+                .replace('_', "\\_");
+            format!(
+                "[{label}](chat-history://{}/{}): «{escaped}»",
+                source.chat, source.message
+            )
+        };
+        let (before, after) = if ru {
+            ("Исходное решение", "Поправка")
+        } else {
+            ("Original decision", "Correction")
+        };
+        Some(format!(
+            "{}\n\n{}",
+            line(old, before, first),
+            line(new, after, second)
+        ))
+    }
+
+    pub fn add_requested_links(&self, prompt: &str, text: &mut String, ru: bool) -> bool {
+        if self.pending() || !wants_links(prompt) {
             return false;
+        }
+        if let Some(quoted) = self.quoted_change(prompt, text, ru) {
+            *text = quoted;
+            return true;
         }
         let mut links = Vec::new();
         for (i, source) in self.targets.iter().enumerate() {
@@ -222,6 +348,7 @@ pub(crate) fn has_messages(result: &str) -> bool {
 pub(crate) struct EmptySearchLimit {
     first_empty: Option<String>,
     retried: bool,
+    pub(crate) key_retry: Option<ToolCall>,
 }
 
 impl EmptySearchLimit {
@@ -232,7 +359,44 @@ impl EmptySearchLimit {
             })).unwrap_or_default()
     }
 
+    // Spend the single reformulation on an explicit shared identifier rather
+    // than another literal AND query over words from a paraphrased question.
+    pub(crate) fn reserve_key_retry(&mut self, call: &ToolCall, prompt: &str) {
+        if self.first_empty.is_none() || self.retried {
+            return;
+        }
+        let Ok(mut args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else {
+            return;
+        };
+        if args["offset"].as_u64().unwrap_or_default() != 0 {
+            return;
+        }
+        let normalize = |s: &str| s.to_ascii_lowercase().replace(['‐','‑','‒','–','−'], "-");
+        let delimiter = |c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_');
+        let question = normalize(prompt);
+        let mut keys = question.split(delimiter).filter(|token| {
+            token.split_once('-').is_some_and(|(prefix, number)| {
+                prefix.len() >= 2 && prefix.as_bytes()[0].is_ascii_alphabetic()
+                    && prefix.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    && !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
+            })
+        });
+        let Some(key) = keys.next() else { return };
+        let query = normalize(&Self::topic(call));
+        if keys.any(|other| other != key) || query == key || !query.split(delimiter).any(|s| s == key) {
+            return;
+        }
+        // Keep author, chat and date restrictions exactly as requested.
+        args["query"] = json!(key.to_ascii_uppercase());
+        self.key_retry = Some(ToolCall {
+            name: SEARCH.into(), id: format!("{}-key",call.id), arguments: args.to_string(),
+        });
+    }
+
     pub(crate) fn check(&self, call: &ToolCall) -> Result<(), ToolFailure> {
+        if self.key_retry.is_some() {
+            return Err("A scoped retry by the requested issue key is pending.".into());
+        }
         if self.retried {
             return Err("The history search and its one reformulation returned no matches. Stop searching and report that the accessible history did not confirm the requested fact.".into());
         }
@@ -767,6 +931,7 @@ fn comparison_follows_only_unambiguous_scoped_user_hits_once() {
     comparison.observe_search(&json!({"matches":[a,b]}).to_string(), "s");
     comparison.observe_read(&json!({"matches":[a,hit("b","assistant")]}).to_string());
     let calls = comparison.fallback();
+    assert!(!comparison.verified_pair());
     assert_eq!(calls.len(), 1);
     let args: serde_json::Value = serde_json::from_str(&calls[0].arguments).unwrap();
     assert_eq!(args["chat_id"], "b".repeat(32));
@@ -774,7 +939,7 @@ fn comparison_follows_only_unambiguous_scoped_user_hits_once() {
     assert!(comparison.fallback().is_empty());
     assert!(comparison.pending());
     comparison.observe_read(&json!({"matches":[b]}).to_string());
-    assert!(!comparison.pending());
+    assert!(comparison.verified_pair());
 }
 
 #[test]
@@ -846,4 +1011,65 @@ pub(crate) fn wants_links(prompt: &str) -> bool {
         ]
         .iter()
         .any(|cue| lower.contains(cue))
+}
+
+#[test]
+fn explicit_change_quotes_complete_originals_only() {
+    let source = |chat: &str, text: &str| {
+        json!({"message":{
+            "chat_id":chat.repeat(32),"message_id":"c".repeat(32),"author":"user",
+            "chat_title":"Archive", "text":text
+        }})
+    };
+    let a = source("a", "DEV-42. I approve the previous scope.");
+    let b = source("b", "DEV‑42. Correction: use [docs](bad) instead.");
+    let page = json!({"matches":[b,a]}).to_string();
+    let mut pair = Comparison::default();
+    pair.observe_search(&page, "trial");
+    let prompt = "Compare both chats for DEV-42. What changed? Cite both.";
+    assert!(pair.quoted_change(prompt, "extra", false).is_none());
+    pair.observe_read(&page);
+    let mut answer = "Invented justification".to_owned();
+    assert!(pair.add_requested_links(prompt, &mut answer, false));
+    assert!(answer.starts_with("[Original decision]"));
+    assert!(answer.contains("Correction: use \\[docs]"));
+    assert_eq!(answer.matches("chat-history://").count(), 2);
+    assert!(!answer.contains("Invented"));
+    assert!(
+        pair.quoted_change("What changed for DEV-42 and why?", "", false)
+            .is_none()
+    );
+    assert!(
+        pair.quoted_change("What changed for OTHER-42?", "", false)
+            .is_none()
+    );
+    assert!(pair.quoted_change("What changed for DEV-420?", "", false).is_none());
+    pair.observe_read(&page.replace("I approve", "I do not approve"));
+    assert!(pair.quoted_change(prompt, "", false).is_none());
+    pair.observe_read(&page.replace("instead.", "instead…"));
+    assert!(pair.quoted_change(prompt, "", false).is_none());
+}
+
+#[test]
+fn comparison_reformulation_preserves_scope_and_consumes_one_retry() {
+    let first = ToolCall {
+        name: SEARCH.into(), id: "s".into(),
+        arguments: json!({"query":"Dev‑42 latency","after":"2026-01-01","author":"user"}).to_string()
+    };
+    let empty = r#"{"matches":[]}"#;
+    let mut limit = EmptySearchLimit::default();
+    limit.observe(&first,empty);
+    for unclear in ["DEV-420","DEV-42 and AB-2","latency"] {
+        limit.reserve_key_retry(&first,unclear);
+        assert!(limit.key_retry.is_none());
+    }
+    limit.reserve_key_retry(&first,"Compare DEV-42 in both chats.");
+    assert!(limit.check(&first).is_err());
+    let retry = limit.key_retry.take().unwrap();
+    assert!(limit.check(&retry).is_ok());
+    let args: serde_json::Value = serde_json::from_str(&retry.arguments).unwrap();
+    assert_eq!(args,json!({"query":"DEV-42","after":"2026-01-01","author":"user"}));
+    limit.observe(&retry,empty);
+    limit.reserve_key_retry(&retry,"DEV-42");
+    assert!(limit.key_retry.is_none() && limit.check(&first).is_err());
 }

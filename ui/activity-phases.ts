@@ -153,7 +153,7 @@ function baseTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, trace?: Tr
   const update = trace?.progress ?? continuing;
   if (update) return { label: update };
   if (writing) return { label: 'Writing response…', writing: true };
-  return { label: thinkingLabel(0) };
+  return { label: thinkingLabel(0), thinking: true };
 }
 
 export function liveTurnPhase(live: Pick<LiveChat, 'status' | 'permission'>, trace?: TraceEntry, continuing?: string) {

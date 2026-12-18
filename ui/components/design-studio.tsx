@@ -1,3 +1,4 @@
+import { chatCopy } from '../chat-language';
 import { starters, importFrames, type Mark } from './design-starters';
 import { DesignCover } from './design-cover';
 import { PanelDivider } from './panel-divider';
@@ -574,6 +575,7 @@ export function Studio({
   preview?: (file: Artifact) => void;
 }) {
   const [inspect, inspectFile] = useState<Artifact>();
+  const [checkingRender, setCheckingRender] = useState(false);
   const [p, set] = useState(() => read(chat.id, initial)),
     [tab, go] = useState(p.kind === 'Design system' ? 'System' : !chat.entries.length && p.board?.items.length ? 'Canvas' : !chat.entries.length && p.marks.length ? 'Sketch' : 'Design Files'),
     [hidden, hide] = useState(false),
@@ -730,7 +732,10 @@ export function Studio({
             )}
             <CanvasContext.Provider
               value={{
-                tags: (
+                tags: (<>
+                  {checkingRender && <div role="status" className="ds-checking-render">
+                    {chatCopy(chat.entries).lang === 'ru' ? 'Проверяю дизайн…' : 'Checking the design for issues…'}
+                  </div>}
                   <div className="ds-tags">
                     <span>
                       <Star />
@@ -748,7 +753,7 @@ export function Studio({
                       </button>
                     )}
                   </div>
-                ),
+                </>),
                 path: hidden ? undefined : tab,
                 open: (path) => {
                   go(path);
@@ -844,6 +849,7 @@ export function Studio({
           />
         ) : file ? (
           <Page
+            onChecking={setCheckingRender}
             key={JSON.stringify([file.project, file.path])}
             requiredText={p.requiredText}
             changeText={(id, text) => set(current => ({ ...current, requiredText: { ...current.requiredText, [id]: text } }))}
@@ -988,6 +994,7 @@ function FileInfo({ file, open }: { file: Artifact; open: (file: Artifact) => vo
 }
 
 type PageProps = {
+  onChecking: (busy: boolean) => void;
   requiredText?: Record<string, string>;
   changeText: (id: string, text: string) => void;
   checks: RenderCheck[];
@@ -1034,9 +1041,14 @@ function Page(props: PageProps) {
   if (!layout) return <p role="status">Rendering design…</p>;
   return <Editor key={layout.storage} {...props} layout={layout} reload={() => reload((v) => v + 1)} />;
 }
-function Verification({ file, session, version, checks, requiredText, changeText, record, storage, dirty, reload }:
-  Pick<PageProps, 'file' | 'session' | 'version' | 'checks' | 'requiredText' | 'changeText' | 'record'> & { storage: string; dirty: boolean; reload: () => void }) {
+function Verification({ onChecking, file, session, version, checks, requiredText, changeText, record, storage, dirty, reload }:
+  Pick<PageProps, 'onChecking' | 'file' | 'session' | 'version' | 'checks' | 'requiredText' | 'changeText' | 'record'> & { storage: string; dirty: boolean; reload: () => void }) {
   const [busy, checking] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    onChecking(true);
+    return () => onChecking(false);
+  }, [busy, onChecking]);
   const identity = JSON.stringify([session, file.project, file.path]);
   const hash = JSON.parse(storage.slice('page:'.length))[3] as string;
   const history = checks.filter(check => check.identity === identity);
@@ -1081,7 +1093,7 @@ function Verification({ file, session, version, checks, requiredText, changeText
 }
 
 function Editor({
-  checks, requiredText, changeText, record, version,
+  onChecking, checks, requiredText, changeText, record, version,
   file,
   session,
   onCopy,
@@ -1289,7 +1301,7 @@ function Editor({
               <Play />
             </button>
           )}
-          {app && <Verification {...{file, session, version, checks, requiredText, changeText, record, storage, reload}} dirty={Object.keys(rules).length > 0} />}
+          {app && <Verification {...{onChecking, file, session, version, checks, requiredText, changeText, record, storage, reload}} dirty={Object.keys(rules).length > 0} />}
           <Choice
             label="Zoom"
             value={String(zoom)}

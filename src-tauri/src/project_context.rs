@@ -96,6 +96,10 @@ impl ProjectContext {
             .collect()
     }
 
+    pub(super) fn project_notes(&self, window: Option<u32>) -> (String, usize) {
+        (self.memory.clone(), context_budget(window) / 2)
+    }
+
     pub(super) fn model_context(
         &self,
         prompt: &str,
@@ -103,21 +107,15 @@ impl ProjectContext {
         withheld: &[Vec<String>],
     ) -> (String, String) {
         let terms: HashSet<_> = words(prompt).take(100).collect();
-        let budget = (window.unwrap_or(8192) as usize / 2).clamp(768, 8192);
+        let budget = context_budget(window);
         let mut guidance = format!(
             "Automatic project memory is {}. This is the actual project setting and contents for this turn. If directly asked, report this status. Turning it off hides saved notes from the model while keeping them on disk. Manual notes, personal preferences and chat history do not determine the project's automatic memory status. Only the relevant automatic entries are included below.\n\n",
             self.learned.model_status(),
         );
-        for (label, text) in [
-            ("Instructions", &self.instructions),
-            ("Memory", &self.memory),
-        ] {
-            if !text.trim().is_empty() {
-                guidance.push_str(label);
-                guidance.push_str(":\n");
-                guidance.push_str(prefix(text.trim(), budget / 2));
-                guidance.push_str("\n\n");
-            }
+        if !self.instructions.trim().is_empty() {
+            guidance.push_str("Instructions:\n");
+            guidance.push_str(prefix(self.instructions.trim(), budget / 2));
+            guidance.push_str("\n\n");
         }
 
         guidance.push_str(&self.learned.context(&terms, budget / 2, withheld));
@@ -160,6 +158,10 @@ impl ProjectContext {
         };
         (guidance, material)
     }
+}
+
+fn context_budget(window: Option<u32>) -> usize {
+    (window.unwrap_or(8192) as usize / 2).clamp(768, 8192)
 }
 
 pub(super) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -727,7 +729,8 @@ mod tests {
         let store = reloaded.store.lock().unwrap();
         let (guidance, references) =
             store.project_contexts[&project].model_context("Какой код заявки?", Some(4096), &[]);
-        assert!(guidance.contains("metric units") && guidance.contains("Warsaw"));
+        assert!(guidance.contains("metric units") && !guidance.contains("Warsaw"));
+        assert_eq!(store.project_contexts[&project].project_notes(Some(4096)), ("Ship to Warsaw.".into(), 1024));
         assert!(references.contains("notes.txt") && references.contains("RX-6317"));
         assert!(edit(&state, &project.join("different"), |_| Ok(())).is_err());
     }

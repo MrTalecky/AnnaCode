@@ -1,13 +1,15 @@
 import { chatCopy, chatStatus } from '../chat-language';
 import { pauseLabel, readBudget, type ModelBudget } from '../budget';
 import { BudgetPauseCard, PauseSettings } from './turn-budget';
+import { operational, stageStatus } from '../agent-stage';
+import { AgentLiveLine } from './agent-stage';
 import { AgentProgress, type sessionAgents } from './agents-panel';
 import { SkillGlyph } from './skill-glyph';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Activity, FileOutput, Monitor, SendHorizontal, CornerDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GitMerge, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
+import { FileOutput, Monitor, SendHorizontal, CornerDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock3, Code2, Coffee, FolderOpen, FolderPlus, GitBranch, GitMerge, GraduationCap, Keyboard, ListTodo, Mic, Paperclip, PenLine, Pencil, Plus, Shield, Sparkles, Square, Terminal, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { AttachmentTile } from './attachment-tile';
-import { ChatContextChip, ExtensionGlyph } from './chat-context-chip';
+import { ChatContextChip } from './chat-context-chip';
 import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type DecisionAnswer, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
 import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
@@ -103,8 +105,10 @@ function contextualFollowUp(entries: Chat['entries']) {
   }
 }
 
-function ComposerActivity({ entries, live, transcript }: { entries: Chat['entries']; live: LiveChat; transcript: RefObject<HTMLDivElement | null> }) {
+function ComposerActivity({ entries, live, transcript, design }: { design?: boolean; entries: Chat['entries']; live: LiveChat; transcript: RefObject<HTMLDivElement | null> }) {
   const trace = entries.findLast(entry => entry.kind === 'trace');
+  const hasActions = trace?.steps.some(operational);
+  const firstStep = trace?.steps[0]?.id;
   const [journalVisible, setJournalVisible] = useState(false);
   useLayoutEffect(() => {
     const root = transcript.current;
@@ -121,18 +125,18 @@ function ComposerActivity({ entries, live, transcript }: { entries: Chat['entrie
     });
     observer.observe(phase);
     return () => observer.disconnect();
-  }, [transcript, trace?.id, trace?.outcome]);
-  const lastUpdate = entries.slice(entries.findLastIndex(entry => entry.kind === 'user') + 1)
-    .findLast(entry => entry.kind === 'agent-message' || entry.kind === 'task-start');
-  const { label: rawLabel, approval, action, writing, skill } = liveTurnPhase(live, trace?.outcome === 'running' ? trace : undefined, lastUpdate?.text);
+  }, [transcript, trace?.id, trace?.outcome, firstStep, hasActions]);
+  const active = trace?.outcome === 'running' ? trace : undefined;
+  const phase = liveTurnPhase(live, active);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (journalVisible || !phase.thinking) return;
+    const timer = window.setInterval(() => tick(n => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [journalVisible, phase.thinking]);
   if (journalVisible) return null;
-  const label = chatStatus(rawLabel, chatCopy(entries).lang === 'ru');
-  const Icon = approval ? Shield : action?.icon === 'terminal' ? Terminal : writing ? PenLine : Activity;
-  return <div className="composer-agent-status" role="status" aria-label="Agent status">
-    {action?.extension ? <ExtensionGlyph {...action.extension}/> : <Icon size={15} aria-hidden="true" />}
-    <span title={label}>{label}</span>
-    {skill && <ChatContextChip kind="skill" name={skill}/>}
-  </div>;
+  const label = stageStatus(phase, active, !!design, chatCopy(entries).lang === 'ru', Date.now());
+  return <AgentLiveLine location="composer" label={label} skill={phase.skill}/>;
 }
 
 export function Composer({ onContext, team, onOpenAgents, transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onBranch, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
@@ -750,7 +754,7 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
     </div>}
     {live.running && <AgentProgress russian={russianBudget} rows={team} title={chat.title} onOpen={onOpenAgents}
       extensionStatus={teamAction?.extension ? chatStatus(teamAction.live, russianBudget) : undefined}
-      fallback={<ComposerActivity entries={chat.entries} live={live} transcript={transcript} />} />}
+      fallback={<ComposerActivity design={chat.design} entries={chat.entries} live={live} transcript={transcript} />} />}
     <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}
       onDragOver={event => {
         if (!event.dataTransfer.types.includes('Files')) return;

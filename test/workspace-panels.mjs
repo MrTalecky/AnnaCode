@@ -37,7 +37,7 @@ try {
     if (process.env.ANNACODE_PLUGIN_GALLERY && engine !== 'WebKit') continue;
     const browser = await launch();
     try {
-      const context = await browser.newContext({deviceScaleFactor:process.env.ANNACODE_PLUGIN_GALLERY ? 2 : 1, viewport:{width:1200,height:850},reducedMotion:'reduce'});
+      const context = await browser.newContext({deviceScaleFactor:process.env.ANNACODE_PLUGIN_GALLERY || process.env.ANNACODE_STATUS_QA ? 2 : 1, viewport:{width:1200,height:850},reducedMotion:'reduce'});
       const page = await context.newPage();
       page.setDefaultTimeout(7500);
       const pickerScript = await fs.readFile(root+'/src-tauri/src/preview_picker.js','utf8');
@@ -1221,6 +1221,110 @@ try {
         console.log(engine+' workspace surfaces passed');
         continue;
       }
+      if(process.env.ANNACODE_STATUS_QA){
+        // Exercise the same live indicator before any tools in Code and in a new Chat.
+        for (const mode of ['code','chat']) {
+          if (mode === 'chat') {
+            await page.getByRole('button',{name:'Chat mode',exact:true}).click();
+            await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'New chat'}).click();
+          }
+          await page.evaluate(()=>{delete window.traceEvent;document.documentElement.dataset.theme='dark'});
+          const form=page.getByRole('form',{name:'Send a task'});
+          await form.getByRole('textbox',{name:'Task'}).fill(mode==='chat' ? 'Помоги составить план презентации' : 'Review the project structure');
+          await form.getByRole('button',{name:'Send',exact:true}).click();
+          await page.waitForFunction(()=>!!window.traceEvent);
+          const live=page.locator('.stage-wait [data-live-turn-phase]');
+          await live.getByText(mode==='chat'?'Думаю…':'Thinking…',{exact:true}).waitFor();
+          await live.locator('.anna-thinking').waitFor();
+          await live.scrollIntoViewIfNeeded();
+          if(process.env.ANNACODE_QA_SCREENSHOTS)
+            await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-'+mode+'.png'});
+          await live.click();
+          await page.locator('.stage-wait [data-phase=reasoning]').waitFor();
+          await live.click();
+          await page.evaluate(()=>window.finishReview());
+          await live.waitFor({state:'hidden'});
+          await page.locator('.agent-stage > button').last().waitFor();
+        }
+        await page.getByRole('button',{name:'Code mode',exact:true}).click();
+        const click=name=>page.getByRole('button',{name,exact:true}).click();
+        await click('Chat mode');
+        await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Design'}).click();
+        await page.setViewportSize({width:1420,height:940});
+        await page.getByPlaceholder('Project name').fill('Ledgerline');
+        await click('Create');
+        const input = page.getByRole('textbox',{name:'Task',exact:true});
+        await input.fill('Keep everything else the same. Make the primary color one shade lighter. Only change the heading font to something more geometric. Leave the body font and everything else as is.');
+        await click('Send');
+        await page.waitForFunction(()=>!!window.traceEvent);
+        const emit=event=>page.evaluate(value=>window.traceEvent(value),event);
+        const tool=(id,name,params)=>emit({type:'tool_started',id,name,input:JSON.stringify(params)});
+        const done=(id,name)=>emit({type:'tool_finished',id,name,status:'succeeded',result:'{}'});
+        const lane=page.locator('.ds-work .activity-lane');
+        const bar=lane.locator('.agent-stage > button');
+        const live=lane.locator('.stage-live');
+        const shot=async label=>{
+          assert(await lane.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+          if(process.env.ANNACODE_QA_SCREENSHOTS)
+            await lane.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-'+label+'.png'});
+        };
+        await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+        await live.waitFor();
+        assert.equal(await bar.count(),0);
+        const logo = live.locator('.anna-thinking');
+        const animation = () => logo.evaluate(node=>getComputedStyle(node,'::before').animationName);
+        assert.equal(await animation(),'none');
+        assert.match(await logo.evaluate(node=>getComputedStyle(node,'::before').backgroundImage),/anna-thinking/);
+        await page.emulateMedia({reducedMotion:'no-preference'});
+        await page.evaluate(()=>document.documentElement.dataset.motion='full');
+        assert.equal(await animation(),'anna-thinking-cycle');
+        const pose = await logo.evaluate(node=>getComputedStyle(node,'::before').transform);
+        await page.waitForFunction(initial=>getComputedStyle(document.querySelector('.stage-live .anna-thinking'),'::before').transform !== initial,pose);
+        await page.emulateMedia({reducedMotion:'reduce'});
+        await shot('waiting');
+        const edit=async i=>tool(String(i),'replace_text',{path:'Ledgerline Design System.dc.html',before:'Header',after:'Title'});
+        for(let i=1;i<=3;i++){await edit(i);await done(String(i),'replace_text');}
+        await emit({type:'user_message',text:'Now the geometric heading font (Jost).'});
+        for(let i=4;i<=6;i++){await edit(i);await done(String(i),'replace_text');}
+        await edit(7);
+        await bar.filter({hasText:'Refining design ×4'}).waitFor();
+        assert.match(await lane.innerText(),/Refining design ×3[\s\S]*Now the geometric[\s\S]*Refining design ×4/);
+        assert.match(await live.innerText(),/Refining Ledgerline Design System/);
+        await shot('refining');
+        if(process.env.ANNACODE_QA_SCREENSHOTS)
+          await page.locator('.ds-work > aside').screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-panel.png'});
+        await bar.first().focus();
+        await page.keyboard.press('Enter');
+        await lane.locator('.activity-timeline').waitFor();
+        assert.equal(await bar.last().getAttribute('aria-expanded'),'false');
+        await bar.first().click();
+        await bar.first().blur();
+        await done('7','replace_text');
+        await emit({type:'model_progress',text:'Added “Notes for the client” field'});
+        await live.getByText('Added “Notes for the client” field').waitFor();
+        await shot('progress');
+        await emit({type:'artifact_checked',path:'studio.html',method:'read_back',status:'passed',error:null});
+        await bar.filter({hasText:'Finishing up'}).waitFor();
+        await tool('8','inspect_preview',{});
+        await live.getByText('Checking the design for issues…').waitFor();
+        await page.evaluate(()=>document.documentElement.dataset.theme='light');
+        await shot('checking');
+        await done('8','inspect_preview');
+        await emit({type:'reasoning',text:'Preparing summary'});
+        assert.doesNotMatch(await live.innerText(),/Notes for the client/);
+        await emit({type:'chat_artifact_available',path:'studio.html'});
+        await page.evaluate(()=>window.finishReview());
+        await live.waitFor({state:'hidden'});
+        await lane.getByText('Review received.').waitFor();
+        await lane.getByText('Check contrast').waitFor();
+        await shot('complete');
+        await lane.getByText('Adapt the layout for…').click();
+        await page.getByRole('menuitem',{name:'Tablet'}).click();
+        await page.waitForFunction(()=>document.querySelector('.design-next')===null);
+        assert.match(await input.inputValue(),/tablet/);
+        console.log(engine+' agent stages passed');
+        continue;
+      }
       if(process.env.ANNACODE_DESIGN_QA){
         page.setDefaultTimeout(5000);
         await page.setViewportSize({width:1400,height:840});
@@ -2152,7 +2256,7 @@ try {
       await metered.getByRole('button',{name:/Worked for|Work complete/}).click();
       await metered.getByText('src/main.ts',{exact:true}).waitFor();
       assert.equal(await metered.locator('.trace-line-delta').textContent(),'+2');
-      await metered.getByRole('button',{name:/^Worked for|^Work complete/}).click();
+      await metered.locator(":scope > button[aria-expanded=true]").click();
       await page.getByRole('table').filter({hasText:'Stiffness'}).getByRole('cell',{name:'0.85',exact:true}).waitFor();
 
       await page.keyboard.press('Meta+Shift+KeyP');
@@ -2420,9 +2524,11 @@ try {
       await dashboard.getByRole('button',{name:'Reset filters'}).click();
       assert.deepEqual(await totals.allTextContents(),['30','200ms']);
       const toggleCoffee=page.locator('.finished-activity > button').filter({hasText:'Worked for 2s'});
-      assert.equal(await page.getByText(/drew a chart/i).isVisible(),false);
+      await toggleCoffee.getByText(/drew a chart/i).waitFor();
+      const chartStep = page.locator('[data-turn-journal="coffee-trace"] .activity-timeline').getByText(/drew a chart/i);
+      assert.equal(await chartStep.isVisible(),false);
       await toggleCoffee.click();
-      await page.getByText(/drew a chart/i).waitFor();
+      await chartStep.waitFor();
       await toggleCoffee.click();
       const sources=page.locator('.turn-sources');
       await sources.getByRole('button',{name:'1 source'}).click();
@@ -2499,22 +2605,26 @@ try {
       const activity=page.locator('.finished-activity').last();
       assert.equal(await activity.locator(':scope > button').getAttribute('aria-expanded'),'false');
       assert.equal(await activity.locator('button:visible').count(),1);
-      const liveLabel=activity.locator('.rb-thought-line__text[data-active] .rb-thought-line__breath');
+      const liveLabel=activity.locator('.stage-live-label');
       assert.match(await liveLabel.innerText(),/Thinking|Considering|Working|Putting/);
-      assert.equal(await liveLabel.evaluate(el=>getComputedStyle(el).color),await activity.evaluate(el=>getComputedStyle(el).color));
+      await livePhase.locator('.anna-thinking').waitFor();
+      await activity.locator(':scope > button').press('Enter');
+      await activity.locator('[data-phase=reasoning]').waitFor();
+      await activity.locator(':scope > button').press('Enter');
       await page.evaluate(()=>window.traceEvent({type:'workspace_inspection',paths:null,incomplete:false}));
-      await activity.getByRole('button',{name:'Finding project documentation…',exact:true}).waitFor();
+      await livePhase.getByText('Finding project documentation…',{exact:true}).waitFor();
+      await livePhase.scrollIntoViewIfNeeded();
       await agentStatus.waitFor({state:'hidden'});
       await page.evaluate(()=>window.traceEvent({type:'workspace_inspection',paths:['docs/agents.MD', 'README.md'],sources:['README.md'],incomplete:false}));
       await page.evaluate(()=>window.traceEvent({type:'tool_started',id:'sketch',name:'show_diagram',input:'{}'}));
-      await activity.locator(':scope > button').getByText('Drawing a diagram…',{exact:true}).first().waitFor();
+      await livePhase.getByText('Drawing a diagram…',{exact:true}).first().waitFor();
       assert.equal(await activity.locator('button:visible').count(),1);
       await page.evaluate(()=>window.traceEvent({type:'tool_finished',id:'sketch',name:'show_diagram',status:'succeeded',result:'{}'}));
       await page.evaluate(()=>{
         window.traceEvent({type:'tool_started',id:'visit',name:'mcp_call',input:'{}'});
         window.traceEvent({type:'browser_started',id:'visit'});
       });
-      await activity.getByRole('button',{name:'Using the browser…',exact:true}).waitFor();
+      await livePhase.getByText('Using the browser…',{exact:true}).waitFor();
       assert.equal(await activity.locator('button:visible').count(),1);
       await page.evaluate(()=>window.traceEvent({type:'tool_finished',id:'visit',name:'mcp_call',status:'succeeded',result:'{}'}));
       await activity.locator(':scope > button').click();
@@ -2525,7 +2635,7 @@ try {
       for (const width of await activity.locator('[data-slot=trace-collapsible-content-inner]:visible').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).borderInlineStartWidth))) assert.equal(width,'0px');
       await page.evaluate(()=>window.traceEvent({type:'approval_requested',id:17,permission:{title:'Read document',details:'/tmp/example/readme.md'}}));
       const approval=page.getByRole('region',{name:'Activity'}).getByRole('group',{name:'Action approval'});
-      await activity.getByRole('button',{name:'Awaiting approval…',exact:true}).waitFor();
+      await livePhase.getByText('Awaiting approval…',{exact:true}).waitFor();
       await approval.getByText('/tmp/example/readme.md',{exact:true}).waitFor();
       await approval.getByRole('button',{name:'Allow for session'}).click();
       assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:17,allow:true,forSession:true});
@@ -2548,7 +2658,7 @@ try {
       assert.deepEqual(await page.evaluate(()=>window.approvalDecision),{sessionId:chatId,id:18,allow:false,forSession:false});
       for (const [phase, label] of [['retrying','Retrying request…'], ['receiving','Receiving tokens…']]) {
         await page.evaluate(phase=>window.traceEvent({type:'model_phase', phase}),phase);
-        await activity.getByRole('button',{name:label,exact:true}).waitFor();
+        await livePhase.getByText(label,{exact:true}).waitFor();
       }
       await page.evaluate(()=>window.traceEvent({type:'text',text:'Progress so far.\n\n'.repeat(35)}));
       await agentStatus.getByText('Writing response…',{exact:true}).waitFor();
@@ -2573,7 +2683,7 @@ try {
       await page.evaluate(()=>window.finishReview());
       await composer.getByRole('button',{name:'Send',exact:true}).waitFor();
       assert.equal(await agentStatus.count(),0);
-      const localProof=activity.locator('..');
+      const localProof=activity.locator('xpath=ancestor::div[@data-turn-journal][1]');
       const localSources=localProof.getByRole('button',{name:'1 source',exact:true});
       await localSources.click();
       await localProof.getByRole('link',{name:'README.md',exact:true}).waitFor();
@@ -3281,7 +3391,7 @@ try {
       await page.getByRole('button',{name:'Pause after 10 min'}).click();
       await dictationInput.press('Enter');
       const budgetUpdate = 'Отчёт собран. Сверяю его с критериями.';
-      const progressLine = page.locator('[data-live-turn-phase] .rb-thought-line__breath, .composer-agent-status span').filter({hasText:budgetUpdate,visible:true});
+      const progressLine = page.locator('.stage-live-label').filter({hasText:budgetUpdate,visible:true});
       await page.locator('[data-live-turn-phase]').scrollIntoViewIfNeeded();
       await page.locator('.composer-agent-status').waitFor({state:'hidden'});
       await progressLine.waitFor();
@@ -3459,12 +3569,10 @@ try {
       assert.equal(await phaseNote.count(),0);
       assert.equal(await beta.getByText('Проверка источников завершена.',{exact:true}).count(),0);
       const checkpoint=alpha.getByRole('article',{name:'Agent update'}).filter({hasText:'Handoff read. Initial findings are available.'});
-      const continuing=alpha.getByRole('button',{name:'Handoff read. Initial findings are available.',exact:true});
-      await continuing.waitFor();
+      const continuing=alpha.locator('[data-live-turn-phase]');
       await continuing.locator('.anna-thinking').waitFor();
-      await checkpoint.waitFor({state:'hidden'});
-      await continuing.click();
       await checkpoint.waitFor();
+      assert.equal(await alpha.getByText('Handoff read. Initial findings are available.',{exact:true}).count(),1);
       await page.evaluate(()=>Object.values(window.finishSplit).forEach(finish=>finish()));
       await alpha.getByText('Alpha result').waitFor();
       await beta.getByText('Beta result').waitFor();
@@ -3478,7 +3586,8 @@ try {
       await alpha.getByRole('status').filter({hasText:'Checking task result'}).waitFor();
       await page.evaluate(()=>window.finishAudit());
       await continuing.waitFor({state:'hidden'});
-      await checkpoint.waitFor({state:'hidden'});
+      await checkpoint.waitFor();
+      assert.equal(await checkpoint.count(),1, 'narration stays outside the later check group');
       await alpha.locator('.finished-activity button').first().click();
       await checkpoint.waitFor();
       await alpha.locator('.thought-trace[data-phase=actions] button').first().click();

@@ -1552,6 +1552,7 @@ async fn execute_turn(
                     providers::web_search(web_search_mode);
             }
             if let Some(context) = project_context {
+                configured.project_notes = Some(context.project_notes(context_window));
                 (configured.project_guidance, configured.project_references) =
                     context.model_context(&project_prompt, context_window, &withheld_project_topics);
                 for path in &context.folders {

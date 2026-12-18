@@ -79,11 +79,12 @@ impl Language {
             return Some(Self::Russian);
         }
         let english = visible
+            .to_ascii_lowercase()
             .split_whitespace()
             .filter(|w| {
                 matches!(
                     *w,
-                    "the" | "and" | "this" | "please" | "then" | "with" | "file" | "test" | "tests"
+                    "which" | "what" | "the" | "and" | "this" | "please" | "then" | "with" | "file" | "test" | "tests"
                 )
             })
             .count();

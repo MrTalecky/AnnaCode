@@ -562,15 +562,34 @@ async fn summarize(
     ));
     let mut summary = excerpt(previous, summary_budget * 3);
     let mut chunk = String::new();
+    let mut part = 1;
     for message in history {
         let row = record(message, row_limit);
         if !chunk.is_empty() && chunk.len() + row.len() > bytes {
-            summary = summarize_chunk(provider, &system, &summary, &chunk, summary_budget).await?;
+            summary = summarize_chunk(provider, &system, &summary, &chunk, summary_budget, part).await?;
+            part += 1;
             chunk.clear();
         }
         chunk.push_str(&row);
     }
-    summarize_chunk(provider, &system, &summary, &chunk, summary_budget).await
+    summarize_chunk(provider, &system, &summary, &chunk, summary_budget, part).await
+}
+
+// These events are persisted in the activity trace. Provider errors can
+// include the response body, request details and credentials.
+fn summary_failure_kind(error: &str) -> String {
+    if error == crate::request_budget::LIMIT_REACHED {
+        return "request_budget".into();
+    }
+    if let Some(status) = error.strip_prefix("Provider returned ").or_else(|| error.strip_prefix("Provider "))
+        .and_then(|s| s.split([' ', ':', '.']).next())
+        .filter(|s| s.len() == 3 && s.bytes().all(|c| c.is_ascii_digit()))
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|n| (400..600).contains(n))
+    {
+        return format!("HTTP {status}");
+    }
+    crate::transport::interruption_kind(error).to_owned()
 }
 
 async fn summarize_chunk(
@@ -579,15 +598,20 @@ async fn summarize_chunk(
     previous: &str,
     chunk: &str,
     summary_budget: usize,
+    part: usize,
 ) -> Result<String, String> {
     let input = format!("Prior handoff:\n{previous}\n\nTranscript entries:\n{chunk}");
+    let failure = |kind: &str| format!("Context summary failed at chunk {part} ({kind}).");
     let reply = provider
         .complete(&[system.clone(), Message::User(input)], &[], |_| {})
         .await
-        .map_err(|_| "The model could not summarize the context.".to_owned())?;
+        .map_err(|error| failure(&summary_failure_kind(&error)))?;
     let text = reply.text.trim();
-    if text.is_empty() || !reply.calls.is_empty() {
-        return Err("The model returned no usable handoff.".into());
+    if !reply.calls.is_empty() {
+        return Err(failure("unexpected_tool_call"));
+    }
+    if text.is_empty() {
+        return Err(failure("empty_response"));
     }
     Ok(excerpt(text, summary_budget * 3))
 }
@@ -713,6 +737,30 @@ mod tests {
         summaries: Mutex<Vec<String>>,
         requests: Mutex<Vec<Vec<Message>>>,
         fail_summary: bool,
+    }
+
+    #[test]
+    fn summary_diagnostics_never_copy_provider_details() {
+        for (error, expected) in [
+            ("Provider returned 429 Too Many Requests. PRIVATE", "HTTP 429"),
+            ("Provider 503: PRIVATE", "HTTP 503"),
+            ("Provider returned 200. PRIVATE", "request_failed"),
+            ("Provider returned 5001 PRIVATE", "request_failed"),
+            ("The model provider timed out before responding. PRIVATE", "provider_timeout"),
+            ("Could not connect to the model provider. PRIVATE", "connect_failed"),
+            ("PRIVATE", "request_failed"),
+            (crate::request_budget::LIMIT_REACHED, "request_budget"),
+        ] {
+            assert_eq!(summary_failure_kind(error), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn summary_failure_identifies_the_chunk_without_exposing_provider_text() {
+        let provider = RecordingProvider { fail_summary: true, ..Default::default() };
+        let system = Message::System(SUMMARY_PROMPT.to_owned());
+        let error = summarize_chunk(&provider, &system, "previous", "entry", 500, 2).await.unwrap_err();
+        assert_eq!(error, "Context summary failed at chunk 2 (request_failed).");
     }
 
     #[tokio::test]

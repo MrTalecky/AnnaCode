@@ -14,3 +14,15 @@ assert.deepEqual(pickHistory(chats,{kind:'search',query:'marker'},unassigned.id)
 assert.throws(()=>pickHistory(chats,{kind:'read',chat_id:foreign.id,message_id:'f'.repeat(32)},origin.id),/outside/);
 assert.throws(()=>pickHistory(chats,{kind:'recent'},'missing'),/unavailable/);
 assert.equal(pickHistory(chats,{kind:'search',query:'marker'}).messages.length,4);
+
+// A non-breaking hyphen from a pasted issue ID is the same identifier.
+// Keep the original text, offsets, project boundary and issue-number boundary.
+const pair = [origin,sibling,foreign].map((chat,i) => ({...chat, entries:[
+  {kind:'user' as const,id:'a'.repeat(32),text:['ACK-271 до записи','🟦'.repeat(120)+'ACK‑271 после sync','ACK-271 secret'][i]},
+  {kind:'user' as const,id:'b'.repeat(32),text:'ACK-2710 not this issue'},
+]})) as Chat[];
+const hits = pickHistory(pair,{kind:'search',query:'ACK-271'},origin.id).messages;
+assert.equal(hits.length,2);
+assert(hits.some(m=>m.text.includes('ACK‑271') && m.match_offset===140));
+assert(hits.every(m=>!m.text.includes('secret') && !m.text.includes('2710')));
+assert.equal(pickHistory(pair,{kind:'search',query:'ACK-271 sync'},origin.id).messages.length,1);
