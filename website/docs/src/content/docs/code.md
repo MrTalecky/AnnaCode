@@ -11,7 +11,7 @@ Inspect why the search page can show a stale result. Propose a plan first.
 After I approve, make the smallest fix and run the relevant tests.
 ```
 
-Open the file tree to inspect sources and use **Changes** to review the working diff. The chat trace records tool activity and command outcomes. Use [Blastcheck](/docs/blastcheck/) to add a file boundary and required checks.
+Open the file tree to inspect sources and use **Changes** to review the working diff. Expand an activity row to see tool calls and command outcomes. A count such as ×3 tells you how many times the tool ran. Check the result for each requested test before treating a change as verified. Use [Blastcheck](/docs/blastcheck/) to add a file boundary and required checks.
 
 
 [![A split diff for a working change](/images/v0110/anna-code-light-preview.webp)](/images/v0110/anna-code-light-retina.png)
@@ -54,7 +54,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.34/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.35/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 

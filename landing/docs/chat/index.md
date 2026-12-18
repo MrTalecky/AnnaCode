@@ -2,7 +2,7 @@
 
 Use Cmd+N or Ctrl+N to start a new conversation in the current mode. An empty chat keeps the greeting, project buttons and composer together. Type `/` in the empty composer to pick an editable prompt template. The composer grows with the draft. Stop is available beside the send button while the model is working.
 
-The transcript shows model reasoning, tool actions, and context compaction in separate expandable rows. **Thinking…** starts when the provider sends reasoning and rotates through short labels on longer phases. The response shows **Preparing response…** while waiting for the provider. During an action, the row shows what is running. Completed actions are grouped into summaries such as **Read files, edited files, ran checks**. Expand a row to see its timing, calls, and results. Reasoning text depends on what the selected provider exposes. [OpenAI reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses) · [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)
+In Chat, Code and Design, the AnnaCode icon marks the current action. Click **Thinking…** to see available details before a tool runs. Once tools run, expand a row with a lightning icon to inspect the calls, timing and results. The agent’s updates stay between groups. If you scroll up, look above the input for the current status. Reasoning text depends on what the selected provider exposes. [OpenAI reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses) · [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)
 
 While the agent works, check the shortcut hint in the empty composer. With Enter to send enabled on Mac, **Enter** queues a follow-up for the next turn. **⌘ + Enter** sends the current draft to the running agent when offered, leaving earlier queued messages in place. If Enter inserts a new line, **⌘ + Enter** queues the draft. **Send now** passes the first queued message to the active agent. It interrupts model streaming or waits for the current tool action to finish, then applies the follow-up with the completed tool results in context. Outstanding tools from the previous request are skipped. The queue stays available if you stop a response or reopen a conversation. A question from the agent pauses automatic delivery until you answer. Edit and remove messages from the queue above the composer.
 
@@ -15,11 +15,15 @@ Use **+ → Attach files…** in Chat or Code to add up to four files to a messa
 
 Use the ghost button in a new chat or Cmd+Shift+I / Ctrl+Shift+I to open Incognito. It keeps the conversation and draft in memory until you close it and leaves them out of history and search. Incognito supports text and local dictation in a separate chat without project tools, skills or MCP. Requests still go to the selected model and follow its provider's data policy.
 
+## Comparing earlier decisions
+
+Ask what changed between two conversations in the same project and include a shared task number if you know it. When AnnaCode finds two unambiguous matches, it can read the original messages and link to them. If project and workspace notes disagree, clarify which value applies. A one-time override leaves saved preferences unchanged.
+
 ## Context in long conversations
 
 AnnaCode compacts older conversation context automatically when the estimated request exceeds 75% of the model's configured context window. Set the limit in **Models & API keys**, or apply an available limit reported by the model server. The fallback estimate is 8,192 tokens.
 
-The selected model summarizes the earlier goal, decisions, tool findings and unfinished work in a separate request. The active user request and recent conversation stay available alongside the handoff. Expand **Context compacted** in the turn trace to see the summary, the number of messages covered in that step and the estimated token counts. The original conversation still opens in full. If the summary request fails, the agent continues with its previous context. Incognito keeps both the conversation and the handoff in memory.
+If a summary request fails, expand the activity to see which chunk failed and the error category. The selected model summarizes the earlier goal, decisions, tool findings and unfinished work in a separate request. The active user request and recent conversation stay available alongside the handoff. Expand **Context compacted** in the turn trace to see the summary, the number of messages covered in that step and the estimated token counts. The original conversation still opens in full. If the summary request fails, the agent continues with its previous context. Incognito keeps both the conversation and the handoff in memory.
 
 ## Public web search
 

@@ -2,7 +2,7 @@
 title: AnnaCode documentation
 ---
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.34**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.35**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
 New in this preview · [Browse skill templates](/docs/plugins/), [connect a service](/docs/connectors/) and [find running sessions](/docs/parallel-sessions/).
 
