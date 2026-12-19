@@ -490,10 +490,13 @@ impl Stream {
                 call.id.push_str(part["id"].as_str().unwrap_or_default());
                 call.name
                     .push_str(part["function"]["name"].as_str().unwrap_or_default());
-                call.arguments
-                    .push_str(part["function"]["arguments"].as_str().unwrap_or_default());
+                let part = part["function"]["arguments"].as_str().unwrap_or_default();
+                call.arguments.push_str(part);
                 if call.arguments.len() > 256 * 1024 {
                     return Err("Tool arguments are too large.".into());
+                }
+                if !part.is_empty() {
+                    on_delta(ProviderDelta::ToolInput { index, name: &call.name, part });
                 }
             }
         }
@@ -716,6 +719,7 @@ mod tests {
                 .line(line.as_bytes(), &mut |delta| match delta {
                     ProviderDelta::Reasoning(part) => reason.push_str(part),
                     ProviderDelta::Text(part) => answer.push_str(part),
+                    ProviderDelta::ToolInput { .. } => {}
                 })
                 .unwrap();
         }
@@ -744,15 +748,21 @@ mod tests {
     #[test]
     fn collects_tool_arguments_split_over_events() {
         let mut stream = Stream::default();
+        let mut staged = String::new();
         for line in [
             r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{\"path\":"}}]}}]}"#,
             r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"main.rs\"}"}}]}}]}"#,
             r#"data: {"choices":[{"finish_reason":"tool_calls","delta":{}}]}"#,
             "data: [DONE]",
         ] {
-            stream.line(line.as_bytes(), &mut |_| {}).unwrap();
+            stream.line(line.as_bytes(), &mut |delta| {
+                if let ProviderDelta::ToolInput { index: 0, name: "read_file", part } = delta {
+                    staged.push_str(part);
+                }
+            }).unwrap();
         }
         let call = &stream.calls[&0];
+        assert_eq!(staged, call.arguments);
         assert_eq!(call.name, "read_file");
         assert_eq!(call.id, "call_1");
         assert_eq!(

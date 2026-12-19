@@ -325,7 +325,21 @@ pub(crate) fn read(
                 && matches!(result, Recorded::File(_)) == (call.name == FILE_TOOL))
                 .then_some(result)
         })
-        .ok_or("That saved result is unavailable in this Code context.")?;
+        .ok_or_else(|| {
+            // Only offer same-kind receipts from this authorized history slice.
+            let mut ids = std::collections::VecDeque::new();
+            for (index, result) in results(history) {
+                if matches!(result, Recorded::File(_)) == (call.name == FILE_TOOL) {
+                    if ids.len() == 4 { ids.pop_front(); }
+                    ids.push_back((start + index).to_string());
+                }
+            }
+            if ids.is_empty() {
+                "That saved result is unavailable in this Code context. No matching saved previews are available. Do not invent a result_message.".to_owned()
+            } else {
+                format!("That saved result is unavailable in this Code context. Match the intended preview before using one of these recent result_message values: {}.", ids.make_contiguous().join(", "))
+            }
+        })?;
     let text;
     let result: &str = match &recorded {
         Recorded::Check(result) => result,
@@ -348,7 +362,7 @@ pub(crate) fn read(
         };
         offset = snapshot
             .offset_for_line(line)
-            .ok_or("That source line is outside the saved file excerpt.")?;
+            .ok_or_else(|| format!("That source line is outside the saved file excerpt. Use original lines {}–{} for this result_message. For a different range read the current file with read_file if authorized.", snapshot.first_line, snapshot.last_line))?;
     }
     if let Some(needle) = request.find.as_deref() {
         if needle.is_empty() || needle.chars().count() > 160 {

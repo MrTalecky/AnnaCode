@@ -7,6 +7,7 @@ pub use request_budget::task_prompt;
 mod chat_cards;
 mod chat_history;
 mod communication;
+mod design_activity;
 mod memory_context;
 mod code_journal;
 mod code_completion;
@@ -269,6 +270,7 @@ pub trait Provider: Send + Sync {
 pub enum ProviderDelta<'a> {
     Text(&'a str),
     Reasoning(&'a str),
+    ToolInput { index: u64, name: &'a str, part: &'a str },
 }
 
 fn emit_reasoning(sent: &mut usize, text: &str, on_delta: &mut impl FnMut(ProviderDelta<'_>)) {
@@ -344,6 +346,7 @@ pub enum Event {
         text: String,
     },
     ModelProgress { text: String },
+    DesignActivity { kind: &'static str, label: String, refining: bool },
     ModelBudget { remaining: u64, limit: u64 },
     BudgetPaused {
         reason: &'static str,
@@ -372,6 +375,7 @@ pub enum Event {
         input: String,
     },
     ToolOutput { id: String, stream: String, text: String },
+    CheckTiming { id: String, before_ms: Option<u64>, approval_ms: Option<u64>, command_ms: Option<u64>, after_ms: Option<u64> },
     ToolFinished {
         id: String,
         name: String,
@@ -1346,11 +1350,12 @@ pub async fn run_session(
     let mut repairs = preview_repair::ScenarioRepairs::default();
 
     let mut progress = turn_progress::Progress::default();
-    const COMPACTION_INTERVAL: usize = 12;
     const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
     let mut work_requests = 0_usize;
     let mut synthesized_checks = false;
     let mut repairing_input = false;
+    let mut argument_feedback = String::new();
+    let mut invalid_batch_for = None;
     let mut adaptive = guided_start;
     let mut next_code_tool = None;
     let mut retried_promise = false;
@@ -1481,7 +1486,8 @@ pub async fn run_session(
         let user_budget_exhausted = pause_for_user_budget || provider.denied()
             || (recovery.is_none() && provider.exhausted());
         let scanning = open_step.is_some() && code_journal.as_ref().is_some_and(|j| j.findings().stalled());
-        let stalled = !replaying && (scanning || progress.stalled(messages.len()) || completion_gate.contract.stalled());
+        let invalid_batch = invalid_batch_for.as_ref() == Some(&current_input);
+        let stalled = !replaying && (invalid_batch || scanning || progress.stalled(messages.len()) || completion_gate.contract.stalled());
         // A bare /resume has no language of its own. Do not carry the old
         // language into a new steering message.
         let resumed_prompt = saved_request.as_deref().filter(|_| current_input == input.id
@@ -1493,7 +1499,13 @@ pub async fn run_session(
                 .map(|(_, outcome)| outcome);
             let review_needs_requests = pending_review.is_some() && provider.remaining() == Some(1)
                 && !provider.exhausted();
-            let notice = if user_budget_exhausted {
+            let notice = if invalid_batch {
+                if russian {
+                    "Модель дважды передала неверные параметры. Оба вызова пропущены. Предыдущие результаты сохранены."
+                } else {
+                    "The model supplied invalid tool arguments twice. Neither batch ran. Earlier results are preserved."
+                }
+            } else if user_budget_exhausted {
                 host.emit(Event::BudgetPaused {
                     reason: if review_needs_requests { "requests" } else { provider.pause_reason() },
                     next_step: pending_review.and_then(|outcome| outcome.next_step.clone())
@@ -1521,7 +1533,7 @@ pub async fn run_session(
                 text.push_str("\nThe working turn is paused. Use the actual tool results and messages to write a short progress report in the user's language. Say what was verified, what remains, and where to resume. Cite directly relevant files when supported by the evidence. Do not claim incomplete work finished. Do not call tools. Skip greetings and activity counts.");
             }
             host.emit(Event::ResponseStarted);
-            let report = if scanning || completion_gate.contract.stalled() || user_budget_exhausted || (pause_after_empty_reply && language_retry) {
+            let report = if invalid_batch || scanning || completion_gate.contract.stalled() || user_budget_exhausted || (pause_after_empty_reply && language_retry) {
                 None
             } else {
                 tokio::select! {
@@ -2228,7 +2240,6 @@ pub async fn run_session(
         let request_tools = if read_route.as_ref().is_some_and(code_routing::Route::finished) {
             &[][..]
         } else {request_tools};
-        let compaction_milestone = work_requests > 0 && work_requests % COMPACTION_INTERVAL == 0;
         if !replaying && provider.exhausted() {
             pause_for_user_budget = true;
             continue;
@@ -2238,7 +2249,7 @@ pub async fn run_session(
             context.project(&provider_messages)
         } else {
             context.prepare(
-                provider, &provider_messages, request_tools, host, &cancel, compaction_milestone,
+                provider, &provider_messages, request_tools, host, &cancel,
             ).await?
         };
         if let Some(steer) = next_steering(&mut steering) {
@@ -2458,7 +2469,7 @@ pub async fn run_session(
             system.push_str("\nThe provider produced oversized tool arguments. No tool ran from that response. Use a short, schema-valid request with only required fields. Do not copy history or file contents into query arguments.");
         }
         if adaptive {
-            guided::focus(request, repairing_input.then_some(guided::REPAIR), last_unsuccessful_tool.is_some(), !request_tools.is_empty());
+            guided::focus(request, repairing_input.then_some(argument_feedback.as_str()), last_unsuccessful_tool.is_some(), !request_tools.is_empty());
         }
         // A summary or bare /resume can hide the language of the original
         // request even on non-guided models. Use the same bounded prose repair.
@@ -2503,7 +2514,7 @@ pub async fn run_session(
             // Project only onto this request. Never checkpoint raw shared facts.
             text.push_str(&host.recalled_facts(latest_user_message(&messages).0).await);
             if progress.revisiting() {
-                text.push_str("\nThese reads returned unchanged results. Return to the original goal, reuse observations and check only distinct missing evidence.");
+                text.push_str("\nThese reads returned unchanged results. Changing line, offset or limit inside a covered range gives no new evidence. Stop rereading. Use the existing excerpts for the next requested action, inspect a genuinely missing range or report the precise blocker.");
             }
             if progress.redirect() {
                 text.push_str("\nRepeated failed inspections. Change strategy now. Use saved results or inspect one specific prerequisite instead of another broad probe. For run_check pass one executable and its argv per call, never concatenate commands. If no distinct authorized check remains, report the exact blocker.");
@@ -2690,6 +2701,7 @@ pub async fn run_session(
         let round_window = (verify_code_completion && workspace.is_some() && !background)
             .then(|| std::time::Duration::from_secs(policy.first_secs.saturating_add(policy.idle_secs).max(600)));
         let visible = tokio::sync::Notify::new();
+        let mut design_activity = extensions.design.then(design_activity::Activity::default);
         let mut last_pulse = None::<std::time::Instant>;
         let reply = if let Some(reply) = cached {
             Ok(reply)
@@ -2703,7 +2715,15 @@ pub async fn run_session(
                 _ = cancel.cancelled() => return Err("Turn canceled.".into()),
                 steer = wait_for_steering(&mut steering) => Err(steer),
                 result = transport::code_round(round_window, &visible, provider.complete_streaming(request, request_tools, |delta| match delta {
+                    ProviderDelta::ToolInput { index, name, part } => {
+                        if let Some(hint) = design_activity.as_mut().and_then(|a| a.arguments(index, name, part)) {
+                            host.emit(hint);
+                        }
+                    }
                     ProviderDelta::Text(text) => {
+                        if preview_prompt.is_some() && let Some(hint) = design_activity.as_mut().and_then(|a| a.html(text)) {
+                            host.emit(hint);
+                        }
                         if round_window.is_some() && withhold_draft && !text.is_empty()
                             && last_pulse.is_none_or(|t| t.elapsed().as_secs() >= 3) {
                             host.emit(Event::ModelPhase { phase: "receiving" });
@@ -2853,6 +2873,7 @@ pub async fn run_session(
                 }
                 if generated && let Some(route)=&read_route && !route.constrain(&mut reply) {
                     if !repairing_input && !provider.exhausted() {
+                        argument_feedback.clear();
                         repairing_input=true;
                         continue;
                     }
@@ -2875,12 +2896,15 @@ pub async fn run_session(
                     }
                 }
                 if generated && !background && policy.mode != HarnessMode::Standard && !request_tools.is_empty()
-                    && !reply.calls.is_empty() && (guided::invalid(&reply, request_tools)
-                        || exact_check.as_ref().is_some_and(|expected| guided::mismatched_check(&reply, expected))) {
+                    && !reply.calls.is_empty() && let Some(reason) = guided::repair_hint(&reply, request_tools)
+                        .or_else(|| exact_check.as_ref().is_some_and(|expected| guided::mismatched_check(&reply, expected))
+                            .then(|| "Use exactly the executable and arguments requested by the user.".to_string())) {
                     if repairing_input {
-                        return Err("The model repeated an invalid tool call. No actions from this batch ran. Check the model's tool support.".into());
+                        invalid_batch_for = Some(current_input.clone());
+                        continue;
                     }
                     adaptive = true;
+                    argument_feedback = reason;
                     repairing_input = true;
                     host.emit(Event::Progress {text:"Correcting tool arguments before execution…".into()});
                     continue;
@@ -4258,6 +4282,12 @@ pub async fn run_session(
                 check_output::read(&messages[1 + start..], start, &call)
             } else if code_journal.as_ref().is_some_and(|j| j.probe_in_flight()) {
                 Err(ToolFailure::new(ToolStatus::OutcomeUnknown, code_journal::probe_uncertain(false)))
+            } else if call.name.starts_with("run_check_output") && !tools.iter().any(|t| t.name == call.name) {
+                Err("Unknown tool. Select read_check_output with the result_message in the saved preview if available. Do not execute the command again for pagination.".into())
+            } else if call.name == "run_check" && workspace.is_some()
+                && let Some(reason) = workspace::input_issue(&call) {
+                // Invalid calls in Standard or mixed batches must not pay for two snapshots.
+                Err(format!("{reason} No command ran.").into())
             } else if call.name == "run_check" && completion_gate.external_probe()
                 && let Some(w) = workspace
                 && completion_gate.probe.receipt.is_some()
@@ -4273,11 +4303,13 @@ pub async fn run_session(
                 let attempt = (verify_code_completion && completion_gate.external_probe())
                     .then(|| probe_evidence::attempt(workspace, &call)).flatten();
                 let probe_head = attempt.as_ref().and_then(|_| code_journal::head(workspace.path()));
+                let snapshot_start = std::time::Instant::now();
                 let snapshot_before = if verify_code_completion || review_required {
                     workspace.review_snapshot(&cancel).await
                 } else {
                     None
                 };
+                let before_ms = (verify_code_completion || review_required).then(|| snapshot_start.elapsed().as_millis() as u64);
                 let version_before = snapshot_before.as_ref().map(|s| s.version.clone());
                 let snapshot_before = snapshot_before.filter(|_| attempt.is_some());
                 if completion_gate.observe_managed_changes(version_before.as_deref()) {
@@ -4285,10 +4317,11 @@ pub async fn run_session(
                     review_check = None;
                 }
                 let reuse = context.compacted_this_turn() || code_journal.as_ref().is_some_and(code_journal::Journal::resumed);
+                let mut timing = workspace::CommandTiming::default();
                 let result = if code_journal.as_ref().is_some_and(|j| j.strategy().refused(&call)) {
                     Err(ToolFailure::new(ToolStatus::PermissionDenied, "This command was denied or its result is uncertain. Do not replay it. Check state read-only or request a new decision."))
                 } else {
-                    check_results.run(workspace, &call, host, &cancel, &current_input, reuse, || {
+                    check_results.run(workspace, &call, host, &cancel, &current_input, reuse, &mut timing, || {
                         if attempt.is_some() && let Some(journal) = &mut code_journal {
                             journal.begin_probe()?;
                         }
@@ -4301,11 +4334,16 @@ pub async fn run_session(
                 {
                     journal.resolve_probe();
                 }
+                let snapshot_start = std::time::Instant::now();
                 let snapshot_after = if version_before.is_some() {
                     workspace.review_snapshot(&cancel).await
                 } else {
                     None
                 };
+                host.emit(Event::CheckTiming {
+                    id: call.id.clone(), before_ms, approval_ms: timing.approval_ms, command_ms: timing.command_ms,
+                    after_ms: version_before.is_some().then(|| snapshot_start.elapsed().as_millis() as u64),
+                });
                 let version_after = snapshot_after.as_ref().map(|s| s.version.clone());
                 let changed = matches!((&version_before, &version_after), (Some(old), Some(new)) if old != new);
                 if verify_code_completion && changed {
@@ -4441,6 +4479,10 @@ pub async fn run_session(
                 }
             }
             completion_gate.contract.observe(&call, status, &result);
+            if call.name == "read_file" && let Some(repeated) = source_reads.take_revisit()
+                && status == ToolStatus::Succeeded {
+                progress.source_read(repeated);
+            }
             progress.inspection(&call.name, status != ToolStatus::Succeeded);
             tool_calls = tool_calls.saturating_add(1);
             // Canonicalize JSON so reordered keys and whitespace do not hide retries.
@@ -4774,7 +4816,7 @@ fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "run_check",
-            description: "Request permission to run a project check or test. Supply the executable and literal arguments separately, without shell syntax. For long-running checks set timeout_seconds. If needed, supply bounded text as stdin, which closes after writing. Output is available during execution, and the final result includes the exit status. Continue with the recorded result when the same pytest command already passed and its inputs are unchanged.",
+            description: "Request permission to run a project check or test. Supply the executable once. args contains only its literal operands and options, never the executable or shell syntax. For long-running checks set timeout_seconds. If needed, supply bounded text as stdin, which closes after writing. Output is available during execution, and the final result includes the exit status. Continue with the recorded result when the same pytest command already passed and its inputs are unchanged.",
             schema: json!({"type":"object","properties":{"executable":{"type":"string"},"args":{"type":"array","items":{"type":"string"}}, "timeout_seconds":{"type":"integer","minimum":1,"maximum":3600,"description":"Defaults to 60."},"stdin":{"type":"string","maxLength":8192,"description":"Optional text piped to the command before EOF."}},"required":["executable","args"],"additionalProperties":false}),
         },
     ]
@@ -4833,6 +4875,9 @@ mod tests {
             Event::ToolFinished { id, status: ToolStatus::Failed, result, .. } if id == "run_check" && result.contains("exit status: 7")
         )).unwrap();
         assert!(live < finished);
+        assert!(events[live..finished].iter().any(|e| matches!(e, Event::CheckTiming {
+            id, approval_ms: Some(_), command_ms: Some(_), ..
+        } if id == "run_check")));
         assert!(matches!(turn.messages.last(), Some(Message::Assistant(reply))
             if reply.text == "The project check exited with code 7."));
 
@@ -6450,7 +6495,10 @@ printf '1 passed\n'
         }
 
         let directory = tempfile::tempdir().unwrap();
-        std::fs::write(directory.path().join("evidence.txt"), "verified marker\n".repeat(90)).unwrap();
+        // Twelve genuinely new pages fill this window. Shifting the start of
+        // the same short excerpt is a stalled investigation, not pressure.
+        let evidence = "verified marker\n".repeat(2) + &format!("verified marker {}\n", "x".repeat(92)).repeat(1198);
+        std::fs::write(directory.path().join("evidence.txt"), evidence).unwrap();
         let workspace = Workspace::open(directory.path()).unwrap();
         let runner = directory.path().join("python3");
         std::fs::write(&runner, "#!/bin/sh\nprintf '1 passed\\n'\n").unwrap();
@@ -6463,7 +6511,7 @@ printf '1 passed\n'
             let mut calls = vec![ToolCall {
                 id: format!("read-{round}"),
                 name: "read_file".into(),
-                arguments: json!({"path":"evidence.txt","offset":round+1}).to_string(),
+                arguments: json!({"path":"evidence.txt","line":round*100+1,"limit":100}).to_string(),
             }];
             if round == 0 {
                 calls.push(check("original-check"));
@@ -6476,7 +6524,7 @@ printf '1 passed\n'
                 calls: vec![ToolCall {
                     id: "cached-read".into(),
                     name: "read_file".into(),
-                    arguments: json!({"path":"evidence.txt","offset":16}).to_string(),
+                    arguments: json!({"path":"evidence.txt","offset":16,"limit":1}).to_string(),
                 }, check("cached-check")],
                 ..Reply::default()
             },
@@ -6487,10 +6535,10 @@ printf '1 passed\n'
             &provider, Some(&workspace), &[],
             TurnInput { id: "first".into(), prompt: "Read evidence.txt without changing it.".into(), plan: false },
             &host, CancellationToken::new(),
-            Extensions { context_window: Some(64_000), ..Extensions::default() },
+            Extensions { context_window: Some(18_500), ..Extensions::default() },
         ).await.unwrap();
         assert!(!turn.paused);
-        assert!(turn.checkpoint.is_some());
+        assert!(turn.checkpoint.is_some(), "compaction events: {:?}", host.events.lock().unwrap().iter().filter(|e| matches!(e, Event::ContextUsage { .. } | Event::ContextCompactionFailed { .. })).collect::<Vec<_>>());
         assert_eq!(turn.messages.iter().filter(|message| matches!(message, Message::User(_))).count(), 1);
         assert_eq!(turn.messages.iter().filter(|message| matches!(message,
             Message::Tool { result, .. } if result.contains("verified marker"))).count(), 13);

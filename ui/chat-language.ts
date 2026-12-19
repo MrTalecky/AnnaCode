@@ -36,8 +36,9 @@ export function chatCopy(entries: readonly Entry[], question = '') {
   for (let i=entries.length-1;i>=0;i--) {
     const entry = entries[i];
     if (entry.kind !== 'user') continue;
-    lang = detect(entry.text);
-    if (!lang && /[a-z]{3}/i.test(entry.text.replace(/https?:\/\/\S+/g,''))) lang = detect(question) ?? 'en';
+    const text = entry.text.trim() || entry.replies?.map(r => r.note).join(' ') || '';
+    lang = detect(text);
+    if (!lang && /[a-z]{3}/i.test(text.replace(/https?:\/\/\S+/g,''))) lang = detect(question) ?? 'en';
     if (lang) break;
   }
   lang ??= detect(question) ?? 'en';

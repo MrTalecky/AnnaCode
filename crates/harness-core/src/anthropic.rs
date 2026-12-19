@@ -262,9 +262,13 @@ impl Stream {
                 Some("signature_delta") => ("signature", &delta["signature"]),
                 Some("input_json_delta") => {
                     let args = self.tool_input.entry(index).or_default();
-                    args.push_str(delta["partial_json"].as_str().unwrap_or_default());
+                    let part = delta["partial_json"].as_str().unwrap_or_default();
+                    args.push_str(part);
                     if args.len() > 256 * 1024 {
                         return Err("Tool arguments are too large.".into());
+                    }
+                    if let Some(name) = self.blocks.get(&index).and_then(|b| b["name"].as_str()) {
+                        on_delta(ProviderDelta::ToolInput { index, name, part });
                     }
                     return Ok(false);
                 }
@@ -461,6 +465,7 @@ mod tests {
 
     #[test]
     fn assembles_anthropic_text_and_tool_input_deltas() {
+        let mut staged = String::new();
         let mut stream = Stream::default();
         let mut text = String::new();
         let frames = [
@@ -475,8 +480,10 @@ mod tests {
             assert_eq!(
                 stream
                     .line(frame.as_bytes(), &mut |part| {
-                        if let ProviderDelta::Text(part) = part {
-                            text.push_str(part);
+                        match part {
+                            ProviderDelta::Text(part) => text.push_str(part),
+                            ProviderDelta::ToolInput { index: 1, part, .. } => staged.push_str(part),
+                            _ => {}
                         }
                     })
                     .unwrap(),
@@ -487,6 +494,7 @@ mod tests {
         assert_eq!(text, "Checking");
         assert_eq!(reply.text, text);
         assert_eq!(reply.calls[0].id, "one");
+        assert_eq!(serde_json::from_str::<Value>(&staged).unwrap(), json!({"path":"readme"}));
         assert_eq!(
             serde_json::from_str::<Value>(&reply.calls[0].arguments).unwrap(),
             json!({"path":"readme"})

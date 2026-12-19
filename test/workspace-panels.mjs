@@ -129,6 +129,16 @@ try {
             if(args.enabled!==null) window.countsEnabled=args.enabled;
             return {remote:false,counts:{enabled:!!window.countsEnabled,modes:{code:2},outcomes:{completed:1,timeout:1}}};
           }
+          if(command==='export_conversation') {
+            window.exportedMarkdown = args.markdown;
+            return new Promise((resolve, reject) => {
+              window.finishExport = result => {
+                delete window.finishExport;
+                if (result === 'failure') reject(new Error('Fixture save failed'));
+                else resolve(result);
+              };
+            });
+          }
           if(command==='copy_text'){window.copied=args.text;window.copiedHtml=args.html;return;}
           if(command==='open_message_link'){window.openedMessageLink=args.url;return;}
           if(command==='voice_model_ready') return !!window.fixtureVoiceDownloaded;
@@ -343,9 +353,11 @@ try {
           if(command==='preview_artifact' && args.path==='revision.html')return {kind:'text',format:'html',content:window.designCopy};
           if(command==='preview_artifact' && args.path==='studio.html') return {kind:'text',format:'html',content:'<h1>Studio fixture</h1>' +
             '<section style="height:12000px">First section</section><p>End of long page</p>'};
-          if(command==='steer_turn' && window.agentRequest) {
+          if(command==='steer_turn' && (window.agentRequest || window.traceEvent)) {
             window.steeredPrompt=args.request.prompt;
-            window.agentRequest.events.onmessage({type:'input_steered',id:args.request.id});
+            const steering={type:'input_steered',id:args.request.id};
+            if (window.agentRequest) window.agentRequest.events.onmessage(steering);
+            else window.traceEvent(steering);
             return true;
           }
           if(command==='stop_subagent') {
@@ -1221,6 +1233,134 @@ try {
         console.log(engine+' workspace surfaces passed');
         continue;
       }
+      if(process.env.ANNACODE_REPLY_QA){
+        await page.evaluate(()=>{
+          const state=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+          const chat=state.chats.find(c=>c.id===state.active);
+          chat.title='Search results';
+          chat.entries=[
+            {id:'start',kind:'user',text:'How does the search page load results?'},
+            {id:'summary',kind:'agent',text:'Each change to the query starts a request. The page caches matching results and updates the list when a response arrives.',complete:true},
+          ];
+          sessionStorage.setItem('fixture/workbench-restore',JSON.stringify(state));
+        });
+        await page.reload();
+        await page.getByText('How does the search page load results?',{exact:true}).waitFor();
+        const shot=async label=>{
+          if(process.env.ANNACODE_QA_SCREENSHOTS)
+            await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-'+label+'.png'});
+        };
+        await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+        const form=page.getByRole('form',{name:'Send a task'});
+        const input=form.getByRole('textbox',{name:'Task'});
+        const submit=async prompt=>{
+          await page.evaluate(()=>delete window.traceEvent);
+          if(prompt) await input.fill(prompt);
+          await input.press('Enter');
+          await page.waitForFunction(()=>!!window.traceEvent);
+        };
+        const event=event=>page.evaluate(value=>window.traceEvent(value),event);
+        const first='I found the cause in the search cache. Older results can replace a newer response.';
+        const second='The change keeps the most recent request and ignores late responses.';
+        const add=page.getByRole('dialog',{name:'Reply to AnnaCode'});
+        async function select(text){
+          const line=page.locator('.message.agent .assistant-markdown p').getByText(text,{exact:true}).last();
+          await line.scrollIntoViewIfNeeded();
+          await line.evaluate(el=>{
+            const range=document.createRange(); range.selectNodeContents(el);
+            const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+            el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
+          });
+          await add.waitFor();
+          assert.equal(await add.locator('blockquote').textContent(),text);
+        }
+        await submit('Fix stale results on the search page and run the relevant checks.');
+        await event({type:'user_message',text:first});
+        const tool=async (id,name,args)=>event({type:'tool_started',id,name,input:JSON.stringify(args)});
+        const done=(id,name,result='ok')=>event({type:'tool_finished',id,name,result,status:'succeeded'});
+        await tool('a','read_file',{path:'src/search.ts'});
+        await done('a','read_file');
+        await event({type:'user_message',text:second});
+        await tool('b','run_check',{executable:'npm',args:['test']});
+        const row=page.locator('[data-code-stage]').last();
+        await row.waitFor();
+        assert.equal(await row.locator('.code-live-link').count(),0);
+        await page.setViewportSize({width:1150,height:490});
+        await event({type:'tool_output',id:'b',stream:'stdout',text:'Checking search cache…'});
+        await row.getByText('View live output').click();
+        await event({type:'tool_output',id:'b',stream:'stdout',text:'\n12 checks passed'});
+        await page.locator('.code-inline-output').filter({hasText:'12 checks passed'}).waitFor();
+        await page.waitForTimeout(230);
+        await page.waitForFunction(()=>{
+          const output=document.querySelector('.code-inline-output');
+          return output && output.getBoundingClientRect().bottom <= output.closest('.transcript').getBoundingClientRect().bottom+1;
+        },null,{timeout:3500});
+        await page.setViewportSize({width:1150,height:770});
+        await page.mouse.move(20,40);
+        await shot('output');
+        await row.click();
+        await input.fill('Keep the public API.');
+        const message=page.locator('.message.agent .assistant-markdown p').getByText(first,{exact:true});
+        await message.dblclick({position:{x:24,y:9}});
+        await add.waitFor({timeout:3000});
+        await add.locator('textarea').press('Escape');
+        await page.mouse.move(20,40);
+        await select(first);
+        await add.locator('textarea').fill('Can this happen on mobile too?');
+        await shot('selection');
+        await add.locator('textarea').press('Enter');
+        assert.equal(await input.inputValue(),'Keep the public API.');
+        await select(second);
+        await add.locator('textarea').fill('Add a regression test.');
+        await add.getByRole('button',{name:'Add to message'}).click();
+        const chips=form.locator('.message-replies > div');
+        assert.equal(await chips.count(),2);
+        await chips.first().getByRole('button',{name:'Edit reply'}).click();
+        assert.match(await add.locator('textarea').inputValue(),/mobile/);
+        await add.locator('textarea').fill('Test mobile too.');
+        await add.locator('textarea').press('Enter');
+        await shot('multiple');
+        await input.press('Enter');
+        await form.getByRole('button',{name:'Edit queued message'}).click();
+        assert.equal(await chips.count(),2);
+        await chips.last().getByRole('button',{name:'Remove quote'}).click();
+        await done('b','run_check','exit status: 0\n12 checks passed');
+        await page.evaluate(()=>window.finishReview());
+        await page.getByText('Review received.',{exact:true}).last().waitFor();
+        await select(second);
+        await add.locator('textarea').press('Escape');
+        assert.equal(await chips.count(),1);
+        await submit();
+        const wire=await page.evaluate(()=>window.sentReview.prompt);
+        assert.ok(wire.includes(first) && wire.includes('Test mobile too.') && wire.includes('Keep the public API.'));
+        assert.ok(!wire.includes(second));
+        assert.equal(await chips.count(),0);
+        await page.locator('.sent-reply').filter({hasText:'Test mobile too.'}).waitFor();
+        await select(second);
+        await add.locator('textarea').fill('Keep the change.');
+        await add.locator('textarea').press('Enter');
+        assert.equal(await input.inputValue(),'');
+        await input.press('Meta+Enter');
+        await page.waitForFunction(()=>window.steeredPrompt?.includes('Keep the change.'), null, {timeout:4000});
+        assert.ok((await page.evaluate(()=>window.steeredPrompt)).includes(second));
+        assert.equal(await chips.count(),0);
+        await page.evaluate(()=>window.finishReview());
+        await page.getByRole('button',{name:'Chat mode',exact:true}).click();
+        await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'New chat'}).click();
+        await submit('Проверь текст презентации');
+        await page.evaluate(()=>window.finishReview());
+        await page.getByText('Review received.',{exact:true}).last().waitFor();
+        await page.locator('.message.user .user-markdown p').last().dblclick({position:{x:12,y:9}});
+        const note=page.getByRole('dialog',{name:'Ответить AnnaCode'}).locator('textarea');
+        await note.fill('Проверь ещё и цифры');
+        await note.press('Enter');
+        await submit();
+        const reply=await page.evaluate(()=>window.sentReview.prompt);
+        assert.ok(reply.includes('> Проверь') && reply.includes('Мой ответ — Проверь ещё и цифры'));
+        await page.evaluate(()=>window.finishReview());
+        console.log(engine+' selection, queue, reply, steering, output and Chat passed');
+        continue;
+      }
       if(process.env.ANNACODE_STATUS_QA){
         // Exercise the same live indicator before any tools in Code and in a new Chat.
         for (const mode of ['code','chat']) {
@@ -1234,8 +1374,50 @@ try {
           await form.getByRole('button',{name:'Send',exact:true}).click();
           await page.waitForFunction(()=>!!window.traceEvent);
           const live=page.locator('.stage-wait [data-live-turn-phase]');
+          await page.evaluate(()=>window.traceEvent({type:'design_activity',kind:'section',label:'Colors',refining:false}));
           await live.getByText(mode==='chat'?'Думаю…':'Thinking…',{exact:true}).waitFor();
+          assert.equal(await page.locator('.ds-roll').count(),0);
           await live.locator('.anna-thinking').waitFor();
+          if (mode === 'code') await page.emulateMedia({reducedMotion:'no-preference'});
+          const notice = page.locator('.export-notice');
+          const startExport = async () => {
+            if (mode === 'code') {
+              await page.locator('.workspace-toolbar').getByRole('button',{name:'Workspace panels'}).click();
+              await page.getByRole('menuitem',{name:'Export conversation'}).click();
+            } else {
+              await page.getByRole('button',{name:'Export conversation'}).click();
+            }
+            await page.waitForFunction(()=>!!window.finishExport);
+            assert.equal(await notice.count(),0);
+          };
+          const finishExport = result => page.evaluate(result=>window.finishExport(result),result);
+          await startExport();
+          assert.ok((await page.evaluate(()=>window.exportedMarkdown)).includes(mode==='chat'?'Помоги составить':'Review the project'));
+          await finishExport(false);
+          await page.waitForFunction(()=>!document.querySelector('[aria-label="Export conversation"]:disabled'));
+          assert.equal(await notice.count(),0);
+          await startExport();
+          await finishExport('failure');
+          await notice.getByRole('alert').getByText('Fixture save failed').waitFor();
+          await notice.getByRole('button').click();
+          await startExport();
+          await finishExport(true);
+          await notice.getByRole('status').filter({hasText:mode==='chat'?'Чат сохранён в Markdown':'Conversation saved as Markdown'}).waitFor();
+          assert.equal(await live.isVisible(),true);
+          await page.waitForFunction(()=>{
+            const notice=document.querySelector('.export-notice');
+            return notice && getComputedStyle(notice).opacity==='1';
+          });
+          assert.ok(await notice.evaluate(el=>{
+            const box=el.getBoundingClientRect(), parent=el.parentElement.getBoundingClientRect();
+            return box.width>100 && box.height>20 && box.left>=parent.left && box.right<=parent.right && box.top>=parent.top;
+          }));
+          if(process.env.ANNACODE_QA_SCREENSHOTS)
+            await page.screenshot({scale:'css',path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-export-'+mode+'.png'});
+          if (mode === 'chat') await notice.getByRole('button',{name:'Закрыть'}).click();
+          else await page.mouse.move(1,1);
+          await notice.waitFor({state:'detached'});
+          await page.emulateMedia({reducedMotion:'reduce'});
           await live.scrollIntoViewIfNeeded();
           if(process.env.ANNACODE_QA_SCREENSHOTS)
             await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-'+mode+'.png'});
@@ -1280,16 +1462,30 @@ try {
         assert.equal(await animation(),'anna-thinking-cycle');
         const pose = await logo.evaluate(node=>getComputedStyle(node,'::before').transform);
         await page.waitForFunction(initial=>getComputedStyle(document.querySelector('.stage-live .anna-thinking'),'::before').transform !== initial,pose);
-        await page.emulateMedia({reducedMotion:'reduce'});
         await shot('waiting');
+        const activity = (kind,label)=>emit({type:'design_activity',kind,label,refining:false});
+        await activity('section','Colors');
+        await bar.filter({hasText:'Building layout'}).waitFor();
+        await live.getByText('Composing section “Colors”').waitFor();
+        await bar.evaluate(async node=>{await Promise.all(node.getAnimations().map(anim=>anim.finished));});
+        assert.equal(await page.locator('.ds-work .stage-live').count(),1,'the visible design phase must not be repeated above the composer');
+        await shot('creating');
+        const brand = await logo.elementHandle();
+        await activity('button','Save invoice');
+        await live.getByText('Styling button “Save invoice”').waitFor();
+        assert(await brand.evaluate(node=>node.isConnected));
+        await page.emulateMedia({reducedMotion:'reduce'});
+        await activity('navigation','');
+        assert.equal(await live.locator('.ds-roll > span:last-child').evaluate(node=>getComputedStyle(node).animationName),'none');
+        await shot('navigation');
         const edit=async i=>tool(String(i),'replace_text',{path:'Ledgerline Design System.dc.html',before:'Header',after:'Title'});
         for(let i=1;i<=3;i++){await edit(i);await done(String(i),'replace_text');}
         await emit({type:'user_message',text:'Now the geometric heading font (Jost).'});
         for(let i=4;i<=6;i++){await edit(i);await done(String(i),'replace_text');}
         await edit(7);
-        await bar.filter({hasText:'Refining design ×4'}).waitFor();
-        assert.match(await lane.innerText(),/Refining design ×3[\s\S]*Now the geometric[\s\S]*Refining design ×4/);
-        assert.match(await live.innerText(),/Refining Ledgerline Design System/);
+        await bar.filter({hasText:'Polishing layout ×4'}).waitFor();
+        assert.match(await lane.innerText(),/Polishing layout ×3[\s\S]*Now the geometric[\s\S]*Polishing layout ×4/);
+        assert.match(await live.innerText(),/Polishing Ledgerline Design System/);
         await shot('refining');
         if(process.env.ANNACODE_QA_SCREENSHOTS)
           await page.locator('.ds-work > aside').screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-panel.png'});
@@ -1304,9 +1500,9 @@ try {
         await live.getByText('Added “Notes for the client” field').waitFor();
         await shot('progress');
         await emit({type:'artifact_checked',path:'studio.html',method:'read_back',status:'passed',error:null});
-        await bar.filter({hasText:'Finishing up'}).waitFor();
+        await bar.filter({hasText:'Final touches'}).waitFor();
         await tool('8','inspect_preview',{});
-        await live.getByText('Checking the design for issues…').waitFor();
+        await live.getByText('Reviewing the layout…').waitFor();
         await page.evaluate(()=>document.documentElement.dataset.theme='light');
         await shot('checking');
         await done('8','inspect_preview');
@@ -1317,6 +1513,17 @@ try {
         await live.waitFor({state:'hidden'});
         await lane.getByText('Review received.').waitFor();
         await lane.getByText('Check contrast').waitFor();
+        const mini=page.locator('.ds-render-mini iframe');
+        await mini.waitFor();
+        assert.equal(await mini.getAttribute('sandbox'),'');
+        assert.match(await mini.getAttribute('srcdoc'), /Studio fixture/);
+        await page.waitForFunction(()=>{
+          const suggestion=document.querySelector('.design-next > button:last-child');
+          return suggestion && suggestion.getBoundingClientRect().bottom <= suggestion.closest('.transcript').getBoundingClientRect().bottom + 1;
+        },undefined,{timeout:1600});
+        if(process.env.ANNACODE_QA_SCREENSHOTS)
+          await page.locator('.ds-work > aside').screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-review.png'});
+        await mini.waitFor({state:'hidden'});
         await shot('complete');
         await lane.getByText('Adapt the layout for…').click();
         await page.getByRole('menuitem',{name:'Tablet'}).click();

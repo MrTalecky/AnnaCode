@@ -32,9 +32,21 @@ Public web search is available on a fresh install with a tool-capable model. Aut
 
 ## Agent activity
 
-Chat, Code and Design show the AnnaCode mark and the current action from the start of a turn. Click the thinking line to inspect available details before a tool runs. Once work begins, open the row with the lightning icon to inspect the calls and their results. An update between two groups stays in the conversation. A count such as ×3 describes calls in that group. It does not certify three successful checks.
+Chat, Code and Design show the AnnaCode mark while the agent thinks. Click the thinking line for available details. When you scroll up, look above the input for the current action.
 
-If you scroll up, look above the input for the current status. When a team is active, this area shows the team's progress. Code keeps the workspace, elapsed time and reported token counts alongside the activity. In Design, suggestions after an HTML result insert a draft that you can edit before sending.
+In Code, short activity rows appear between the agent’s updates. Click a row to inspect calls, results and available usage details. **View live output** appears when a running check starts producing output. Open it for the latest lines. When the check ends, expand the activity to inspect the result.
+
+AnnaCode times the workspace snapshots, approval wait and command separately. It tracks repeated reads of the same file ranges and estimates context use from the current request, including tool definitions. In Auto and Guided, a model can correct a malformed single tool request once before the turn pauses.
+
+In Design, the activity line follows the elements arriving in the draft, such as a section, a field or a button. The AnnaCode mark stays in place as the label changes. With reduced motion enabled, the label updates without sliding. Check the preview after the file is saved. Suggestions below an HTML result insert a draft that you can edit before sending.
+
+## Reply to a passage
+
+In Chat or Code, select text in a message. Type or dictate a comment in the popover. **Return** adds the quote and your comment to the draft. **Shift + Return** inserts a line break and **Esc** cancels the edit.
+
+Select another passage to add a second reply. Click a quote above the input to edit your comment, or click **×** to remove it. You can send the comments together without typing a separate message. While the agent is working, the same queue and **Send now** controls apply.
+
+Use **Export conversation** to save the thread as Markdown. AnnaCode confirms a successful save in the conversation. The export includes your quotes and comments.
 
 ## Sidebar
 

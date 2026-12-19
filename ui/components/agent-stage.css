@@ -81,3 +81,91 @@
   :root:not([data-motion=reduced]) .agent-stage > button > [data-slot=trace-icon] { transition: rotate 160ms ease-out; }
 }
 @keyframes stage-enter { from { opacity: .4; transform: translateY(2px); } }
+
+/* Only Studio uses a one-line reel. The brand sprite keeps its own clock. */
+.ds-roll { position: relative; display: block; min-width: 0; overflow: hidden; }
+.ds-roll > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-roll > [aria-hidden] { position: absolute; inset: 0; opacity: 0; }
+.ds-work .agent-stages .agent-stage > button { padding-block: 4px; line-height: 18px; }
+.ds-work .agent-stages .agent-stage + .stage-live { margin-top: 21px; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion=reduced]) .ds-roll > span:last-child { animation: ds-roll-in 128ms cubic-bezier(.2,.72,.28,1); }
+  :root:not([data-motion=reduced]) .ds-roll > [aria-hidden] { animation: ds-roll-out 110ms ease-out; }
+  :root:not([data-motion=reduced]) .ds-work .agent-stage > button,
+  :root:not([data-motion=reduced]) .ds-checking-render { animation: ds-reveal 190ms ease-out backwards; }
+  :root:not([data-motion=reduced]) .design-next > button { animation: ds-reveal 230ms ease-out 190ms backwards; }
+  :root:not([data-motion=reduced]) .design-next > button:nth-child(2) { animation-delay: 350ms; }
+  :root:not([data-motion=reduced]) .design-next > button:nth-child(3) { animation-delay: 510ms; }
+}
+@keyframes ds-roll-in { from { opacity: 0; transform: translateY(100%); } }
+@keyframes ds-roll-out { from { opacity: 1; } to { opacity: 0; transform: translateY(-100%); } }
+@keyframes ds-reveal { from { opacity: 0; transform: translateY(5px); } }
+.ds-render-mini {
+  position: relative;
+  margin-top: 6px;
+  padding: 9px 19px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  overflow: hidden;
+  height: 140px;
+  pointer-events: none;
+}
+.ds-render-mini::after {
+  content: "";
+  position: absolute;
+  bottom: 7px;
+  left: 10px;
+  width: 203px;
+  height: 4px;
+  background: linear-gradient(#ddd, #929292);
+  border-radius: 1px 1px 5px 5px;
+}
+.ds-render-mini iframe {
+  display: block;
+  width: 1200px;
+  height: 760px;
+  box-sizing: content-box;
+  border-radius: 38px 38px 5px 5px;
+  border: 16px solid #141414;
+  max-width: none;
+  transform: scale(.15);
+  transform-origin: top left;
+  background: white;
+}
+
+/* Code stages are part of the reading flow. Detailed receipts stay inside. */
+.agent-stages[data-code-stages] { gap: max(14px, 1em); }
+.agent-stages[data-code-stages] .message.agent { color: var(--foreground); }
+.agent-stages .agent-stage > button[data-code-stage] {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0;
+  gap: 5px;
+  flex-wrap: nowrap;
+  font-size: var(--text-base);
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+}
+.agent-stages .agent-stage > button[data-code-stage] > [data-slot=trace-icon] {
+  rotate: 0deg;
+  margin: 0;
+  width: 13px;
+  height: 13px;
+}
+.agent-stages .agent-stage > button[data-code-stage][aria-expanded=true] > [data-slot=trace-icon] { rotate: 90deg; }
+.agent-stages [data-code-stage] .stage-title u { text-underline-offset: 3px; color: var(--foreground); }
+.code-live-link { flex: none; color: var(--foreground); margin-inline-start: 4px; }
+.code-stage-meta { position: absolute; clip-path: inset(50%); overflow: hidden; width: 1px; height: 1px; white-space: nowrap; }
+.code-stage-details { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.code-stage-details:empty { display: none; }
+.code-inline-output { max-height: 14em; overflow: auto; margin: 5px 0; padding: 10px 12px; color: var(--foreground); background: var(--surface-muted); border-radius: 9px; font: var(--text-sm)/1.5 var(--font-mono); }
+@media (hover: hover) and (pointer: fine) {
+  .agent-stages .agent-stage > button[data-code-stage]:hover { color: var(--foreground); background: transparent; }
+  [data-code-stage]:hover .code-live-link { text-decoration: underline; text-underline-offset: 3px; }
+}

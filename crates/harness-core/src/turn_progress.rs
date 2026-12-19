@@ -15,6 +15,8 @@ pub(super) struct Progress {
     failed_run: usize,
     reads: VecDeque<u64>,
     repeats: usize,
+    covered_reads: usize,
+    batch_read: Option<bool>,
 }
 
 impl Progress {
@@ -25,7 +27,8 @@ impl Progress {
             self.last_position = position;
             self.discarded = 0;
         }
-        self.failed_run >= 6
+        self.covered_reads >= 6
+            || self.failed_run >= 6
             || self.discarded >= 6
             || (1..=4).any(|period| {
                 let n = self.recent.len();
@@ -38,7 +41,15 @@ impl Progress {
         self.failed_run >= 3 || self.setbacks.iter().filter(|v| **v).count() >= 4
     }
 
+    pub fn source_read(&mut self, repeated: bool) {
+        self.batch_read = Some(self.batch_read.unwrap_or(true) && repeated);
+    }
+
     pub fn observe_batch(&mut self, batch: &[Message], elapsed: std::time::Duration) {
+        // Count decisions rather than individual calls in a parallel batch.
+        if let Some(repeated) = self.batch_read.take() {
+            self.covered_reads = if repeated { self.covered_reads + 1 } else { 0 };
+        }
         // A real blocking poll can legitimately return the same empty cursor.
         // Never exempt immediate polls, errors, mixed batches or completed jobs.
         if elapsed.as_millis() >= 400 && waiting_on_process(batch) {
@@ -54,6 +65,10 @@ impl Progress {
     }
 
     pub fn inspection(&mut self, name: &str, failed: bool) {
+        if !failed && matches!(name, "replace_text" | "write_artifact" | "build_web_artifact" | "apply_patch") {
+            self.covered_reads = 0;
+            self.batch_read = Some(false);
+        }
         if matches!(
             name,
             "run_check" | "read_file" | "read_saved_file" | "read_check_output"
@@ -70,7 +85,7 @@ impl Progress {
     }
 
     pub fn revisiting(&self) -> bool {
-        self.repeats >= 2
+        self.repeats >= 2 || self.covered_reads >= 2
     }
 
     pub fn observe(&mut self, batch: &[Message]) {
@@ -209,6 +224,23 @@ pub fn normalize(call: &mut ToolCall) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn covered_ranges_survive_interleaved_probes_but_fresh_batches_reset() {
+        let mut p = Progress::default();
+        for n in 1..=6 {
+            p.source_read(true);
+            p.inspection("run_check", false);
+            p.observe_batch(&[Message::User("probe".into())], std::time::Duration::ZERO);
+            assert_eq!(p.revisiting(), n >= 2);
+            assert_eq!(p.stalled(n), n == 6);
+        }
+        p.source_read(true);
+        p.source_read(false);
+        p.observe_batch(&[], std::time::Duration::ZERO);
+        assert!(!p.stalled(7));
+        assert!(!p.revisiting());
+    }
 
     #[test]
     fn blocking_wait_has_bounded_grace_but_fast_poll_stalls() {

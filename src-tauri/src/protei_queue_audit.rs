@@ -98,6 +98,7 @@ async fn audit_protei_queue() {
                     let first = match delta {
                         ProviderDelta::Text(_) => &mut first_text,
                         ProviderDelta::Reasoning(_) => &mut first_reasoning,
+                        ProviderDelta::ToolInput { .. } => return,
                     };
                     first.get_or_insert_with(|| started.elapsed());
                 },

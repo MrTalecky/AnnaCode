@@ -43,6 +43,24 @@ fn remember(list: &mut VecDeque<String>, path: &str) -> bool {
     true
 }
 
+// Skip known global options only. Never treat a flag value as a subcommand.
+fn subcommand(check: &Check) -> Option<&str> {
+    let mut args = check.args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        if !arg.starts_with('-') { return Some(arg); }
+        if arg == "--" { return args.next(); }
+        match (check.executable.as_str(), arg) {
+            ("docker", "--context" | "-c" | "--host" | "-H" | "--config" | "--log-level")
+            | ("git", "-C" | "-c" | "--git-dir" | "--work-tree") => { args.next()?; }
+            ("docker", "--debug" | "-D" | "--tls" | "--tlsverify")
+            | ("git", "--no-pager" | "--no-optional-locks") => {}
+            _ if arg.starts_with("--") && arg.contains('=') => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
 impl Findings {
     pub fn resume(&mut self, changed: bool) {
         if changed {
@@ -130,12 +148,12 @@ impl Findings {
                         | "file"
                 ) || (docker
                     && matches!(
-                        c.args.first().map(String::as_str),
+                        subcommand(&c),
                         Some("inspect" | "ps" | "images" | "image" | "volume")
                     ))
                     || (c.executable == "git"
                         && matches!(
-                            c.args.first().map(String::as_str),
+                            subcommand(&c),
                             Some("ls-files" | "grep" | "rev-parse" | "status")
                         ));
                 extract = success
@@ -193,6 +211,17 @@ impl Findings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_options_do_not_hide_repeated_discovery() {
+        for (exe, args) in [("docker", vec!["--context", "dev", "ps"]), ("docker", vec!["--context=dev", "inspect"]), ("git", vec!["-C", "project", "status"])] {
+            let mut f = Findings::default();
+            for _ in 0..12 {
+                f.observe(&call("run_check", serde_json::json!({"executable": exe, "args": args})), ToolStatus::Succeeded, "exit status: 0\n");
+            }
+            assert!(f.stalled());
+        }
+    }
     use serde_json::json;
     fn call(name: &str, args: serde_json::Value) -> ToolCall {
         ToolCall {

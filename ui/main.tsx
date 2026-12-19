@@ -1,5 +1,7 @@
+import { replyPrompt } from './message-replies';
 import { webDesignTarget } from './agent-stage';
 import { chatCopy } from './chat-language';
+import { ExportNotice } from './components/export-notice';
 import { SessionContext } from './components/session-context';
 import { rejectedDestination, traceExtension } from './activity-trace';
 import {DesignCard,DesignHome,Studio,initDesign,designBrief,designTranscript} from './components/design-studio';
@@ -228,7 +230,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const [showLatest, setShowLatest] = useState(false);
   const [showSplitLatest, setShowSplitLatest] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<{ chatId: string; message: string }>();
+  const [exportNotice, setExportNotice] = useState<{ chatId: string; error?: string }>();
   const [gitRequest, setGitRequest] = useState<{ initial: string; chatId: string; text: string }>();
   const [connectionRequest, setConnectionRequest] = useState<ConnectorRequest>();
   const [panel, setPanel] = useState<'settings' | null>(null);
@@ -528,6 +530,18 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     followLatest.current = !above;
     setShowLatest(above);
   }, [primaryChat.id, primaryChat.entries, primaryChat.queued, questions[primaryChat.id], view, inProjectConversation, sidebarHidden, messageJump]);
+
+  // The Design render check resizes the transcript after the reply has
+  // settled. Keep the final suggestions visible unless the reader scrolled up.
+  useLayoutEffect(() => {
+    const element = transcript.current;
+    if (!primaryChat.design || !element) return;
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [primaryChat.id, primaryChat.design, view]);
 
   const splitQuestion = splitId ? questions[splitId] : undefined;
   useLayoutEffect(() => {
@@ -1332,7 +1346,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   function enqueue(target: Chat, input: QueuedMessage, clearDraft = false) {
     updateChat(target.id, item => ({
       queued: [...(item.queued ?? []), input],
-      ...(clearDraft ? { prompt: '', attachments: undefined, output: undefined, budget: undefined } : {}),
+      ...(clearDraft ? { prompt: '', replies: undefined, attachments: undefined, output: undefined, budget: undefined } : {}),
     }));
   }
 
@@ -1345,22 +1359,23 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   function sendDraft(chat: Chat, text: string, immediate = false) {
     const question = questions[chat.id];
     const incognito = privateId.current === chat.id;
+    const replies = !question ? chat.replies : undefined;
     const service = requestedConnector(text);
     const initial = service ? undefined : requestedGitHub(text);
-    if ((service || initial) && !incognito && !question && !chat.archived && !chat.attachments?.length &&
+    if (!replies?.length && (service || initial) && !incognito && !question && !chat.archived && !chat.attachments?.length &&
       !chat.queued?.length && !activeTurns.current.has(chat.id) && !live[chat.id]?.running) {
       if (service) setConnectionRequest({ service, chatId: chat.id, text });
       else if (initial) setGitRequest({ initial, chatId: chat.id, text });
       return;
     }
     const sideCommand = text.trim().match(/^\/(?:btw|side)(?:\s+([\s\S]+))?$/u);
-    if (sideCommand && chat.id === visibleSession.current && canSideChat && !chat.attachments?.length) {
+    if (!replies?.length && sideCommand && chat.id === visibleSession.current && canSideChat && !chat.attachments?.length) {
       if (sideCommand[1]) updateSideThread(chat.id, current => ({ ...current, draft: sideCommand[1] }));
       setSideOpen(chat.id);
       updateChat(chat.id, { prompt: '' });
       return;
     }
-    if (chat.folder && !incognito && !question && !chat.archived && !chat.attachments?.length) {
+    if (!replies?.length && chat.folder && !incognito && !question && !chat.archived && !chat.attachments?.length) {
       const recurrence = parseSchedule(text);
       const explicit = /^(?:schedule a task|поставь задачу|запланируй задачу)(?:[\s:,.!?]|$)/iu.test(text.trim());
       if (recurrence || explicit) {
@@ -1391,10 +1406,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       }
     }
     const files = incognito ? undefined : chat.attachments;
-    if (creating.current.has(chat.id) || loadingCatalog || picking || (!text.trim() && (question || !files?.length)) || !chat.connection.model.trim()) return;
+    if (creating.current.has(chat.id) || loadingCatalog || picking || (!text.trim() && !replies?.some(r => r.note) && (question || !files?.length)) || !chat.connection.model.trim()) return;
     const output = !incognito && !question && !chat.connection.chatOnly && !(chat.mode === 'code' && chat.plan) ? chat.output : undefined;
-    const input = { id: id(), text, files, output, budget: question ? undefined : chat.budget };
-    if (!incognito && !question && !files?.length && !output && !input.budget && !chat.skill && !chat.design && !chat.useWorktree && !chat.worktree &&
+    const input = { id: id(), text, files, replies, output, budget: question ? undefined : chat.budget };
+    if (!replies?.length && !incognito && !question && !files?.length && !output && !input.budget && !chat.skill && !chat.design && !chat.useWorktree && !chat.worktree &&
       chat.folder && chat.id === projectActivity[chat.folder]?.rootChatId &&
       !text.trimStart().startsWith('/') && !activeTurns.current.has(chat.id) && !workspaceHasTurn(chat) &&
       !chat.queued?.length) {
@@ -1486,7 +1501,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
 
   function repeatRequest(chat: Chat, prompt: UserEntry) {
     if (questions[chat.id] || loadingCatalog || picking || creating.current.has(chat.id) || !chat.connection.model.trim()) return;
-    const input = { id: id(), text: prompt.text, files: prompt.files, output: prompt.output, budget: prompt.budget };
+    const input = { id: id(), text: prompt.text, replies: prompt.replies, files: prompt.files, output: prompt.output, budget: prompt.budget };
     if (activeTurns.current.has(chat.id) || workspaceHasTurn(chat) || chat.queued?.length) enqueue(chat, input);
     else void submitTurn(chat, input, 'repeat');
   }
@@ -1494,10 +1509,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   function updateQueued(chat: Chat, input: QueuedMessage, edit: boolean) {
     if (steerRequests.current.get(chat.id)?.id === input.id) return;
     updateChat(chat.id, current => {
-      if (edit && (current.prompt.trim() || current.attachments?.length)) return {};
+      if (edit && (current.prompt.trim() || current.replies?.length || current.attachments?.length)) return {};
       return {
         queued: current.queued?.filter(item => item.id !== input.id),
-        ...(edit ? { prompt: input.text, attachments: input.files, output: input.output, budget: input.budget } : {}),
+        ...(edit ? { prompt: input.text, replies: input.replies, attachments: input.files, output: input.output, budget: input.budget } : {}),
       };
     });
   }
@@ -1522,7 +1537,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       updateLive(chatId, { steeringId: undefined });
     }
     try {
-      if (!await steerTurn(chatId, turnId, input, incognito)) clear();
+      if (!await steerTurn(chatId, turnId, { ...input, text: replyPrompt(input.text, input.replies) }, incognito)) clear();
     } catch (error) {
       clear();
       if (!incognito || privateId.current === chatId) append(chatId, { id: id(), kind: 'error', text: String(error) });
@@ -1574,10 +1589,10 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const explicitBackground = !incognito && backgroundCommand.test(input.text);
     const background = explicitBackground || (!incognito && source === 'schedule') || (!incognito && !chat.connection.chatOnly && chat.skill?.kind !== 'agent' && source === 'queue' && !isSessionVisible(chatId));
     const prompt = explicitBackground ? input.text.replace(backgroundCommand, '') : input.text;
-    const wirePrompt = budgetPrompt(prompt, input.budget);
+    const wirePrompt = budgetPrompt(replyPrompt(prompt, input.replies), input.budget);
     const limitedTurn = /^\s*\/budget(?:\s|$)/u.test(wirePrompt);
     const files = incognito ? [] : input.files ?? [];
-    if (chat.archived || activeTurns.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || (!prompt.trim() && !files.length) || !chat.connection.model.trim()) return;
+    if (chat.archived || activeTurns.current.has(chatId) || creating.current.has(chatId) || loadingCatalog || picking || (!prompt.trim() && !input.replies?.some(r => r.note) && !files.length) || !chat.connection.model.trim()) return;
     const queuedQuestion = questions[chatId];
     if (queuedQuestion && source === 'queue') return;
     const recoveredQuestion: Entry | null = queuedQuestion && !chat.entries.some(entry => entry.id === queuedQuestion.id)
@@ -1613,7 +1628,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const selected = incognito || connection.chatOnly ? undefined : chat.skill;
     const extension = selected ? { name: selected.name, kind: selected.kind } : undefined;
     const userEntry: UserEntry = { ...input, kind: 'user', at: updatedAt, model: connection.model, files: files.length ? files : undefined };
-    const canSavePreference = !background && !incognito && !files.length && !input.output && !queuedQuestion && (source === 'draft' || source === 'queue');
+    const canSavePreference = !input.replies?.length && !background && !incognito && !files.length && !input.output && !queuedQuestion && (source === 'draft' || source === 'queue');
     const memoryChange = canSavePreference ? projectMemoryCommand(prompt) : undefined;
     const preference = canSavePreference && !memoryChange ? writingPreferenceCommand(prompt) : undefined;
     const topic = canSavePreference && !memoryChange ? suppressedTopicCommand(prompt) : undefined;
@@ -1646,7 +1661,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         else setStorageError(true);
       }
       updateChat(chatId, current => ({
-        ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined, budget: undefined } : { queued: current.queued?.filter(item => item.id !== input.id) }),
+        ...(source === 'draft' ? { prompt: '', replies: queuedQuestion ? current.replies : undefined, attachments: undefined, output: undefined, budget: undefined } : { queued: current.queued?.filter(item => item.id !== input.id) }),
         updatedAt,
         title: first ? prompt.trim().slice(0, 60) : current.title,
         entries: [...current.entries, userEntry, { id: id(), kind: 'agent-message', text, replyTo: input.id, at: updatedAt }],
@@ -1659,7 +1674,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const initialTrace = trace;
     let detached = false;
     const registerInput = (current: Chat): Partial<Chat> => ({
-      ...(source === 'draft' ? { prompt: '', attachments: undefined, output: undefined, budget: undefined } : {}),
+      ...(source === 'draft' ? { prompt: '', replies: queuedQuestion ? current.replies : undefined, attachments: undefined, output: undefined, budget: undefined } : {}),
       ...(source === 'queue' ? { queued: current.queued?.filter(item => item.id !== input.id) } : {}),
       ...(resume ? { queuePaused: false } : {}),
       updatedAt,
@@ -1716,8 +1731,22 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const turnArtifacts = new Set<string>();
     let waitingTimer: number | undefined;
     let waitingForDelta = false;
+    let streamingDesign = false;
     function receive(event: AgentEvent) {
       if (!isCurrent()) return;
+      if (event.type === 'design_activity') {
+        if (chat.design && activeTurns.current.get(chatId) === input.id) {
+          window.clearTimeout(waitingTimer);
+          streamingDesign = true;
+          updateLive(chatId, { designActivity: event });
+        }
+        return;
+      }
+      if (streamingDesign && !(event.type === 'model_phase' && event.phase === 'receiving')
+          && !['context_usage', 'turn_usage'].includes(event.type)) {
+        streamingDesign = false;
+        updateLive(chatId, { designActivity: undefined });
+      }
       const resumedStream = waitingForDelta;
       if (event.type === 'response_started' || event.type === 'model_phase'
           || ((event.type === 'text' || event.type === 'reasoning') && event.text)) {
@@ -1940,6 +1969,12 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             browserAt: usesBrowser ? at : undefined, fileAction: fileAction(event.name, event.input) });
           break;
         }
+        case 'check_timing': {
+          const entryId = tools.get(event.id);
+          updateTrace(trace.steps.map(step => step.kind === 'tool' && step.id === entryId
+            ? { ...step, timing: event } : step));
+          break;
+        }
         case 'tool_output': {
           const entryId = tools.get(event.id);
           updateTrace(trace.steps.map(step => step.kind === 'tool' && step.id === entryId
@@ -2159,8 +2194,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       if (source === 'decision' || source === 'skip' || source === 'review' || source === 'schedule' || source === 'continue') return;
       const unsaved = inputs.map(message => ({ ...message, id: id() }));
       updateChat(chatId, current => {
-        if (source === 'draft' && unsaved.length === 1 && !current.prompt.trim() && !current.attachments?.length) {
-          return { prompt: input.text, attachments: input.files, output: input.output, budget: input.budget, queuePaused: true };
+        if (source === 'draft' && unsaved.length === 1 && !current.prompt.trim() && !current.replies?.length && !current.attachments?.length) {
+          return { prompt: input.text, replies: input.replies, attachments: input.files, output: input.output, budget: input.budget, queuePaused: true };
         }
         if (queuedQuestion) return { queuePaused: true };
         return { queued: [...unsaved, ...(current.queued ?? [])], queuePaused: true };
@@ -2169,7 +2204,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       window.clearTimeout(waitingTimer);
       if (!detached) activeTurns.current.delete(chatId);
       steerRequests.current.delete(chatId);
-      if (!detached && isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined, streamingReply: undefined });
+      if (!detached && isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined, streamingReply: undefined, designActivity: undefined });
       if (!incognito) {
         if (chat.folder) void refreshDiff(chatId);
         setArtifactRevision(revision => revision + 1);
@@ -2208,15 +2243,20 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     }
   }
 
+  useEffect(() => {
+    if (!sessionVisible || exportNotice && exportNotice.chatId !== chat.id) setExportNotice(undefined);
+  }, [chat.id, sessionVisible, exportNotice]);
+
   async function saveConversation() {
     if (exporting || !canExport) return;
     setExporting(true);
-    setExportError(undefined);
+    setExportNotice(undefined);
     try {
       const entries = recoveredQuestion ? [...chat.entries, recoveredQuestion] : chat.entries;
-      await exportConversation(chat.title, conversationMarkdown(chat.title, entries));
+      const saved = await exportConversation(chat.title, conversationMarkdown(chat.title, entries));
+      if (saved) setExportNotice({ chatId: chat.id });
     } catch (error) {
-      setExportError({ chatId: chat.id, message: error instanceof Error ? error.message : String(error) });
+      setExportNotice({ chatId: chat.id, error: error instanceof Error ? error.message : String(error) });
     } finally {
       setExporting(false);
     }
@@ -2336,7 +2376,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const artifactCards = artifactCardsByTurn(chat.entries);
     return <section className="session" data-empty={empty || undefined} data-code-home={codeHome || undefined} data-session-mode={chat.mode}>
         <div className="transcript-shell">
-          {exportError?.chatId === chat.id && <p className="activity-error export-error" role="status">{exportError.message}</p>}
+          {exportNotice?.chatId === chat.id && <ExportNotice lang={copy.lang} error={exportNotice.error}
+            onDismiss={() => setExportNotice(undefined)} />}
           <div className="transcript" ref={sessionTranscript} role="region" aria-label="Activity" tabIndex={0} onScroll={event => {
             const above = isAboveLatest(event.currentTarget);
             if (primary) {
@@ -2355,7 +2396,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                 <TurnEntries design={chat.design}
                   onDesignDraft={chat.design && !chat.archived && !state.running && !question && !chat.prompt.trim() && !chat.attachments?.length
                     ? prompt => {
-                        updateChat(chat.id, current => current.prompt.trim() || current.attachments?.length ? {} : { prompt });
+                        updateChat(chat.id, current => current.prompt.trim() || current.replies?.length || current.attachments?.length ? {} : { prompt });
                         focusSessionInput(chat.id);
                       } : undefined}
                   revealAll={messageJump?.chatId === chat.id} deferHistory={!messageJump && (primary ? followLatest.current : !scrollPositions.current.has(chat.id))} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
@@ -2368,7 +2409,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                       }
                       try {
                         if (await assignProject(chat, { kind: 'existing', folder, addIfMissing: true })) {
-                          updateChat(chat.id, current => current.prompt.trim() || current.attachments?.length ? {} : { prompt: draft });
+                          updateChat(chat.id, current => current.prompt.trim() || current.replies?.length || current.attachments?.length ? {} : { prompt: draft });
                           focusSessionInput(chat.id);
                         }
                       } catch (error) {
@@ -2523,7 +2564,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           onSourceSettings={(tab, trigger) => openSettings(tab, trigger, chat.id)} onManagePlugins={() => navigate('plugins')}
           projectName={chat.folder ? projectActivity[chat.folder]?.name : undefined} question={state.running ? undefined : question} onPlan={mode => updateChat(chat.id, { plan: mode === 'plan', bypassPermissions: mode === 'bypass' })} onOutput={output => updateChat(chat.id, { output })}
           onClearSkill={() => updateChat(chat.id, { skill: undefined })}
-          preferences={composerPreferences} onDraft={(prompt, consumedSuggestion) => updateChat(chat.id, consumedSuggestion ? { prompt, consumedSuggestion } : { prompt })}
+          preferences={composerPreferences} onReplies={replies => updateChat(chat.id, { replies: replies.length ? replies : undefined })} onDraft={(prompt, consumedSuggestion) => updateChat(chat.id, consumedSuggestion ? { prompt, consumedSuggestion } : { prompt })}
           showStarterPrompts={showStarterPrompts} onStarter={starter => updateChat(chat.id, { starter })} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
           onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={(text, immediate) => sendDraft(chat, text, immediate)}
           onContext={() => { activatePane(chat); animatePanels(() => setContextVisible(v => !v)); }}

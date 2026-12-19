@@ -181,6 +181,7 @@ export type AgentEvent =
   | { type: 'reasoning'; text: string }
   | { type: 'text'; text: string }
   | { type: 'tool_started'; id: string; name: string; input: string }
+  | { type: 'check_timing'; id: string; before_ms: number | null; approval_ms: number | null; command_ms: number | null; after_ms: number | null }
   | { type: 'tool_output'; id: string; stream: 'stdout' | 'stderr'; text: string }
   | { type: 'tool_finished'; id: string; name: string; result: string; status?: ToolStatus }
   | { type: 'workspace_switch_suggested'; path: string }
@@ -195,6 +196,7 @@ export type AgentEvent =
   | { type: 'artifact_available' | 'chat_artifact_available'; path: string }
   | { type: 'document_updated' | 'web_artifact_updated'; path: string }
   | { type: 'artifact_checked'; path: string; method: 'read_back' | 'parse_json' | 'parse_docx' | 'parse_pdf' | 'parse_xlsx' | 'parse_pptx' | 'reopen_document'; status: 'passed' | 'failed' | 'blocked'; error: string | null }
+  | { type: 'design_activity'; kind: 'layout' | 'section' | 'field' | 'link' | 'button' | 'navigation' | 'header' | 'footer' | 'form' | 'table'; label: string; refining: boolean }
   | { type: 'preview_draft'; source: string; error: string | null }
   | { type: 'dev_preview_ready'; url: string }
   | { type: 'preview_scenario_activity'; id: string; attempt: number; event: ScenarioActivity }

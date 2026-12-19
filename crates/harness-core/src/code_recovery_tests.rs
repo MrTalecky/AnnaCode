@@ -1925,7 +1925,7 @@ async fn resume_confirms_only_an_unchanged_last_pytest_without_another_tool_call
         .unwrap();
         journal.record_edit("limit.txt", &checks).unwrap();
         checks
-            .run(&w, &call, &Allow, &cancel, "task", false, || Ok(()))
+            .run(&w, &call, &Allow, &cancel, "task", false, &mut workspace::CommandTiming::default(), || Ok(()))
             .await
             .unwrap();
         if change == "other command" {
@@ -2329,7 +2329,7 @@ async fn multi_goal_resume_live() {
             .to_string(),
     };
     let out = checks
-        .run(&w, &cmd("test_a.py"), &host, &cancel, "task", false, || Ok(()))
+        .run(&w, &cmd("test_a.py"), &host, &cancel, "task", false, &mut workspace::CommandTiming::default(), || Ok(()))
         .await
         .unwrap();
     assert!(out.contains("Moss-493"));
@@ -3055,4 +3055,67 @@ async fn resumed_multi_goal_keeps_language_and_only_prompts_for_available_tools(
     assert!(turn.paused);
     assert!(matches!(turn.messages.last(), Some(Message::Assistant(r))
         if r.text.contains("Достигнут заданный бюджет") && r.text.contains("test_marker.py")));
+}
+
+#[tokio::test]
+async fn shifting_read_ranges_stop_before_another_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("matrix.txt"), "alpha\nbeta\ngamma\ndelta\n".repeat(40)).unwrap();
+    let reads = (0..7).map(|n| Reply {
+        calls: vec![ToolCall { id: format!("read-{n}"), name: "read_file".into(),
+            arguments: json!({"path":"matrix.txt","line":n+1,"limit":100-n*2}).to_string() }],
+        ..Reply::default()
+    });
+    let provider = ScriptedProvider::new(reads.chain([Reply { text:"No new information.".into(), ..Reply::default() }]));
+    let turn = run_session(&provider, Some(&w), &[], input("Review the data"), &ReviewTrace::default(),
+        CancellationToken::new(), scripted_code_context()).await.unwrap();
+    assert!(turn.paused);
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 8);
+    assert!(requests[7].1.is_empty());
+    assert!(matches!(requests[3].0.first(), Some(Message::System(s)) if s.contains("covered range")));
+}
+
+#[tokio::test]
+async fn weak_argv_repair_is_specific_and_never_executes_the_bad_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("matrix.txt"), "alpha\nbeta").unwrap();
+    let action = |name: &str, args: Value| Reply {
+        calls: vec![ToolCall { id: "bad".into(), name:name.into(), arguments: args.to_string() }],
+        ..Reply::default()
+    };
+    for (name, args, expected) in [
+        ("run_check", json!({"executable":"grep","args":["grep","-n","beta","matrix.txt"]}), "repeated grep"),
+        ("run_check", json!({"executable":"sed","args":["sed","-n","1,5p","matrix.txt"]}), "repeated sed"),
+        ("run_check_output_skip", json!({}), "read_check_output"),
+        ("read_file", json!({"path":"matrix.txt","prompt":"read"}), "Omit prompt"),
+        ("read_file", json!({"path":"matrix.txt","line":2,"offset":1}), "choose line"),
+    ] {
+        let p = ScriptedProvider::new([
+            action(name, args),
+            Reply { calls: vec![ToolCall { id:"good".into(), name:"read_file".into(),
+                arguments: json!({"path":"matrix.txt","line":"2"}).to_string() }], ..Reply::default() },
+            Reply { text:"Found beta.".into(), ..Reply::default() }
+        ]);
+        let host = ReviewTrace::default();
+        let turn = run_session(&p,Some(&w),&[],input("Find the second item"),&host,
+            CancellationToken::new(), scripted_code_context()).await.unwrap();
+        assert!(!turn.paused);
+        assert!(matches!(p.requests.lock().unwrap()[1].0.first(),Some(Message::System(s)) if s.contains(expected)), "{expected}");
+        assert!(!host.0.lock().unwrap().iter().any(|e| matches!(e, Event::ToolStarted { id, .. } if id=="bad")));
+        assert!(turn.messages.iter().any(|m| matches!(m,Message::Tool{id,result} if id=="good" && result.contains("2 | beta"))));
+    }
+    let bad = || action("run_check", json!({"executable":"grep","args":["grep","-n","beta","matrix.txt"]}));
+    let p = ScriptedProvider::new([bad(),bad()]);
+    let turn = run_session(&p,Some(&w),&[],input("Find the second item"),&ReviewTrace::default(),
+        CancellationToken::new(), scripted_code_context()).await.unwrap();
+    assert!(turn.paused);
+    assert_eq!(p.requests.lock().unwrap().len(), 2);
+    assert!(turn.messages.iter().all(|m| !matches!(m, Message::Tool{..})));
+    for args in [json!(["grep","matrix.txt"]), json!(["-n","-e","grep","matrix.txt"])] {
+        let literal = action("run_check",json!({"executable":"grep","args":args}));
+        assert!(workspace::input_issue(&literal.calls[0]).is_none());
+    }
 }

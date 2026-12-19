@@ -12,6 +12,7 @@ export type ToolActivity = {
   input: string;
   result?: string;
   commandOutput?: string;
+  timing?: Extract<AgentEvent, {type: 'check_timing'}>;
   status?: ToolStatus;
   finishedAt?: number;
   browserAt?: number;

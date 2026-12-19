@@ -576,6 +576,9 @@ export function Studio({
 }) {
   const [inspect, inspectFile] = useState<Artifact>();
   const [checkingRender, setCheckingRender] = useState(false);
+  const [review, setReview] = useState<CanvasReview>();
+  // Opening a saved chat must not start another review.
+  const seenPage = useRef(chat.entries.findLast(e => e.kind === 'artifact' && /\.html?$/i.test(e.file.path))?.id);
   const [p, set] = useState(() => read(chat.id, initial)),
     [tab, go] = useState(p.kind === 'Design system' ? 'System' : !chat.entries.length && p.board?.items.length ? 'Canvas' : !chat.entries.length && p.marks.length ? 'Sketch' : 'Design Files'),
     [hidden, hide] = useState(false),
@@ -733,9 +736,8 @@ export function Studio({
             <CanvasContext.Provider
               value={{
                 tags: (<>
-                  {checkingRender && <div role="status" className="ds-checking-render">
-                    {chatCopy(chat.entries).lang === 'ru' ? 'Проверяю дизайн…' : 'Checking the design for issues…'}
-                  </div>}
+                  {(checkingRender || review) && <CanvasStatus review={checkingRender ? undefined : review}
+                    ru={chatCopy(chat.entries).lang === 'ru'}/>}
                   <div className="ds-tags">
                     <span>
                       <Star />
@@ -850,6 +852,9 @@ export function Studio({
         ) : file ? (
           <Page
             onChecking={setCheckingRender}
+            review={last?.kind === 'artifact' && last.file.path === file.path && last.id !== seenPage.current ? last.id : undefined}
+            onReview={setReview}
+            seenPage={seenPage}
             key={JSON.stringify([file.project, file.path])}
             requiredText={p.requiredText}
             changeText={(id, text) => set(current => ({ ...current, requiredText: { ...current.requiredText, [id]: text } }))}
@@ -993,7 +998,28 @@ function FileInfo({ file, open }: { file: Artifact; open: (file: Artifact) => vo
   );
 }
 
+type CanvasReview = { body: string; state: 'checking' | 'ready' | 'wide' | 'empty' };
+
+function CanvasStatus({ review, ru }: { review?: CanvasReview; ru: boolean }) {
+  const labels = {
+    checking: ['Проверяю вёрстку…', 'Reviewing the layout…'],
+    ready: ['Макет отображается', 'Layout rendered'],
+    wide: ['Макет шире окна просмотра', 'Layout exceeds the canvas width'],
+    empty: ['Макет выглядит пустым', 'The canvas appears empty'],
+  };
+  return <div className="ds-checking-render">
+    <span role="status">{labels[review?.state ?? 'checking'][ru ? 0 : 1]}</span>
+    {review && <div className="ds-render-mini" aria-hidden="true">
+      <iframe tabIndex={-1} title="Layout preview" sandbox=""
+        srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">` + review.body}/>
+    </div>}
+  </div>;
+}
+
 type PageProps = {
+  review?: string;
+  seenPage: { current: string | undefined };
+  onReview: (value?: CanvasReview) => void;
   onChecking: (busy: boolean) => void;
   requiredText?: Record<string, string>;
   changeText: (id: string, text: string) => void;
@@ -1093,7 +1119,7 @@ function Verification({ onChecking, file, session, version, checks, requiredText
 }
 
 function Editor({
-  onChecking, checks, requiredText, changeText, record, version,
+  onChecking, checks, requiredText, changeText, record, version, review, seenPage, onReview,
   file,
   session,
   onCopy,
@@ -1147,6 +1173,37 @@ function Editor({
   const [text, showText] = useState<string>();
   const scroll = useRef([0, 0]);
   const doc = useMemo(() => renderDesign(body, rules), [body, rules]);
+  // Use the already sandboxed editor document. Never execute another copy of the app.
+  useEffect(() => {
+    const canvas = frame.current;
+    if (!review || !canvas) return;
+    let active = true;
+    let timer: number | undefined;
+    onReview({ body, state: 'checking' });
+    async function inspectCanvas() {
+      const d = canvas?.contentDocument;
+      if (!d?.body || d.URL !== 'about:srcdoc') return;
+      await d.fonts.ready;
+      if (!active || d !== canvas?.contentDocument) return;
+      const empty = !d.body.innerText.trim() && !d.body.querySelector('img,svg,canvas,input,button,video');
+      const wide = d.documentElement.scrollWidth > d.documentElement.clientWidth + 1;
+      onReview({ body, state: empty ? 'empty' : wide ? 'wide' : 'ready' });
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        seenPage.current = review!;
+        onReview(undefined);
+      }, empty || wide ? 5000 : 4200);
+    }
+    canvas.addEventListener('load', inspectCanvas);
+    if (canvas.contentDocument?.readyState === 'complete') void inspectCanvas();
+    timer = window.setTimeout(() => onReview(undefined), 10000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      canvas.removeEventListener('load', inspectCanvas);
+      onReview(undefined);
+    };
+  }, [body, review, onReview, seenPage]);
   const frame = useRef<HTMLIFrameElement>(null);
   const hover = useRef<Element | null>(null);
   function pointAt(e: React.MouseEvent) {

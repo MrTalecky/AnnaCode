@@ -57,7 +57,7 @@ pub(crate) fn record(arguments: &str) -> Result<String, String> {
         return Err("goal must be one nonempty line of at most 240 characters.".into());
     }
     if !(1..=8).contains(&progress.steps.len()) {
-        return Err(format!("steps must contain 1–8 entries, received {}.", progress.steps.len()));
+        return Err(format!("steps must contain 1–8 entries, received {}. Group related checks under one step and resend the plan. Preserve unfinished work and do not repeat completed operations.", progress.steps.len()));
     }
     for (i, step) in progress.steps.iter().enumerate() {
         if !line(&step.title, 120) {

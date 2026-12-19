@@ -41,7 +41,7 @@ pub(super) struct Context {
     code_evidence_budget: usize,
     check_output: bool,
     compacted_this_turn: bool,
-    failed: bool,
+    failed_at: Option<(usize, usize)>,
 }
 
 impl Context {
@@ -63,7 +63,7 @@ impl Context {
             code_evidence_budget: 0,
             check_output: false,
             compacted_this_turn: false,
-            failed: false,
+            failed_at: None,
         }
     }
 
@@ -133,13 +133,9 @@ impl Context {
         tools: &[ToolSpec],
         host: &impl Host,
         cancel: &CancellationToken,
-        prefer_compaction: bool,
     ) -> Result<Option<Vec<Message>>, String> {
         let history = &messages[1..];
         let current = self.project(messages);
-        if self.failed && !prefer_compaction {
-            return Ok(current);
-        }
         let fixed: usize = tools
             .iter()
             .map(|tool| {
@@ -149,7 +145,12 @@ impl Context {
         let before = fixed + request_tokens(current.as_deref().unwrap_or(messages));
         // Leave headroom for the reply and provider-specific framing in the estimated window.
         let trigger = self.window - self.window / 4;
-        if before <= trigger && !prefer_compaction {
+        // Healthy windows never pay for a handoff on a request counter. After a
+        // failed summary, retry only on material growth or a newly urgent window.
+        if before <= trigger || self.failed_at.is_some_and(|(len, size)| {
+            history.len() < len + 16 && before < size + self.window / 10
+                && !(size < self.window && before >= self.window)
+        }) {
             return Ok(current);
         }
 
@@ -157,7 +158,11 @@ impl Context {
             .checkpoint
             .as_ref()
             .map_or(self.workspace_start, |checkpoint| checkpoint.covered);
-        let groups = message_groups(&history[covered..]);
+        // Projection replaces bulky saved outputs one-for-one with their
+        // previews. Size the tail actually sent, not the full on-disk archive.
+        let projected = current.as_deref().unwrap_or(messages);
+        let suffix = &projected[projected.len() - (history.len() - covered)..];
+        let groups = message_groups(suffix);
         let summary_budget = (self.window / 9).min(1_200);
         let fixed_with_anchor = fixed + message_tokens(&current.as_deref().unwrap_or(messages)[0]) + history.iter().enumerate()
             .filter(|(index, message)| pinned(*index, message, &self.protected))
@@ -168,25 +173,10 @@ impl Context {
         // zero tail would summarize even a single short check on every round.
         // Keep a small, bounded working set until there is real history to trim.
         let tail_budget = tail_budget.max((self.window / 12).min(1_200));
-        let size_cutoff = if before > trigger {
-            choose_prefix(&history[covered..], &groups, &self.protected, covered, tail_budget)
-        } else {
-            0
-        };
-        // At work milestones, shorten a substantial prefix while keeping the four
-        // latest groups verbatim. A healthy request can proceed without compaction.
-        let milestone_cutoff = if prefer_compaction && groups.last().is_some_and(|group| group.end == history.len() - covered) {
-            groups.iter().rev().nth(4).map_or(0, |group| {
-                let removable = (0..group.end)
-                    .filter(|index| !pinned(covered + index, &history[covered + index], &self.protected))
-                    .map(|index| message_tokens(&history[covered + index]))
-                    .sum::<usize>();
-                if removable >= summary_budget + 512 { group.end } else { 0 }
-            })
-        } else {
-            0
-        };
-        let advance = size_cutoff.max(milestone_cutoff);
+        // Reclaim a quarter of the *movable* budget too, so another small
+        // tool result does not immediately cause a second summary.
+        let target = (tail_budget - tail_budget / 4).max((self.window / 12).min(1_200));
+        let advance = choose_prefix(suffix, &groups, &self.protected, covered, target);
         if advance == 0 || summary_budget < 96 {
             return Ok(current);
         }
@@ -208,7 +198,7 @@ impl Context {
         let summary = match summary {
             Ok(summary) => summary,
             Err(error) => {
-                self.failed = true;
+                self.failed_at = Some((history.len(), before));
                 host.emit(Event::ContextCompactionFailed { error });
                 return Ok(current);
             }
@@ -221,7 +211,7 @@ impl Context {
         let next = projected_messages(messages, Some(&checkpoint), &self.protected, self.workspace_start, self.code_evidence_budget, self.check_output);
         let after = fixed + request_tokens(&next);
         if after >= before {
-            self.failed = true;
+            self.failed_at = Some((history.len(), before));
             host.emit(Event::ContextCompactionFailed {
                 error: "The handoff did not reduce the context.".into(),
             });
@@ -235,7 +225,7 @@ impl Context {
         });
         self.checkpoint = Some(checkpoint);
         self.compacted_this_turn = true;
-        self.failed = false;
+        self.failed_at = None;
         Ok(Some(next))
     }
 
@@ -1091,6 +1081,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pressure_not_rounds_controls_compaction() {
+        let mut context = Context::new(Some(230_000), None, &[], 0);
+        let mut messages = vec![Message::System("x".repeat(60_000)), Message::User("Keep this goal".into())];
+        let provider = RecordingProvider::default();
+        let host = RecordingHost::default();
+        let cancel = CancellationToken::new();
+        for n in 0..48 {
+            messages.push(Message::Assistant(Reply { text: format!("{n} {}", "data".repeat(500)), ..Reply::default() }));
+            assert!(context.prepare(&provider, &messages, &[], &host, &cancel).await.unwrap().is_none());
+        }
+        assert!(host.0.lock().unwrap().is_empty());
+        // A smaller effective window can require a handoff between milestones.
+        context.window = 65_536;
+        let next = context.prepare(&provider, &messages, &[], &host, &cancel).await.unwrap().unwrap();
+        assert!(next.iter().any(|m| matches!(m, Message::User(s) if s=="Keep this goal")));
+        let events = host.0.lock().unwrap().len();
+        messages.push(Message::Assistant(Reply { text: "ok".into(), ..Reply::default() }));
+        context.prepare(&provider, &messages, &[], &host, &cancel).await.unwrap();
+        assert_eq!(host.0.lock().unwrap().len(), events);
+    }
+
+    #[tokio::test]
     async fn large_fixed_prompt_does_not_recompact_each_small_tool_result() {
         let mut context = Context::new(Some(18_000), None, &[], 0);
         let mut messages = vec![Message::System("x".repeat(55_000)), Message::User("/resume".into())];
@@ -1102,7 +1114,7 @@ mod tests {
             }));
             messages.push(Message::Tool { id, result: "--- SKIP: TestService".into() });
             assert!(context.prepare(&RecordingProvider::default(), &messages, &[],
-                &RecordingHost::default(), &CancellationToken::new(), false).await.unwrap().is_none());
+                &RecordingHost::default(), &CancellationToken::new()).await.unwrap().is_none());
         }
     }
 
@@ -1134,7 +1146,6 @@ mod tests {
                 &[],
                 &RecordingHost::default(),
                 &CancellationToken::new(),
-                false,
             )
             .await
             .unwrap()
@@ -1193,7 +1204,7 @@ mod tests {
         messages.push(Message::User("Continue.".into()));
         assert_eq!(
             context
-                .prepare(&provider, &messages, &[], &host, &cancel, false)
+                .prepare(&provider, &messages, &[], &host, &cancel)
                 .await
                 .unwrap_err(),
             "Turn canceled."

@@ -712,6 +712,22 @@ pub(super) struct Check {
 }
 
 impl Check {
+    // Shared by the repair prompt, dispatcher and the runner. Do not rewrite
+    // argv: the first operand can itself be a valid search pattern.
+    fn parse(arguments: &str) -> Result<Self, String> {
+        let check: Check = serde_json::from_str(arguments).map_err(|_| {
+            "run_check requires executable and args (a JSON array of strings). Only timeout_seconds and stdin are optional. Never drop a required cwd. Request a workspace switch if needed."
+        })?;
+        validate_argv(&check.executable, &check.args)?;
+        if !(1..=3600).contains(&check.timeout_seconds.unwrap_or(60)) {
+            return Err("Use a command timeout from 1 to 3600 seconds.".into());
+        }
+        if check.stdin.as_ref().is_some_and(|input| input.len() > 8192) {
+            return Err("Command input is limited to 8192 bytes.".into());
+        }
+        Ok(check)
+    }
+
     pub(super) fn receipt_hash(&self) -> String {
         use sha2::{Digest, Sha256};
         // The timeout is a wait policy, not part of the command identity.
@@ -725,10 +741,7 @@ fn valid_executable_name(name: &str) -> bool {
         && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._+-".contains(&byte))
 }
 
-pub(super) fn resolve_project_command(
-    executable: &str,
-    args: &[String],
-) -> Result<PathBuf, String> {
+fn validate_argv(executable: &str, args: &[String]) -> Result<(), String> {
     if !valid_executable_name(executable) {
         return Err("run_check requires a bare executable name on PATH, not an absolute path or a shell command. Use args as an array of literal strings. No command ran.".into());
     }
@@ -739,8 +752,42 @@ pub(super) fn resolve_project_command(
     {
         return Err("Use a command name with up to 32 literal arguments.".into());
     }
+    Ok(())
+}
+
+pub(super) fn resolve_project_command(
+    executable: &str,
+    args: &[String],
+) -> Result<PathBuf, String> {
+    validate_argv(executable, args)?;
     which::which_in(executable, Some(crate::executable_path()), ".")
         .map_err(|_| format!("Command not found on PATH: {executable}"))
+}
+
+pub(super) fn input_issue(call: &ToolCall) -> Option<String> {
+    match call.name.as_str() {
+        "run_check" => {
+            let check = match Check::parse(&call.arguments) {
+                Ok(check) => check,
+                Err(reason) => return Some(reason),
+            };
+            let name = check.executable.as_str();
+            if matches!(name, "grep" | "rg" | "sed")
+                && check.args.first().is_some_and(|arg| arg == name)
+                && check.args.get(1).is_some_and(|arg| arg.starts_with('-') && arg != "--")
+            {
+                return Some(format!(r#"run_check repeated {name} before its options. Start args with the option, e.g. {{"executable":"grep","args":["-n","pattern","file"]}}. For a literal pattern equal to the program use -e explicitly."#));
+            }
+            None
+        }
+        "read_file" => match serde_json::from_str::<Read>(&call.arguments) {
+            Ok(read) if read.line.is_some() && read.offset.is_some() =>
+                Some("read_file: choose line (1-based) or offset (0-based characters), never both. Use limit for the number of lines.".into()),
+            Ok(read) if !read.path.trim().is_empty() => None,
+            _ => Some("read_file accepts only path (required), line or offset, and optional limit. Omit prompt. Use positive line and limit, and nonnegative character offset.".into()),
+        },
+        _ => None,
+    }
 }
 
 fn read_text(file: &Path) -> Result<String, String> {
@@ -824,10 +871,15 @@ fn source_excerpt(text: &str, path: &str, offset: usize, limit: Option<std::num:
 }
 
 #[derive(Default)]
-pub(super) struct SourceReads(VecDeque<SourceRead>);
+pub(super) struct SourceReads {
+    files: VecDeque<SourceRead>,
+    revisit: Option<bool>,
+}
 
 struct SourceRead {
     seen: VecDeque<(usize, String)>,
+    // Character offsets, scoped to this exact file version. No source copies.
+    covered: Vec<(usize, usize)>,
     relative: String,
     path: PathBuf,
     version: SourceVersion,
@@ -854,20 +906,41 @@ impl SourceVersion {
     }
 }
 
+enum ReadMode { Fresh, Reuse, Child }
+
 impl SourceRead {
-    fn remember(&mut self, offset: usize, result: &str) {
+    fn cover(&mut self, offset: usize, end: usize) -> bool {
+        let repeated = self.covered.iter().any(|&(a, b)| a <= offset && b >= end);
+        if !repeated {
+            let (mut lo, mut hi) = (offset, end);
+            self.covered.retain(|&(a, b)| {
+                if b < lo || a > hi { return true; }
+                lo = lo.min(a);
+                hi = hi.max(b);
+                false
+            });
+            if self.covered.len() == 128 { self.covered.remove(0); }
+            self.covered.push((lo, hi));
+        }
+        repeated
+    }
+
+
+    fn remember(&mut self, offset: usize, result: &str) -> bool {
         let Some((_, body)) = result.split_once('\n') else {
-            return;
+            return false;
         };
         let (body, next) = body
             .rsplit_once("\n[File output truncated. Next offset: ")
             .map_or((body, None), |(body, n)| {
                 (body, n.trim_end_matches(']').parse::<usize>().ok())
             });
+        let end = next.unwrap_or_else(|| self.text.chars().count());
+        let repeated = self.cover(offset, end);
         let mut lines = body
             .lines()
             .filter_map(|line| line.split_once(" | ")?.0.parse::<usize>().ok());
-        let Some(first) = lines.next() else { return };
+        let Some(first) = lines.next() else { return repeated };
         let last = lines.last().unwrap_or(first);
         let end = body.floor_char_boundary(body.len().min(300));
         let receipt = serde_json::json!({"file":self.relative,"offset":offset,"lines":[first,last],
@@ -878,12 +951,21 @@ impl SourceRead {
             self.seen.pop_front();
         }
         self.seen.push_back((offset, receipt));
+        repeated
     }
 }
 
 impl SourceReads {
+    pub(super) fn take_revisit(&mut self) -> Option<bool> { self.revisit.take() }
+
+    pub(super) fn child_file(&mut self, workspace: &Workspace, call: &ToolCall) -> Result<String, String> {
+        let args: Read = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
+        // Keep the child restricted to regular workspace files (no linked folders).
+        self.read(workspace.file(&args.path)?, &args.path, &args, ReadMode::Child)
+    }
+
     pub(super) fn short_value(&self, path: &str) -> Option<&str> {
-        let value = self.0.iter().find(|e| e.relative == path)?.text.trim();
+        let value = self.files.iter().find(|e| e.relative == path)?.text.trim();
         (!value.is_empty() && value.len() <= 96
             && value.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')))
             .then_some(value)
@@ -891,12 +973,12 @@ impl SourceReads {
 
     pub(super) fn completed_version(&self,w:&Workspace,path:&str)->Option<[u64;7]>{
         if !matches!(self.state(w,path),"read"|"empty"){return None}
-        self.0.iter().find(|e|e.relative==path).map(|e|e.version.0)
+        self.files.iter().find(|e|e.relative==path).map(|e|e.version.0)
     }
 
     pub(super) fn state(&self,workspace:&Workspace,path:&str)->&'static str {
         let Ok(file)=workspace.file(path) else { return "path unavailable" };
-        let Some(entry)=self.0.iter().find(|e|e.path==file && e.relative==path) else { return "unread" };
+        let Some(entry)=self.files.iter().find(|e|e.path==file && e.relative==path) else { return "unread" };
         if std::fs::metadata(file).ok().and_then(|m|SourceVersion::from_metadata(&m)).as_ref()!=Some(&entry.version) {
             return "unread";
         }
@@ -907,7 +989,7 @@ impl SourceReads {
 
     pub(super) fn continuation(&self, workspace: &Workspace, limit: usize) -> String {
         let mut result = String::new();
-        for entry in self.0.iter().rev() {
+        for entry in self.files.iter().rev() {
             if workspace.resolve_entry(&entry.relative).ok().as_ref() != Some(&entry.path)
                 || std::fs::metadata(&entry.path)
                     .ok()
@@ -932,7 +1014,7 @@ impl SourceReads {
         path: PathBuf,
         relative: &str,
         args: &Read,
-        reuse: bool,
+        mode: ReadMode,
     ) -> Result<String, String> {
         use std::io::Read as _;
 
@@ -945,20 +1027,20 @@ impl SourceReads {
         }
         let version = SourceVersion::from_metadata(&metadata);
         let previous = self
-            .0
+            .files
             .iter()
             .position(|entry| entry.path == path)
-            .and_then(|index| self.0.remove(index));
+            .and_then(|index| self.files.remove(index));
         let previous = previous.filter(|entry| Some(&entry.version) == version.as_ref());
-        if reuse && let Some(mut entry) = previous {
+        if matches!(mode, ReadMode::Reuse) && let Some(mut entry) = previous {
             let offset = args.start(&entry.text)?;
             let mut result = source_excerpt(&entry.text, relative, offset, args.limit, true);
-            entry.remember(offset, &result);
+            self.revisit = Some(entry.remember(offset, &result));
             result.insert_str(
                 "File: ".len() + relative.len() + 1,
                 "[Reused the unchanged file snapshot from this turn.]\n",
             );
-            self.0.push_back(entry);
+            self.files.push_back(entry);
             return Ok(result);
         }
         let mut text = String::new();
@@ -970,7 +1052,10 @@ impl SourceReads {
             return Err("Expected a UTF-8 text file of at most 256 KiB.".into());
         }
         let offset = args.start(&text)?;
-        let result = source_excerpt(&text, relative, offset, args.limit, true);
+        // Preserve the plain-text contract used by isolated reviewers. Unlike
+        // numbered reads, their default chunk has no 500-line cap.
+        let child = matches!(mode, ReadMode::Child);
+        let result = if child { args.chunk(&text)? } else { source_excerpt(&text, relative, offset, args.limit, true) };
         if let Some(version) = version
             && file
                 .metadata()
@@ -979,19 +1064,29 @@ impl SourceReads {
                 .as_ref()
                 == Some(&version)
         {
-            if self.0.len() == MAX_FILES {
-                self.0.pop_front();
+            if self.files.len() == MAX_FILES {
+                self.files.pop_front();
             }
-            let seen = previous.map(|entry| entry.seen).unwrap_or_default();
+            let (seen, covered) = previous.map(|entry| (entry.seen, entry.covered)).unwrap_or_default();
             let mut entry = SourceRead {
                 path,
                 version,
                 text,
                 relative: relative.to_owned(),
-                seen,
+                seen, covered,
             };
-            entry.remember(offset, &result);
-            self.0.push_back(entry);
+            self.revisit = Some(if child {
+                let mut lines = 0;
+                let visible = entry.text.chars().skip(offset).take(16_000).take_while(|&c| {
+                    let include = args.limit.is_none_or(|limit| lines < limit.get().min(500));
+                    if c == '\n' { lines += 1; }
+                    include
+                }).count();
+                entry.cover(offset, offset.saturating_add(visible))
+            } else {
+                entry.remember(offset, &result)
+            });
+            self.files.push_back(entry);
         }
         Ok(result)
     }
@@ -1077,7 +1172,7 @@ pub(super) fn read_project_file(
         let names = workspace.directory_listing(&path, false)?;
         return args.chunk(if names.is_empty() { "(empty directory)" } else { &names });
     }
-    reads.read(path, relative, &args, reuse)
+    reads.read(path, relative, &args, if reuse { ReadMode::Reuse } else { ReadMode::Fresh })
 }
 
 pub(super) fn project_reference(
@@ -1251,6 +1346,12 @@ pub(super) fn publish_output(name: &str, relative: String, host: &impl Host) -> 
 }
 
 #[derive(Default)]
+pub(super) struct CommandTiming {
+    pub approval_ms: Option<u64>,
+    pub command_ms: Option<u64>,
+}
+
+#[derive(Default)]
 pub(super) struct CheckResults {
     input: String,
     passed: HashMap<Check, (u64, String)>,
@@ -1374,24 +1475,17 @@ impl CheckResults {
         cancel: &CancellationToken,
         input: &str,
         compacted: bool,
+        timing: &mut CommandTiming,
         before_start: impl FnOnce() -> Result<(), String>,
     ) -> Result<String, ToolFailure> {
         if self.input != input {
             self.input = input.to_owned();
             self.passed.clear();
         }
-        let mut check: Check = serde_json::from_str(&call.arguments).map_err(|error| {
-            format!("{error}. No command ran. run_check uses executable and args in the active workspace. For another directory use a supported tool-specific path argument or request a workspace switch. Never drop a required cwd.")
-        })?;
+        let mut check = Check::parse(&call.arguments).map_err(|e| format!("{e} No command ran."))?;
         let executable = resolve_project_command(&check.executable, &check.args)?;
         // A different wait limit does not invalidate a completed pytest result.
         let timeout = check.timeout_seconds.take().unwrap_or(60);
-        if !(1..=3600).contains(&timeout) {
-            return Err("Use a command timeout from 1 to 3600 seconds.".into());
-        }
-        if check.stdin.as_ref().is_some_and(|input| input.len() > 8192) {
-            return Err("Command input is limited to 8192 bytes.".into());
-        }
         let runner = check.stdin.is_none().then(|| python_test_runner(&check, &executable)).flatten();
         let prior = self.passed.get(&check);
         if let (true, Some((previous, output)), Some(runner)) = (compacted, prior, runner.as_ref())
@@ -1408,7 +1502,8 @@ impl CheckResults {
 
         let display = serde_json::to_string(&check.args).map_err(|error| error.to_string())?;
         let stdin = check.stdin.as_ref().map(|text| format!("\nStandard input: {}", serde_json::Value::String(text.clone()))).unwrap_or_default();
-        if let Err(mut failure) = request_approval(
+        let start = Instant::now();
+        let approval = request_approval(
             host,
             cancel,
             Permission {
@@ -1419,7 +1514,9 @@ impl CheckResults {
                     executable.display()
                 ),
             },
-        ).await {
+        ).await;
+        timing.approval_ms = Some(start.elapsed().as_millis() as u64);
+        if let Err(mut failure) = approval {
             if failure.status == ToolStatus::PermissionDenied {
                 failure.detail.push_str(" This attempt did not start. Any earlier completed run is a separate result.");
                 if let Some((_, output)) = prior {
@@ -1439,10 +1536,13 @@ impl CheckResults {
         let args: Vec<_> = check.args.iter().map(String::as_str).collect();
         // Only checkpoint an authorized action, immediately before dispatch.
         before_start()?;
+        let start = Instant::now();
         let output = workspace.command_with_output(program, &args, cancel,
             CommandOptions { timeout: Duration::from_secs(timeout), stdin: check.stdin.as_deref() },
             |stream, text| host.emit(Event::ToolOutput { id: call.id.clone(), stream: stream.into(), text }),
-        ).await.map_err(|error| {
+        ).await;
+        timing.command_ms = Some(start.elapsed().as_millis() as u64);
+        let output = output.map_err(|error| {
             if cancel.is_cancelled() { ToolFailure::canceled() } else { error.into() }
         })?;
         let text: String = output.text.chars().take(16_000).collect();
@@ -1604,6 +1704,27 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn coverage_tracks_the_union_of_returned_unicode_ranges_per_version() {
+        let project = tempfile::tempdir().unwrap();
+        let w = Workspace::open(project.path()).unwrap();
+        let path = w.path().join("matrix.txt");
+        std::fs::write(&path, "ёж\nbb\ncc\ndd\nee").unwrap();
+        let mut reads = SourceReads::default();
+        let mut visit = |args: serde_json::Value, reuse| {
+            let call = ToolCall {id: "r".into(), name:"read_file".into(), arguments: args.to_string()};
+            read_project_file(&w, &call, &HashMap::new(), &mut reads, reuse).unwrap();
+            reads.take_revisit().unwrap()
+        };
+        assert!(!visit(serde_json::json!({"path":"matrix.txt","line":1,"limit":2}), false));
+        assert!(!visit(serde_json::json!({"path":"matrix.txt","offset":6,"limit":2}), true));
+        assert!(visit(serde_json::json!({"path":"matrix.txt","offset":1,"limit":4}), false));
+        assert!(visit(serde_json::json!({"path":"matrix.txt","line":2,"limit":2}), true));
+        assert!(!visit(serde_json::json!({"path":"matrix.txt","line":4,"limit":2}), false));
+        std::fs::write(&path, "ёж\nbb\nzz\ndd\nee").unwrap();
+        assert!(!visit(serde_json::json!({"path":"matrix.txt","line":3,"limit":1}), true));
+    }
+
+    #[test]
     fn source_reads_reuse_an_unchanged_file_at_any_offset_and_invalidate_replacements() {
         let project = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(project.path()).unwrap();
@@ -1669,17 +1790,17 @@ mod tests {
         let host = ApproveOnce::default();
         let cancel = CancellationToken::new();
         let mut results = CheckResults::default();
-        let original = results.run(&workspace, &call, &host, &cancel, "input", false, || Ok(())).await.unwrap();
+        let original = results.run(&workspace, &call, &host, &cancel, "input", false, &mut CommandTiming::default(), || Ok(())).await.unwrap();
         assert_eq!(original, "exit status: 0\n24 passed\n");
         let mut results = CheckResults::restore("input", results.snapshot());
         let mut call = call;
         call.arguments = serde_json::json!({"executable":"env", "args":[runner, "-m", "pytest", "-q"], "timeout_seconds":90}).to_string();
-        let repeat = results.run(&workspace, &call, &host, &cancel, "input", true, || Ok(())).await.unwrap();
+        let repeat = results.run(&workspace, &call, &host, &cancel, "input", true, &mut CommandTiming::default(), || Ok(())).await.unwrap();
         assert!(repeat.starts_with("[Reused a successful pytest run"));
         assert!(repeat.ends_with(&original));
         assert_eq!(host.0.load(Ordering::SeqCst), 1);
         std::fs::write(&source, "change").unwrap();
-        let denied = results.run(&workspace, &call, &host, &cancel, "input", true, || Ok(())).await.unwrap_err();
+        let denied = results.run(&workspace, &call, &host, &cancel, "input", true, &mut CommandTiming::default(), || Ok(())).await.unwrap_err();
         assert_eq!(denied.status, ToolStatus::PermissionDenied);
         assert!(denied.detail.contains("This attempt did not start."));
         assert!(denied.detail.contains(&original));

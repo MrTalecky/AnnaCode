@@ -1,7 +1,9 @@
+import { replyPrompt, type MessageReply } from '../message-replies';
+import { SelectionReplies } from './selection-replies';
 import { chatCopy, chatStatus } from '../chat-language';
 import { pauseLabel, readBudget, type ModelBudget } from '../budget';
 import { BudgetPauseCard, PauseSettings } from './turn-budget';
-import { operational, stageStatus } from '../agent-stage';
+import { designLine, operational, stageStatus } from '../agent-stage';
 import { AgentLiveLine } from './agent-stage';
 import { AgentProgress, type sessionAgents } from './agents-panel';
 import { SkillGlyph } from './skill-glyph';
@@ -109,6 +111,13 @@ function ComposerActivity({ entries, live, transcript, design }: { design?: bool
   const trace = entries.findLast(entry => entry.kind === 'trace');
   const hasActions = trace?.steps.some(operational);
   const firstStep = trace?.steps[0]?.id;
+  const outputStep = trace?.steps.findLast(s => s.kind === 'tool' && s.name === 'run_check'
+    && s.commandOutput && s.finishedAt === undefined && s.status === undefined)?.id;
+  const draft = design && !live.permission ? live.designActivity : undefined;
+  // The live line moves out of the disclosure on the first streamed element,
+  // before the provider has produced a complete tool call.
+  const drafting = !!draft;
+  const answering = !!design && !!live.streamingReply && live.status === 'Responding' && !draft;
   const [journalVisible, setJournalVisible] = useState(false);
   useLayoutEffect(() => {
     const root = transcript.current;
@@ -125,21 +134,22 @@ function ComposerActivity({ entries, live, transcript, design }: { design?: bool
     });
     observer.observe(phase);
     return () => observer.disconnect();
-  }, [transcript, trace?.id, trace?.outcome, firstStep, hasActions]);
+  }, [transcript, trace?.id, trace?.outcome, firstStep, hasActions, drafting, answering, outputStep, live.permission, live.status]);
   const active = trace?.outcome === 'running' ? trace : undefined;
   const phase = liveTurnPhase(live, active);
   const [, tick] = useState(0);
   useEffect(() => {
-    if (journalVisible || !phase.thinking) return;
+    if (journalVisible || drafting || answering || !phase.thinking) return;
     const timer = window.setInterval(() => tick(n => n + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [journalVisible, phase.thinking]);
-  if (journalVisible) return null;
-  const label = stageStatus(phase, active, !!design, chatCopy(entries).lang === 'ru', Date.now());
-  return <AgentLiveLine location="composer" label={label} skill={phase.skill}/>;
+  }, [journalVisible, phase.thinking, drafting, answering]);
+  if (journalVisible || answering) return null;
+  const ru = chatCopy(entries).lang === 'ru';
+  const label = draft ? designLine(draft, ru) : stageStatus(phase, active, !!design, ru, Date.now());
+  return <AgentLiveLine location="composer" design={design} label={label} skill={phase.skill}/>;
 }
 
-export function Composer({ onContext, team, onOpenAgents, transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onBranch, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
+export function Composer({ onReplies, onContext, team, onOpenAgents, transcript, projectName, chat, codeHome, live, disabled, storageError, preferences, question, incognito, connections, onPlan, onOutput, onProject, onBranch, onWorktreeChange, onClearSkill, onDraft, onAttachments, onSend, onBudget, onBudgetResume, onAnswer, onSendNow, onQueued, onStop, onModel, onModelSettings, onComposerSettings, sources, onSourcePreferences, onSourceSettings, onManagePlugins, showStarterPrompts, onStarter, onUseSkill, focusOnMount = true }: {
   chat: Chat; live: LiveChat; transcript: RefObject<HTMLDivElement | null>; disabled: boolean; storageError: boolean; preferences: ComposerPreferences;
   question: AgentDecision | null | undefined; incognito: boolean;
   connections: readonly ModelSelection[]; onModel: (model: ModelSelection) => void;
@@ -159,6 +169,7 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
   showStarterPrompts: boolean;
   onStarter: (name?: string) => void;
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
+  onReplies: (replies: MessageReply[]) => void;
   onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string, immediate?: boolean) => void;
   onBudget: (budget?: ModelBudget) => void; onBudgetResume?: (text: string, budget: ModelBudget) => Promise<boolean>;
   onContext: () => void;
@@ -221,6 +232,7 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
     return () => { current = false; };
   }, [loadPlugins, actionsOpen]);
   const files = chat.attachments ?? [];
+  const hasReply = !question && chat.replies?.some(r => r.note);
   const [choosingFiles, setChoosingFiles] = useState(false);
   const [attachmentError, setAttachmentError] = useState('');
   const blocked = disabled || choosingFiles || !chat.connection.model.trim();
@@ -239,7 +251,7 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
   const activeTemplate = Math.min(templateIndex, templates.length - 1);
   const suggestionKey = question?.id ?? chat.entries.findLast(entry => entry.kind === 'agent' && entry.complete)?.id;
   const suggestion = suggestionKey && suggestionKey !== chat.consumedSuggestion
-    && !blocked && !live.running && !waveform && !display
+    && !blocked && !live.running && !waveform && !chat.replies?.length && !display
     ? question?.suggested_reply ?? (!incognito && !question && !files.length && !starter && !chat.queued?.length
       ? contextualFollowUp(chat.entries) : undefined)
     : undefined;
@@ -315,7 +327,7 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
     event.preventDefault();
     if (blocked) return;
     if (capturing) { void voice.finish(true); return; }
-    if (voice.phase === 'idle' && (chat.prompt.trim() || (!question && files.length))) {
+    if (voice.phase === 'idle' && (chat.prompt.trim() || hasReply || (!question && files.length))) {
       onSend(withStarter(chat.prompt), immediate);
       onStarter();
     }
@@ -487,11 +499,11 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
                 </DropdownMenu.RadioItem>)}
             </DropdownMenu.RadioGroup>;
   const designStart = chat.design && !chat.entries.length && !live.running;
-  const sendButton = (chat.design || !home || live.running || capturing || chat.prompt.trim() || files.length > 0) && <Button type={live.running ? 'button' : 'submit'} className="send" size="sm"
+  const sendButton = (chat.design || !home || live.running || capturing || hasReply || chat.prompt.trim() || files.length > 0) && <Button type={live.running ? 'button' : 'submit'} className="send" size="sm"
             aria-label={live.running ? 'Stop' : 'Send'}
             title={live.running ? 'Stop response and pause queue' : preferences.enterSends ? 'Send (Enter)' : 'Send (⌘ / Ctrl + Enter)'}
             onClick={live.running ? onStop : undefined}
-            disabled={live.running ? live.status === 'Stopping' : blocked || (!capturing && (waveform || (!chat.prompt.trim() && (!!question || !files.length))))}>
+            disabled={live.running ? live.status === 'Stopping' : blocked || (!capturing && (waveform || (!chat.prompt.trim() && !hasReply && (!!question || !files.length))))}>
             {designStart ? <><SendHorizontal size={14} />Send</> : chat.design && !live.running ? <CornerDownLeft size={17}/> : <SendGlyph busy={live.running} />}
           </Button>;
   const code = chat.mode === 'code';
@@ -721,15 +733,15 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
       </header>
       <ol className="composer-queue-list">
         {chat.queued.map(input => <li key={input.id}>
-          <span title={[input.text, ...(input.files?.map(file => file.name) ?? [])].join('\n')}>
-            {input.text.trim() || input.files?.map(file => file.name).join(', ')}
+          <span title={[replyPrompt(input.text, input.replies), ...(input.files?.map(file => file.name) ?? [])].join('\n')}>
+            {input.text.trim() || input.replies?.map(r=>r.note).join(' ') || input.files?.map(file => file.name).join(', ')}
             {input.budget && <small> · {pauseLabel(input.budget, russianBudget)}</small>}
             {input.output && <small> · {outputLabels[input.output]}</small>}
             {!!input.text.trim() && !!input.files?.length && <small> · {input.files.length} attached</small>}
           </span>
-          {input.text.trim() && <CopyAction label="Copy queued message" getText={() => input.text} />}
+          {(input.text.trim() || input.replies?.length) && <CopyAction label="Copy queued message" getText={() => replyPrompt(input.text, input.replies)} />}
           <Button type="button" size="sm" variant="ghost" aria-label="Edit queued message" title="Move to composer"
-            disabled={live.steeringId === input.id || !!chat.prompt.trim() || !!files.length || choosingFiles || waveform}
+            disabled={live.steeringId === input.id || !!chat.prompt.trim() || !!chat.replies?.length || !!files.length || choosingFiles || waveform}
             onClick={() => { onQueued(input, true); editor.current?.focus(); }}><Pencil size={14} aria-hidden="true" /></Button>
           <Button type="button" size="sm" variant="ghost" aria-label="Remove queued message" title="Remove from queue"
             disabled={live.steeringId === input.id} onClick={() => onQueued(input, false)}><X size={14} aria-hidden="true" /></Button>
@@ -794,6 +806,8 @@ export function Composer({ onContext, team, onOpenAgents, transcript, projectNam
           disabled={live.running} onClick={onClearSkill}><X size={14} aria-hidden="true" /></Button>
       </div>}
       {chat.design && <DesignTags />}
+      {!chat.design && !question && <SelectionReplies transcript={transcript} editor={editor} ru={copy.lang === 'ru'}
+        language={preferences.language} replies={chat.replies} change={onReplies} disabled={waveform || disabled}/>}
       {!!files.length && <ul className="composer-files" aria-label="Files to send">
         {files.map(file => <li key={file.id}>
           <AttachmentTile file={file} sessionId={chat.id}/>

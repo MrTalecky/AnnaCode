@@ -1,47 +1,89 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Zap } from 'lucide-react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import type { TraceEntry } from '../activity-trace';
-import { groupStages, operational, stageLabel } from '../agent-stage';
+import { codeDetails, groupStages, operational, stageLabel } from '../agent-stage';
 import { TraceRussian } from '../chat-language';
 import type { Entry } from '../sessions';
 import { ChatContextChip } from './chat-context-chip';
 import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger } from './shadcn/trace';
 import './agent-stage.css';
 
-export function AgentLiveLine({ label, skill, location = 'transcript' }: {
+function RollingLabel({ label }: { label: string }) {
+  const [lines, setLines] = useState<{ current: string; previous?: string }>({ current: label });
+  if (label !== lines.current) setLines({ current: label, previous: lines.current });
+  return <span className="ds-roll">
+    {lines.previous && <span aria-hidden="true" key={'out-' + lines.previous}
+      onAnimationEnd={() => setLines(current => current.current === label ? { current: label } : current)}>{lines.previous}</span>}
+    <span key={label}>{label}</span>
+  </span>;
+}
+
+export function AgentLiveLine({ label, skill, design, location = 'transcript' }: {
+  design?: boolean;
   label: string; skill?: string; location?: 'transcript' | 'composer' | 'team';
 }) {
   return <span className={'stage-live' + (location === 'composer' ? ' composer-agent-status' : location === 'team' ? ' agent-now' : '')}
     role="status" aria-atomic="true" aria-label={location === 'composer' ? 'Agent status' : undefined}
     data-live-turn-phase={location === 'transcript' ? true : undefined} title={label}>
     <span aria-hidden="true" className="anna-thinking"/>
-    <span className="stage-live-label" key={label}>{label}</span>
+    {design ? <RollingLabel label={label}/> : <span className="stage-live-label" key={label}>{label}</span>}
     {skill && <ChatContextChip kind="skill" name={skill}/>}
   </span>;
 }
 
-function Stage({ title, children, request, metrics, outcome, live }: {
+function Stage({ title, children, request, metrics, outcome, live, code, details, ru, inline }: {
+  code?: boolean; inline?: boolean; details?: ReturnType<typeof codeDetails>; ru?: boolean;
   title: string; children: () => ReactNode; request?: object; metrics?: ReactNode; outcome?: string;
-  live?: { label: string; skill?: string };
+  live?: { label: string; skill?: string; design?: boolean };
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { if (request) setOpen(true); }, [request]);
+  const compact = code && !live;
+  const showSummary = compact && (!outcome || ['complete', 'prepared', 'running'].includes(outcome));
+  const preview = useRef<HTMLPreElement>(null);
+  const showing = open && !!details?.output;
+  useEffect(() => {
+    const node = preview.current;
+    const panel = node?.closest('[data-slot="trace-collapsible-content"]');
+    const viewport = node?.closest('.transcript');
+    if (!showing || !node || !panel || !viewport) return;
+    // Wait for the disclosure to grow. Reveal the preview once, leaving the
+    // reader in control if they scroll back while the command streams.
+    const observer = new ResizeObserver(() => {
+      const area = node.getBoundingClientRect();
+      if (!area.height || panel.getBoundingClientRect().bottom + 1 < area.bottom) return;
+      observer.disconnect();
+      const delta = area.bottom + 12 - viewport.getBoundingClientRect().bottom;
+      if (delta > 0) viewport.scrollTop += delta;
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [showing]);
+  const caption = details?.title ?? title;
+  const output = details?.output;
   return <TraceCollapsible className={live ? 'finished-activity stage-wait' : 'finished-activity agent-stage'}
     open={open} onOpenChange={setOpen}>
-    <TraceCollapsibleTrigger title={live?.label ?? title}
+    <TraceCollapsibleTrigger title={live?.label ?? [caption,details?.agent].filter(Boolean).join(' ')}
+      data-code-stage={compact || undefined} data-live-turn-phase={inline || undefined}
       aria-label={live ? [live.label, live.skill].filter(Boolean).join(' · ') : undefined}>
       {live ? <AgentLiveLine {...live}/> : <>
-        <Zap size={14} aria-hidden="true"/>
-        <span className="stage-title" data-outcome={outcome}>{title}</span>
+        {!compact && <Zap size={14} aria-hidden="true"/>}
+        <span className="stage-title" data-outcome={outcome}>{caption}{details?.agent && <> <u>{details.agent}</u></>}</span>
+        {output && <span className="code-live-link">{open ? (ru ? 'Скрыть вывод' : 'Hide output') : (ru ? 'Открыть вывод' : 'View live output')}</span>}
       </>}
-      {metrics}
+      {showSummary ? <span className="code-stage-meta">{metrics}</span> : metrics}
     </TraceCollapsibleTrigger>
-    <TraceCollapsibleContent>{open && children()}</TraceCollapsibleContent>
+    <TraceCollapsibleContent>{open && <>
+      {output && <pre ref={preview} className="code-inline-output" tabIndex={0} aria-label={ru ? 'Вывод команды' : 'Live output'}>{output.split('\n').slice(-8).join('\n')}</pre>}
+      {showSummary && <div className="code-stage-details">{metrics}</div>}
+      {children()}
+    </>}</TraceCollapsibleContent>
   </TraceCollapsible>;
 }
 
-export function AgentStages({ trace, entries, render, design, ru, label, skill, metrics, outcome, openRequest }: {
+export function AgentStages({ trace, entries, render, code, design, ru, label, skill, metrics, outcome, openRequest, draftTitle, answering, checking }: {
+  code?: boolean; checking?: boolean; draftTitle?: string; answering?: boolean;
   trace?: TraceEntry; entries: Entry[]; render: (entry: Entry) => ReactNode; design: boolean; ru: boolean;
   label: string; skill?: string; metrics?: ReactNode; outcome?: ReactNode; openRequest?: object;
 }) {
@@ -51,20 +93,23 @@ export function AgentStages({ trace, entries, render, design, ru, label, skill, 
   // Keep the original order in one disclosure in that case.
   const stages = useMemo(() => single && trace ? groupStages(trace, entries) : [], [single, trace, entries]);
   const last = stages.findLast(stage => stage.steps.length);
+  const lastDetails = code && last ? codeDetails(last.steps, ru, running) : undefined;
+  const inline = running && checking && !skill && !!lastDetails?.output;
   const extra = entries.filter(entry => entry.kind === 'thought' || entry.kind === 'tool');
   const simple = !last || !trace;
-  const waiting = running && (simple || !trace.steps.some(operational)) ? { label, skill } : undefined;
+  const waiting = running && !draftTitle && !answering && (simple || !trace.steps.some(operational)) ? { label, skill, design } : undefined;
   const activity = ru ? 'Действия' : 'Activity';
-  return <div className="agent-stages">
+  return <div className="agent-stages" data-code-stages={code || undefined}>
     <TraceRussian.Provider value={ru}>
-      {simple ? <Stage title={activity} request={openRequest} live={waiting} metrics={<>{metrics}{outcome}</>}>
+      {simple ? <Stage code={code} title={draftTitle ?? activity} request={openRequest} live={waiting} metrics={<>{metrics}{outcome}</>}>
         {() => entries.map(render)}
       </Stage> : stages.map(stage => {
         const { steps, after } = stage;
         const tail = stage === last;
-        const title = steps.some(operational) ? stageLabel(steps, design, ru) : activity;
+        const title = tail && draftTitle ? draftTitle : steps.some(operational) ? stageLabel(steps, design, ru) : activity;
         return <Fragment key={steps[0]?.id ?? after[0].id}>
-          {steps.length > 0 && <Stage title={title} request={openRequest} outcome={tail ? trace.outcome : undefined}
+          {steps.length > 0 && <Stage title={title} code={code} ru={ru}
+            inline={tail && inline} details={tail ? lastDetails : code ? codeDetails(steps, ru, false) : undefined} request={openRequest} outcome={tail ? trace.outcome : undefined}
             live={tail ? waiting : undefined} metrics={tail && <>{metrics}{outcome}</>}>
             {() => <>{render(tail ? { ...trace, steps } : {
               ...trace, steps, duration: steps.at(-1)?.at ?? trace.duration, outcome: 'complete',
@@ -73,7 +118,7 @@ export function AgentStages({ trace, entries, render, design, ru, label, skill, 
           {after.map(render)}
         </Fragment>;
       })}
-      {running && !waiting && <AgentLiveLine label={label} skill={skill}/>}
+      {running && !waiting && !answering && !inline && <AgentLiveLine design={design} label={label} skill={skill}/>}
     </TraceRussian.Provider>
   </div>;
 }

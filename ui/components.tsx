@@ -1,3 +1,4 @@
+import { replyPrompt } from './message-replies';
 import { useContext } from 'react';
 import { TraceRussian, type ChatCopy } from './chat-language';
 import { SidebarFilterOptions } from './components/filter-options';
@@ -631,6 +632,7 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
           {entry.extension && <ChatContextChip kind={entry.extension.kind ?? 'skill'} name={entry.extension.name} />}
           {entry.output && <ChatContextChip kind={entry.output} />}
         </div>}
+        {entry.replies?.map((r, i) => <div key={i} className="sent-reply"><blockquote>{r.quote}</blockquote>{r.note}</div>)}
         {entry.text && (design && (entry.text.length>480 || entry.text.split('\n').length>8) ?
           <><div className="ds-brief" data-expanded={expanded}><MarkdownReply message={entry} text={entry.text} user onProjectLink={onProjectLink}/></div>
           <button className="ds-expand" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Show less':'Show more'}</button></>
@@ -640,8 +642,8 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
         {hasTime && <time dateTime={messageTime.toISOString()} title={messageTime.toLocaleString()}>
           {messageTime.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
         </time>}
-        {entry.text.trim() && <>
-          <CopyAction label="Copy message" getText={() => entry.text} richMessage />
+        {(entry.text.trim() || !!entry.replies?.length) && <>
+          <CopyAction label="Copy message" getText={() => replyPrompt(entry.text, entry.replies)} richMessage={!entry.replies?.length} />
           {onSideQuestion && <SideQuestionAction onClick={onSideQuestion}/>}
         </>}
       </div>}

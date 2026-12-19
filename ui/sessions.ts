@@ -1,3 +1,4 @@
+import type { MessageReply } from './message-replies';
 import type { ModelBudget } from './budget';
 import type { DiffComment } from './diff-review';
 import type { CodeAuditReport } from './code-audit';
@@ -5,7 +6,7 @@ import type { TraceEntry } from './activity-trace';
 import type { ChatCard, QuizProgress, VisualCaption } from './chat-cards';
 import type { AgentDecision, Artifact, BrowserPage, ChatAttachment, CloudProvider, Connection, ConnectorSuggestion, ModelProfile, OutputChoice, Permission, ProviderConnection, WorktreeDiff } from './desktop';
 
-export type QueuedMessage = { id: string; text: string; files?: ChatAttachment[]; output?: OutputChoice; budget?: ModelBudget };
+export type QueuedMessage = { replies?: MessageReply[]; id: string; text: string; files?: ChatAttachment[]; output?: OutputChoice; budget?: ModelBudget };
 export const outputLabels: Record<OutputChoice, string> = { docs: 'Docs', design: 'Design', artifact: 'Artifact' };
 export type UserEntry = QueuedMessage & { kind: 'user'; at?: number; model?: string; extension?: Pick<SelectedSkill, 'kind' | 'name'> };
 export type ArtifactDelivery = { turnId: string; project: string; keepLinks?: boolean };
@@ -122,6 +123,7 @@ export type Chat = {
   diffComments?: DiffComment[];
   archived?: boolean;
   prompt: string;
+  replies?: MessageReply[];
   budget?: ModelBudget;
   consumedSuggestion?: string;
   starter?: string;
@@ -146,6 +148,7 @@ export type LiveChat = {
   previewActive?: boolean;
   steeringId?: string;
   streamingReply?: string;
+  designActivity?: Extract<import('./desktop').AgentEvent, { type: 'design_activity' }>;
 };
 
 export const ready: LiveChat = {

@@ -1,3 +1,4 @@
+import { replyPrompt } from './message-replies';
 import type { Entry } from './sessions';
 import type { Artifact } from './desktop';
 import { cardMarkdown } from './chat-cards';
@@ -50,7 +51,7 @@ export function conversationMarkdown(title: string, entries: Entry[]) {
   for (const entry of entries) {
     if (entry.kind === 'user' || entry.kind === 'agent') {
       const files = entry.kind === 'user' ? entry.files?.map(file => `- ${file.name.replace(/\s+/gu, ' ')}`) : undefined;
-      const body = [entry.text, files?.length ? 'Attached files\n\n' + files.join('\n') : ''].filter(Boolean).join('\n\n');
+      const body = [entry.kind === 'user' ? replyPrompt(entry.text, entry.replies) : entry.text, files?.length ? 'Attached files\n\n' + files.join('\n') : ''].filter(Boolean).join('\n\n');
       sections.push(`## ${entry.kind === 'user' ? 'You' : 'Agent'}\n\n${body}`);
     } else if (entry.kind === 'task-start' || entry.kind === 'agent-message') {
       const label = entry.kind === 'agent-message' ? 'Agent update' : entry.mode === 'prepare_only' ? 'Preparation started' : 'Task started';

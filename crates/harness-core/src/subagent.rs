@@ -617,8 +617,9 @@ pub(crate) async fn run_context(
     }
     let mut context = crate::context::Context::new(provider.context_window(), None, &[], 0);
     let mut progress = crate::turn_progress::Progress::default();
+    let mut reads = workspace::SourceReads::default();
     let mut round = 0;
-    let mut repair = false;
+    let mut repair: Option<String> = None;
     let mut retried = false;
     let mut reporting = false;
     let policy = provider.model_policy();
@@ -626,14 +627,17 @@ pub(crate) async fn run_context(
     loop {
         round += 1;
         if progress.stalled(messages.len()) {
-            return Err("Subagent stopped after repeated identical calls and results. Change the approach before retrying.".into());
+            return Err("Subagent stopped after repeated calls without new evidence. Change the approach before retrying.".into());
         }
         if cancel.is_cancelled() {
             return Err("Turn canceled.".into());
         }
-        let mut projected = context.prepare(provider, &messages, &tools, &PrivateContext, cancel, false).await?;
+        let mut projected = context.prepare(provider, &messages, &tools, &PrivateContext, cancel).await?;
         if guided {
-            crate::guided::focus(projected.get_or_insert_with(||messages.clone()),repair.then_some(crate::guided::REPAIR),false,!tools.is_empty());
+            crate::guided::focus(projected.get_or_insert_with(||messages.clone()),repair.as_deref(),false,!tools.is_empty());
+        }
+        if progress.revisiting() && let Some(Message::System(text)) = projected.get_or_insert_with(||messages.clone()).first_mut() {
+            text.push_str("\nReuse the covered ranges. Read only missing evidence or report your findings.");
         }
         let facts = host.recalled_facts(crate::latest_user_message(&messages).0).await;
         if !facts.is_empty() {
@@ -678,13 +682,13 @@ pub(crate) async fn run_context(
         if reporting && !reply.calls.is_empty() {
             return Err("The subagent did not supply the requested report.".into());
         }
-        if policy.mode != crate::HarnessMode::Standard && crate::guided::invalid(&reply,&tools) {
-            if repair { return Err("Subagent repeated invalid tool input. No actions from this batch ran.".into()); }
+        if policy.mode != crate::HarnessMode::Standard && let Some(reason) = crate::guided::repair_hint(&reply,&tools) {
+            if repair.is_some() { return Err("Subagent repeated invalid tool input. No actions from this batch ran.".into()); }
             guided = true;
-            repair = true;
+            repair = Some(reason);
             continue;
         }
-        repair = false;
+        repair = None;
         if reply.calls.is_empty() {
             let report = reply.text.trim();
             if report.is_empty() || (matches!(access, ChildAccess::ReadFiles | ChildAccess::Edit)
@@ -710,8 +714,12 @@ pub(crate) async fn run_context(
                 input: call.arguments.clone(),
             });
             let outcome = match (workspace, access, call.name.as_str()) {
-                (Some(workspace), ChildAccess::Edit | ChildAccess::ReadFiles, "read_file")
-                | (Some(workspace), ChildAccess::Edit, "replace_text") => {
+                (Some(workspace), ChildAccess::Edit | ChildAccess::ReadFiles, "read_file") => {
+                    let result = reads.child_file(workspace, &call);
+                    if let Some(repeated) = reads.take_revisit() { progress.source_read(repeated); }
+                    result.map_err(ToolFailure::from)
+                }
+                (Some(workspace), ChildAccess::Edit, "replace_text") => {
                     workspace::execute(workspace, &call, host, cancel).await
                 }
                 (Some(workspace), ChildAccess::ReadArtifacts, "read_artifact") => {
@@ -735,6 +743,6 @@ pub(crate) async fn run_context(
                 result,
             });
         }
-        progress.observe(&messages[batch_start..]);
+        progress.observe_batch(&messages[batch_start..], std::time::Duration::ZERO);
     }
 }

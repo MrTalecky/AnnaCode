@@ -393,7 +393,48 @@ button, input, textarea { font: inherit; }
 .header-actions { display: flex; flex: 0 0 auto; gap: var(--space-1); align-items: center; }
 .transcript-shell { position: relative; display: grid; min-width: 0; min-height: 0; }
 .transcript { overflow: auto; overscroll-behavior: contain; min-height: 0; min-width: 0; }
-.export-error { position: absolute; top: 8px; inset-inline: max(16px, calc((100% - var(--lane)) / 2)); z-index: 1; }
+.export-notice {
+  position: absolute;
+  z-index: 2;
+  bottom: var(--space-3);
+  inset-inline: 0;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: min(420px, 100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 5px 6px 5px 12px;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+  transition: opacity 160ms ease, transform 180ms cubic-bezier(.23, 1, .32, 1);
+}
+.export-notice:has(~ .jump-latest) { bottom: 52px; }
+.export-notice > svg { flex: none; color: var(--success); }
+.export-notice[data-error] > svg { color: var(--danger); }
+.export-notice span { overflow-wrap: anywhere; }
+.export-notice small { display: block; color: var(--text-secondary); font-size: var(--text-xs); }
+.export-notice button {
+  display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0;
+  background: transparent; border: 0; border-radius: var(--radius-md);
+  color: var(--text-secondary); cursor: pointer; transition: transform 120ms ease, background-color 120ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .export-notice button:hover { background: var(--surface-muted); color: var(--foreground); }
+}
+.export-notice button:active { transform: scale(.97); }
+.export-notice[data-closing] { opacity: 0; transform: translateY(4px); transition-duration: 140ms; }
+@starting-style { .export-notice { opacity: 0; transform: translateY(4px); } }
+:root[data-motion="reduced"] .export-notice,
+:root[data-motion="reduced"] .export-notice button { transform: none; transition-property: opacity; }
+@media (prefers-reduced-motion: reduce) {
+  .export-notice, .export-notice[data-closing], .export-notice button:active { transform: none; transition-property: opacity; }
+}
 .transcript-shell .jump-latest {
   position: absolute; z-index: 1; bottom: 8px; left: 50%; transform: translateX(-50%);
   width: 35px; min-width: 35px; height: 35px; padding: 0; border-radius: 50%;

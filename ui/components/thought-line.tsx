@@ -229,6 +229,7 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
   step: TraceStep; running: boolean; nested?: boolean; onReview?: (id: string) => void; onPreview?: (file: Artifact) => void;
   onScenarioSaved?: (source: string) => void;
 }) {
+  const russian = useContext(TraceRussian);
   if (step.kind === 'browser-scenario') return <BrowserScenario step={step} running={running} onPreview={onPreview} onScenarioSaved={onScenarioSaved} />;
   if (step.kind === 'subagent') return <Subagent step={step} running={running} onReview={onReview} />;
   const time = <span className="trace-time" title={nested ? 'Time since the subagent started' : 'Time since the start of this turn'}>+{(step.at / 1000).toFixed(1)}s</span>;
@@ -341,6 +342,13 @@ function Step({ step, running, nested = false, onReview, onPreview, onScenarioSa
       </summary>
       <div className="trace-tool-body">
         <small className="trace-call-id"><code>{step.name}</code>{step.callId && <> · <code>{step.callId}</code></>}</small>
+        {step.timing && <small className="trace-check-times">{[
+          [russian ? 'Снимок до' : 'Snapshot before', step.timing.before_ms],
+          [russian ? 'Разрешение' : 'Approval', step.timing.approval_ms],
+          [russian ? 'Команда' : 'Command', step.timing.command_ms],
+          [russian ? 'Снимок после' : 'Snapshot after', step.timing.after_ms],
+        ].filter(([, ms]) => typeof ms === 'number').map(([label, ms]) =>
+          label + ' ' + ms + (russian ? ' мс' : ' ms')).join(' · ')}</small>}
         <strong>Arguments</strong><pre>{step.input}</pre>
         {step.commandOutput && <><strong>{step.result === undefined ? 'Live command output' : 'Output before stop'}</strong><pre>{step.commandOutput}</pre></>}
         {step.result !== undefined && <><strong>Result{step.finishedAt === undefined ? '' : ` · ${formatDuration(step.finishedAt - step.at)}`}</strong>{evidence ?? <pre>{step.result}</pre>}</>}

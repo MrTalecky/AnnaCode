@@ -1,5 +1,5 @@
 import { AgentStages, DesignFollowUps } from './agent-stage';
-import { stageStatus } from '../agent-stage';
+import { designLine, designTitle, stageStatus } from '../agent-stage';
 import { chatCopy, chatStatus, TraceRussian } from '../chat-language';
 import { useCopyFeedback } from './arc/lib/use-copy-feedback';
 import { MissingFileCard } from './missing-file-card';
@@ -85,7 +85,8 @@ function Activity({ russian, code, design, entries, render, onProjectLink, journ
     : settled && seconds > 0 ? `Worked for ${duration}` : settled ? 'Work complete' : 'Activity';
   const FinishedIcon = settled && verdict !== "failed" && verdict !== "blocked" ? CircleCheck : failed || verdict === "failed" ? CircleX : outcome ? CirclePause : Brain;
   const phase = liveTurnPhase(live ?? { status: '', permission: null }, running ? trace : undefined);
-  const label = stageStatus(phase, running ? trace : undefined, !!design, russian, now);
+  const draft = design && running && !live?.permission ? live?.designActivity : undefined;
+  const label = draft ? designLine(draft, russian) : stageStatus(phase, running ? trace : undefined, !!design, russian, now);
   const metrics = <>
         {code && trace && (running || !verdict) && <span className="code-turn-metrics">
           {trace.workspace && <span title={trace.workspace} aria-label={`Working directory: ${trace.workspace}`}>
@@ -103,7 +104,10 @@ function Activity({ russian, code, design, entries, render, onProjectLink, journ
           <FinishedIcon size={15} aria-hidden="true" />{chatStatus(settled && verdict ? (verdict === 'passed' ? 'Independent review passed' : verdict === 'failed' ? 'Review found issues' : 'Review needs evidence') : finishedLabel, russian)}{settled && verdict === 'passed' && review?.kind === 'subagent' && review.verification?.evidence.includes('Successful command from the same workspace version') && tests && <small className="subtle"> · {tests} tests passed</small>}
         </span>;
   return <div className="turn-metadata" id={journalId} data-turn-journal={trace?.id} ref={journal}>
-    <AgentStages trace={trace} entries={entries} render={render} design={!!design} ru={russian}
+    <AgentStages code={code && !design} trace={trace} entries={entries} render={render} design={!!design} ru={russian}
+      checking={!!phase.action && !phase.approval && live?.status !== 'Stopping'}
+      draftTitle={draft && designTitle(draft.refining, russian)}
+      answering={!!design && !!live?.streamingReply && live.status === 'Responding' && !draft}
       label={label} skill={phase.skill} metrics={metrics}
       outcome={!running && (!design || !settled || verdict) && finished} openRequest={openRequest}/>
     {!running && readSkills.length > 0 && <div className="activity-skill-context" role="group" aria-label="Skills read during this turn">

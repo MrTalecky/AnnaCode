@@ -2,3 +2,8 @@
 members = ["crates/harness-core", "src-tauri"]
 default-members = ["crates/harness-core"]
 resolver = "3"
+
+# The macOS preview uses the dev profile. Keep full-content snapshots fast there
+# without disabling debug assertions or changing how versions are calculated.
+[profile.dev.package."sha2@0.10.9"]
+opt-level = 3

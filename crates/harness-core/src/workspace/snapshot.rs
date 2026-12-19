@@ -147,6 +147,59 @@ fn inputs(
     Ok((identity, files))
 }
 
+fn fingerprint(
+    root: &Path,
+    relative: &Path,
+    version: &SourceVersion,
+    cancel: &CancellationToken,
+    buffer: &mut [u8],
+) -> Result<[u8; 32], String> {
+    if cancel.is_cancelled() {
+        return Err("Snapshot canceled.".into());
+    }
+    let path = root.join(relative);
+    let err = |e: std::io::Error| format!("{}: {e}", relative.display());
+    if path.parent().unwrap().canonicalize().map_err(err)? != path.parent().unwrap() {
+        return Err("Workspace directory replaced by link.".into());
+    }
+    let meta = fs::symlink_metadata(&path).map_err(err)?;
+    let mut hash = Sha256::new();
+    if meta.is_symlink() {
+        hash.update(b"link\0");
+        hash.update(
+            fs::read_link(&path)
+                .map_err(err)?
+                .as_os_str()
+                .as_encoded_bytes(),
+        );
+    } else {
+        if !meta.is_file() {
+            return Err("Workspace input changed type.".into());
+        }
+        let mut f = fs::File::open(&path).map_err(err)?;
+        if SourceVersion::from_metadata(&f.metadata().map_err(err)?).as_ref() != Some(version) {
+            return Err("Workspace input changed.".into());
+        }
+        hash.update(b"file\0");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            hash.update(meta.permissions().mode().to_le_bytes());
+        }
+        loop {
+            if cancel.is_cancelled() {
+                return Err("Snapshot canceled.".into());
+            }
+            let n = std::io::Read::read(&mut f, buffer).map_err(err)?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buffer[..n]);
+        }
+    }
+    Ok(hash.finalize().into())
+}
+
 pub(super) fn capture(root: &Path, cancel: &CancellationToken) -> Result<ReviewSnapshot, String> {
     let initial = inputs(root, cancel)?;
     let mut digest = Sha256::new();
@@ -154,49 +207,41 @@ pub(super) fn capture(root: &Path, cancel: &CancellationToken) -> Result<ReviewS
     digest.update(b"\0host\0");
     digest.update(&initial.0);
     let mut files = BTreeMap::new();
-    let mut buffer = vec![0; 128 * 1024];
-    for (relative, version) in &initial.1 {
-        let path = root.join(relative);
-        let err = |e: std::io::Error| format!("{}: {e}", relative.display());
-        if path.parent().unwrap().canonicalize().map_err(err)? != path.parent().unwrap() {
-            return Err("Workspace directory replaced by link.".into());
-        }
-        let meta = fs::symlink_metadata(&path).map_err(err)?;
-        let mut hash = Sha256::new();
-        if meta.is_symlink() {
-            hash.update(b"link\0");
-            hash.update(
-                fs::read_link(&path)
-                    .map_err(err)?
-                    .as_os_str()
-                    .as_encoded_bytes(),
-            );
-        } else {
-            if !meta.is_file() {
-                return Err("Workspace input changed type.".into());
+    // Split only large inventories. Each worker reads every byte of its own
+    // inputs. Fold in path order, independently of I/O completion order.
+    let workers = if initial.1.len() >= 256 {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+    } else {
+        1
+    };
+    let inputs_by_path: Vec<_> = initial.1.iter().collect();
+    let collect = |chunk: &[(&PathBuf, &SourceVersion)]| {
+        let mut buffer = vec![0; 128 * 1024];
+        chunk
+            .iter()
+            .map(|(path, version)| fingerprint(root, path, version, cancel, &mut buffer))
+            .collect::<Result<Vec<_>, String>>()
+    };
+    let hashes = if workers == 1 {
+        collect(&inputs_by_path)?
+    } else {
+        std::thread::scope(|scope| {
+            let mut tasks = Vec::new();
+            for chunk in inputs_by_path.chunks(inputs_by_path.len().div_ceil(workers)) {
+                tasks.push(
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || collect(chunk))
+                        .map_err(|error| error.to_string())?,
+                );
             }
-            let mut f = fs::File::open(&path).map_err(err)?;
-            if SourceVersion::from_metadata(&f.metadata().map_err(err)?).as_ref() != Some(version) {
-                return Err("Workspace input changed.".into());
+            let mut hashes = Vec::with_capacity(inputs_by_path.len());
+            for task in tasks {
+                hashes.extend(task.join().map_err(|_| "Snapshot worker stopped.")??);
             }
-            hash.update(b"file\0");
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                hash.update(meta.permissions().mode().to_le_bytes());
-            }
-            loop {
-                if cancel.is_cancelled() {
-                    return Err("Snapshot canceled.".into());
-                }
-                let n = std::io::Read::read(&mut f, &mut buffer).map_err(err)?;
-                if n == 0 {
-                    break;
-                }
-                hash.update(&buffer[..n]);
-            }
-        }
-        let bytes: [u8; 32] = hash.finalize().into();
+            Ok::<_, String>(hashes)
+        })?
+    };
+    for ((relative, _), bytes) in inputs_by_path.into_iter().zip(hashes) {
         let name = relative.as_os_str().as_encoded_bytes();
         digest.update((name.len() as u64).to_le_bytes());
         digest.update(name);
@@ -215,6 +260,56 @@ pub(super) fn capture(root: &Path, cancel: &CancellationToken) -> Result<ReviewS
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[test]
+    fn large_inventory_is_ordered_and_detects_same_size_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for n in 0..259 {
+            fs::write(root.join(n.to_string()), "aaa").unwrap();
+        }
+        let cancel = CancellationToken::new();
+        let a = capture(&root, &cancel).unwrap();
+        let mut digest = Sha256::new();
+        digest.update(root.as_os_str().as_encoded_bytes());
+        digest.update(b"\0host\0");
+        for (path, version) in inputs(&root, &cancel).unwrap().1 {
+            let mut buffer = [0; 4];
+            let bytes = fingerprint(&root, &path, &version, &cancel, &mut buffer).unwrap();
+            let name = path.as_os_str().as_encoded_bytes();
+            digest.update((name.len() as u64).to_le_bytes());
+            digest.update(name);
+            digest.update(bytes);
+        }
+        assert_eq!(a.version, format!("{:x}", digest.finalize()));
+        fs::write(root.join("258"), "bbb").unwrap();
+        let b = capture(&root, &cancel).unwrap();
+        assert_ne!(a.version, b.version);
+        assert_eq!(a.files.len(), 259);
+        assert_ne!(a.files[Path::new("258")], b.files[Path::new("258")]);
+        cancel.cancel();
+        assert!(capture(&root, &cancel).is_err());
+    }
+
+    #[test]
+    #[ignore = "synthetic 121 MiB workspace, run with --ignored --nocapture"]
+    fn measure_snapshot_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for n in 0..1200 {
+            fs::File::create(root.join(format!("{n:04}.dat")))
+                .unwrap()
+                .set_len(106200)
+                .unwrap();
+        }
+        let cancel = CancellationToken::new();
+        let start = std::time::Instant::now();
+        let a = capture(&root, &cancel).unwrap();
+        let b = capture(&root, &cancel).unwrap();
+        eprintln!("1200 files x 106200 bytes, pair {:?}", start.elapsed());
+        assert_eq!(a.version, b.version);
+        assert_eq!(a.files, b.files);
+    }
+
     #[test]
     fn git_inputs_cover_tracked_ignored_large_new_deleted_links_and_worktrees() {
         let dir = tempfile::tempdir().unwrap();
