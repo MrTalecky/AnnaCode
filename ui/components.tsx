@@ -279,7 +279,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const runningFirst = (a: Chat, b: Chat) => Number(running(b)) - Number(running(a));
   const compare = (a: Chat, b: Chat) => sort === 'title' ? a.title.localeCompare(b.title) : chatActivityAt(b) - chatActivityAt(a);
   const cutoff = recency === 'all' ? 0 : Date.now() - Number(recency) * 86_400_000;
-  const conversations = chats.filter(chat => chat.mode === current.mode && chatActivityAt(chat) >= cutoff
+  const conversations = chats.filter(chat => chat.mode === current.mode && (running(chat) || chatActivityAt(chat) >= cutoff)
     && (!term || [chat.title, chat.folder, chat.folder && activity[chat.folder]?.name, chat.group].some(text => text?.toLocaleLowerCase().includes(term))));
   const matches = conversations.filter(chat => !chat.archived && (!code || sessionStatus !== 'archived'));
   const archived = conversations.filter(chat => chat.archived).sort(compare);
@@ -297,8 +297,11 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     }
   }
   const pinned = matches.filter(chat => chat.pinned && (!code || !chat.folder || activity[chat.folder]?.removed));
-  const recent = matches.filter(chat => running(chat) || (!chat.pinned && !chat.group && (!code || !chat.folder || activity[chat.folder]?.removed)))
-    .sort((a,b) => runningFirst(a,b) || compare(a,b));
+  // Code recents span projects even after a turn finishes. Chat keeps separate pinned and grouped lists.
+  const recent = matches.filter(chat => code
+    ? running(chat) || !chat.folder || !activity[chat.folder]?.archived
+    : !chat.pinned && !chat.group)
+    .sort((a, b) => runningFirst(a, b) || compare(a, b));
   const visible = showAll || term ? recent : recent.filter((chat, index) => running(chat) || index < recentLimit || chat.id === current.id);
   const row = (chat: Chat) => <ConversationRow key={chat.id} chat={chat} selected={view === 'session' && chat.id === current.id}
     status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
@@ -438,7 +441,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
             onKeyDown={event => { if (event.key === 'Escape') { setFilter(''); setSearchOpen(false); } }} />
         </div>}
         {term && !conversations.length && <p className="sidebar-empty">No matches</p>}
-        <div id={`${groupId}-recent`} hidden={!recentOpen}>
+        <div id={`${groupId}-recent`} role="group" aria-label={conversationLabel} hidden={!recentOpen}>
           {visible.filter(running).map(row)}
           {groupedByDate ? [...recentByDate(visible.filter(chat => !running(chat)), today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
             <h3 id={`${groupId}-${day}`}>{bucket.label}</h3>

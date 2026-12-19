@@ -70,6 +70,8 @@ New conversations in Chat and Code can talk to the model immediately. To work wi
 
 Use the title menu, three-dot button or right-click menu to rename a conversation, pin or unpin it, attach a project, create a project, or confirm deletion. The sidebar has collapsible pinned and recent groups and a title and project filter. The toolbar can hide the sidebar, navigate back or forward, or export the conversation to a local Markdown file. The transcript renders Markdown and offers a jump to the latest message.
 
+In Code, **Recent sessions** includes conversations from all active projects and sessions without a project. Running sessions appear first, even when you sort by title or group by date. After a response, the session stays in the list according to your sort order. Use **View all** to see older sessions, or filter by title or project.
+
 Deleting a conversation removes its messages and draft. Its project and generated files remain available. The user menu at the bottom of the sidebar controls appearance and opens model settings.
 
 ## Split-screen in Code

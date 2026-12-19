@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "desktop": "tauri build --debug --bundles app",
-    "test:panels": "npm run build && node test/task-check.mjs && node test/workspace-panels.mjs",
+    "test:panels": "npm run build && node test/task-check.mjs && ANNACODE_RECENTS_QA=1 node test/workspace-panels.mjs && node test/workspace-panels.mjs",
     "desktop:dmg:local": "sh scripts/package-local-macos.sh"
   },
   "dependencies": {

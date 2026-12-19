@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import fs from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
+import { checkRecentSessions } from './recent-sessions.mjs';
 import { previewPdf } from './project-preview-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -370,6 +371,12 @@ try {
             window.agentRequest.events.onmessage({type:'subagent_finished',id:args.agentId,outcome:'canceled',result:'Stopped by user'});
           }
           if(command==='run_turn') {
+            if (args.request.prompt === 'Recent sessions fixture') {
+              await new Promise(resolve => { (window.finishRecent ??= {})[args.sessionId] = resolve; });
+              args.events.onmessage({type:'text',text:'Session finished.'});
+              args.events.onmessage({type:'turn_finished'});
+              return {status:'saved',question:null};
+            }
             if(args.request.prompt==='Agents fixture'){
               window.agentRequest=args;
               args.events.onmessage({type:'context_usage',estimated:375,limit:1000});
@@ -593,6 +600,11 @@ try {
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_RECENTS_QA) {
+        await checkRecentSessions(page);
+        console.log(engine, 'Recent sessions passed');
+        continue;
+      }
       if (process.env.ANNACODE_CONNECT_QA) {
         await page.evaluate(()=>{
           const key='agent-harness/workbench/v1';
@@ -3875,7 +3887,8 @@ try {
       await page.getByLabel('Working directory: /tmp/neighbor-repo',{exact:true}).waitFor();
       const placeholder = await workspaceTask.getAttribute('placeholder');
       assert.ok(placeholder?.startsWith('Ask about your code'),placeholder);
-      const branchSource = page.getByRole('button',{name:'Actions for Beta session',exact:true});
+      const branchSource = sidebar.getByRole('group',{name:'Recent sessions'})
+        .getByRole('button',{name:'Actions for Beta session',exact:true});
       await branchSource.click();
       await page.getByRole('menuitem',{name:'Branch session',exact:true}).click();
       await page.getByText('Beta session · Branch',{exact:true}).first().waitFor();
