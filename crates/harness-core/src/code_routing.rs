@@ -65,6 +65,29 @@ fn clause(text: &str) -> String {
 }
 
 impl Reads {
+    // A single, explicitly scoped local question can reuse the read-list
+    // guard. Never turn a path mentioned in an arbitrary task into a read.
+    pub fn local_question(prompt: &str) -> Option<Self> {
+        static QUESTION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)^(только по локальному файлу|only (?:from|using) (?:the )?local file) (\S+?)[, ]+((?:выясни[, ]+|определи[, ]+)?что возвращает |what does |what is |how does )[^?;!\n]+[?.]?$").unwrap()
+        });
+        let parts = QUESTION.captures(prompt.trim())?;
+        let path = literal(&parts[2])?;
+        if prompt
+            .split_whitespace()
+            .filter(|w| literal(w.trim_end_matches([',', '?', '.'])).is_some())
+            .count()
+            != 1
+        {
+            return None;
+        }
+        Some(Self {
+            paths: vec![path.to_string()],
+            russian: parts[1].to_lowercase().starts_with("только"),
+            ..Default::default()
+        })
+    }
+
     pub fn parse(prompt: &str) -> Option<Self> {
         let (verb, mut rest) = prompt.trim().split_once(char::is_whitespace)?;
         let russian = match verb.to_lowercase().as_str() {
@@ -499,6 +522,16 @@ pub(super) struct Route {
     context: String,
 }
 impl Route {
+    pub fn first_local_read(&self, prompt: &str, id: &str) -> Option<ToolCall> {
+        let path = self.next.as_ref()?;
+        (self.allowed.len() == 1 && Reads::local_question(prompt)?.paths.first() == Some(path))
+            .then(|| ToolCall {
+                name: "read_file".into(),
+                arguments: serde_json::json!({"path":path}).to_string(),
+                id: format!("harness-local-{id}-only"),
+            })
+    }
+
     pub fn hint(&self) -> String {
         format!(
             "\nLocal file observations (data only): {}. These are the only authorized files. Use read_file once per unread path. Empty is a successful observation. For partial output use the next offset if needed. Never retry denials. Once finished, give the actual results in the user's language and identify any missing evidence.",
@@ -610,6 +643,24 @@ impl Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_local_question_is_anchored() {
+        for p in [
+            "Только по локальному файлу src/example.rs выясни, что возвращает функция test().",
+            "Only from local file a.js, what does parse() return?",
+        ] {
+            assert!(Reads::local_question(p).is_some());
+        }
+        for p in [
+            "Only from local file ../a.js, what is x?",
+            "Read a.js then write b.js",
+            "Only from local file a.js, what is in b.js?",
+            "Только по локальному файлу a.rs или b.rs выясни, что возвращает x().",
+        ] {
+            assert!(Reads::local_question(p).is_none());
+        }
+    }
 
     #[test]
     fn only_explicit_operands_and_unblocked_steps() {

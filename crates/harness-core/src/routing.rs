@@ -5,6 +5,7 @@ use serde_json::json;
 
 use crate::{Event, Extensions, Host, ToolCall, ToolSpec, ToolStatus, tool_result::ToolFailure};
 
+pub(crate) const PUBLIC_REFERENCE: &str = "\nWhen asked to find a public source, check a reference, or verify a current public fact, use route_source with source public_web and operation search. Set target to a short query without private details. Open an exact public URL directly with web_read. If you select a route, execute its next_tool before answering. If results conflict, verify against the authority for the fact.";
 pub(crate) const CATALOG: &str = "catalog_capabilities";
 pub(crate) const ROUTE: &str = "route_source";
 pub(crate) const WEB_READ: &str = "web_read";
@@ -477,7 +478,7 @@ impl RouteRuntime {
         system.push_str(if extensions.web_search_disabled {
             "\nPublic web search is off in settings. Read a directly known public URL when appropriate. For facts you cannot verify, state the gap. Do not send search queries through another tool."
         } else {
-            "\nWhen asked to find a public source, check a reference, or verify a current public fact, use route_source with source public_web and operation search. Set target to a short query without private details. Open an exact public URL directly with web_read. If you select a route, execute its next_tool before answering. If results conflict, verify against the authority for the fact."
+            PUBLIC_REFERENCE
         });
         let research_time = extensions.public_research_time
             .unwrap_or_else(|| chrono::Local::now().fixed_offset());

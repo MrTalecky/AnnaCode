@@ -29,6 +29,7 @@ mod deferred_tools;
 mod diagram;
 pub mod docx;
 mod document_tools;
+mod documentation;
 pub mod documents;
 mod binary_transfer;
 mod extensions;
@@ -1341,6 +1342,8 @@ pub async fn run_session(
     let mut read_input = current_input.clone();
     let mut proposal_sources = std::collections::HashSet::new();
     let mut extension_runtime = extensions::ExtensionRuntime::default();
+    let mut docs = None;
+    let mut docs_input = String::new();
     let mut routes = routing::RouteRuntime::new(&extensions, preview_workspace.is_some());
     let mut result_routes = result_route::ResultRoutes::default();
     let mut documents = document_tools::DocumentTurns::default();
@@ -1653,6 +1656,7 @@ pub async fn run_session(
             });
             let had_plan = prior.is_some();
             read_plan = code_routing::Reads::parse(latest_user)
+                .or_else(|| code_routing::Reads::local_question(latest_user))
                 .or_else(||prior.and_then(|plan|plan.follow(latest_user)));
             if let Some(plan)=&mut read_plan {
                 plan.resolve(w);
@@ -1809,7 +1813,18 @@ pub async fn run_session(
         requested_pages.retain(|url| !issue.as_ref().is_some_and(|(private, _)| private == url));
         let requested_page = requested_pages.iter().any(|url| !routes.attempted_page(url));
         let allow_search_candidate = !requested_page && web_evidence::requests_search_evidence(latest_user);
-        let current_public_fact = web_evidence::asks_for_current_public_fact(latest_user);
+        let only_page = (local_route && routing_enabled && !extensions.design && !ask_first
+            && !communication.needs_start() && output_choice.is_none() && issue.is_none())
+            .then(|| documentation::only_page(latest_user,&requested_pages)).flatten();
+        if docs_input != current_input {
+            docs_input.clone_from(&current_input);
+            docs = (routing_enabled && local_route && !extensions.design && !service_diagnostics
+                && issue.is_none() && !ask_first && requested_pages.is_empty() && read_plan.is_none()
+                && output_choice.is_none() && !extensions.resume_code_journal
+                && !communication.needs_start() && !verify_history && preview_prompt.is_none())
+                .then(|| documentation::Lookup::new(latest_user, &extensions)).flatten();
+        }
+        let current_public_fact = docs.is_none() && web_evidence::asks_for_current_public_fact(latest_user);
         // A successful private lookup is not evidence that the explicitly requested public search ran.
         let missing_public_search = routing_enabled && extensions.web_search.is_some()
             && !extensions.web_search_disabled && !routes.built_in_public_attempted
@@ -1895,7 +1910,7 @@ pub async fn run_session(
         let summarize_batch = parallel_turn && current_input == input.id && explicit_batch.is_none();
         let code_language = ((adaptive || audit_goals) && verify_code_completion && !background && preview_prompt.is_none() && output_choice.is_none())
             .then(||prose::Language::for_task(if current_input==input.id { saved_request.as_deref().unwrap_or(latest_user) }else{ latest_user })).flatten();
-        let withhold_draft = read_plan.is_some()
+        let withhold_draft = docs.is_some() || read_plan.is_some()
             || completion_gate.contract.spec.scoped() || next_code_tool.is_some() || code_language.is_some() || requested_key.is_some() || (verify_code_completion && open_step.is_some()) || completion_gate.requires_evidence() || completion_gate.watches_managed_command()
             || deployment_required
             || background || skill_review_answer.is_some() || check_recurring_brief || review_required
@@ -2188,7 +2203,11 @@ pub async fn run_session(
             && !input.plan && !replaying && !recovering_timeout && completion_gate.has_edits()
             && (matches!(next_step, Some((_, "run_check"))) || repairing_input))
             .then(|| guided::exact_check(latest_user_message(&messages).0)).flatten());
-        let focused = if local_route && read_plan.is_some() && !communication.needs_start() {
+        let focused = if let Some(url) = &only_page {
+            Some(documentation::page_tools(request_tools, url, !requested_page))
+        } else if let Some(lookup) = &docs {
+            Some(lookup.tools(request_tools))
+        } else if local_route && read_plan.is_some() && !communication.needs_start() {
             Some(request_tools.iter().filter(|t|t.name=="read_file").cloned().collect())
         } else if pending_exact.is_some() && adaptive && !communication.needs_start()
             && request_tools.iter().any(|t|t.name=="run_check") {
@@ -2626,7 +2645,8 @@ pub async fn run_session(
         // retrieval, approval, or side effect is needed for this operation.
         let repair_citations = citation_instruction.is_some() && !replaying && !needs_lookup
             && evidence_retry_for.as_ref().is_some_and(|(id, _)| id == &current_input)
-            && !waiting_for_output && !input.plan && workspace.is_none() && routes.issues.compact().is_none();
+            && !waiting_for_output && !input.plan && (workspace.is_none() || only_page.is_some())
+            && routes.issues.compact().is_none();
         let request_tools = if repair_citations {
             if issue.is_none() && !routes.access_was_denied() && !background
                 && let Some(packet) = routes.evidence.repair_packet(latest_user_message(&messages).0, context.window_size())
@@ -2642,6 +2662,14 @@ pub async fn run_session(
             }
             &[][..]
         } else { request_tools };
+        if let Some(lookup) = &docs {
+            if let Some(Message::System(system)) = request.first_mut() {
+                lookup.guide(system);
+            }
+            if let Some(Message::User(prompt)) = request.iter_mut().rev().find(|m| matches!(m, Message::User(_))) {
+                lookup.reminder(prompt);
+            }
+        }
         let request = request.as_slice();
         if let Some(output) = output_choice
             && output_reported_for.as_ref() != Some(&current_input)
@@ -2679,6 +2707,20 @@ pub async fn run_session(
         // Use ordinary dispatch, transcript, cancellation and budget accounting.
         // A replayed first reply already owns this group.
         let batch = explicit_batch.take().filter(|_| current_input == input.id).or_else(|| {
+            if !replay && local_route && work_requests == 0
+                && let Some(call) = read_route.as_ref().and_then(|route| route.first_local_read(latest_user_message(&messages).0, &current_input)) {
+                return Some(vec![call]);
+            }
+            if !replay && let Some(url) = &only_page && requested_page
+                && request_tools.iter().any(|t|t.name==routing::WEB_READ) {
+                return Some(vec![ToolCall {id:format!("harness-public-{current_input}-only"),
+                    name:routing::WEB_READ.into(), arguments:serde_json::json!({"url":url}).to_string()}]);
+            }
+            if !replay && docs.as_ref().is_some_and(documentation::Lookup::discovery)
+                && request_tools.iter().any(|t| t.name=="mcp_tools")
+                && let Some(call) = &mcp_discovery {
+                return Some(vec![call.clone()]);
+            }
             if !replay && comparing && request_tools.iter().any(|t| t.name == chat_history::SEARCH)
                 && let Some(retry) = empty_history_search.key_retry.take() {
                 return Some(vec![retry]);
@@ -2707,7 +2749,7 @@ pub async fn run_session(
             Ok(reply)
         } else if let Some(calls) = batch {
             Ok(Reply { calls, ..Reply::default() })
-        } else if let Some(text) = clarify_file {
+        } else if let Some(text) = docs.as_ref().and_then(|d| d.blocker(russian_reply)).or(clarify_file) {
             Ok(Reply { text, ..Reply::default() })
         } else {
             tokio::select! {
@@ -2832,6 +2874,16 @@ pub async fn run_session(
                         messages: messages.split_off(1), user_message_ids, checkpoint:context.checkpoint(),
                         mode:communication.mode(),paused:true,
                     });
+                }
+                if generated && only_page.is_some() && reply.calls.iter().any(|c|c.name!=web_evidence::SUBMIT) {
+                    reply.calls.clear();
+                    reply.anthropic_blocks.clear();
+                }
+                if generated && let Some(lookup) = &mut docs
+                    && !lookup.validate(&mut reply, russian_reply) {
+                    repairing_input = true;
+                    argument_feedback = "Use exactly the current documentation schema. Only cite URLs from the current query result.".into();
+                    continue;
                 }
                 if generated && let Some(lang)=language {
                     if repairing_language && !reply.calls.is_empty() {
@@ -4429,6 +4481,9 @@ pub async fn run_session(
                 deferred.automatic("replace_text", "preview repair is active", &mut tools, latest, host);
             }
             let (status, result) = tool_result::report(result);
+            if let Some(lookup) = &mut docs && !lookup.observe(&call, status, &result) {
+                docs = None;
+            }
             if let Some(plan) = &mut read_plan {
                 plan.observe(&call, status);
                 if call.name=="read_file" && let Some(w)=workspace {
@@ -9984,3 +10039,6 @@ mod luna_tracker_test;
 
 #[cfg(test)]
 mod web_acceptance;
+
+#[cfg(test)]
+mod documentation_tests;

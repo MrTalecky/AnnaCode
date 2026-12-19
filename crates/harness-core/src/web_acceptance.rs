@@ -236,7 +236,7 @@ async fn chat_evidence_live() {
     assert!(failures.is_empty(), "Incomplete cases {failures:?}");
 }
 
-fn evaluation_model(model: &str) -> OpenAiProvider {
+pub(super) fn evaluation_model(model: &str) -> OpenAiProvider {
     match model {
         "qwen3:4b-instruct" => OpenAiProvider::new("http://127.0.0.1:11434/v1", model)
             .unwrap()

@@ -1,0 +1,7 @@
+model,scenario,discovery,approved_calls,denied_calls,web_calls,cited_source,passed
+qwen,read,1,2,0,0,https://github.com/reactjs/react.dev/blob/main/src/content/reference/react/useEffect.md,1
+qwen,deny,1,1,1,0,,1
+qwen,off,0,0,0,0,,1
+luna,read,1,2,0,0,https://github.com/reactjs/react.dev/blob/main/src/content/reference/react/useEffect.md,1
+luna,deny,1,1,1,0,,1
+luna,off,0,0,0,0,,1
