@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.35/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.36/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -53,7 +53,7 @@ Published guide: https://annacode.dev/docs/chat/
 
 Use Cmd+N or Ctrl+N to start a new conversation in the current mode. An empty chat keeps the greeting, project buttons and composer together. Type `/` in the empty composer to pick an editable prompt template. The composer grows with the draft. Stop is available beside the send button while the model is working.
 
-In Chat, Code and Design, the AnnaCode icon marks the current action. Click **Thinking…** to see available details before a tool runs. Once tools run, expand a row with a lightning icon to inspect the calls, timing and results. The agent’s updates stay between groups. If you scroll up, look above the input for the current status. Reasoning text depends on what the selected provider exposes. [OpenAI reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses) · [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)
+In Chat, Code and Design, the AnnaCode icon marks the current action. Click **Thinking…** to see available details before a tool runs. Once tools run, expand an activity row to inspect the calls, timing and results. The agent’s updates stay between groups. If you scroll up, look above the input for the current status. Reasoning text depends on what the selected provider exposes. [OpenAI reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses) · [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)
 
 While the agent works, check the shortcut hint in the empty composer. With Enter to send enabled on Mac, **Enter** queues a follow-up for the next turn. **⌘ + Enter** sends the current draft to the running agent when offered, leaving earlier queued messages in place. If Enter inserts a new line, **⌘ + Enter** queues the draft. **Send now** passes the first queued message to the active agent. It interrupts model streaming or waits for the current tool action to finish, then applies the follow-up with the completed tool results in context. Outstanding tools from the previous request are skipped. The queue stays available if you stop a response or reopen a conversation. A question from the agent pauses automatic delivery until you answer. Edit and remove messages from the queue above the composer.
 
@@ -65,6 +65,18 @@ Finished answers include **Copy response** and **Repeat request**. Repeat sends 
 Use **+ → Attach files…** in Chat or Code to add up to four files to a message, with or without a project. UTF-8 files include source code, Markdown, CSV and JSON. PNG, JPEG and WebP need a vision-capable model. PDF needs a supported OpenAI or Anthropic model. Text files can be up to 128 KiB and images and PDFs up to 4 MiB each. Draft chips let you remove a file before sending. The app keeps the attachment copy in the local conversation until you delete the conversation. The first successful turn can get a short, descriptive title from the selected model. A title you choose from the chat menu takes priority.
 
 Use the ghost button in a new chat or Cmd+Shift+I / Ctrl+Shift+I to open Incognito. It keeps the conversation and draft in memory until you close it and leaves them out of history and search. Incognito supports text and local dictation in a separate chat without project tools, skills or MCP. Requests still go to the selected model and follow its provider's data policy.
+
+## Reply to a passage
+
+In Chat or Code, select text in a message. Type or dictate a comment in the popover. **Return** adds the quote and your comment to the draft. **Shift + Return** inserts a line break and **Esc** cancels the edit.
+
+Select another passage to add a second reply. Click a quote above the input to edit your comment, or click **×** to remove it. You can send the comments together without typing a separate message. While the agent is working, the same queue and **Send now** controls apply.
+
+Use **Export conversation** to save the thread as Markdown. AnnaCode confirms a successful save in the conversation. The export includes your quotes and comments.
+
+[![Commenting on selected text in Code](https://annacode.dev/images/v0136/selection.png)](https://annacode.dev/images/v0136/selection.png)
+
+[See a draft with two replies](https://annacode.dev/images/v0136/multiple.png)
 
 ## Comparing earlier decisions
 
@@ -124,6 +136,16 @@ Open the file tree to inspect sources and use **Changes** to review the working 
 
 [![A split diff for a working change](https://annacode.dev/images/v0110/anna-code-light-preview.webp)](https://annacode.dev/images/v0110/anna-code-light-retina.png)
 
+## Follow a check
+
+In Code, short activity rows appear between the agent’s updates. Click a row to inspect calls, results and available usage details. **View live output** appears when a running check starts producing output. Open it for the latest lines. When the check ends, expand the activity to inspect the result.
+
+[![A running check with its output expanded](https://annacode.dev/images/v0136/output.png)](https://annacode.dev/images/v0136/output.png)
+
+AnnaCode times the workspace snapshots, approval wait and command separately. It tracks repeated reads of the same file ranges and estimates context use from the current request, including tool definitions. In Auto and Guided, a model can correct a malformed single tool request once before the turn pauses.
+
+You can [reply to selected passages](https://annacode.dev/docs/chat/#reply-to-a-passage) while a check runs.
+
 ## Plan and decisions
 
 Choose **Bypass permissions** under the composer to approve enabled foreground tools automatically in that conversation. On macOS, a request to open a local folder can use Finder directly. System permissions and connector availability still apply.
@@ -162,7 +184,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.35/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.36/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
@@ -246,7 +268,7 @@ details in each direction and arrange the concepts side by side for comparison.
 
 Open **Design Files** to inspect the generated artifact or **Canvas** to compare and arrange pages. Add frames on the canvas as needed. Use the editor to select an element. For an interactive HTML artifact, send the intended change to chat so the agent can update the source.
 
-Follow edits in the chat. The status shows the file being edited when available. Expand a group such as **Refining design ×3** to inspect individual operations. After an HTML result, choose a suggestion to draft a follow-up, such as adapting the layout for a tablet. Review or edit the draft before sending it.
+In Design, the activity line follows the elements arriving in the draft, such as a section, a field or a button. The AnnaCode mark stays in place as the label changes. With reduced motion enabled, the label updates without sliding. Check the preview after the file is saved. Expand a group such as **Refining design ×3** to inspect individual operations. After an HTML result, choose a suggestion to draft a follow-up, such as adapting the layout for a tablet. Review or edit the draft before sending it.
 
 ## Reuse a design system
 
@@ -263,7 +285,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.35/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.36/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -279,9 +301,9 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.35**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.36**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
-New in this preview · [Browse skill templates](https://annacode.dev/docs/plugins/), [connect a service](https://annacode.dev/docs/connectors/) and [find running sessions](https://annacode.dev/docs/parallel-sessions/).
+New in this preview · [Reply to a passage](https://annacode.dev/docs/chat/#reply-to-a-passage), [follow live checks](https://annacode.dev/docs/code/#follow-a-check) and [watch a design take shape](https://annacode.dev/docs/design/).
 
 ## Quick start
 

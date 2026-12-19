@@ -2,7 +2,7 @@
 
 Use Cmd+N or Ctrl+N to start a new conversation in the current mode. An empty chat keeps the greeting, project buttons and composer together. Type `/` in the empty composer to pick an editable prompt template. The composer grows with the draft. Stop is available beside the send button while the model is working.
 
-In Chat, Code and Design, the AnnaCode icon marks the current action. Click **Thinking…** to see available details before a tool runs. Once tools run, expand a row with a lightning icon to inspect the calls, timing and results. The agent’s updates stay between groups. If you scroll up, look above the input for the current status. Reasoning text depends on what the selected provider exposes. [OpenAI reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses) · [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)
+In Chat, Code and Design, the AnnaCode icon marks the current action. Click **Thinking…** to see available details before a tool runs. Once tools run, expand an activity row to inspect the calls, timing and results. The agent’s updates stay between groups. If you scroll up, look above the input for the current status. Reasoning text depends on what the selected provider exposes. [OpenAI reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning?api-mode=responses) · [Claude thinking](https://platform.claude.com/docs/en/build-with-claude/thinking)
 
 While the agent works, check the shortcut hint in the empty composer. With Enter to send enabled on Mac, **Enter** queues a follow-up for the next turn. **⌘ + Enter** sends the current draft to the running agent when offered, leaving earlier queued messages in place. If Enter inserts a new line, **⌘ + Enter** queues the draft. **Send now** passes the first queued message to the active agent. It interrupts model streaming or waits for the current tool action to finish, then applies the follow-up with the completed tool results in context. Outstanding tools from the previous request are skipped. The queue stays available if you stop a response or reopen a conversation. A question from the agent pauses automatic delivery until you answer. Edit and remove messages from the queue above the composer.
 
@@ -14,6 +14,18 @@ Finished answers include **Copy response** and **Repeat request**. Repeat sends 
 Use **+ → Attach files…** in Chat or Code to add up to four files to a message, with or without a project. UTF-8 files include source code, Markdown, CSV and JSON. PNG, JPEG and WebP need a vision-capable model. PDF needs a supported OpenAI or Anthropic model. Text files can be up to 128 KiB and images and PDFs up to 4 MiB each. Draft chips let you remove a file before sending. The app keeps the attachment copy in the local conversation until you delete the conversation. The first successful turn can get a short, descriptive title from the selected model. A title you choose from the chat menu takes priority.
 
 Use the ghost button in a new chat or Cmd+Shift+I / Ctrl+Shift+I to open Incognito. It keeps the conversation and draft in memory until you close it and leaves them out of history and search. Incognito supports text and local dictation in a separate chat without project tools, skills or MCP. Requests still go to the selected model and follow its provider's data policy.
+
+## Reply to a passage
+
+In Chat or Code, select text in a message. Type or dictate a comment in the popover. **Return** adds the quote and your comment to the draft. **Shift + Return** inserts a line break and **Esc** cancels the edit.
+
+Select another passage to add a second reply. Click a quote above the input to edit your comment, or click **×** to remove it. You can send the comments together without typing a separate message. While the agent is working, the same queue and **Send now** controls apply.
+
+Use **Export conversation** to save the thread as Markdown. AnnaCode confirms a successful save in the conversation. The export includes your quotes and comments.
+
+[![Commenting on selected text in Code](https://annacode.dev/images/v0136/selection.png)](https://annacode.dev/images/v0136/selection.png)
+
+[See a draft with two replies](https://annacode.dev/images/v0136/multiple.png)
 
 ## Comparing earlier decisions
 
