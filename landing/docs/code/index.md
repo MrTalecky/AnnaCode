@@ -14,6 +14,12 @@ Open the file tree to inspect sources and use **Changes** to review the working 
 
 [![A split diff for a working change](https://annacode.dev/images/v0110/anna-code-light-preview.webp)](https://annacode.dev/images/v0110/anna-code-light-retina.png)
 
+## Resume Code work
+
+Select another model on the same server to continue a saved task. If you switch to a different server, AnnaCode asks for one-time permission before sharing the saved context, even in Bypass mode. The first response shows the model identifier when the server reports one.
+
+The original checks stay attached to the task. For example, a passing test for a failed operation cannot prove that the operation succeeds. If the agent keeps reading the same result, Code tries one change of strategy per turn. When an MCP tool definition is missing or stale, AnnaCode can refresh the catalog and check the arguments again. Review any write whose outcome is uncertain before trying it again.
+
 ## Check library documentation
 
 In Code, attach a project and enable Context7 in Plugins. Ask a focused question such as “Check the React 19 documentation for when useEffect runs cleanup after dependencies change. Include the source.” You can leave out the connector name. AnnaCode offers the installed connector to the model and checks the selected library ID against the current search results.
@@ -68,7 +74,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.37/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.38/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
