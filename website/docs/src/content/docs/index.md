@@ -2,9 +2,9 @@
 title: AnnaCode documentation
 ---
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.38**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.39**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
-New in this preview · [Resume Code work after a model switch](/docs/code/#resume-code-work) and recover from repeated reads.
+New in this preview · [Recover parallel tasks after a restart](/docs/code/#recover-parallel-tasks) and find running sessions across projects.
 
 More guides · [Reply to a passage](/docs/chat/#reply-to-a-passage), [follow live checks](/docs/code/#follow-a-check) and [watch a design take shape](/docs/design/).
 
