@@ -21,6 +21,63 @@ struct Entry {
     excerpt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     isolated_patch_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<VersionTarget>,
+}
+
+// A version check is scoped to one user-named marker. Do not infer a
+// successful deployment from a command exit code or from an agent's prose.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct VersionTarget {
+    path: String,
+    expected: String,
+    observed: Option<String>,
+}
+
+impl VersionTarget {
+    pub(super) fn parse(task: &str) -> Option<Self> {
+        let words = task.split_whitespace().collect::<Vec<_>>();
+        let [verb, noun, expected, prep, path] = words.as_slice() else {
+            return None;
+        };
+        let prefix = format!("{verb} {noun} {prep}").to_lowercase();
+        if !matches!(
+            prefix.as_str(),
+            "verify version in" | "check version in" | "проверь версию в"
+        ) {
+            return None;
+        }
+        let expected = expected.trim_matches('`');
+        let path = path.trim_end_matches('.').trim_matches('`');
+        if expected.is_empty() || expected.len() > 128 || path.is_empty() || path.len() > 512 {
+            return None;
+        }
+        Some(Self {
+            path: path.into(),
+            expected: expected.into(),
+            observed: None,
+        })
+    }
+
+    pub(super) fn confirm(&mut self, workspace: &crate::Workspace) -> Result<String, String> {
+        if self.verify(workspace) {
+            Ok(format!("{}: verified {}.", self.path, self.expected))
+        } else {
+            Err(format!(
+                "Version unconfirmed for {}. Expected {}, observed {}.",
+                self.path,
+                self.expected,
+                self.observed.as_deref().unwrap_or("unknown")
+            ))
+        }
+    }
+
+    fn verify(&mut self, workspace: &crate::Workspace) -> bool {
+        self.observed = workspace.version_marker(&self.path);
+        self.observed.as_deref() == Some(&self.expected)
+    }
 }
 
 pub(super) fn cause(error: &str) -> Option<&'static str> {
@@ -83,8 +140,123 @@ impl Group {
             cause: None,
             excerpt: String::new(),
             isolated_patch_excerpt: None,
+            review_id: None,
+            target: if call.name == crate::subagent::DELEGATE && call.id.starts_with("parallel_") {
+                VersionTarget::parse(task)
+            } else {
+                None
+            },
         });
     }
+    pub fn bind_review(&mut self, call: &ToolCall, task: &str, id: &str) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.key == key(&call.name, task))
+        {
+            entry.review_id = Some(id.to_owned());
+        }
+    }
+
+    pub fn verify_target(
+        &mut self,
+        call: &ToolCall,
+        task: &str,
+        w: &crate::Workspace,
+    ) -> Result<(), String> {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.key == key(&call.name, task) && e.status == "pending")
+            && let Some(target) = &mut entry.target
+        {
+            target.confirm(w)?;
+        }
+        Ok(())
+    }
+
+    // Reconcile on explicit continuation only. Never dispatch an editor
+    // because of a lost response, even if HEAD changed during the outage.
+    pub fn reconcile(
+        &mut self,
+        workspace: &crate::Workspace,
+        version: Option<String>,
+        store: Option<&crate::ReviewStore>,
+        host: &impl crate::Host,
+    ) -> Result<(), String> {
+        let stale = !self.current(&version);
+        for entry in &mut self.entries {
+            if entry.status == "stopped" {
+                continue;
+            }
+            if entry.role == crate::subagent::DELEGATE {
+                if let Some(target) = &mut entry.target {
+                    if !target.verify(workspace) || entry.status != "reported" {
+                        entry.status = "unfinished".into();
+                    }
+                } else if stale && entry.status == "reported" {
+                    entry.status = "unfinished".into();
+                }
+                if entry.status == "unfinished" {
+                    entry.excerpt.clear();
+                }
+                continue;
+            }
+            if let (Some(store), Some(id)) = (store, &entry.review_id)
+                && let Some(review) = store.restore_draft(workspace.path(), id)?
+                && review
+                    .files
+                    .iter()
+                    .any(|name| !review.applied_files.contains(name))
+            {
+                entry.isolated_patch_excerpt = Some(review.patch.chars().take(1024).collect());
+                host.emit(crate::Event::SubagentReviewRecovered {
+                    review_id: id.clone(),
+                    task: entry.task.clone(),
+                    interrupted: entry.status != "reported" || stale,
+                });
+            }
+            if entry.status == "pending" || stale {
+                entry.status = "failed".into();
+                entry.cause = None;
+                entry.excerpt = "Editor interrupted or workspace changed. Inspect the patch before continuing. Do not repeat the edit.".into();
+            }
+        }
+        self.version = version;
+        self.resume_reads();
+        Ok(())
+    }
+
+    // Only the original user-authored /parallel list may create new work.
+    // The journal stores shortened display text, never execute that text.
+    pub fn pending_reads(&self, request: &str, turn: &str) -> Vec<ToolCall> {
+        if self.omitted > 0 {
+            return Vec::new();
+        }
+        let Ok(Some(calls)) = crate::subagent::parallel_calls(request, true) else {
+            return Vec::new();
+        };
+        calls
+            .into_iter()
+            .filter_map(|mut call| {
+                if call.name != crate::subagent::DELEGATE {
+                    return None;
+                }
+                let args: Value = serde_json::from_str(&call.arguments).ok()?;
+                let k = key(&call.name, args["task"].as_str()?);
+                if !self
+                    .entries
+                    .iter()
+                    .any(|entry| entry.key == k && entry.status == "unfinished")
+                {
+                    return None;
+                }
+                call.id.push_str(&format!("_{turn}"));
+                Some(call)
+            })
+            .collect()
+    }
+
     pub fn prior(&self, role: &str, task: &str) -> Option<String> {
         let key = key(role, task);
         let e = self
@@ -123,10 +295,83 @@ impl Group {
         entry.cause = reason.map(str::to_owned);
         entry.excerpt = result.chars().take(800).collect();
     }
+    // A group of explicit marker checks with optional patch proposals can
+    // be summarized from receipts alone. Never infer a change to the user's files.
+    pub fn receipt(
+        &self,
+        w: &crate::Workspace,
+        store: Option<&crate::ReviewStore>,
+        ru: bool,
+    ) -> Option<String> {
+        if self.omitted != 0 || !self.entries.iter().any(|entry| entry.target.is_some()) {
+            return None;
+        }
+        let mut lines = Vec::new();
+        for entry in &self.entries {
+            if entry.status == "stopped" {
+                lines.push(if ru { "- Задание остановлено пользователем." } else { "- Assignment stopped by the user." }.to_owned());
+                continue;
+            }
+            if entry.status != "reported" {
+                return None;
+            }
+            let line = if let Some(marker) = &entry.target {
+                if marker.observed.as_ref() != Some(&marker.expected)
+                    || w.version_marker(&marker.path).as_ref() != Some(&marker.expected)
+                {
+                    return None;
+                }
+                let verb = if ru {
+                    "версия подтверждена"
+                } else {
+                    "verified"
+                };
+                format!(
+                    "- `{}` · {verb} `{}`",
+                    marker.path.replace('`', "'"),
+                    marker.expected
+                )
+            } else {
+                if entry.role == crate::subagent::DELEGATE {
+                    return None;
+                }
+                let review = store?.read(w.path(), entry.review_id.as_deref()?).ok()?;
+                if review.files.is_empty() || !review.applied_files.is_empty() {
+                    return None;
+                }
+                let files = review
+                    .files
+                    .iter()
+                    .map(|name| format!("`{}`", name.replace(['`', '\n', '\r'], "'")))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if ru {
+                    format!(
+                        "- {files} · Сохранён только diff из отдельной рабочей копии. Изменения ещё не применены к проекту."
+                    )
+                } else {
+                    format!(
+                        "- {files} · Only an isolated diff is saved for your review. Changes have not been applied to the project."
+                    )
+                }
+            };
+            lines.push(line);
+        }
+        Some(lines.join("\n"))
+    }
+
     pub fn packet(&self, mut data: Value) -> Value {
         if self.active() {
             data["group_version"] = json!(self.version);
-            data["assignments"] = json!(self.entries);
+            let mut rows = json!(self.entries);
+            // The child saw its own checkout. "I updated the file" in that
+            // report is not evidence that a patch was applied to the project.
+            for row in rows.as_array_mut().expect("serialized entries") {
+                if row["status"] == "reported" && row["isolated_patch_excerpt"].is_string() {
+                    row["excerpt"] = json!("Proposed change in an isolated worktree. Review the saved diff. No application to the main workspace was requested.");
+                }
+            }
+            data["assignments"] = rows;
             data["omitted_assignments"] = json!(self.omitted);
         }
         data

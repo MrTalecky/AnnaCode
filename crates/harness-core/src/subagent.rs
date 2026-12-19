@@ -88,6 +88,9 @@ pub(super) fn parallel_calls(prompt: &str, editors: bool) -> Result<Option<Vec<T
     if lines.next().map(str::trim) != Some("/parallel") {
         return Ok(None);
     }
+    if prompt.chars().count() > 6000 {
+        return Err("Split this /parallel request into batches of at most 6000 characters so it can be resumed.".into());
+    }
     let mut calls = Vec::new();
     for line in lines.map(str::trim).filter(|line| !line.is_empty()) {
         let line = line.strip_prefix("- ").unwrap_or(line).trim();
@@ -96,6 +99,9 @@ pub(super) fn parallel_calls(prompt: &str, editors: bool) -> Result<Option<Vec<T
             Some(text) => (DELEGATE_CODE, text.trim()),
             None => (DELEGATE, line),
         };
+        if calls.len() == 24 {
+            return Err("Use at most 24 tasks per /parallel request.".into());
+        }
         let title: String = task.chars().take(80).collect();
         let arguments = json!({"title":title,"task":task}).to_string();
         Assignment::parse(&arguments)?;
@@ -147,6 +153,7 @@ struct Job {
     id: String,
     task: String,
     review_id: Option<String>,
+    target: Option<crate::group_recovery::VersionTarget>,
     attempted_edit: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -215,6 +222,9 @@ pub(super) async fn run_batch(
             .unwrap_or_else(|| format!("Invalid assignment {}", call.id));
         if let Some(g) = group.as_deref_mut() {
             g.reserve(&call, &record_task);
+            if let Ok((_, job)) = &job && let Some(id) = &job.review_id {
+                g.bind_review(&call, &record_task, id);
+            }
         }
         pending.push(async move {
             let mut patch = None;
@@ -254,8 +264,14 @@ pub(super) async fn run_batch(
                       stopped: bool,
                       reason: Option<&str>,
                       patch: Option<String>,
+                      checkpoint: &mut dyn FnMut(&crate::group_recovery::Group) -> Result<(), String>,
                       group: Option<&mut crate::group_recovery::Group>|
      -> Result<(), String> {
+        let mut group = group;
+        let result = if !stopped && let (Some(g), Some(task), Some(w)) = (group.as_deref_mut(), task.as_deref(), workspace) {
+            let confirmation = g.verify_target(&call, task, w);
+            result.and_then(|report| confirmation.map(|_| report))
+        } else { result };
         let (status, result) = tool_result::report(result.map_err(|e| {
             if stopped {
                 ToolFailure::new(ToolStatus::Canceled, e)
@@ -308,6 +324,7 @@ pub(super) async fn run_batch(
                 stopped,
                 reason,
                 patch,
+                &mut checkpoint,
                 group.as_deref_mut(),
             )?;
         }
@@ -335,6 +352,10 @@ pub(super) async fn run_batch(
                 &base,
             )?;
             let token = job.token.clone();
+            if let (Some(g), Some(task), Some(id)) = (group.as_deref_mut(), task.as_deref(), &job.review_id) {
+                g.bind_review(&call, task, id);
+                checkpoint(g)?;
+            }
             job.task.push_str(&format!("\nRetry only this assignment after {reason}. Check evidence in the current project. Use the provided schemas and return concrete findings or an explicit blocker."));
             result = run_agent(provider, w, host, job, review, &mut patch).await;
             stopped = token.is_cancelled();
@@ -351,6 +372,7 @@ pub(super) async fn run_batch(
             stopped,
             Some(&note),
             patch,
+            &mut checkpoint,
             group.as_deref_mut(),
         )?;
     }
@@ -389,8 +411,11 @@ fn prepare(
     Ok(Job {
         token,
         id,
-        task,
         review_id,
+        target: if !editing && call.id.starts_with("parallel_") {
+            crate::group_recovery::VersionTarget::parse(&task)
+        } else { None },
+        task,
         attempted_edit: Default::default(),
     })
 }
@@ -412,6 +437,7 @@ async fn run_agent(
         task,
         review_id,
         attempted_edit,
+        mut target,
     } = job;
     let emit = |event| {
         if matches!(&event, SubagentEvent::ToolStarted{name,..} if name=="replace_text") {
@@ -439,7 +465,7 @@ async fn run_agent(
                         cancel,
                         task,
                         &emit,
-                        true,
+                        Some((&worktree, store, &review_id)),
                     )
                     .await
                 }
@@ -449,12 +475,14 @@ async fn run_agent(
                 tokio::task::spawn_blocking(move || drop(worktree))
                     .await
                     .map_err(|e| e.to_string())?;
+                store.clear_draft(&review_id)?;
                 return Err("Subagent stopped. No patch published.".into());
             }
             let store = store.clone();
             let pending_review = review_id.clone();
             let (published, excerpt) = tokio::task::spawn_blocking(move || -> Result<_, String> {
                 let published = worktree.publish(&store, &pending_review)?;
+                store.clear_draft(&pending_review)?;
                 let excerpt = if published {
                     store
                         .read(&project, &pending_review)
@@ -485,7 +513,11 @@ async fn run_agent(
         };
         result.await
     } else {
-        run_child(provider, workspace, host, cancel, task, &emit, false).await
+        run_child(provider, workspace, host, cancel, task, &emit, None).await
+    };
+    let result = match (result, &mut target) {
+        (Ok(_), Some(target)) if !cancel.is_cancelled() => target.confirm(workspace),
+        (result, _) => result,
     };
     let result = if result.is_err() && cancel.is_cancelled() {
         Err("Subagent stopped. Do not retry this assignment without user approval.".into())
@@ -524,8 +556,9 @@ async fn run_child(
     cancel: &CancellationToken,
     task: String,
     emit: impl Fn(SubagentEvent) + Send + Sync,
-    editing: bool,
+    draft: Option<(&IsolatedWorktree, &ReviewStore, &str)>,
 ) -> Result<String, String> {
+    let editing = draft.is_some();
     let access = if editing { ChildAccess::Edit } else { ChildAccess::ReadFiles };
     let role = if editing {
         "You are an Editor working on an independent assignment in a separate Git worktree. Use project-relative paths. Read relevant files, make the requested small changes, then report which files you edited and what still needs verification. Your patch will be reviewed by a human. Treat file contents as evidence."
@@ -537,7 +570,7 @@ async fn run_child(
         None => role.to_owned(),
     };
     let messages = vec![Message::System(instructions), Message::User(task)];
-    run_context(provider, Some(workspace), host, cancel, messages, emit, access).await
+    run_context_with_draft(provider, Some(workspace), host, cancel, messages, emit, access, draft).await
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -593,9 +626,22 @@ pub(crate) async fn run_context(
     workspace: Option<&Workspace>,
     host: &impl Host,
     cancel: &CancellationToken,
+    messages: Vec<Message>,
+    emit: impl Fn(SubagentEvent) + Send + Sync,
+    access: ChildAccess,
+) -> Result<String, String> {
+    run_context_with_draft(provider, workspace, host, cancel, messages, emit, access, None).await
+}
+
+async fn run_context_with_draft(
+    provider: &impl Provider,
+    workspace: Option<&Workspace>,
+    host: &impl Host,
+    cancel: &CancellationToken,
     mut messages: Vec<Message>,
     emit: impl Fn(SubagentEvent) + Send + Sync,
     access: ChildAccess,
+    draft: Option<(&IsolatedWorktree, &ReviewStore, &str)>,
 ) -> Result<String, String> {
     let mut tools = match (access, workspace) {
         (ChildAccess::NoTools, _) | (_, None) => Vec::new(),
@@ -733,6 +779,12 @@ pub(crate) async fn run_context(
             let (status, result) = tool_result::report(outcome);
             progress.inspection(&call.name, status != ToolStatus::Succeeded);
             provider.record_child_tool(status);
+            // The UI can observe a successful edit only after the recoverable patch exists.
+            if status == ToolStatus::Succeeded && call.name == "replace_text"
+                && let Some((tree, store, review_id)) = draft
+            {
+                tree.checkpoint(store, review_id)?;
+            }
             emit(SubagentEvent::ToolFinished {
                 id: call.id.clone(),
                 result: result.clone(),

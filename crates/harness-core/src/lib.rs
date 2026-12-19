@@ -473,6 +473,11 @@ pub enum Event {
         task: String,
         editing: bool,
     },
+    SubagentReviewRecovered {
+        review_id: String,
+        task: String,
+        interrupted: bool,
+    },
     SubagentReviewReady {
         id: String,
         review_id: String,
@@ -1323,7 +1328,7 @@ pub async fn run_session(
         }
         system.push_str("\nThe runtime dispatches the /parallel list and handles selective retries. Summarize the ordered reports, failures and stops. Never redelegate canceled work or apply editor patches. For stopped assignments say only that they were stopped. Never infer file absence, directory contents or outcomes from a stop.");
     }
-    let parallel_turn = explicit_batch.is_some();
+    let mut parallel_turn = explicit_batch.is_some();
     if let Some(calls) = &mut explicit_batch {
         // Keep IDs distinct across turns without copying user text into IDs.
         for call in calls {
@@ -1457,15 +1462,24 @@ pub async fn run_session(
             }
         }
     }
+    let mut rewrite_retry_for = None;
     let mut evaluation_retry_for = None;
     let mut visual_retry_for = None;
     let mut visual_shown_for = None;
     let mut visual_evidence = None::<(String, String)>;
     let mut group = code_journal.as_ref().filter(|j| j.resumed()).map(|j| j.group().clone()).unwrap_or_default();
-    if group.active() && let Some(w) = workspace && !group.current(&w.review_version(&cancel).await) {
-        group = Default::default();
+    if group.active() && let Some(w) = workspace && let Some(journal) = &mut code_journal {
+        let version = w.review_version(&cancel).await;
+        group.reconcile(w, version, reviews, host)?;
+        journal.save_group(&group, &check_results)?;
+        if journal.request().lines().next().map(str::trim) == Some("/parallel") && delegation.is_some()
+            && !background && !input.plan && Message::pending_decision(history).is_none() {
+            parallel_turn = true;
+            if let Some(Message::System(system)) = messages.first_mut() { system.push_str("\nThe runtime resumes only unfinished /parallel reads. Use the complete saved assignments and updated tool results. Provide one separate line per target with its filename and observed version. An isolated editor patch is awaiting review, never claim it changed the main checkout. Report unfinished work."); }
+            let pending = group.pending_reads(journal.request(), &input.id);
+            if !pending.is_empty() { explicit_batch = Some(pending); }
+        }
     }
-    if code_resume_request(latest_user_message(&messages).0) { group.resume_reads(); }
     let saved_request = code_journal.as_ref().filter(|j|j.resumed()).map(|j|j.request().to_owned());
     let original_review_request = saved_request.as_deref().filter(|_| completion_gate.requires_review())
         .map(|task|(task,&[][..])).or_else(||Message::pending_decision(history)
@@ -1924,6 +1938,9 @@ pub async fn run_session(
         } else {
             tools.retain(|tool| tool.name != web_evidence::SUBMIT);
         }
+        let single_line = answer_guidance.is_some() && !background && workspace.is_none()
+            && !needs_lookup && !check_citations && !has_files && pending_delivery.is_none()
+            && communication::single_line_rewrite(latest_user);
         let brief_evaluation = matches!(
             answer_guidance,
             Some(communication::AnswerGuidance::BriefEvaluation(_))
@@ -1940,7 +1957,7 @@ pub async fn run_session(
             || completion_gate.contract.spec.scoped() || next_code_tool.is_some() || code_language.is_some() || requested_key.is_some() || (verify_code_completion && open_step.is_some()) || completion_gate.requires_evidence() || completion_gate.watches_managed_command()
             || deployment_required
             || background || skill_review_answer.is_some() || check_recurring_brief || review_required
-            || brief_evaluation
+            || single_line || brief_evaluation
             || ask_first
             || check_citations
             || needs_lookup
@@ -2180,7 +2197,7 @@ pub async fn run_session(
         }
         let retry_tools;
         let recovering_empty_reply = empty_reply_retry_for.as_ref() == Some(&current_input);
-        let request_tools = if summarize_batch || key_retry.as_ref() == Some(&current_input) {
+        let request_tools = if single_line || summarize_batch || key_retry.as_ref() == Some(&current_input) {
             &[][..]
         } else if recovering_empty_reply {
             if let Message::System(text) = &mut provider_messages.to_mut()[0] {
@@ -2702,6 +2719,24 @@ pub async fn run_session(
                 lookup.reminder(prompt);
             }
         }
+        if let Some(communication::AnswerGuidance::Argument(instruction)) = answer_guidance
+            && !background && workspace.is_none() && !check_citations && !needs_lookup
+            && let Some(Message::User(prompt)) = request.last_mut() {
+            prompt.push('\n');
+            prompt.push_str(instruction);
+        }
+        if single_line && let Some(Message::User(prompt)) = request.last_mut() {
+            // Only the transient provider copy is annotated.
+            if rewrite_retry_for.as_ref() == Some(&current_input) {
+                prompt.push_str(if russian_reply { "\nПерепиши только содержание цитаты одним предложением без добавления фактов." }
+                    else { "\nRestate just the supplied quotation in a single sentence without adding facts." });
+            }
+            prompt.push_str(if russian_reply {
+                "\nФормат ответа — одна строка, только итоговая формулировка. Строго сохрани исходный смысл. Не добавляй даты, числа и новые требования. Без заголовка, нумерации, исходника и пояснений."
+            } else {
+                "\nReturn just the rewritten sentence on one line. Keep the original meaning. Do not add dates, numbers, obligations, headings, numbering, the original text or commentary."
+            });
+        }
         let request = request.as_slice();
         if let Some(output) = output_choice
             && output_reported_for.as_ref() != Some(&current_input)
@@ -2771,7 +2806,10 @@ pub async fn run_session(
             }
             None
         });
-        let generated = !replay && batch.is_none();
+        let typed_receipt = if summarize_batch && !replay && batch.is_none() {
+            workspace.and_then(|w| group.receipt(w, reviews, russian_reply))
+        } else { None };
+        let generated = !replay && batch.is_none() && typed_receipt.is_none();
         let round_window = (verify_code_completion && workspace.is_some() && !background)
             .then(|| std::time::Duration::from_secs(policy.first_secs.saturating_add(policy.idle_secs).max(600)));
         let visible = tokio::sync::Notify::new();
@@ -2781,6 +2819,8 @@ pub async fn run_session(
             Ok(reply)
         } else if let Some(calls) = batch {
             Ok(Reply { calls, ..Reply::default() })
+        } else if let Some(text) = &typed_receipt {
+            Ok(Reply { text: text.clone(), ..Reply::default() })
         } else if let Some(text) = docs.as_ref().and_then(|d| d.blocker(russian_reply)).or(clarify_file) {
             Ok(Reply { text, ..Reply::default() })
         } else {
@@ -3167,6 +3207,12 @@ pub async fn run_session(
         {
             draft_retry_for = Some(current_input.clone());
             continue;
+        }
+        if single_line && reply.calls.is_empty() && communication::rewrite_violates_format(latest_user_message(&messages).0, &reply.text) {
+            if rewrite_retry_for.as_ref() != Some(&current_input) && !provider.exhausted() {
+                rewrite_retry_for = Some(current_input.clone());
+                continue;
+            }
         }
         if brief_evaluation && reply.calls.is_empty() && !check_citations && !needs_lookup {
             if let Some(condition) = communication::short_condition(&reply.text) {
@@ -3607,6 +3653,9 @@ pub async fn run_session(
                 }
                 if outcome.passed_workspace_version.is_some() && workspace.is_some() && !current_independent_review {
                     reply.text=if russian_reply {"После проверки рабочая копия изменилась. Нужна повторная проверка."}else{"Workspace changed after review. Recheck before delivery."}.into();
+                } else if current_independent_review && let Some(receipt) = &typed_receipt {
+                    // A reviewer can block delivery, but cannot turn an isolated proposal into an applied edit.
+                    reply.text = receipt.clone();
                 } else if !web_answer_checked || (workspace.is_some() && !current_independent_review) {
                     reply.text = outcome.text;
                 }

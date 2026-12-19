@@ -354,7 +354,7 @@ impl Journal {
             let changed = head(workspace) != snapshot.head;
             snapshot.findings.resume(changed);
             if changed {
-                snapshot.group = Default::default();
+                // Keep editor identities across revisions. Reconcile evidence against the current tree on resume.
                 snapshot.outcomes.clear();
                 snapshot.probe = Default::default();
                 snapshot.last_command = None;
@@ -627,7 +627,7 @@ impl Journal {
         let revision = head(&self.snapshot.workspace);
         if revision != self.snapshot.head {
             self.snapshot.findings = Default::default();
-            self.snapshot.group = Default::default();
+            // The group retains its own version and must survive an interrupted edit.
             self.snapshot.outcomes.clear();
             self.snapshot.probe = Default::default();
             self.snapshot.last_command = None;

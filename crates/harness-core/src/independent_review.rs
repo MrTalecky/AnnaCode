@@ -1,7 +1,7 @@
 use std::{collections::HashSet, hash::{DefaultHasher, Hash, Hasher}};
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -448,11 +448,21 @@ pub(crate) async fn review(
                 json!({"path":path, "status":status, "content":&text[..end], "truncated":end < text.len()}),
             );
         }
-        let mut named_files = named_files.into_iter();
-        let named_file = named_files.next();
+
         let scope=crate::group_recovery::review_scope(task,&input.outcomes);
-        let text = json!({
-            "original_task": scope,
+        let isolated = input.outcomes["assignments"].as_array().is_some_and(|rows|
+            rows.iter().any(|row| row["isolated_patch_excerpt"].is_string()));
+        let review_task = if isolated && scope.trim_start().starts_with("/parallel") {
+            scope.lines().map(|line| match line.trim().trim_start_matches("- ").strip_prefix("editor:") {
+                Some(task) => format!("Prepare a proposed diff ONLY for user review. Keep the primary file unchanged. Requested edit in the isolated copy: {task}"),
+                None => line.to_string(),
+            }).collect::<Vec<_>>().join("\n")
+        } else { scope.clone() };
+        let mut packet = json!({
+            "original_task": review_task,
+            "runtime_version_receipts": input.outcomes["assignments"].as_array().into_iter()
+                .flatten().filter(|row| row["status"] == "reported" && row["target"].is_object())
+                .map(|row| &row["target"]).collect::<Vec<_>>(),
             "acceptance_criteria_source": if scope != task {
                 "Active /parallel lines only. The user withdrew stopped assignments. Do not inspect them or require evidence for their completion. Correct unsupported statements about them in revised_answer."
             } else { "original_task and user clarification" },
@@ -467,13 +477,22 @@ pub(crate) async fn review(
 
             "candidate_result": input.result,
             "rendered_visual": input.visual,
-            "named_source": named_file,
-            "additional_named_sources": named_files.as_slice(),
+
             "git_diff": patch.map(|patch| {
                 let end = patch.floor_char_boundary(patch.len().min(MAX_DIFF));
                 json!({"base": diff.as_ref().and_then(|value| value.base.as_deref()), "patch": &patch[..end], "truncated": end < patch.len()})
             }),
-        }).to_string();
+        });
+        if input.outcomes["assignments"].is_array() {
+            // Keep every successful read in one ordered list. Small verifiers can
+            // miss the first target if it is separate from the remaining files.
+            packet["primary_files"] = Value::Array(named_files);
+        } else {
+            let mut files = named_files.into_iter();
+            packet["named_source"] = files.next().unwrap_or(Value::Null);
+            packet["additional_named_sources"] = Value::Array(files.collect());
+        }
+        let text = packet.to_string();
         let user = if attachments.is_empty() {
             Message::User(text)
         } else {
@@ -483,6 +502,9 @@ pub(crate) async fn review(
             }
         };
         let mut system = PROMPT.to_owned();
+        if input.outcomes["assignments"].is_array() {
+            system.push_str("\nCompare primary_files with runtime_version_receipts target by target. A target with equal observed and expected values has primary version evidence. An editor patch in isolated_patch_excerpt is pending user review, so unchanged main files are correct. Return a revised answer if wording is misleading. ");
+        }
         if input.outcomes["scenarios"].as_array().is_some_and(|s|s.len()>=2) {
             system.push_str("\nIndependently check every conditional scenario in requested_outcomes.scenarios against original_task and current primary evidence. Refusal of the mutation is not evidence for a successful mutation under a fault. Require separate proof of requested follow-up transitions and restart state. If any requested outcome lacks evidence return blocked task_status with the missing criterion and next_step even if the answer correctly reports partial work. A progress note or green CI cannot replace a requested run. For task_status passed, include scenario_evidence, an ordered array of separate, nonempty evidence strings, one per scenario. Each must identify the corresponding observation.");
         }
@@ -512,7 +534,15 @@ pub(crate) async fn review(
     let report = if let Some(rows) = input.outcomes["assignments"].as_array() {
         let failed = rows
             .iter()
-            .filter(|row| !matches!(row["status"].as_str(), Some("reported" | "stopped")))
+            .filter(|row| match row["status"].as_str() {
+                Some("stopped") => false,
+                Some("reported") => row["target"].is_object() && !input.workspace.is_some_and(|workspace| {
+                    let marker = &row["target"];
+                    marker["path"].as_str().and_then(|path| workspace.version_marker(path))
+                        .is_some_and(|value| marker["expected"] == value && marker["observed"] == value)
+                }),
+                _ => true,
+            })
             .count() as u64
             + input.outcomes["omitted_assignments"]
                 .as_u64()

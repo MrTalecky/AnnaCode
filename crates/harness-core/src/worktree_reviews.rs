@@ -125,6 +125,33 @@ impl ReviewStore {
         Ok(file)
     }
 
+    // A draft is invisible to the review UI until an explicit resume. Never
+    // replace an existing review (it may already be partially applied).
+    fn drafts(&self) -> Self {
+        Self::new(self.directory.join("pending"))
+    }
+
+    pub(super) fn restore_draft(&self, project: &Path, id: &str) -> Result<Option<WorktreeReview>, String> {
+        let drafts = self.drafts();
+        if !self.path(id)?.try_exists().map_err(|e| e.to_string())? {
+            if !drafts.path(id)?.try_exists().map_err(|e| e.to_string())? {
+                return Ok(None);
+            }
+            let record = drafts.load(project, id)?;
+            self.stage(&record)?.persist_noclobber(self.path(id)?).map_err(|e| e.to_string())?;
+        }
+        let review = self.read(project, id)?;
+        self.clear_draft(id)?;
+        Ok(Some(review))
+    }
+
+    pub(super) fn clear_draft(&self, id: &str) -> Result<(), String> {
+        match fs::remove_file(self.drafts().path(id)?) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+
     pub fn clear(&self) -> Result<(), String> {
         match fs::remove_dir_all(&self.directory) {
             Ok(()) => Ok(()),
@@ -234,6 +261,17 @@ impl IsolatedWorktree {
     }
 
     pub fn publish(&self, store: &ReviewStore, id: &str) -> Result<bool, String> {
+        self.capture(store, id, false)
+    }
+
+    pub(super) fn checkpoint(&self, store: &ReviewStore, id: &str) -> Result<(), String> {
+        if !self.capture(&store.drafts(), id, true)? {
+            store.clear_draft(id)?;
+        }
+        Ok(())
+    }
+
+    fn capture(&self, store: &ReviewStore, id: &str, draft: bool) -> Result<bool, String> {
         let path = self.path();
         let mut files = git(&path);
         files.args([
@@ -290,10 +328,12 @@ impl IsolatedWorktree {
         };
         let destination = store.path(id)?;
         fs::create_dir_all(&store.directory).map_err(|error| error.to_string())?;
-        store
-            .stage(&record)?
-            .persist_noclobber(destination)
-            .map_err(|error| error.to_string())?;
+        let staged = store.stage(&record)?;
+        if draft {
+            staged.persist(destination)
+        } else {
+            staged.persist_noclobber(destination)
+        }.map_err(|error| error.to_string())?;
         Ok(true)
     }
 }

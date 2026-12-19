@@ -129,3 +129,11 @@ func TestService(t *testing.T) {
         }
     }
 }
+
+#[test]
+fn exit_zero_with_an_unrelated_pass_does_not_cover_a_required_skip() {
+    let required = requested("go test -v -run TestService");
+    let log = "exit status: 0\n--- PASS: TestOther (0.01s)\n--- SKIP: TestService (0.00s)\nok  tests 0.1s";
+    assert!(!passed(log, &required));
+    assert!(passed(&log.replace("SKIP:", "PASS:"), &required));
+}

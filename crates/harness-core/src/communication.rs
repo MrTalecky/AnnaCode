@@ -14,12 +14,13 @@ pub(crate) enum AnswerGuidance {
     Summary(&'static str),
     BriefEvaluation(&'static str),
     Description(&'static str),
+    Argument(&'static str),
 }
 
 impl AnswerGuidance {
     pub(crate) fn instruction(self) -> &'static str {
         match self {
-            Self::Summary(text) | Self::BriefEvaluation(text) | Self::Description(text) => text,
+            Self::Argument(text) | Self::Summary(text) | Self::BriefEvaluation(text) | Self::Description(text) => text,
         }
     }
 }
@@ -31,9 +32,70 @@ pub(crate) fn short_condition(text: &str) -> Option<&str> {
     (has_condition && line.split_whitespace().count() >= 7).then_some(line)
 }
 
+// Keep the narrow restyling contract out of operational or research requests.
+pub(crate) fn single_line_rewrite(prompt: &str) -> bool {
+    let lower = prompt.trim().to_lowercase();
+    let starts = ["преобразуй ", "перепиши ", "переформулируй ", "rewrite ", "rephrase "];
+    starts.iter().any(|prefix| lower.starts_with(prefix))
+        && ["одну строку", "одной строкой", "one line", "single line"].iter().any(|cue| lower.contains(cue))
+        && (lower.contains('«') && lower.contains('»') || lower.matches('"').count() >= 2 || lower.contains('“') && lower.contains('”'))
+        && !["проверь", "найди", "отправь", "сохрани", "запиши", "переведи", "search", "verify", "send ", "save ", "translate", "http", "\n"].iter().any(|cue| lower.contains(cue))
+}
+
+pub(crate) fn rewrite_violates_format(prompt: &str, answer: &str) -> bool {
+    answer.trim().lines().count() != 1 || answer.contains('→')
+        || answer.split(|c: char| !c.is_ascii_digit()).any(|n| !n.is_empty() && !prompt.contains(n))
+}
+
+#[test]
+fn short_rewrite_preserves_input_constraints() {
+    let task = "Перепиши «Сдаём к 16 часам» в одну строку официально.";
+    assert!(single_line_rewrite(task));
+    assert!(!single_line_rewrite("Перепиши «фразу» в одну строку и отправь в чат."));
+    assert!(!single_line_rewrite("Rewrite the file in one line."));
+    assert!(!rewrite_violates_format(task, "Срок сдачи — до 16 часов."));
+    assert!(rewrite_violates_format(task, "Срок сдачи — до 18 часов."));
+    assert!(rewrite_violates_format(task, "Исходник\nРезультат"));
+}
+
 pub(crate) fn answer_guidance(prompt: &str, russian: bool) -> Option<AnswerGuidance> {
     let prompt = prompt.to_lowercase();
     let cues = |phrases: &[&str]| phrases.iter().any(|phrase| prompt.contains(phrase));
+    if cues(&["учебный пример", "fictional example", "вымышленн", "hypothetical example"])
+        && cues(&["голосован", "голосуют", "polling", "vote", "voting"])
+    {
+        return Some(AnswerGuidance::Description(if russian {
+            "В этом вымышленном примере опирайся на условие. Назови официальный источник прямо в ответе, если он дан. Если есть только слух, скажи, что место или время не подтверждено и где это проверить."
+        } else {
+            "Use the fictional scenario alone. Attribute information to the supplied election authority. If only a rumor is supplied, say what remains unconfirmed and where to verify it."
+        }));
+    }
+    let quoted = prompt.contains('«') && prompt.contains('»') || prompt.matches('"').count() >= 2 || prompt.contains('“') && prompt.contains('”');
+    if quoted && cues(&["дословно", "процитируй", "verbatim", "quote exactly"]) && !cues(&["проверь", "verify", "найди", "look up"]) {
+        return Some(AnswerGuidance::Description(if russian {
+            "Текст для цитирования уже дан в сообщении. Приведи его в кавычках без изменений, без поиска и запроса ссылки. Укажи источник, если это попросили и он назван."
+        } else {
+            "Quote the supplied wording exactly without searching or asking for a link. Attribute it if requested, using the source named in the message."
+        }));
+    }
+    if (quoted && cues(&["преобразуй", "переформулируй", "перепиши", "rewrite", "rephrase"]) && !cues(&["переведи", "translate"]))
+        || cues(&["сообщение команде", "уведомление команде", "message to the team"])
+    {
+        return Some(AnswerGuidance::Description(if russian {
+            "Выдай только готовый текст в запрошенном стиле и формате. Сохрани факты. Не повторяй исходник, не добавляй номера пунктов, обещания и действия, о которых не сказано. Для смены стиля на том же языке инструмент перевода не нужен."
+        } else {
+            "Return only the requested draft in the requested register. Preserve facts. Omit before/after framing, invented numbering, promises or actions. A same-language rewrite needs no translation tool."
+        }));
+    }
+    if cues(&["сильный аргумент", "strong argument", "steelman", "аргумент сторонников"])
+        && !cues(&["диаграм", "схем", "diagram", "chart", "исследован", "источник", "данные", "цитат", "evidence", "sources", "research"])
+    {
+        return Some(AnswerGuidance::Argument(if russian {
+            "Изложи сильный аргумент запрошенной стороны прямо в тексте, с объяснением причины. Объясни причинную связь как позицию сторонников. Обходись без схем, ссылок на исследования, статистики и имён."
+        } else {
+            "Give the requested side's strongest argument in prose with its rationale. Explain the causal reasoning as their position. Omit diagrams, research claims, statistics and names."
+        }));
+    }
     let one_word = cues(&[
         "ответь одним словом",
         "ответ одним словом",

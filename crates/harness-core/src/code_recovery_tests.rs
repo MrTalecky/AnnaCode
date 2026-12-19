@@ -2767,10 +2767,10 @@ async fn group_resume_selective() {
                 Some(Message::User(s)) if s.starts_with("Read b.txt") => "b.txt Kite-951",
                 Some(Message::User(s)) if s.contains("requested_outcomes") => {
                     let data: Value = serde_json::from_str(s).unwrap();
-                    assert_eq!(data["named_source"]["content"], "Moss-472");
+                    assert_eq!(data["primary_files"][0]["content"], "Moss-472");
                     if s.contains("retried once") {
                         assert_eq!(data["completed_read_operations"]["reads"][1]["actor"],"verifier");
-                        assert_eq!(data["additional_named_sources"][0]["content"], "Kite-951");
+                        assert_eq!(data["primary_files"][1]["content"], "Kite-951");
                     }
                     assert!(
                         s.contains("assignments")
@@ -3118,4 +3118,104 @@ async fn weak_argv_repair_is_specific_and_never_executes_the_bad_batch() {
         let literal = action("run_check",json!({"executable":"grep","args":args}));
         assert!(workspace::input_issue(&literal.calls[0]).is_none());
     }
+}
+
+#[test]
+fn group_restart_rechecks_independent_markers_and_never_redispatches_stopped_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(w.path().join("alpha.txt"), "R21-4043\n").unwrap();
+    std::fs::write(w.path().join("beta.json"), r#"{"version":"R21-4042"}"#).unwrap();
+    let request = "/parallel\nVerify version R21-4043 in alpha.txt\nПроверь версию R21-4043 в beta.json\nRead notes";
+    let calls = subagent::parallel_calls(request, true).unwrap().unwrap();
+    let mut group = group_recovery::Group::default();
+    group.start(Some("old".into()));
+    for (i, (call, task)) in calls.iter().zip(request.lines().skip(1)).enumerate() {
+        group.reserve(call, task);
+        let status = if i == 2 {
+            ToolStatus::Canceled
+        } else if group.verify_target(call, task, &w).is_ok() {
+            ToolStatus::Succeeded
+        } else {
+            ToolStatus::Failed
+        };
+        group.record(call, task, status, None, "exit status: 0\n", None);
+    }
+    let packet = group.packet(json!({}));
+    assert_eq!(packet["assignments"][0]["target"]["observed"], "R21-4043");
+    assert_eq!(packet["assignments"][1]["target"]["observed"], "R21-4042");
+    assert_eq!(packet["assignments"][1]["status"], "failed");
+    let mut saved: group_recovery::Group = serde_json::from_slice(&serde_json::to_vec(&group.snapshot()).unwrap()).unwrap();
+    std::fs::write(w.path().join("beta.json"), r#"{"version":"R21-4043"}"#).unwrap();
+    saved.reconcile(&w, Some("new".into()), None, &ReviewTrace::default()).unwrap();
+    let retry = saved.pending_reads(request, "next");
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].arguments, calls[1].arguments);
+    assert_ne!(retry[0].id, calls[1].id);
+    assert!(saved.pending_reads(&request.replace("beta.json", "other.json"), "new").is_empty());
+    assert!(saved.pending_reads("Continue", "new").is_empty());
+    std::fs::remove_file(w.path().join("alpha.txt")).unwrap();
+    saved.reconcile(&w, Some("new".into()), None, &ReviewTrace::default()).unwrap();
+    assert_eq!(saved.pending_reads(request, "again").len(), 2);
+    let spec = code_contract::Spec::from_request(request);
+    assert_eq!(code_contract::Contract::new(spec).audit_packet()["scenarios"], json!([]));
+}
+
+#[test]
+fn group_crash_keeps_latest_draft_once_and_preserves_applied_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("project");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("note.txt"), "Before\n").unwrap();
+    for args in [vec!["init", "-q"], vec!["add", "note.txt"],
+        vec!["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+             "-c", "core.hooksPath=", "commit", "-qm", "base"]] {
+        assert!(std::process::Command::new("git").current_dir(&path).args(args).status().unwrap().success());
+    }
+    let w = Workspace::open(&path).unwrap();
+    let store = ReviewStore::new(dir.path().join("reviews"));
+    let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-3";
+    let mut group = group_recovery::Group::default();
+    let call = subagent::parallel_calls("/parallel\nRead notes\neditor: Update notes", true).unwrap().unwrap().pop().unwrap();
+    group.start(Some("old".into()));
+    group.reserve(&call, "Update notes");
+    group.bind_review(&call, "Update notes", id);
+    let tree = worktree_reviews::IsolatedWorktree::open(w.path().to_owned(), worktree_reviews::git_base(w.path()).unwrap()).unwrap();
+    for value in ["Intermediate\n", "After\n"] {
+        std::fs::write(tree.path().join("note.txt"), value).unwrap();
+        tree.checkpoint(&store, id).unwrap();
+    }
+    assert!(store.read(w.path(), id).is_err());
+    assert!(store.restore_draft(dir.path(), id).is_err());
+    group.reconcile(&w, Some("new".into()), Some(&store), &ReviewTrace::default()).unwrap();
+    assert_eq!(group.packet(json!({}))["assignments"][0]["status"], "failed");
+    assert!(group.prior("delegate_code", "Update notes").is_some());
+    let review = store.read(w.path(), id).unwrap();
+    assert!(review.patch.contains("+After") && !review.patch.contains("Intermediate"));
+    assert_eq!(std::fs::read_to_string(path.join("note.txt")).unwrap(), "Before\n");
+    store.apply(w.path(), id, &review.files).unwrap();
+    tree.checkpoint(&store, id).unwrap();
+    let restored = store.restore_draft(w.path(), id).unwrap().unwrap();
+    assert_eq!(restored.applied_files, review.files.into_iter().collect());
+    assert_eq!(std::fs::read_to_string(path.join("note.txt")).unwrap(), "After\n");
+}
+
+#[test]
+fn parallel_receipt_uses_current_evidence_instead_of_model_markup() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let prompt = "/parallel\nCheck version R1 in first.txt\nCheck version R2 in second.txt";
+    let mut group = group_recovery::Group::default();
+    let calls = subagent::parallel_calls(prompt, false).unwrap().unwrap();
+    for (call, task) in calls.iter().zip(prompt.lines().skip(1)) {
+        let words = task.split_whitespace().collect::<Vec<_>>();
+        std::fs::write(w.path().join(words[4]), words[2]).unwrap();
+        group.reserve(call, task);
+        group.verify_target(call, task, &w).unwrap();
+        group.record(call, task, ToolStatus::Succeeded, None, "<tool_call>untrusted</tool_call>", None);
+    }
+    let text = group.receipt(&w, None, false).unwrap();
+    assert_eq!(text, "- `first.txt` · verified `R1`\n- `second.txt` · verified `R2`");
+    std::fs::write(w.path().join("second.txt"), "R1").unwrap();
+    assert!(group.receipt(&w, None, false).is_none());
 }

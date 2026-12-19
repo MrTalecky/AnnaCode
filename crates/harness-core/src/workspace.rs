@@ -474,6 +474,18 @@ impl Workspace {
         SourceVersion::from_metadata(&self.file(path).ok()?.metadata().ok()?).map(|v|v.0)
     }
 
+    pub(super) fn version_marker(&self, relative: &str) -> Option<String> {
+        let text = read_text(&self.file(relative).ok()?).ok()?;
+        let marker = text.trim();
+        let value = if marker.starts_with('{') {
+            let json: serde_json::Value = serde_json::from_str(marker).ok()?;
+            json.get("version")?.as_str()?.to_owned()
+        } else {
+            marker.to_owned()
+        };
+        (value.len() <= 128 && !value.is_empty() && value.chars().all(|c| c.is_alphanumeric() || "-_.+".contains(c))).then_some(value)
+    }
+
     fn file(&self, relative: &str) -> Result<PathBuf, String> {
         let file = self.resolve_entry(relative)?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
@@ -1617,6 +1629,18 @@ mod tests {
         let mut reader = tokio::io::empty();
         let future = capture(&mut reader, |_| {});
         assert!(std::mem::size_of_val(&future) < 2048);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn diagnostic_read_of_a_historical_failure_is_successful() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        std::fs::write(dir.path().join("old.log"), "previous build failed\n").unwrap();
+        let result = workspace.command("/usr/bin/grep", &["failed", "old.log"], &CancellationToken::new()).await.unwrap();
+        assert!(result.success);
+        assert!(result.text.contains("previous build failed"));
+        assert_eq!(result.status, "exit status: 0");
     }
 
     #[cfg(unix)]

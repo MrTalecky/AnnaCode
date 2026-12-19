@@ -191,6 +191,22 @@ Use **Usage** to filter recorded requests by model and session type, compare dai
 
 Use **Assistant** to set instructions, a writing profile for drafts in your voice, and workspace memory notes. Import adds Markdown or plain text to the editable notes. Enable **Use workspace memory** to include the notes when sending a regular chat or code request to your chosen model. Send a separate message such as “Remember: keep my work emails brief” to save a preference for work emails, personal emails, or work messages. The preference is used for matching drafts. A request to change one draft applies to that draft. You can edit all three scopes in **Settings → Assistant**. Incognito starts without shared instructions, writing preferences, or memory. Use the chat menu to assign a project directly or to create, move to, or leave a sidebar group.
 
+## Recover parallel tasks
+
+In **Code → Recent sessions**, running sessions appear first across projects. Open the original conversation and send `/resume` after restarting AnnaCode. Finished reports are kept. AnnaCode can retry unfinished Explorer tasks from the original `/parallel` list. A stopped task stays stopped.
+
+Editors work in a separate Git checkout. After an interruption, expand the recovered patch in the activity trace. Check the diff and apply only the files you want. A saved patch can be incomplete. Resuming the group does not run the editor again or apply its work.
+
+For a separate version check per target, put a version string in each project file, or use a JSON object with a string field named `version`. For example, send this in a project containing both markers.
+
+```text
+/parallel
+Verify version R21-4043 in alpha.txt
+Verify version R21-4043 in beta.json
+```
+
+If only the second marker is stale, correct it and send `/resume`. AnnaCode rechecks the markers and dispatches only the missing assignment. This verifies local files. A live deployment requires independent evidence from the environment. Keep each list within 24 assignments and 6,000 characters.
+
 ## Resume Code work
 
 Switch models on the same server to continue a saved Code task. Before sending the task to a different server, AnnaCode asks for one-time permission even in Bypass mode. Check the first response for the model identifier reported by the server, when available.

@@ -2008,6 +2008,18 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             ? { ...step, outcome: 'complete', verification: { ...step.verification, verdict: event.verdict, workspaceVersion: event.workspace_version },
               result: traceText(event.summary), finishedAt: elapsed() } : step));
           break;
+        case 'subagent_review_recovered': {
+          const ru = /[а-яё]/iu.test(prompt + event.task);
+          const key = 'recovered-' + event.review_id;
+          record({ id: id(), kind: 'subagent', agentId: key, callId: key,
+            title: ru ? 'Восстановленная правка' : 'Recovered patch',
+            task: traceText(event.task), editing: true, at: elapsed(), finishedAt: elapsed(),
+            outcome: event.interrupted ? 'failed' : 'complete', steps: [], reviewId: event.review_id,
+            result: event.interrupted
+              ? (ru ? 'Проверьте незавершённую правку перед применением.' : 'Review the interrupted edit before applying it.')
+              : (ru ? 'Правка сохранена для проверки.' : 'Patch saved for review.') });
+          break;
+        }
         case 'subagent_started': {
           const parentId = tools.get(event.parent_call_id);
           const activity: SubagentActivity = {

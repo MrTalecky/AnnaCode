@@ -202,6 +202,7 @@ export type AgentEvent =
   | { type: 'preview_scenario_activity'; id: string; attempt: number; event: ScenarioActivity }
   | { type: 'approval_requested'; id: number; permission: Omit<Permission, 'id'> }
   | { type: 'approval_resolved'; id: number; allowed: boolean }
+  | { type: 'subagent_review_recovered'; review_id: string; task: string; interrupted: boolean }
   | { type: 'subagent_started'; id: string; parent_call_id: string; title: string; task: string; editing?: boolean }
   | { type: 'subagent_review_ready'; id: string; review_id: string }
   | { type: 'independent_review_started'; id: string; task: string; candidate: string; evidence: string[]; history_messages: number }

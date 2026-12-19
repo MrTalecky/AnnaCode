@@ -3632,6 +3632,13 @@ try {
         '/budget 600s\nПродолжи актуальное поручение с первого незавершённого шага.',
       ]);
 
+      // A second WebView shares the persisted workbench. Wait for the debounced
+      // save of the completed turn before opening it with an empty composer.
+      await page.waitForFunction(() => {
+        const saved = JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+        const current = saved.chats.find(chat => chat.id === saved.active);
+        return !current?.prompt && current?.entries.some(entry => entry.text === 'Проверка отчёта завершена.');
+      });
       const motionPage = await context.newPage();
       await motionPage.emulateMedia({reducedMotion:'no-preference'});
       await motionPage.goto(origin);

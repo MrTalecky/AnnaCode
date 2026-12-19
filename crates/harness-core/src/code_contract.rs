@@ -33,6 +33,12 @@ impl Spec {
                 continue;
             }
             let lower = line.to_lowercase();
+            // A typed marker has its own exact receipt in the group. Splitting
+            // it at a dot in a filename invents a second, truncated criterion.
+            if prompt.trim_start().lines().next().map(str::trim) == Some("/parallel")
+                && crate::group_recovery::VersionTarget::parse(line.trim_start_matches("- ")).is_some() {
+                continue;
+            }
             // Conditional acceptance clauses often occur together in prose.
             // Keep them independently of the model's mutable checklist.
             for clause in line.split_terminator(['.', ';', '!', '?']).map(str::trim) {
