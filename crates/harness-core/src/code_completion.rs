@@ -22,6 +22,7 @@ pub(crate) struct Gate {
     original_head: Option<String>,
     reference: Option<String>,
     dashboard_required: bool,
+    pub positive_ack: bool,
     pub probe: crate::probe_evidence::Evidence,
     revision_missing: bool,
     require_race: bool,
@@ -69,13 +70,18 @@ impl Gate {
         self.require_tests = !excluded && (self.require_race || ["regression test", "регресс-тест",
             "регрессионный тест", "регрессионные тест", "прогони затронутые тест", "run tests", "run the tests", "запусти тест", "прогони тест",
             "go test", "cargo test", "npm test", "pytest"].iter().any(|term| prompt.contains(term)));
-        self.require_probe = !excluded && (["повтори ту же пробу","повтори пробу","повтори прогон","rerun the probe","repeat the probe","reproduce the failure","сквозной прогон","end-to-end probe"].iter().any(|w|prompt.contains(w))
+        let named_probe = prompt.contains("efbig") && (prompt.contains("проб") || prompt.contains("probe"))
+            && ["повтори", "прогони", "проверь", "запусти", "run ", "repeat ", "verify "].iter().any(|k|prompt.contains(k));
+        self.require_probe = !excluded && (named_probe || ["повтори ту же пробу","повтори пробу","повтори прогон","rerun the probe","repeat the probe","reproduce the failure","сквозной прогон","end-to-end probe"].iter().any(|w|prompt.contains(w))
             || (prompt.contains("тот же") && prompt.contains("прогон")));
         self.explicit_run = !excluded && (self.require_probe || ["run tests","run the tests","run go test","run cargo test","run pytest","run npm test","run python","прогони","запусти тест","запусти go test","запусти pytest","выполни тест"].iter().any(|w|prompt.contains(w)));
         self.require_tests |= self.require_probe || self.explicit_run && (prompt.contains("test") || prompt.contains("тест"));
         self.require_container = self.require_tests && ["in docker","inside docker","inside the container","in the container","в контейнере","в docker","в докере"].iter().any(|w| prompt.contains(w));
         self.require_revision = !excluded && ["нужна новая ревизия","пришли новый sha","дай новый sha","create a new commit","return a new sha","provide a new sha"].iter().any(|w|prompt.contains(w));
         self.reference = self.require_revision.then(|| crate::probe_evidence::reference(&prompt)).flatten();
+        self.positive_ack = self.require_probe && prompt.contains("efbig") && prompt.contains("ack")
+            && ["отправляет", "отправлял", "успешный ack", "следующий переход", "next transition", "same session", "ack during", "sends ack"].iter().any(|w| prompt.contains(w))
+            && !["отсутствие ack", "без ack", "не получал успешный ack", "no ack", "must not ack"].iter().any(|w| prompt.contains(w));
         self.dashboard_required = self.require_probe && prompt.contains("efbig") && (prompt.contains("ack") || prompt.contains("aof"));
         self.go_tests.clear();
         if !excluded && (prompt.contains("go test") || prompt.contains("golang") || prompt.contains("_test.go") || prompt.contains("go-тест")) {
@@ -322,6 +328,9 @@ impl Gate {
         }
         if self.revision_missing && self.reference.is_some() {
             return if russian {"Не удалось подтвердить, что текущая ревизия следует за указанным проблемным коммитом."} else {"The current revision was not verified as a descendant of the failing commit."};
+        }
+        if self.positive_ack && self.probe.receipt.is_none() {
+            return if russian {"Не подтверждены ACK при успешной мутации во время ошибки AOF, следующий переход той же сессии и состояние после рестарта. Отказ самой мутации и зелёный CI не доказывают этот сценарий."} else {"Missing evidence for ACK on successful mutation during AOF failure, next transition in the same session and state after restart. A rejected mutation or green CI cannot establish this."};
         }
         if self.require_probe && !self.revision_missing {
             return if russian {"Не подтверждён результат запрошенного прогона на текущей версии. Проверьте отчёт стенда и версию бинарника."} else {"The requested probe is unverified on this checkout. Check the report and binary version."};

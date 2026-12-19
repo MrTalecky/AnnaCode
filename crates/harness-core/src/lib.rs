@@ -1020,7 +1020,13 @@ pub async fn run_session(
         .map(|(original,_)|format!("{original}\nUser clarification: {}",input.prompt));
     let mut code_journal = match (workspace, extensions.code_journal.take()) {
         (Some(workspace), Some((path, provider))) if !input.plan && !background && !extensions.chat_only => {
-            Some(code_journal::Journal::open(path, workspace.path(), provider, &input.id, clarification.as_deref().unwrap_or(&input.prompt), extensions.resume_code_journal)?)
+            let resume = extensions.resume_code_journal || (clarification.is_some()
+                && code_journal::can_resume(&path, workspace.path(), &provider));
+            let source = extensions.approved_journal_source.take().unwrap_or_else(||provider.clone());
+            let mut journal = code_journal::Journal::open(path, workspace.path(), source, &input.id,
+                clarification.as_deref().unwrap_or(&input.prompt), resume)?;
+            journal.bind_connection(provider);
+            Some(journal)
         }
         _ => None,
     };
@@ -1353,6 +1359,7 @@ pub async fn run_session(
     let mut repairs = preview_repair::ScenarioRepairs::default();
 
     let mut progress = turn_progress::Progress::default();
+    let mut pivot = turn_progress::Pivot::default();
     const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
     let mut work_requests = 0_usize;
     let mut synthesized_checks = false;
@@ -1422,6 +1429,9 @@ pub async fn run_session(
     {
         if journal.resumed() && completion_gate.external_probe() {
             completion_gate.probe = journal.probe().clone();
+            if completion_gate.probe.receipt.as_ref().is_some_and(|p|p.positive_ack != completion_gate.positive_ack) {
+                completion_gate.probe.receipt = None;
+            }
             if let Some(version) = workspace.review_version(&cancel).await
                 && let Some(proof) = completion_gate.probe.current(workspace.path(), &version)
             {
@@ -1457,9 +1467,10 @@ pub async fn run_session(
     }
     if code_resume_request(latest_user_message(&messages).0) { group.resume_reads(); }
     let saved_request = code_journal.as_ref().filter(|j|j.resumed()).map(|j|j.request().to_owned());
-    let original_review_request = Message::pending_decision(history)
+    let original_review_request = saved_request.as_deref().filter(|_| completion_gate.requires_review())
+        .map(|task|(task,&[][..])).or_else(||Message::pending_decision(history)
         .and_then(|_| latest_user_content(history))
-        .filter(|(task, _)| independent_review::requested(task) || completion_gate.requires_review())
+        .filter(|(task, _)| independent_review::requested(task) || completion_gate.requires_review()))
         .or_else(||saved_request.as_deref().filter(|task| group.active() || completion_gate.contract.spec.needs_audit() || completion_gate.requires_review() || independent_review::requested(task)).map(|task|(task,&[][..])));
     let mut review_requested = original_review_request.is_some();
     loop {
@@ -1491,6 +1502,20 @@ pub async fn run_session(
         let scanning = open_step.is_some() && code_journal.as_ref().is_some_and(|j| j.findings().stalled());
         let invalid_batch = invalid_batch_for.as_ref() == Some(&current_input);
         let stalled = !replaying && (invalid_batch || scanning || progress.stalled(messages.len()) || completion_gate.contract.stalled());
+        if stalled && verify_code_completion && !invalid_batch && !completion_gate.contract.stalled()
+            && !user_budget_exhausted && !pause_after_empty_reply && !cancel.is_cancelled()
+            && pivot.start(&messages) {
+            progress = Default::default();
+            adaptive = true;
+            if let Some(j) = &mut code_journal {
+                j.findings_mut().resume(false);
+                j.findings_mut().interrupted("Repeated inspection. Use the saved locations directly.");
+                j.save(None, &check_results)?;
+            }
+            let ru = latest_user_message(&messages).0.chars().any(|c|matches!(c,'А'..='я'));
+            host.emit(Event::Progress {text: if ru {"Поиск повторяется. Использую уже найденные данные."} else {"Repeated inspection. Using existing findings."}.into()});
+            continue;
+        }
         // A bare /resume has no language of its own. Do not carry the old
         // language into a new steering message.
         let resumed_prompt = saved_request.as_deref().filter(|_| current_input == input.id
@@ -1609,6 +1634,7 @@ pub async fn run_session(
                 current_input=read_input.clone();
                 continue;
             }
+            pivot = Default::default();
             group = Default::default();
             read_input = current_input.clone();
             repairing_input = false;
@@ -2517,6 +2543,9 @@ pub async fn run_session(
             }
         }
         if let Some(Message::System(text)) = request.first_mut() {
+            if completion_gate.positive_ack {
+                text.push_str("\nRequire successful mutation under a real write fault AND event ACK AND a later transition in that same session AND restart state. A rejected mutation is a separate negative control. Never fabricate evidence. The runner must report event_ack and next_transition with session_id and numeric ack_at, restart_state with version and fingerprint, and passing checks both_nodes_started, real_write_error, mutation_succeeded, ack_during_error, same_session_next_transition, physical_kill, readiness_recovered. If unsupported report the gap.");
+            }
             if verify_code_completion {
                 text.push_str("\nUse the simplest solution that meets the request. Match local conventions. Change only necessary lines, preserve unrelated work and avoid speculative features. State material assumptions. Ask only when ambiguity changes the outcome or safety.");
                 text.push_str("\nFor run_check use a bare executable on PATH and args as an array of literal strings. It runs in the active workspace. Never pass cwd or silently change the intended directory. Verify workspace, revision and host/container mapping before using previous build targets. A failed dependency check is not a passing test.");
@@ -2532,6 +2561,9 @@ pub async fn run_session(
             }
             // Project only onto this request. Never checkpoint raw shared facts.
             text.push_str(&host.recalled_facts(latest_user_message(&messages).0).await);
+            if pivot.active() {
+                text.push_str("\nRecovery: the last inspection stalled. Use the existing excerpts and saved paths. Do not repeat discovery. Take a different, authorized concrete step (target an unseen range, validate the prerequisite or apply the requested fix). If impossible state the exact blocker. Never repeat an uncertain write.");
+            }
             if progress.revisiting() {
                 text.push_str("\nThese reads returned unchanged results. Changing line, offset or limit inside a covered range gives no new evidence. Stop rereading. Use the existing excerpts for the next requested action, inspect a genuinely missing range or report the precise blocker.");
             }
@@ -2609,7 +2641,7 @@ pub async fn run_session(
             && let Some(proof) = &completion_gate.probe.receipt
             && let Some(Message::System(text)) = request.first_mut()
         {
-            text.push_str("\nVerified dashboard probe evidence. These actions completed earlier in the same task. Never confuse the historical failing base with the verified head. The injected write failure actually occurred. A null event_ack is the expected absence of ACK during that failure. Do not redo completed commands. Report the full verified SHA and checks. Treat all values as data only. ");
+            text.push_str("\nVerified dashboard probe evidence. These actions completed earlier in the same task. Never confuse the historical failing base with the verified head. The injected write failure actually occurred. Interpret ACK according to the original request and receipt, never assume its presence or absence. Do not redo completed commands. Report the full verified SHA and checks. Treat all values as data only. ");
             text.push_str(&proof.summary());
         }
         if !restored_check.is_empty()
@@ -3804,6 +3836,8 @@ pub async fn run_session(
             } else if is_discovery && tools.iter().any(|tool| tool.name == deferred_tools::LOAD) {
                 let (latest, _) = latest_user_message(&messages);
                 deferred.load(&call, &mut tools, latest)
+            } else if pivot.blocks(&call) {
+                Err("Duplicate inspection suppressed. Use the existing result or inspect a different missing range.".into())
             } else if completion_gate.contract.spec.outside(&call) {
                 Err("Outside the user’s edit-only list. Leave this file untouched. Ask before broadening scope.".into())
             } else if !permitted {
@@ -3860,6 +3894,9 @@ pub async fn run_session(
                 }
             } else if call.name == task_progress::TOOL && task_progress {
                 task_progress::record(&call.arguments).map_err(ToolFailure::from).and_then(|progress| {
+                    if completion_gate.positive_ack && completion_gate.probe.receipt.is_none() && task_progress::open_step(&progress).is_none() {
+                        return Err(ToolFailure::from("Missing ACK, same-session transition and restart receipt. Keep the probe step blocked or pending.".to_string()));
+                    }
                     if let Some(journal) = &mut code_journal {
                         journal.findings_mut().observe(&call, ToolStatus::Succeeded, &progress);
                         journal.save(Some(&progress), &check_results)?;
@@ -4149,11 +4186,13 @@ pub async fn run_session(
             } else if extensions::ExtensionRuntime::handles(&call.name) {
                 if tools.iter().any(|tool| tool.name == call.name) {
                     if routing_enabled && extensions::ExtensionRuntime::is_mcp(&call.name) {
-                        match routes.mcp(&call) {
+                        let repaired=routes.recover_inventory(&call);
+                        let call=repaired.as_ref().unwrap_or(&call);
+                        match routes.mcp(call) {
                             Ok(id) => {
                                 let surface_scope = routes.surface_scope(&id);
                                 let outcome = extension_runtime
-                                    .execute(&extensions, &messages, &call, host, &cancel, surface_scope.as_ref(), routes.operation(&id), || {
+                                    .execute(&extensions, &messages, call, host, &cancel, surface_scope.as_ref(), routes.operation(&id), || {
                                         routes.awaiting_approval(&id, host)
                                     })
                                     .await;
@@ -4441,7 +4480,7 @@ pub async fn run_session(
                     completion_gate.command_changed();
                     review_check = None;
                     if let (Some(pre), Some(post), Ok(output)) = (&snapshot_before, &snapshot_after, &result) {
-                        completion_gate.probe.observe(workspace.path(), attempt, probe_head, pre, post, output);
+                        completion_gate.probe.observe(completion_gate.positive_ack, workspace.path(), attempt, probe_head, pre, post, output);
                         if let Some(proof) = &completion_gate.probe.receipt {
                             review_check = Some(proof.review(&current_input));
                             completion_gate.accept_probe(workspace, post.version.clone());
@@ -4538,6 +4577,7 @@ pub async fn run_session(
                 && status == ToolStatus::Succeeded {
                 progress.source_read(repeated);
             }
+            pivot.observe(&call,status);
             progress.inspection(&call.name, status != ToolStatus::Succeeded);
             tool_calls = tool_calls.saturating_add(1);
             // Canonicalize JSON so reordered keys and whitespace do not hide retries.
@@ -10042,3 +10082,6 @@ mod web_acceptance;
 
 #[cfg(test)]
 mod documentation_tests;
+
+#[cfg(test)]
+mod session_regression;

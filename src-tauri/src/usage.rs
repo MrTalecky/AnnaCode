@@ -69,6 +69,8 @@ struct ObservedLimits {
 pub(crate) struct TurnUsage {
     at: u64,
     model: ConnectionModel,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    first_response_model: Option<String>,
     attempts: u64,
     completed: u64,
     input: TokenCount,
@@ -114,6 +116,7 @@ impl TurnUsage {
         Self {
             at: now(),
             model,
+            first_response_model: None,
             attempts: 0,
             completed: 0,
             input: TokenCount::default(),
@@ -161,6 +164,8 @@ fn now() -> u64 {
 }
 
 pub(crate) struct Recorder<'a, P> {
+    notification: Option<(tauri::ipc::Channel<harness_core::Event>,bool)>,
+    first: std::sync::atomic::AtomicBool,
     provider: &'a P,
     routes: Vec<(harness_core::AgentRole, Self)>,
     window: Option<u32>,
@@ -189,14 +194,38 @@ impl<'a, P: Provider> Recorder<'a, P> {
                 super::background::save(path, turn)?;
             }
         }
-        Ok(Self { provider, turn: turn.map(|t| Arc::new(Mutex::new(t))), snapshot,
+        Ok(Self { notification: None, first: true.into(), provider, turn: turn.map(|t| Arc::new(Mutex::new(t))), snapshot,
             routes: Vec::new(), window: None, checkpoint: Arc::new(Mutex::new(Instant::now())) })
+    }
+
+    pub(crate) fn watch_switch(&mut self, events:tauri::ipc::Channel<harness_core::Event>, ru:bool){
+        self.notification=Some((events,ru));
+    }
+
+    fn observe_first(&self, result: Result<Reply,String>) -> Result<Reply,String> {
+        if !self.first.swap(false,std::sync::atomic::Ordering::Relaxed) {return result;}
+        if let Ok(reply)=&result {
+            self.update(|t|t.first_response_model=reply.usage.reported_model.clone())?;
+        }
+        let Some((channel,ru))=&self.notification else {return result;};
+        let requested=self.provider.model_id();
+        let reply=result.map_err(|e|if *ru {format!("Первый запрос к {requested} не удался. {e}")} else {format!("First request to {requested} failed. {e}")})?;
+        let text=match (ru,reply.usage.reported_model.as_deref()) {
+            (true,Some(id)) if id==requested => format!("Ответила модель {id}"),
+            (false,Some(id)) if id==requested => format!("Response from {id}"),
+            (true,Some(id)) => format!("Выбрана {requested}. Сервер указал {id}"),
+            (false,Some(id)) => format!("Selected {requested}. Server reported {id}"),
+            (true,None) => format!("Запрос к {requested} выполнен. Сервер не указал модель"),
+            (false,None) => format!("Request to {requested} completed. Server omitted model ID"),
+        };
+        let _=channel.send(harness_core::Event::Progress{text});
+        Ok(reply)
     }
 
     pub(crate) fn with_agents(mut self, agents: &'a [(harness_core::AgentRole, P, u32)]) -> Self {
         for (role, provider, window) in agents {
             self.routes.push((*role, Self {
-                provider, routes: Vec::new(), window: Some(*window),
+                notification: None, first: false.into(), provider, routes: Vec::new(), window: Some(*window),
                 turn: self.turn.clone(), snapshot: self.snapshot.clone(), checkpoint: self.checkpoint.clone(),
             }));
         }
@@ -308,6 +337,7 @@ impl<P: Provider> Provider for Recorder<'_, P> {
     ) -> Result<Reply, String> {
         self.begin_request()?;
         let result = self.provider.complete(history, tools, on_text).await;
+        let result=self.observe_first(result);
         if let Ok(reply) = &result {
             self.record_reply(reply)?;
         }
@@ -325,6 +355,7 @@ impl<P: Provider> Provider for Recorder<'_, P> {
             .provider
             .complete_streaming(history, tools, on_delta)
             .await;
+        let result=self.observe_first(result);
         if let Ok(reply) = &result {
             self.record_reply(reply)?;
         }
@@ -365,6 +396,27 @@ pub(crate) fn list_usage(state: State<'_, AppState>) -> UsageSnapshot {
 mod tests {
     use super::*;
     use crate::Session;
+
+    #[tokio::test]
+    async fn model_switch_records_the_first_server_id_only() {
+        let provider=harness_core::OpenAiProvider::new("http://localhost:9999/v1","requested").unwrap();
+        let connection:Connection=serde_json::from_value(serde_json::json!({"baseUrl":"http://localhost:9999/v1","model":"requested"})).unwrap();
+        let mut recorder=Recorder::new(&provider,Some(&connection),None).unwrap();
+        let output=Arc::new(Mutex::new(Vec::new()));
+        let log=output.clone();
+        recorder.watch_switch(tauri::ipc::Channel::new(move|body|{
+            log.lock().unwrap().push(body.deserialize::<serde_json::Value>().unwrap().to_string());
+            Ok(())
+        }),true);
+        for id in ["served","later"] {
+            recorder.begin_request().unwrap();
+            recorder.observe_first(Ok(Reply{usage:ResponseUsage{reported_model:Some(id.into()),..Default::default()},..Default::default()})).unwrap();
+        }
+        assert_eq!(recorder.finish().unwrap().first_response_model.as_deref(),Some("served"));
+        let events=output.lock().unwrap();
+        assert_eq!(events.len(),1);
+        assert!(events[0].contains("requested") && events[0].contains("served"));
+    }
 
     #[tokio::test]
     async fn routing_shares_usage_but_keeps_children_isolated() {

@@ -4,6 +4,7 @@ use serde_json::Value;
 
 #[derive(Clone, Debug, Default)]
 pub struct ResponseUsage {
+    pub reported_model: Option<String>,
     pub input_tokens: Option<u64>,
     pub cache_read_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,

@@ -452,6 +452,10 @@ impl Stream {
         if let Some(error) = value["error"]["message"].as_str() {
             return Err(error.into());
         }
+        if self.usage.reported_model.is_none() {
+            self.usage.reported_model = value["model"].as_str().filter(|id| !id.is_empty() && id.len() <= 160 &&
+                id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-/:@+".contains(&c))).map(str::to_owned);
+        }
         self.usage.observe_openai(&value["usage"]);
         let choice = &value["choices"][0];
         if let Some(reason) = choice["finish_reason"].as_str()

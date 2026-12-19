@@ -84,6 +84,10 @@ pub(super) struct Receipt {
     binary: PathBuf,
     sha: String,
     count: usize,
+    #[serde(default)]
+    pub positive_ack: bool,
+    #[serde(default)]
+    restart: Option<(u64,String)>,
     // None for old journals and when no explicit git status was observed.
     #[serde(default)]
     status_clean: Option<bool>,
@@ -119,6 +123,12 @@ impl Receipt {
     }
 
     pub fn summary(&self) -> String {
+        if self.positive_ack {
+            return serde_json::json!({"head":self.head,"report":self.report,"binary_sha256":self.sha,
+              "checks_passed":self.count,"verdict":"passed","real_write_error":true,
+              "mutation_succeeded":true,"event_ack_present":true,"same_session_next_transition":true,
+              "restart_state":self.restart.as_ref().map(|(version,fingerprint)|serde_json::json!({"version":version,"fingerprint":fingerprint})),"git_status_clean":self.status_clean}).to_string();
+        }
         // These are facts checked by observe()/passed(), not model assertions.
         // The fault is expected. Passing the probe means the fault DID occur.
         serde_json::json!({
@@ -300,6 +310,24 @@ pub(super) fn attempt(w: &Workspace, call: &ToolCall) -> Option<Attempt> {
         bin: bin.into(),
     })
 }
+fn positive_report(v: &serde_json::Value) -> Option<usize> {
+    let checks = v["checks"].as_object()?;
+    let event = &v["event_ack"];
+    let next = &v["next_transition"];
+    let session = event["session_id"].as_str()?.trim();
+    let state = &v["restart_state"];
+    (v["verdict"] == "passed" && !session.is_empty()
+        && event["ack_at"].as_f64()? > 0.0
+        && next["session_id"].as_str()? == session
+        && next["ack_at"].as_f64()? > event["ack_at"].as_f64()?
+        && state["version"].is_u64() && (1..=256).contains(&state["fingerprint"].as_str()?.trim().len()) && state["fingerprint"].as_str()?.len()<=256
+        && !checks.contains_key("no_ack_during_error")
+        && ["both_nodes_started","real_write_error","mutation_succeeded","ack_during_error",
+            "same_session_next_transition","physical_kill","readiness_recovered"]
+            .iter().all(|k| checks.contains_key(*k))
+        && checks.values().all(|v| v == true)).then_some(checks.len())
+}
+
 fn passed(bytes: &[u8]) -> Option<usize> {
     let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let checks = v["checks"].as_object()?;
@@ -324,6 +352,7 @@ fn passed(bytes: &[u8]) -> Option<usize> {
 impl Evidence {
     pub fn observe(
         &mut self,
+        positive_ack: bool,
         root: &Path,
         attempt: Attempt,
         head: Option<String>,
@@ -367,7 +396,7 @@ impl Evidence {
                     return None;
                 }
                 let bytes = fs::read(file).ok()?;
-                let count = passed(&bytes)?;
+                let count = if positive_ack { positive_report(&serde_json::from_slice(&bytes).ok()?)? } else { passed(&bytes)? };
                 let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
                 if v["binary_sha256"]["scp"] != build.digest {
                     return None;
@@ -387,6 +416,9 @@ impl Evidence {
                     binary,
                     sha: build.digest.clone(),
                     count,
+                    positive_ack,
+                    restart:if positive_ack { Some((v["restart_state"]["version"].as_u64()?,
+                        v["restart_state"]["fingerprint"].as_str()?.to_owned())) } else {None},
                     status_clean: None,
                 });
             }
@@ -448,6 +480,23 @@ mod tests {
        "checks":{"real_write_error":true,"no_ack_during_error":true,"control_passed":true,"readiness_recovered":true,
         "both_nodes_started":true,"physical_kill":true,"readiness_failed_closed":true,"baseline_restored":true}})
     }
+    #[test]
+    fn changed_ack_contract_requires_positive_same_session_evidence() {
+        let v=json!({"verdict":"passed","event_ack":{"session_id":"a","ack_at":11},
+            "next_transition":{"session_id":"a","ack_at":12},"restart_state":{"version":4,"fingerprint":"z"},
+            "checks":{"both_nodes_started":true,"physical_kill":true,"real_write_error":true,
+                "mutation_succeeded":true,"ack_during_error":true,"same_session_next_transition":true,"readiness_recovered":true}});
+        assert_eq!(positive_report(&v),Some(7));
+        assert!(passed(&serde_json::to_vec(&v).unwrap()).is_none());
+        assert!(positive_report(&report("old")).is_none());
+        for (path,bad) in [("/event_ack",json!(null)),("/next_transition/session_id",json!("b")),
+            ("/next_transition/ack_at",json!(9)),("/restart_state",json!(null)),("/checks/mutation_succeeded",json!(false))] {
+            let mut altered=v.clone();
+            *altered.pointer_mut(path).unwrap()=bad;
+            assert!(positive_report(&altered).is_none());
+        }
+    }
+
     #[test]
     fn contradictory_or_partial_reports_never_pass() {
         let r = report("x");
@@ -657,7 +706,7 @@ mod tests {
         fs::write(base.join("app"), "binary").unwrap();
         let post = snap().await.unwrap();
         g.probe
-            .observe(
+            .observe(false,
                 root,
                 start,
                 Some(head.clone()),
@@ -699,7 +748,7 @@ mod tests {
         let stdout = "exit status: 0\npassed None {}";
         assert!(
             g.probe
-                .observe(root, mismatch, Some(head.clone()), &before, &after, stdout)
+                .observe(false, root, mismatch, Some(head.clone()), &before, &after, stdout)
                 .is_none()
         );
         assert!(matches!(run_start(), Attempt::Invalid));
@@ -711,7 +760,7 @@ mod tests {
         let after = snap().await.unwrap();
         assert!(
             g.probe
-                .observe(
+                .observe(false,
                     root,
                     fail,
                     Some(head.clone()),
@@ -722,7 +771,7 @@ mod tests {
                 .is_none()
         );
         g.probe
-            .observe(root, ok, Some(head.clone()), &before, &after, stdout)
+            .observe(false, root, ok, Some(head.clone()), &before, &after, stdout)
             .unwrap();
         g.accept_probe(&w, after.version.clone());
         assert!(!g.needs_final_check(&w, &cancel).await);

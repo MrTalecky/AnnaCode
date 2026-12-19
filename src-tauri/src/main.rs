@@ -394,6 +394,23 @@ struct DesktopHost<'a> {
     history: Option<Arc<HistoryBridge>>,
 }
 
+impl DesktopHost<'_> {
+    // A provider change crosses a data boundary. Do not inherit Bypass,
+    // a previous session grant, or an approval for another turn.
+    async fn approve_transfer(&self, permission:Permission)->bool {
+        if self.cancel.is_cancelled() || self.session.is_some_and(|(state,_)|state.worker) {return false;}
+        let id=self.approval.next_id.fetch_add(1,Ordering::Relaxed);
+        let (send, receive)=oneshot::channel();
+        *self.approval.pending.lock().expect("approval state")=Some((id,send));
+        self.emit(Event::ApprovalRequested{id,permission});
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled()=>false,
+            answer=receive=>matches!(answer,Ok((true,_))),
+        }
+    }
+}
+
 impl Host for DesktopHost<'_> {
     async fn recalled_facts(&self, query: &str) -> String {
         match (self.session, self.shared_project.as_deref()) {
@@ -1325,7 +1342,7 @@ async fn execute_turn(
     let context_window = connection.context_limit(&state.model_profiles)?;
     let identity = connection.identity();
     let agents = if private || connection.chat_only { Vec::new() } else { connection.connect_agents(&state.model_profiles)? };
-    let metered = usage::Recorder::new(&provider, (!private).then_some(&connection), state.recovery_directory.as_deref())?.with_agents(&agents);
+    let mut metered = usage::Recorder::new(&provider, (!private).then_some(&connection), state.recovery_directory.as_deref())?.with_agents(&agents);
     let cancel = CancellationToken::new();
     let (steering_sender, steering_receiver) = mpsc::channel(1);
     let history = (!state.worker && !private && !connection.chat_only && !history_reference_off)
@@ -1354,6 +1371,7 @@ async fn execute_turn(
     {
         switch_workspace_for_prompt(state, &session_id, task_prompt)?
     } else { None };
+    let mut transfer=None;
     let (workspace, mut turn, approval, extensions, memory_capture, workspace_history_start) = if private {
         (
             None,
@@ -1420,18 +1438,29 @@ async fn execute_turn(
         if resume_code_journal {
             session.ensure_resumable()?;
         }
+        if session.provider.as_ref().is_some_and(|p| p!=&identity) {
+            metered.watch_switch(events.clone(),request.prompt.chars().any(|c|matches!(c,'А'..='я'|'Ё'|'ё')));
+        }
         let recoverable = resume_code_journal && code_journal.as_ref().zip(workspace.as_ref())
             .is_some_and(|((path, provider), workspace)| harness_core::can_resume_code_task(path, workspace.path(), provider));
         if fresh_code_context && (!recoverable || pending_question) {
             return Err("Для /resume fresh нужна сохранённая задача Code в этой папке и модели без ожидающего ответа.".into());
         }
-        if continuation && !recoverable && (session.provider.as_ref() != Some(&identity) || session.history.is_empty()) {
+        if resume_code_journal && !recoverable && !pending_question && !background
+            && let Some(previous)=session.provider.as_ref().filter(|p|p.0!=identity.0)
+            && let Some(((path,_),w))=code_journal.as_ref().zip(workspace.as_ref())
+            && let Ok(source)=serde_json::to_string(previous)
+            && harness_core::can_resume_code_task(path,w.path(),&source)
+        {
+            transfer=Some(source);
+        }
+        if continuation && transfer.is_none() && !recoverable && (session.provider.as_ref() != Some(&identity) || session.history.is_empty()) {
             let russian = request.prompt.chars().any(|ch| matches!(ch, 'А'..='я' | 'Ё' | 'ё'));
-            return Err(if russian {
-                "Для продолжения выберите модель и подключение, с которыми началась работа."
+            if russian {
+                return Err(format!("Запрос к {} не отправлен. Для продолжения нужен исходный сервер и сохранённая задача в этой рабочей папке. История не передана.", identity.1));
             } else {
-                "To continue, select the model and connection you started with."
-            }.into());
+                return Err(format!("No request sent to {}. Resume requires the original endpoint and saved task in this workspace. History was not forwarded.",identity.1));
+            }
         }
         let turn = if pending_question || session.provider.as_ref() == Some(&identity) {
             TurnHistory {
@@ -1507,7 +1536,16 @@ async fn execute_turn(
     if let Some(path) = workspace.as_ref().and_then(|workspace| workspace.path().to_str()) {
         host.emit(Event::WorkspaceSelected { path: path.into(), reassigned: reassigned.is_some() });
     }
-    let mut result = if let Err(error) = &output_workspace {
+    let russian=request.prompt.chars().any(|c|matches!(c,'А'..='я'|'Ё'|'ё'));
+    let target=tauri::Url::parse(identity.0.strip_prefix("openai:").or_else(||identity.0.strip_prefix("anthropic:")).unwrap_or(&identity.0))
+        .map(|url|url.origin().ascii_serialization()).unwrap_or_default();
+    let mut result = if transfer.is_some() && !host.approve_transfer(Permission{
+        title: if russian {"Передать задачу другой модели?"}else{"Transfer task to another model?"}.into(),
+        details: if russian {format!("{} · {}. Передать исходное задание, сохранённый прогресс, фрагменты проверок и контекст проекта. Только для этого продолжения.",identity.1,target)}
+            else {format!("{} · {}. Share the original task, progress, check excerpts and project context for this continuation only.",identity.1,target)}
+    }).await {
+        Err(if russian {"Передача отменена. Запрос не отправлен."}else{"Transfer cancelled. No model request sent."}.into())
+    } else if let Err(error) = &output_workspace {
         Err(error.clone())
     } else if let Some((plugins, revision, project)) = extensions {
         let project_context = if let Some(project) = &project {
@@ -1590,6 +1628,7 @@ async fn execute_turn(
                 configured.selected_agent = selected_agent;
                 configured.background = background;
                 configured.recovery_directory = state.recovery_directory.clone();
+                configured.approved_journal_source=transfer;
                 configured.code_journal = code_journal;
                 configured.resume_code_journal = resume_code_journal;
                 configured.fresh_code_context = fresh_code_context;
@@ -2654,6 +2693,21 @@ mod tests {
                 .pending_mcp_calls
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn transfer_requires_a_new_decision_even_in_bypass() {
+        let host=DesktopHost { shared_project:None,bypass_permissions:true,events:Channel::new(|_|Ok(())),
+            approval:Arc::new(Approval::default()),cancel:CancellationToken::new(),preview:None,scenarios:None,session:None,history:None };
+        for allowed in [true,false] {
+            let (result,())=tokio::join!(host.approve_transfer(Permission{title:"transfer".into(),details:"test".into()}),async{
+                tokio::task::yield_now().await;
+                let (_,send)=host.approval.pending.lock().unwrap().take().unwrap();
+                send.send((allowed,true)).unwrap();
+            });
+            assert_eq!(result,allowed);
+            assert!(host.approval.grants.lock().unwrap().is_empty());
+        }
     }
 
     #[tokio::test]

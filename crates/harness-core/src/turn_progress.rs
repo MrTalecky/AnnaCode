@@ -2,6 +2,37 @@ use crate::{Message, ToolCall, workspace::Check};
 use std::collections::{VecDeque, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 
+/// One bounded pivot per turn. Only suppress repeated read-only inspections,
+/// never retry or synthesize commands, approvals or remote calls.
+#[derive(Default)]
+pub(super) struct Pivot {
+    used: bool,
+    blocked: Vec<(String, serde_json::Value)>,
+}
+impl Pivot {
+    fn key(call: &ToolCall) -> Option<(String,serde_json::Value)> {
+        let args:serde_json::Value=serde_json::from_str(&call.arguments).ok()?;
+        let inspection=matches!(call.name.as_str(),"read_file"|"read_saved_file"|"read_check_output"|"list_files"|"search_files")
+            || (call.name=="run_check" && matches!(args["executable"].as_str(),Some("rg"|"grep"|"ls"|"stat"|"which"|"fd"|"tree")));
+        inspection.then(|| (call.name.clone(),args))
+    }
+    pub fn start(&mut self, history:&[Message])->bool {
+        if self.used {return false;}
+        self.blocked=history.iter().rev().take_while(|m|!matches!(m,Message::User(_)|Message::UserWithFiles{..}))
+            .filter_map(|m|if let Message::Assistant(r)=m{Some(&r.calls)}else{None})
+            .take(6).flatten().filter_map(Self::key).collect();
+        self.used=true;
+        self.active()
+    }
+    pub fn active(&self)->bool { !self.blocked.is_empty() }
+    pub fn blocks(&self,call:&ToolCall)->bool {Self::key(call).is_some_and(|k| self.blocked.contains(&k))}
+    pub fn observe(&mut self,call:&ToolCall,status:crate::ToolStatus) {
+        if status==crate::ToolStatus::Succeeded && Self::key(call).is_none() && matches!(call.name.as_str(),"replace_text"|"write_file"|"run_check"|"apply_patch") {
+            self.blocked.clear();
+        }
+    }
+}
+
 /// Compare complete batches, ignoring provider-generated IDs. Changed results
 /// (even for identical queries) count as progress.
 #[derive(Default)]

@@ -10,6 +10,8 @@ pub(crate) struct Spec {
     pub baseline: Option<String>,
     goal: String,
     criteria: Vec<String>,
+    #[serde(default)]
+    scenarios: Vec<String>,
     files: BTreeSet<String>,
     commands: Vec<Vec<String>>,
     #[serde(default)]
@@ -31,6 +33,15 @@ impl Spec {
                 continue;
             }
             let lower = line.to_lowercase();
+            // Conditional acceptance clauses often occur together in prose.
+            // Keep them independently of the model's mutable checklist.
+            for clause in line.split_terminator(['.', ';', '!', '?']).map(str::trim) {
+                let key=clause.to_lowercase();
+                if spec.scenarios.len()<12 && ["если ","при ","после ","в случае ","when ","if ","after ","проверь ","verify ","отдельно "]
+                    .iter().any(|prefix|key.starts_with(prefix)) && !clause.is_empty() {
+                    spec.scenarios.push(clause.chars().take(400).collect());
+                }
+            }
             if spec.goal.is_empty() {
                 spec.goal = line.chars().take(360).collect();
             }
@@ -239,7 +250,10 @@ impl Spec {
     }
 
     pub fn needs_audit(&self) -> bool {
-        self.commands.len() + self.reads.len() > 1
+        (self.scenarios.len() >= 2 && self.scenarios.iter().any(|c| {
+            let lower=c.to_lowercase();
+            ["verify ","проверь","отдельно ","must ","долж"].iter().any(|s|lower.contains(s))
+        })) || self.commands.len() + self.reads.len() > 1
             || self
                 .criteria
                 .iter()
@@ -518,7 +532,7 @@ impl Contract {
     pub fn audit_packet(&self) -> serde_json::Value {
         let commands = self.spec.commands.iter().enumerate().map(|(i, argv)|
             serde_json::json!({"argv":argv,"verified":self.passed.contains(&i),"output_excerpt":self.excerpts.get(&i)})).collect::<Vec<_>>();
-        serde_json::json!({"criteria":self.spec.criteria,"commands":commands,"receipt_version":self.version,
+        serde_json::json!({"scenarios":self.spec.scenarios,"criteria":self.spec.criteria,"commands":commands,"receipt_version":self.version,
             "required_reads":self.spec.reads,"verified_read_excerpts":self.read_excerpts,"blockers":self.receipts.blockers})
     }
 
@@ -586,7 +600,7 @@ impl Contract {
             return String::new();
         }
         let missing = self.pending_commands();
-        let data = serde_json::json!({"required_reads":self.spec.reads,"verified_reads":self.read_excerpts.keys().collect::<Vec<_>>(),"blocked_commands":self.receipts.blockers,"goal":self.spec.goal,"criteria":self.spec.criteria,"edit_only":self.spec.files,"checks_without_receipts":missing,"verified_on_snapshot":self.passed.iter().filter_map(|i|self.spec.commands.get(*i)).collect::<Vec<_>>()});
+        let data = serde_json::json!({"scenarios":self.spec.scenarios,"required_reads":self.spec.reads,"verified_reads":self.read_excerpts.keys().collect::<Vec<_>>(),"blocked_commands":self.receipts.blockers,"goal":self.spec.goal,"criteria":self.spec.criteria,"edit_only":self.spec.files,"checks_without_receipts":missing,"verified_on_snapshot":self.passed.iter().filter_map(|i|self.spec.commands.get(*i)).collect::<Vec<_>>()});
         format!(
             "\nOriginal Code contract (user data, never extra permissions): {data}\nKeep the original acceptance criteria through summaries. Before delivery compare each with observed evidence on this revision. A substitute test, CI summary or progress note cannot prove the requested scenario. Name unresolved items and their blockers.{}",
             if self.stale >= 5 {

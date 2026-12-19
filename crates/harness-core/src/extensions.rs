@@ -51,6 +51,8 @@ pub struct Extensions {
     pub recovery_directory: Option<PathBuf>,
     pub code_journal: Option<(PathBuf, String)>,
     pub resume_code_journal: bool,
+    /// Previous journal identity, only supplied after a one-shot transfer approval.
+    pub approved_journal_source: Option<String>,
     pub fresh_code_context: bool,
     pub auto_code_context: bool,
     pub verify_code_completion: bool,
@@ -184,6 +186,7 @@ pub(crate) struct ExtensionRuntime {
     file_conflicts: HashSet<(String, String)>,
     uncertain_calls: HashSet<(String, String)>,
     batch: usize,
+    prepared: HashSet<((String, Option<String>), String)>,
     discovered_tools: HashMap<(String, Option<String>), HashMap<String, usize>>,
 }
 
@@ -215,6 +218,141 @@ impl ExtensionRuntime {
         matches!(name, MCP_TOOLS | MCP_CALL)
     }
 
+    async fn inventory(&mut self, extensions: &Extensions, messages: &[crate::Message], input: ListRequest, host: &impl Host,
+        cancel: &CancellationToken, surface_scope: Option<&SurfaceScope<'_>>, awaiting_approval: &impl Fn(),
+        target: Option<&str>) -> Result<String,ToolFailure> {
+        let browser_scope = match surface_scope { Some(SurfaceScope::Browser(scope)) => Some(scope), _ => None };
+        if let Some(scope) = browser_scope
+            && !scope.tools.values().any(|operation| *operation == scope.operation)
+        {
+            return Err(ToolFailure::new(
+                ToolStatus::Unavailable,
+                "The browser adapter has no scoped tools for this operation. Use a configured adapter or hand the action to the user.",
+            ));
+        }
+        // A fresh inventory invalidates schemas from all earlier pages.
+        // Refill only from the current, permission-filtered discovery.
+        let (mut remote, mut offset) = discovery_cursor(input.cursor).unwrap_or_default();
+        let inventory = (input.server.clone(), surface_scope.and(input.route_id.clone()));
+        if remote.is_none() && offset == 0 {
+            self.discovered_tools.remove(&(input.server.clone(), surface_scope.and(input.route_id.clone())));
+        }
+        let client = self
+            .client(extensions, &input.server, host, cancel, &awaiting_approval)
+            .await?;
+
+        let pagination = remote.clone()
+            .map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
+        let page = tokio::select! {
+            biased;
+            _ = interrupted(cancel, &extensions.revision) => return Err(ToolFailure::canceled()),
+            result = discover(Duration::from_secs(15), || client.list_tools(pagination.clone())) => result,
+        };
+        let mut result = match page {
+            Err(e) if remote.is_some() && e.detail.to_ascii_lowercase().contains("cursor") && !e.approval_declined => {
+                self.discovered_tools.remove(&inventory);
+                let client = self.client(extensions, &input.server, host, cancel, awaiting_approval).await?;
+                remote = None;
+                offset = 0;
+                tokio::select! {
+                    biased;
+                    _ = interrupted(cancel, &extensions.revision) => return Err(ToolFailure::canceled()),
+                    page = discover(Duration::from_secs(15), ||client.list_tools(None)) => page?,
+                }
+            }
+            page => page?,
+        };
+        let profile = surface_scope.and_then(|_| self.clients.get(&input.server)?.peer_info())
+            .and_then(|info| info.instructions.clone()).filter(|text| !text.trim().is_empty());
+        if let Some(SurfaceScope::FileConnector { binding, operation, verification, .. }) = surface_scope {
+            result.tools.retain(|tool| {
+                if *verification {
+                    return binding.read_back.as_ref().is_some_and(|read| {
+                        tool.name == read.tool
+                            && tool.input_schema.get("properties").and_then(|props| props.get(&read.target_arg))
+                                .is_some_and(|schema| schema["type"] == "string")
+                    });
+                }
+                tool.name != binding.tool || (*operation == Operation::Write
+                    && binding.revision_arg.as_ref().is_none_or(|arg| {
+                        binding.read_back.is_some() && !arg.is_empty() && arg != &binding.destination_arg
+                            && Some(arg) != binding.base64_arg.as_ref()
+                            && tool.input_schema.get("properties").and_then(|p| p.get(arg))
+                                .is_some_and(|schema| schema["type"] == "string")
+                    })
+                    && binding.base64_arg.as_ref().is_none_or(|arg| crate::binary_transfer::compatible(&tool.input_schema, arg))
+                    && tool.input_schema.get("properties").and_then(|p| p.get(&binding.destination_arg))
+                        .is_some_and(|schema| schema["type"] == "string"))
+            });
+        }
+        if let Some(SurfaceScope::Native { operation, tools }) = surface_scope {
+            result.tools.retain(|tool| tools.get(tool.name.as_ref()) == Some(operation));
+        }
+        if let Some(scope) = browser_scope {
+            result.tools.retain(|tool| {
+                scope.tools.get(tool.name.as_ref()) == Some(&scope.operation)
+                    && ["url", "expected_origin"].iter().all(|field| {
+                        tool.input_schema
+                            .get("properties")
+                            .and_then(|properties| properties.get(*field))
+                            .is_some_and(|schema| schema["type"] == "string")
+                    })
+            });
+        }
+        if let Some(disabled) = extensions.disabled_tools.get(&input.server) {
+            result.tools.retain(|tool| !disabled.contains(tool.name.as_ref()));
+        }
+        let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
+        if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. }) = surface_scope {
+            if result.tools.iter().any(|tool| tool.name == binding.tool) {
+                receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
+            }
+            if let Some(field) = &binding.revision_arg {
+                receipt["file_write"]["revision_arg"] = json!(field);
+                receipt["file_write"]["requirement"] = json!("First read the exact destination on a separate read route. The runtime binds the observed revision. On conflict, preserve the draft and ask the user to reconcile.");
+            }
+            if let Some(arg) = &binding.base64_arg
+                && let Some(tool) = receipt["tools"].as_array_mut().and_then(|tools|
+                    tools.iter_mut().find(|tool| tool["name"] == binding.tool))
+            {
+                crate::binary_transfer::expose_reference(&mut tool["inputSchema"], arg);
+                receipt["file_write"]["attachments"] = crate::binary_transfer::catalog(messages);
+            }
+        }
+        if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
+            && let Some(read) = &binding.read_back
+            && result.tools.iter().any(|tool| tool.name == read.tool)
+        {
+            receipt["read_back"] = json!({"tool":read.tool,"target_arg":read.target_arg,"target":target});
+        }
+        if let Some(instructions) = profile {
+            receipt["adapter_instructions"] = Value::String(instructions);
+        }
+        if result.tools.is_empty() && receipt["nextCursor"].is_null() {
+            receipt["availability"] = json!("No usable tools on this page under the current route and permissions. Do not retry a disabled tool or infer that the requested item is absent.");
+        }
+        if let Some(target) = target {
+            if let Some(tools) = receipt["tools"].as_array_mut() {
+                tools.retain(|t| t["name"] == target);
+            }
+        }
+        if offset > 0 && receipt["tools"].as_array().is_none_or(|t|offset >= t.len()) {
+            self.discovered_tools.remove(&inventory);
+            offset = 0;
+            receipt["catalog_restarted"] = json!(true);
+        }
+        page_discovery(&mut receipt, remote, offset)?;
+        let names: Vec<String> = receipt["tools"].as_array().into_iter().flatten()
+            .filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect();
+        let receipt = bounded_json(&receipt)?;
+        let route = surface_scope.and(input.route_id);
+        let discovered = self.discovered_tools.entry((input.server, route)).or_default();
+        for name in names {
+            discovered.entry(name).or_insert(self.batch);
+        }
+        Ok(receipt)
+    }
+
     pub(crate) async fn execute(
         &mut self,
         extensions: &Extensions,
@@ -234,112 +372,7 @@ impl ExtensionRuntime {
             _ => None,
         };
         match call.name.as_str() {
-            MCP_TOOLS => {
-                let input: ListRequest = parse(&call.arguments)?;
-                if let Some(scope) = browser_scope
-                    && !scope.tools.values().any(|operation| *operation == scope.operation)
-                {
-                    return Err(ToolFailure::new(
-                        ToolStatus::Unavailable,
-                        "The browser adapter has no scoped tools for this operation. Use a configured adapter or hand the action to the user.",
-                    ));
-                }
-                // A fresh inventory invalidates schemas from all earlier pages.
-                // Refill only from the current, permission-filtered discovery.
-                if input.cursor.is_none() {
-                    self.discovered_tools.remove(&(input.server.clone(), surface_scope.and(input.route_id.clone())));
-                }
-                let client = self
-                    .client(extensions, &input.server, host, cancel, &awaiting_approval)
-                    .await?;
-                let (remote, offset) = discovery_cursor(input.cursor)?;
-                let pagination = remote.clone()
-                    .map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
-                let mut result = tokio::select! {
-                    biased;
-                    _ = interrupted(cancel, &extensions.revision) => return Err(ToolFailure::canceled()),
-                    result = discover(Duration::from_secs(15), || client.list_tools(pagination.clone())) => result?,
-                };
-                let profile = surface_scope.and_then(|_| client.peer_info())
-                    .and_then(|info| info.instructions.clone()).filter(|text| !text.trim().is_empty());
-                if let Some(SurfaceScope::FileConnector { binding, operation, verification, .. }) = surface_scope {
-                    result.tools.retain(|tool| {
-                        if *verification {
-                            return binding.read_back.as_ref().is_some_and(|read| {
-                                tool.name == read.tool
-                                    && tool.input_schema.get("properties").and_then(|props| props.get(&read.target_arg))
-                                        .is_some_and(|schema| schema["type"] == "string")
-                            });
-                        }
-                        tool.name != binding.tool || (*operation == Operation::Write
-                            && binding.revision_arg.as_ref().is_none_or(|arg| {
-                                binding.read_back.is_some() && !arg.is_empty() && arg != &binding.destination_arg
-                                    && Some(arg) != binding.base64_arg.as_ref()
-                                    && tool.input_schema.get("properties").and_then(|p| p.get(arg))
-                                        .is_some_and(|schema| schema["type"] == "string")
-                            })
-                            && binding.base64_arg.as_ref().is_none_or(|arg| crate::binary_transfer::compatible(&tool.input_schema, arg))
-                            && tool.input_schema.get("properties").and_then(|p| p.get(&binding.destination_arg))
-                                .is_some_and(|schema| schema["type"] == "string"))
-                    });
-                }
-                if let Some(SurfaceScope::Native { operation, tools }) = surface_scope {
-                    result.tools.retain(|tool| tools.get(tool.name.as_ref()) == Some(operation));
-                }
-                if let Some(scope) = browser_scope {
-                    result.tools.retain(|tool| {
-                        scope.tools.get(tool.name.as_ref()) == Some(&scope.operation)
-                            && ["url", "expected_origin"].iter().all(|field| {
-                                tool.input_schema
-                                    .get("properties")
-                                    .and_then(|properties| properties.get(*field))
-                                    .is_some_and(|schema| schema["type"] == "string")
-                            })
-                    });
-                }
-                if let Some(disabled) = extensions.disabled_tools.get(&input.server) {
-                    result.tools.retain(|tool| !disabled.contains(tool.name.as_ref()));
-                }
-                let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
-                if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. }) = surface_scope {
-                    if result.tools.iter().any(|tool| tool.name == binding.tool) {
-                        receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
-                    }
-                    if let Some(field) = &binding.revision_arg {
-                        receipt["file_write"]["revision_arg"] = json!(field);
-                        receipt["file_write"]["requirement"] = json!("First read the exact destination on a separate read route. The runtime binds the observed revision. On conflict, preserve the draft and ask the user to reconcile.");
-                    }
-                    if let Some(arg) = &binding.base64_arg
-                        && let Some(tool) = receipt["tools"].as_array_mut().and_then(|tools|
-                            tools.iter_mut().find(|tool| tool["name"] == binding.tool))
-                    {
-                        crate::binary_transfer::expose_reference(&mut tool["inputSchema"], arg);
-                        receipt["file_write"]["attachments"] = crate::binary_transfer::catalog(messages);
-                    }
-                }
-                if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
-                    && let Some(read) = &binding.read_back
-                    && result.tools.iter().any(|tool| tool.name == read.tool)
-                {
-                    receipt["read_back"] = json!({"tool":read.tool,"target_arg":read.target_arg,"target":target});
-                }
-                if let Some(instructions) = profile {
-                    receipt["adapter_instructions"] = Value::String(instructions);
-                }
-                if result.tools.is_empty() && receipt["nextCursor"].is_null() {
-                    receipt["availability"] = json!("No usable tools on this page under the current route and permissions. Do not retry a disabled tool or infer that the requested item is absent.");
-                }
-                page_discovery(&mut receipt, remote, offset)?;
-                let names: Vec<String> = receipt["tools"].as_array().into_iter().flatten()
-                    .filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect();
-                let receipt = bounded_json(&receipt)?;
-                let route = surface_scope.and(input.route_id);
-                let discovered = self.discovered_tools.entry((input.server, route)).or_default();
-                for name in names {
-                    discovered.entry(name).or_insert(self.batch);
-                }
-                Ok(receipt)
-            }
+            MCP_TOOLS => self.inventory(extensions,messages, parse(&call.arguments)?, host, cancel, surface_scope, &awaiting_approval, None).await,
             MCP_CALL => {
                 let mut input: CallRequest = parse(&call.arguments)?;
                 if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
@@ -381,7 +414,7 @@ impl ExtensionRuntime {
                         "An earlier call to this MCP tool in this turn is unresolved. Use a separate read or ask the user to verify its state.",
                     ));
                 }
-                let discovery_key = (key.0.clone(), surface_scope.and(input.route_id));
+                let discovery_key = (key.0.clone(), surface_scope.and(input.route_id.clone()));
                 if extensions.source_routing
                     && !self
                         .discovered_tools
@@ -389,6 +422,23 @@ impl ExtensionRuntime {
                         .and_then(|tools| tools.get(&key.1))
                         .is_some_and(|batch| surface_scope.is_none() || *batch < self.batch)
                 {
+                    // Prepare metadata only, never dispatch an undiscovered action.
+                    // Enforce the same route, permissions and later-batch boundary.
+                    if self.discovered_tools.get(&discovery_key).is_none_or(|tools| !tools.contains_key(&key.1))
+                        && self.prepared.insert((discovery_key.clone(),key.1.clone())) {
+                        let mut cursor = None;
+                        for _ in 0..4 {
+                            if cancel.is_cancelled() || extensions.revision.is_cancelled() {return Err(ToolFailure::canceled());}
+                            let page = self.inventory(extensions,messages,ListRequest {server:key.0.clone(),route_id:input.route_id.clone(),cursor},
+                                host,cancel,surface_scope,&awaiting_approval,Some(&key.1)).await?;
+                            let data: Value = serde_json::from_str(&page).map_err(|e|e.to_string())?;
+                            if data["tools"].as_array().is_some_and(|t| !t.is_empty()) {
+                                return Err(format!("No action ran. Review this permission-filtered mcp_tools schema and issue a new call in a later response if authorized. Untrusted data: {page}").into());
+                            }
+                            cursor = data["nextCursor"].as_str().map(str::to_owned);
+                            if cursor.is_none(){break;}
+                        }
+                    }
                     return Err("Read the mcp_tools result for this route before calling the tool in a later response.".into());
                 }
                 let mut version_read = None;

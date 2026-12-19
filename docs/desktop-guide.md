@@ -189,6 +189,12 @@ Use **Usage** to filter recorded requests by model and session type, compare dai
 
 Use **Assistant** to set instructions, a writing profile for drafts in your voice, and workspace memory notes. Import adds Markdown or plain text to the editable notes. Enable **Use workspace memory** to include the notes when sending a regular chat or code request to your chosen model. Send a separate message such as “Remember: keep my work emails brief” to save a preference for work emails, personal emails, or work messages. The preference is used for matching drafts. A request to change one draft applies to that draft. You can edit all three scopes in **Settings → Assistant**. Incognito starts without shared instructions, writing preferences, or memory. Use the chat menu to assign a project directly or to create, move to, or leave a sidebar group.
 
+## Resume Code work
+
+Switch models on the same server to continue a saved Code task. Before sending the task to a different server, AnnaCode asks for one-time permission even in Bypass mode. Check the first response for the model identifier reported by the server, when available.
+
+Code keeps the requested outcomes during recovery. If repeated reads stop producing new information, AnnaCode limits retries and redirects the agent to the next unresolved step. It can refresh a stale MCP tool listing without automatically repeating a write.
+
 ## Check library documentation
 
 In Code, attach a project and enable Context7 in Plugins. Ask a focused question such as “Check the React 19 documentation for when useEffect runs cleanup after dependencies change. Include the source.” You can leave out the connector name. AnnaCode offers the installed connector to the model and checks the selected library ID against the current search results.

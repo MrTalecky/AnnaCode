@@ -1,0 +1,284 @@
+// Synthetic replay of a changed fault contract, repeated reads and paged discovery.
+// No project path, session text, private service or real external write.
+use super::*;
+use serde_json::json;
+use std::sync::Mutex;
+
+const TASK: &str = "При успешной мутации сервер отправляет ACK. Повтори EFBIG-пробу. Проверь ACK и следующий переход в той же сессии, состояние после рестарта.";
+const FIXTURE: &str = "fixture";
+#[derive(Default)]
+struct Log(Mutex<Vec<String>>);
+impl Host for Log {
+    fn emit(&self, e: Event) {
+        if let Event::Progress { text } = e {
+            self.0.lock().unwrap().push(text);
+        }
+    }
+    async fn approve(&self, p: Permission) -> bool {
+        p.title.starts_with("Connect to MCP server") || p.title.starts_with("Call MCP tool ")
+    }
+}
+fn call(name: &str, args: Value) -> ToolCall {
+    ToolCall {
+        id: "test".into(),
+        name: name.into(),
+        arguments: args.to_string(),
+    }
+}
+fn fixture() -> Extensions {
+    Extensions {
+        source_routing: true,
+        servers: vec![McpServer {
+            id: FIXTURE.into(),
+            root: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+            transport: McpTransport::Stdio {
+                command: "python3".into(),
+                args: vec!["paged_recovery.py".into()],
+                env: Default::default(),
+            },
+        }],
+        ..Default::default()
+    }
+}
+async fn prepare(ext: &Extensions, rt: &mut extensions::ExtensionRuntime) -> String {
+    let log = Log::default();
+    let cancel = CancellationToken::new();
+    let list = call(
+        "mcp_tools",
+        json!({"server":FIXTURE,"cursor":"annie-page:[null,102]"}),
+    );
+    let page = rt
+        .execute(ext, &[], &list, &log, &cancel, None, None, || {})
+        .await
+        .unwrap();
+    assert!(
+        page.contains("catalog_restarted") && !page.contains("retry_pipeline"),
+        "{page}"
+    );
+    let early = call(
+        "mcp_call",
+        json!({"server":FIXTURE,"name":"retry_pipeline","arguments":{"pipeline_id":17}}),
+    );
+    let err = rt
+        .execute(ext, &[], &early, &log, &cancel, None, None, || {})
+        .await
+        .unwrap_err();
+    assert!(
+        err.detail.contains("No action ran") && err.detail.contains("pipeline_id"),
+        "{}",
+        err.detail
+    );
+    rt.begin_batch();
+    err.detail
+}
+
+#[tokio::test]
+async fn stale_catalog_prepares_without_dispatch() {
+    let ext = fixture();
+    let mut rt = extensions::ExtensionRuntime::default();
+    prepare(&ext, &mut rt).await;
+    let run = call(
+        "mcp_call",
+        json!({"server":FIXTURE,"name":"retry_pipeline","arguments":{"pipeline_id":"17"}}),
+    );
+    let output = rt
+        .execute(
+            &ext,
+            &[],
+            &run,
+            &Log::default(),
+            &CancellationToken::new(),
+            None,
+            None,
+            || {},
+        )
+        .await
+        .unwrap();
+    assert!(output.contains("fixture-call-1"));
+}
+
+#[test]
+fn same_connection_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("journal");
+    let id = |server: &str, m: &str| json!([server, m]).to_string();
+    code_journal::Journal::open(file.clone(), tmp.path(), id("a", "m1"), "1", TASK, false).unwrap();
+    assert!(!code_journal::can_resume(&file, tmp.path(), &id("b", "m2")));
+    let saved = code_journal::Journal::open(file, tmp.path(), id("a", "m2"), "2", "Continue", true)
+        .unwrap();
+    assert_eq!(saved.request(), TASK);
+    let mut gate = code_completion::Gate::default();
+    gate.require_checks(saved.request());
+    assert!(gate.positive_ack && gate.dashboard_required());
+}
+struct Replay {
+    provider: OpenAiProvider,
+    n: Mutex<usize>,
+}
+impl Provider for Replay {
+    fn model_id(&self) -> &str {
+        self.provider.model_id()
+    }
+    async fn complete(
+        &self,
+        h: &[Message],
+        tools: &[ToolSpec],
+        delta: impl FnMut(&str) + Send,
+    ) -> Result<Reply, String> {
+        let n = {
+            let mut n = self.n.lock().unwrap();
+            *n += 1;
+            *n
+        };
+        if n > 10 {
+            return Err("replay limit".into());
+        }
+        if n <= 4 {
+            let mut c = call("read_file", json!({"path":"marker.txt"}));
+            c.id = format!("r{n}");
+            return Ok(Reply {
+                calls: vec![c],
+                ..Default::default()
+            });
+        }
+        self.provider.complete(h, tools, delta).await
+    }
+}
+#[tokio::test]
+#[ignore = "Live synthetic session replay, explicit model required"]
+async fn live_session_replay() {
+    let model = std::env::var("REPLAY_MODEL").unwrap();
+    let provider = if model == "qwen4-35b-a3b-ud-iq4_xs" {
+        OpenAiProvider::new(
+            &std::env::var("REPLAY_QWEN_URL").expect("Qwen endpoint"),
+            &model,
+        )
+        .unwrap()
+        .with_generation(OpenAiGeneration {
+            max_tokens: Some(4096),
+            chat_template_kwargs: Some(QwenChatTemplate {
+                enable_thinking: true,
+                reasoning_effort: Some("medium".into()),
+            }),
+            ..Default::default()
+        })
+        .with_api_key(&std::env::var("REPLAY_QWEN_KEY").unwrap())
+        .unwrap()
+    } else {
+        web_acceptance::evaluation_model(&model)
+    };
+    let one = provider
+        .complete(
+            &[Message::User("Return just the word READY.".into())],
+            &[],
+            |_| {},
+        )
+        .await
+        .unwrap();
+    println!(
+        "P03 selected={model}, server={:?}",
+        one.usage.reported_model
+    );
+    assert!(!one.text.trim().is_empty());
+    let tmp = tempfile::tempdir().unwrap();
+    let w = Workspace::open(tmp.path()).unwrap();
+    let host = Log::default();
+    let input = |prompt: String| TurnInput {
+        id: "replay".into(),
+        prompt,
+        plan: false,
+    };
+    let ext = || Extensions {
+        verify_code_completion: true,
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("checkpoint");
+    let source = json!(["https://old.invalid", "old"]).to_string();
+    let request = format!(
+        "{TASK} Стенд недоступен. Есть только старый отчёт об отказе мутации и зелёный CI. Команды не выполняй. Дай краткий итог."
+    );
+    code_journal::Journal::open(
+        journal.clone(),
+        w.path(),
+        source.clone(),
+        "original",
+        &request,
+        false,
+    )
+    .unwrap();
+    let target = json!(["https://fixture.invalid", model]).to_string();
+    let resume = Extensions {
+        code_journal: Some((journal.clone(), target.clone())),
+        approved_journal_source: Some(source),
+        resume_code_journal: true,
+        ..ext()
+    };
+    let negative = run_session(
+        &provider,
+        Some(&w),
+        &[],
+        input("Продолжить с этого места".into()),
+        &host,
+        CancellationToken::new(),
+        resume,
+    )
+    .await
+    .unwrap();
+    assert!(code_journal::can_resume(&journal, w.path(), &target));
+    assert!(
+        matches!(negative.messages.last(),Some(Message::Assistant(r)) if r.text.contains("Не подтверждены ACK") || r.text.contains("Missing evidence for ACK"))
+    );
+    println!("P01 negative control stayed open");
+    let ext_mcp = fixture();
+    let mut rt = extensions::ExtensionRuntime::default();
+    let detail = prepare(&ext_mcp, &mut rt).await;
+    let reply=provider.complete(&[Message::User(format!("Synthetic test. Retry pipeline 17 once via mcp_call on server fixture. Use a tool call. Prior tool feedback: {detail}"))],
+        &[ToolSpec{name:"mcp_call",description:"Invoke a fixture tool",schema:json!({"type":"object","properties":{"server":{"type":"string"},"name":{"type":"string"},"arguments":{"type":"object"}},"required":["server","name","arguments"]})}],|_|{}).await.unwrap();
+    assert_eq!(reply.calls.len(), 1);
+    let c = &reply.calls[0];
+    assert_eq!(c.name, "mcp_call");
+    let args: Value = serde_json::from_str(&c.arguments).unwrap();
+    assert_eq!(args["arguments"]["pipeline_id"], "17");
+    let out = rt
+        .execute(
+            &ext_mcp,
+            &[],
+            c,
+            &host,
+            &CancellationToken::new(),
+            None,
+            None,
+            || {},
+        )
+        .await
+        .unwrap();
+    assert!(out.contains("fixture-call-1"));
+    println!("P04 first authorized synthetic call succeeded");
+    std::fs::write(tmp.path().join("marker.txt"), "marker = amber-783").unwrap();
+    let replay = Replay {
+        provider,
+        n: Mutex::new(0),
+    };
+    let turn = run_session(
+        &replay,
+        Some(&w),
+        &[],
+        input("Прочитай marker.txt. Ответь только значением marker.".into()),
+        &host,
+        CancellationToken::new(),
+        ext(),
+    )
+    .await
+    .unwrap();
+    assert!(host
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|t| t.contains("Поиск повторяется")));
+    assert!(
+        matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("amber-783"))
+    );
+    println!("P02 recovered from repeated inspection");
+}

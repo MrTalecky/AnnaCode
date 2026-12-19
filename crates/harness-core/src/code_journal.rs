@@ -196,7 +196,7 @@ pub(crate) async fn status(
     let workspace = checkout.path();
     let saved = read(path)?;
     if saved.workspace != workspace
-        || saved.provider != provider
+        || !compatible(&saved.provider,provider)
         || git_ref(workspace).ok()? != saved.git_ref
     {
         return Some((if russian {"Журнал относится к другой рабочей копии, ветке или модели. Вернитесь к исходной задаче."} else {"Different checkout, branch or model. Return to the original task."}.into(),true));
@@ -300,10 +300,17 @@ pub fn probe_uncertain(russian: bool) -> &'static str {
     }
 }
 
+// Only rebind a journal within the same connection. Never forward a saved
+// task to another endpoint simply because the model picker changed.
+fn compatible(saved: &str, requested: &str) -> bool {
+    let endpoint = |s: &str| serde_json::from_str::<(String,String)>(s).ok().map(|p|p.0).filter(|s|!s.is_empty());
+    saved == requested || endpoint(saved).is_some_and(|id| Some(id)==endpoint(requested))
+}
+
 pub fn can_resume(path: &Path, workspace: &Path, provider: &str) -> bool {
     read(path).is_some_and(|snapshot| {
         snapshot.workspace == workspace
-            && snapshot.provider == provider
+            && compatible(&snapshot.provider,provider)
             && git_ref(workspace).is_ok_and(|current| current == snapshot.git_ref)
     })
 }
@@ -328,7 +335,7 @@ impl Journal {
         let current = git_ref(workspace)?;
         if resume && path.try_exists().map_err(|e| e.to_string())? {
             let mut snapshot = read(&path).ok_or("Cannot read saved Code progress. Inspect the workspace before starting a new task.")?;
-            if snapshot.workspace != workspace || snapshot.provider != provider {
+            if snapshot.workspace != workspace || !compatible(&snapshot.provider, &provider) {
                 return Err(
                     "Resume in the original workspace with the original model and connection."
                         .into(),
@@ -343,6 +350,7 @@ impl Journal {
                         .unwrap_or("a workspace without a recorded Git branch")
                 ));
             }
+            snapshot.provider = provider;
             let changed = head(workspace) != snapshot.head;
             snapshot.findings.resume(changed);
             if changed {
@@ -394,6 +402,10 @@ impl Journal {
         };
         journal.persist()?;
         Ok(journal)
+    }
+
+    pub fn bind_connection(&mut self, provider:String) {
+        self.snapshot.provider=provider;
     }
 
     pub fn findings(&self) -> &crate::code_findings::Findings { &self.snapshot.findings }

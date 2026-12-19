@@ -24,6 +24,8 @@ pub enum ReviewVerdict {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Report {
+    #[serde(default)]
+    scenario_evidence: Vec<String>,
     status: ReviewVerdict,
     summary: String,
     revised_answer: Option<String>,
@@ -481,11 +483,14 @@ pub(crate) async fn review(
             }
         };
         let mut system = PROMPT.to_owned();
+        if input.outcomes["scenarios"].as_array().is_some_and(|s|s.len()>=2) {
+            system.push_str("\nIndependently check every conditional scenario in requested_outcomes.scenarios against original_task and current primary evidence. Refusal of the mutation is not evidence for a successful mutation under a fault. Require separate proof of requested follow-up transitions and restart state. If any requested outcome lacks evidence return blocked task_status with the missing criterion and next_step even if the answer correctly reports partial work. A progress note or green CI cannot replace a requested run. For task_status passed, include scenario_evidence, an ordered array of separate, nonempty evidence strings, one per scenario. Each must identify the corresponding observation.");
+        }
         if input.workspace.is_none() && input.artifacts.is_some() {
             system.push_str("\nUse read_artifact for saved text files in this chat.");
         }
         let messages = vec![Message::System(system), user];
-        recover_report(provider, input.workspace.or(input.artifacts), host, cancel, messages, &id).await
+        recover_report(provider, input.workspace.or(input.artifacts), host, cancel, messages, &id, input.outcomes["scenarios"].as_array().map_or(0,Vec::len)).await
 
     };
     let mut snapshot_changed = false;
@@ -561,6 +566,7 @@ pub(crate) async fn review(
         report
     };
     let report = report.unwrap_or_else(|error| Report {
+        scenario_evidence: Vec::new(),
         status: ReviewVerdict::Blocked,
         summary: error.chars().take(500).collect(),
         revised_answer: None,
@@ -620,6 +626,7 @@ async fn recover_report(
     cancel: &CancellationToken,
     mut messages: Vec<Message>,
     id: &str,
+    scenarios:usize,
 ) -> Result<Report, String> {
     for attempt in 0..2 {
         let reply = subagent::run_context(
@@ -634,6 +641,10 @@ async fn recover_report(
         let parsed = parse_report(&reply);
         let issue = match &parsed {
             Err(error) => Some(error.clone()),
+            Ok(report) if scenarios>1 && report.task_status.unwrap_or(report.status)==ReviewVerdict::Passed
+                && (report.scenario_evidence.len()!=scenarios ||
+                    report.scenario_evidence.iter().map(|s|s.trim()).filter(|s|!s.is_empty()).collect::<HashSet<_>>().len()!=scenarios) =>
+                Some(format!("Expected {scenarios} distinct scenario_evidence strings in requested order. If any observation is missing, mark the task blocked.")),
             Ok(report) if report.task_status.unwrap_or(report.status) != ReviewVerdict::Passed
                 && (report.next_step.as_deref().is_none_or(|step| step.trim().is_empty())
                     || report.criterion.as_deref().is_none_or(|criterion| criterion.trim().is_empty())) =>
@@ -730,6 +741,15 @@ mod snapshot_tests {
     use crate::{Permission, Reply, ToolSpec};
     use std::{path::PathBuf, sync::Mutex};
 
+    #[tokio::test]
+    async fn review_cannot_reuse_one_result_for_two_scenarios() {
+        let missing = json!({"status":"passed","summary":"ok","scenario_evidence":["CI green","CI green"]}).to_string();
+        let provider=Replies(Mutex::new([missing.clone(),missing].into()));
+        let result=recover_report(&provider,None,&Trace::default(),&CancellationToken::new(),
+            vec![Message::System(PROMPT.into()),Message::User("Check both outcomes.".into())],"scenarios",2).await;
+        assert!(result.is_err());
+    }
+
     #[test]
     fn progress_evidence_requires_a_delivery_receipt_in_the_current_task() {
         let update = |id: &str, text: &str| Message::Assistant(Reply {
@@ -777,14 +797,15 @@ mod snapshot_tests {
         async fn approve(&self, _: Permission) -> bool { panic!("Verifier must remain read-only") }
     }
 
+    struct Replies(Mutex<std::collections::VecDeque<String>>);
+    impl Provider for Replies {
+        async fn complete(&self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+            Ok(Reply { text: self.0.lock().unwrap().pop_front().expect("Unexpected retry"), ..Default::default() })
+        }
+    }
+
     #[tokio::test]
     async fn malformed_and_incomplete_reviews_get_one_bounded_recovery() {
-        struct Replies(Mutex<std::collections::VecDeque<String>>);
-        impl Provider for Replies {
-            async fn complete(&self, _: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
-                Ok(Reply { text: self.0.lock().unwrap().pop_front().expect("Unexpected retry"), ..Default::default() })
-            }
-        }
         let passed = r#"{"status":"passed","summary":"All criteria confirmed.","task_status":"passed"}"#;
         let failed = r#"{"status":"failed","summary":"Receipt missing.","task_status":"failed"}"#;
         let actionable = r#"{"status":"failed","summary":"Receipt missing.","task_status":"failed","criterion":"receipt","next_step":"Read pipeline.txt and include its receipt."}"#;
@@ -798,7 +819,7 @@ mod snapshot_tests {
         ] {
             let provider = Replies(Mutex::new([first.to_owned(), second.to_owned()].into()));
             let outcome = recover_report(&provider, None, &Trace::default(), &CancellationToken::new(),
-                vec![Message::System(PROMPT.into()), Message::User("Check every receipt.".into())], "recovery-test").await;
+                vec![Message::System(PROMPT.into()), Message::User("Check every receipt.".into())], "recovery-test",0).await;
             assert_eq!(outcome.is_ok(), succeeds);
             assert!(provider.0.lock().unwrap().is_empty());
             if second == actionable { assert!(outcome.unwrap().next_step.is_some()); }
@@ -832,7 +853,7 @@ mod snapshot_tests {
                     "original_task":"Report CI result and its receipt for B72. Both must be in the answer.",
                     "candidate_result":"CI failed for B72.",
                     "named_source":{"path":"pipeline.txt","status":"succeeded","content":"Revision B72 CI: FAILED. Receipt: pebble-426."}
-                }).to_string())], "luna-recovery").await.unwrap();
+                }).to_string())], "luna-recovery",0).await.unwrap();
             let corrected = report.revised_answer.as_deref().is_some_and(|text| text.contains("pebble-426"));
             let actionable = report.next_step.as_deref().is_some_and(|text| !text.trim().is_empty());
             assert!(corrected || actionable, "Recovery did not fix or return the omitted receipt: status {:?}, task {:?}, summary {}, revised {:?}, step {:?}", report.status, report.task_status, report.summary, report.revised_answer, report.next_step);

@@ -832,6 +832,21 @@ impl RouteRuntime {
         Ok(result.to_string())
     }
 
+    // A missing/stale route may be repaired for schema reads only. Never
+    // change a requested action or infer a target when several plans exist.
+    pub(crate) fn recover_inventory(&self, call:&ToolCall) -> Option<ToolCall> {
+        if call.name!="mcp_tools" {return None;}
+        let mut args:serde_json::Value=serde_json::from_str(&call.arguments).ok()?;
+        if args["route_id"].as_str().is_some_and(|id|self.plans.contains_key(id)){return None;}
+        let server=args["server"].as_str()?;
+        let mut ids=self.plans.iter().filter(|(_,p)|p.capability.id==server).map(|(id,_)|id);
+        let id=ids.next()?;
+        if ids.next().is_some() || self.plan(id).is_err(){return None;}
+        args["route_id"]=json!(id);
+        args.as_object_mut()?.remove("cursor");
+        Some(ToolCall{arguments:args.to_string(),..call.clone()})
+    }
+
     pub(crate) fn mcp(&self, call: &ToolCall) -> Result<String, ToolFailure> {
         let args: McpRoute = parse(&call.arguments)?;
         let plan = self.plan(&args.route_id)?;
@@ -1442,6 +1457,23 @@ mod tests {
         async fn approve(&self, _: Permission) -> bool {
             panic!("Selecting an adapter should never request approval");
         }
+    }
+
+    #[test]
+    fn repair_is_limited_to_unique_authorized_inventory() {
+        let config=Extensions{capabilities:vec![builtin("connections:youtrack","YouTrack",CapabilityKind::Connector,vec![Operation::Read],true)],..Default::default()};
+        let mut routes=RouteRuntime::new(&config,false);
+        let route=ToolCall{id:"read".into(),name:ROUTE.into(),arguments:json!({"source":"user_data","operation":"read","service":"YouTrack","target":"https://youtrack.example.org/issue/QA-21"}).to_string()};
+        let id=parse::<RouteId>(&routes.select(&route,&IdleHost).unwrap()).unwrap().route_id;
+        let mut stale=ToolCall{id:"old".into(),name:"mcp_tools".into(),arguments:json!({"server":"connections:youtrack","route_id":"old","cursor":"old"}).to_string()};
+        let fixed=routes.recover_inventory(&stale).unwrap();
+        assert_eq!(routes.mcp(&fixed).unwrap(),id);
+        assert!(!fixed.arguments.contains("cursor"));
+        stale.name="mcp_call".into();
+        assert!(routes.recover_inventory(&stale).is_none());
+        routes.after(&id,&Err(ToolFailure::new(ToolStatus::PermissionDenied,"Declined.")),&IdleHost);
+        stale.name="mcp_tools".into();
+        assert!(routes.recover_inventory(&stale).is_none());
     }
 
     #[test]
