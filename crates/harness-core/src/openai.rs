@@ -59,6 +59,7 @@ pub struct OpenAiProvider {
     authorization: Option<HeaderValue>,
     generation: OpenAiGeneration,
     request_usage: bool,
+    routing_scope: Option<String>,
     connection_diagnostics: bool,
 }
 
@@ -87,6 +88,7 @@ impl OpenAiProvider {
             authorization: None,
             generation: OpenAiGeneration::default(),
             request_usage: openrouter,
+            routing_scope: None,
             connection_diagnostics: false,
         })
     }
@@ -157,9 +159,48 @@ impl OpenAiProvider {
         self.connection_diagnostics = true;
     }
 
+    /// Optional provider affinity, never a cache of responses, tools or grants.
+    /// Use a fresh provider per turn. The routing ID contains neither raw IDs nor paths.
+    pub fn scope_code_cache(
+        &mut self,
+        session: &str,
+        project: &std::path::Path,
+        plan: bool,
+        bypass: bool,
+    ) {
+        use sha2::{Digest, Sha256};
+        static SALT: std::sync::LazyLock<Option<[u8; 32]>> = std::sync::LazyLock::new(|| {
+            let mut salt = [0u8; 32];
+            getrandom::fill(&mut salt).ok().map(|_| salt)
+        });
+        self.routing_scope = None;
+        if self.endpoint.as_str() != "https://openrouter.ai/api/v1/chat/completions"
+            || session.is_empty()
+            || !project.is_absolute()
+        {
+            return;
+        }
+        let Some(salt) = *SALT else { return };
+        let mut digest = Sha256::new();
+        digest.update(salt);
+        for part in [
+            session.as_bytes(),
+            project.as_os_str().as_encoded_bytes(),
+            self.model.as_bytes(),
+        ] {
+            digest.update((part.len() as u64).to_le_bytes());
+            digest.update(part);
+        }
+        digest.update([plan as u8, bypass as u8]);
+        self.routing_scope = Some(format!("ac-{:x}", digest.finalize()));
+    }
+
     fn completion_body(&self, messages: Vec<Value>, tools: Vec<Value>) -> Result<Value, String> {
         let mut body = serde_json::to_value(&self.generation).map_err(|error| error.to_string())?;
         body["model"] = json!(self.model);
+        if let Some(scope) = &self.routing_scope {
+            body["session_id"] = json!(scope);
+        }
         body["messages"] = json!(messages);
         body["stream"] = json!(true);
         if self.request_usage {
@@ -775,4 +816,57 @@ mod tests {
         );
         assert!(stream.done);
     }
+}
+
+#[test]
+fn code_affinity_is_private_scoped_and_never_grants_tools() {
+    use std::path::Path;
+    let endpoint = "https://openrouter.ai/api/v1";
+    let key = |host, model, chat, project: &str, plan, bypass| {
+        let mut client = OpenAiProvider::new(host, model).unwrap();
+        client.scope_code_cache(chat, Path::new(project), plan, bypass);
+        client.completion_body(vec![], vec![]).unwrap()["session_id"].clone()
+    };
+    let id = key(endpoint, "m", "private-chat", "/project", false, false);
+    assert!(id.as_str().unwrap().starts_with("ac-"));
+    assert!(!id.to_string().contains("private-chat") && !id.to_string().contains("project"));
+    assert_eq!(
+        id,
+        key(endpoint, "m", "private-chat", "/project", false, false)
+    );
+    for other in [
+        key(endpoint, "n", "private-chat", "/project", false, false),
+        key(endpoint, "m", "other", "/project", false, false),
+        key(endpoint, "m", "private-chat", "/other", false, false),
+        key(endpoint, "m", "private-chat", "/project", true, false),
+        key(endpoint, "m", "private-chat", "/project", false, true),
+    ] {
+        assert!(other.is_string());
+        assert_ne!(id, other);
+    }
+    for host in [
+        "http://127.0.0.1:11434/v1",
+        "https://openrouter.ai.example.com/api/v1",
+        "https://openrouter.ai/proxy",
+    ] {
+        assert!(key(host, "m", "chat", "/project", false, false).is_null());
+    }
+    let mut client = OpenAiProvider::new(endpoint, "m").unwrap();
+    assert!(
+        client
+            .completion_body(vec![], vec![])
+            .unwrap()
+            .get("session_id")
+            .is_none()
+    );
+    client.scope_code_cache("private-chat", Path::new("/project"), false, false);
+    let first = client
+        .completion_body(vec![], vec![json!({"name":"run_check"})])
+        .unwrap();
+    let second = client.completion_body(vec![], vec![]).unwrap();
+    assert_eq!(first["session_id"], second["session_id"]);
+    assert_eq!(first["tools"][0]["name"], "run_check");
+    assert!(second.get("tools").is_none());
+    client.scope_code_cache("", Path::new("/project"), false, false);
+    assert!(client.routing_scope.is_none());
 }

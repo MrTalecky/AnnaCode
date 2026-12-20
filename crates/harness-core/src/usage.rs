@@ -88,14 +88,19 @@ impl ResponseUsage {
     }
 
     pub(crate) fn observe_anthropic(&mut self, usage: &Value) {
+        // A stream can repeat or omit any cumulative counter. Recover the
+        // previous uncached component before replacing the counters.
+        let uncached = usage["input_tokens"].as_u64().or_else(|| {
+            self.input_tokens?
+                .checked_sub(self.cache_read_tokens.unwrap_or_default())?
+                .checked_sub(self.cache_write_tokens.unwrap_or_default())
+        });
         self.cache_read_tokens = usage["cache_read_input_tokens"].as_u64().or(self.cache_read_tokens);
         self.cache_write_tokens = usage["cache_creation_input_tokens"].as_u64().or(self.cache_write_tokens);
-        let input = usage["input_tokens"].as_u64().and_then(|input| {
-            input
-                .checked_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0))?
-                .checked_add(usage["cache_read_input_tokens"].as_u64().unwrap_or(0))
+        self.input_tokens = uncached.and_then(|n| {
+            n.checked_add(self.cache_write_tokens.unwrap_or_default())?
+                .checked_add(self.cache_read_tokens.unwrap_or_default())
         });
-        self.input_tokens = input.or(self.input_tokens);
         self.output_tokens = usage["output_tokens"].as_u64().or(self.output_tokens);
     }
 }
@@ -103,6 +108,22 @@ impl ResponseUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_cache_counters_are_snapshots_not_deltas() {
+        let mut usage = ResponseUsage::default();
+        usage.observe_anthropic(&serde_json::json!({"cache_read_input_tokens":20}));
+        assert_eq!(usage.input_tokens, None);
+        usage.observe_anthropic(&serde_json::json!({"input_tokens":7}));
+        assert_eq!(usage.input_tokens, Some(27));
+        usage.observe_anthropic(&serde_json::json!({"cache_creation_input_tokens":9}));
+        usage.observe_anthropic(&serde_json::json!({"input_tokens":7}));
+        assert_eq!(usage.input_tokens, Some(36));
+        usage.observe_anthropic(&serde_json::json!({"cache_read_input_tokens":0}));
+        assert_eq!(usage.input_tokens, Some(16));
+        usage.observe_anthropic(&serde_json::json!({"input_tokens":u64::MAX}));
+        assert_eq!(usage.input_tokens, None);
+    }
 
     #[test]
     fn parses_reported_cost_and_ignores_invalid_values() {
@@ -115,4 +136,19 @@ mod tests {
         missing.observe_openai(&serde_json::json!({"prompt_tokens":12}));
         assert_eq!(missing.openrouter_cost, None);
     }
+}
+
+#[test]
+fn omitted_cache_metrics_are_not_zeroes() {
+    let mut u = ResponseUsage::default();
+    u.observe_openai(&serde_json::json!({"prompt_tokens": 5000}));
+    assert_eq!((u.cache_read_tokens, u.openrouter_cost), (None, None));
+    u.observe_openai(&serde_json::json!({"prompt_tokens_details":{"cached_tokens":4000}}));
+    u.observe_openai(&serde_json::json!({"completion_tokens":12}));
+    assert_eq!(u.cache_read_tokens, Some(4000));
+    u.observe_openai(&serde_json::json!({"prompt_tokens_details":{"cached_tokens":0},"cost":0.0}));
+    assert_eq!(
+        (u.cache_read_tokens, u.openrouter_cost),
+        (Some(0), Some(0.0))
+    );
 }

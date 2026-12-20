@@ -196,3 +196,103 @@ async fn documentation_matrix() {
         }
     }
 }
+
+#[tokio::test]
+async fn compound_fixture_enforces_step_order_and_denials() {
+    struct Next;
+    impl Provider for Next {
+        async fn complete(
+            &self,
+            history: &[Message],
+            tools: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let names = tools.iter().map(|t| t.name).collect::<Vec<_>>();
+            if !tools.iter().any(|t| t.name == "replace_text") {
+                return Err(format!("Unexpected model step {names:?}"));
+            }
+            assert!(tools.iter().any(|t| t.name == "run_check"));
+            assert!(!tools.iter().any(|t| t.name == "mcp_call"));
+            assert!(format!("{history:?}").contains("cobalt-472"));
+            Err("Reached edit step".into())
+        }
+    }
+
+    for (version, deny, expected) in [("3.2", false, 2), ("3.2", true, 1), ("3.1", false, 2)] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("requirements.txt"),
+            format!("AtlasBox=={version}"),
+        )
+        .unwrap();
+        let host = Trace {
+            deny,
+            ..Default::default()
+        };
+        let (search, _req) =
+            web_search::fixture::server(200, json!({"grounding":{"generic":[]}})).await;
+        let ext = Extensions {
+            web_search: Some(search),
+            context_window: Some(32000),
+            servers: vec![McpServer {
+                id: SERVER.into(),
+                root: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+                transport: McpTransport::Stdio {
+                    command: "python3".into(),
+                    args: vec!["documentation.py".into()],
+                    env: Default::default(),
+                },
+            }],
+            capabilities: vec![Capability {
+                id: SERVER.into(),
+                label: "context7".into(),
+                enabled: true,
+                profile: serde_json::from_value(
+                    json!({"kind":"connector","operations":["read"],"aliases":["Context7"]}),
+                )
+                .unwrap(),
+            }],
+            source_routing: true,
+            verify_code_completion: true,
+            defer_builtin_tools: true,
+            ..Default::default()
+        };
+        let prompt = "Check AtlasBox API documentation for flush(), fix usage and run tests";
+        let workspace = Workspace::open(dir.path()).unwrap();
+        assert!(documentation::compound::Step::start(&workspace, prompt, &ext, None).is_some());
+        let run = run_session(
+            &Next,
+            Some(&workspace),
+            &[],
+            TurnInput {
+                id: "compound".into(),
+                prompt: prompt.into(),
+                plan: false,
+            },
+            &host,
+            CancellationToken::new(),
+            ext,
+        )
+        .await;
+        let steps = host.steps.lock().unwrap();
+        assert_eq!(
+            steps.iter().filter(|s| s[0] == "mcp_call").count(),
+            expected,
+            "{version} {deny} {steps:?} {:?}",
+            run.as_ref().err()
+        );
+        if deny || version == "3.1" {
+            assert!(run.unwrap().paused);
+            assert!(!steps.iter().any(|s| matches!(
+                s[0].as_str(),
+                Some("web_search" | "web_read" | "replace_text" | "run_check")
+            )));
+        } else {
+            assert!(
+                matches!(run,Err(ref message) if message.contains("Reached edit step")),
+                "{steps:?} {:?}",
+                run.as_ref().err()
+            );
+        }
+    }
+}

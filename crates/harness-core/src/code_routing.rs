@@ -36,6 +36,86 @@ pub(super) struct Reads {
     completed: std::collections::BTreeMap<String, [u64; 7]>,
 }
 
+// Limit model calls to the named file and require current evidence. Never schedule a read here.
+// Multi-step work, other sources, and follow-up actions keep normal routing.
+pub(super) fn simple_file_question(prompt: &str) -> Option<&str> {
+    if prompt.len() > 560 {
+        return None;
+    }
+    static QUESTION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)^(?:read|прочитай|прочти) +(\S+?)(?: in (?:this|the) project| в проекте)?[.,:] +",
+            r"(?:what (?:is|does|are)|which|how many|что|какое|какой|какая|сколько) +",
+            r"[^?!.\n;:/]{1,240}\?",
+            r"(?: +(?:return|give|answer|верни|ответь|покажи) +(?:only|just|только|кратко)[^.!?\n;:/]{0,80}\.?)?",
+            r"(?: +(?:do not edit|no edits|без изменений|не меняй файлы)\.?)?$"
+        )).unwrap()
+    });
+    let c = QUESTION.captures(prompt.trim())?;
+    let path = literal(c.get(1)?.as_str())?;
+    let lower = prompt.to_lowercase();
+    (![
+        " and ",
+        " then ",
+        " и ",
+        " затем ",
+        "run ",
+        "edit ",
+        "search ",
+        "mcp",
+        "context7",
+        "http",
+        "time",
+        "now",
+        "today",
+        "clock",
+        "сейчас",
+        "час",
+        "врем",
+        "сегодня",
+        "запусти",
+        "измени ",
+        "ищи ",
+        "интернет",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))).then_some(path)
+}
+
+// Never infer a different value, remove quotes inside the data or evaluate code.
+pub(super) fn plain_literal(path: &str, task: &str, text: &str, answer: &str) -> Option<String> {
+    static RAW: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\? +(?:(?:return|give) (?:only|just) (?:the )?value|(?:верни|покажи) только значение)\.?(?: +(?:do not edit|no edits|без изменений|не меняй файлы)\.?)?$").unwrap()
+    });
+    if !matches!(path.rsplit_once('.')?.1, "py" | "js" | "ts" | "toml")
+        || text.contains(['\n','\r']) || !RAW.is_match(task.trim()) {return None;}
+    let (lhs,rhs) = text.split_once('=')?;
+    let name = lhs.trim().strip_prefix("const ").unwrap_or(lhs.trim());
+    if name.is_empty() || !name.chars().all(|c|c.is_ascii_alphanumeric() || c=='_')
+        || !task.split(|c:char|!c.is_alphanumeric() && c!='_').any(|w|w==name) {return None;}
+    let literal = rhs.trim().trim_end_matches(';').trim_end();
+    let quote = literal.chars().next()?;
+    if !matches!(quote, '\''|'"') {return None;}
+    let value = literal.strip_prefix(quote)?.strip_suffix(quote)?;
+    if value.is_empty() || value.contains([quote,'\\','`']) || value.trim()!=value {return None;}
+    let raw = answer.trim();
+    let code = raw.strip_prefix('`').and_then(|s|s.strip_suffix('`'));
+    (raw==literal || code==Some(literal) || code==Some(value)).then(||value.to_owned())
+}
+
+#[test]
+fn explicit_plain_value_preserves_data_and_respects_output_scope() {
+    let prompt="Read main.py. What is the value of NAME? Return just the value. Do not edit.";
+    let plain = |text,answer| plain_literal("main.py",prompt,text,answer);
+    assert_eq!(plain("NAME = 'Blue Sky'", "'Blue Sky'").as_deref(),Some("Blue Sky"));
+    assert_eq!(plain("NAME = 'Blue'", "\x60Blue\x60").as_deref(),Some("Blue"));
+    assert_eq!(plain("NAME = 'Blue'", "'Green'"),None);
+    assert_eq!(plain("NAME = \"'Blue'\"", "'Blue'"),None);
+    assert_eq!(plain("OTHER = 'Blue'", "'Blue'"),None);
+    assert_eq!(plain("NAME = 'Blue'\nNEXT = 0", "'Blue'"),None);
+    assert_eq!(plain_literal("main.py","Return the literal with quotes","NAME = 'Blue'","'Blue'"),None);
+}
+
 fn literal(word: &str) -> Option<&str> {
     let quoted = word.strip_prefix('`').and_then(|p| p.strip_suffix('`'));
     let path = quoted.unwrap_or(word);
@@ -772,5 +852,22 @@ mod tests {
         assert!(plan.route(&w, &reads).context.contains("denied"));
         std::fs::write(w.path().join("a.txt"), "new").unwrap();
         assert_eq!(plan.route(&w, &reads).next.as_deref(), Some("a.txt"));
+    }
+}
+
+#[test]
+fn only_single_file_questions_can_narrow_schemas() {
+    assert_eq!(simple_file_question("Прочитай src/main.rs. Что возвращает main?"),Some("src/main.rs"));
+    assert_eq!(simple_file_question("Read index.py. Which constant holds the version?"),Some("index.py"));
+    for task in [
+        "Read ../main.rs. What is the value?",
+        "Read a.py and b.py. Which is newer?",
+        "Read a.py. What is the value? Then edit it.",
+        "Read a.py. What does Context7 say?",
+        "Read a.py. What is the time now?",
+        "Read a.py. What is the value in b.py?",
+        "Прочитай a.py. Что возвращает main? Запусти тест.",
+    ] {
+        assert!(simple_file_question(task).is_none(), "{task}");
     }
 }

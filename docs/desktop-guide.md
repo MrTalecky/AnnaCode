@@ -219,6 +219,18 @@ In Code, attach a project and enable Context7 in Plugins. Ask a focused question
 
 To limit the lookup, ask to use only Context7. If it is disabled or you decline access, AnnaCode stops that lookup. A documentation question never installs a connector automatically. Check the cited page before relying on version-specific behavior. A current reference may omit the release number.
 
+## Check a dependency before editing
+
+Connect Context7 in **Plugins**. Open a Code project that pins a library version. For example, in the Naval example from Click 8.1.8 with a local test, ask
+
+> Check the Click 8.1.8 documentation for the option that shows the default speed in help. Keep the default at 10. Edit only naval.py and run python3 -m pytest -q test_speed.py.
+
+When AnnaCode can identify the dependency and version, it checks the reference before proposing the edit. Review the source and approve each requested action. If you decline the lookup or the pinned version changes, the task pauses. Unversioned documentation is flagged and still needs a local check.
+
+If the app closes after an edit, reopen the same Code session and send `/resume`. AnnaCode checks the saved work and can reuse a successful Python test when the command, project and runner still match.
+
+For a short question about one file, name it directly. Code checks the current file before accepting an answer. Providers may reuse parts of the prompt. Cache hits and reported costs depend on the provider.
+
 ## Skills and MCP
 
 Open **Settings → Plugins** for installed items. Filter by type or status. Use the row menu for details, enablement and removal. Under **Skills**, hover or focus a row to select it for chat. **Find and add more plugins** opens the full directory.

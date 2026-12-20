@@ -3219,3 +3219,264 @@ fn parallel_receipt_uses_current_evidence_instead_of_model_markup() {
     std::fs::write(w.path().join("second.txt"), "R1").unwrap();
     assert!(group.receipt(&w, None, false).is_none());
 }
+
+#[tokio::test]
+async fn compound_resume_accepts_only_the_requested_verified_command() {
+    struct Allow;
+    impl Host for Allow {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool {
+            p.title == "Run project command"
+        }
+    }
+    for saved in ["test_limit.py", "test_other.py"] {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("app");
+        std::fs::create_dir(&project).unwrap();
+        let w = Workspace::open(&project).unwrap();
+        std::fs::write(w.path().join("limit.txt"), "36").unwrap();
+        for name in ["test_limit.py", "test_other.py"] {
+            std::fs::write(w.path().join(name), "import unittest\nclass Test(unittest.TestCase):\n    def test_limit(self): self.assertTrue(True)\n").unwrap();
+        }
+        let call = ToolCall {
+            id: "test".into(),
+            name: "run_check".into(),
+            arguments: json!({"executable":"python3","args":["-m","unittest","-q",saved]})
+                .to_string(),
+        };
+        let cancel = CancellationToken::new();
+        let mut checks = workspace::CheckResults::default();
+        let task = "Offline. Edit only limit.txt and run python3 -m unittest -q test_limit.py.";
+        assert!(documentation::compound::requested_test(task).is_some());
+        let mut journal = code_journal::Journal::open(
+            dir.path().join("journal.json"),
+            w.path(),
+            "fixture".into(),
+            "task",
+            task,
+            false,
+        )
+        .unwrap();
+        journal.record_edit("limit.txt", &checks).unwrap();
+        checks
+            .run(
+                &w,
+                &call,
+                &Allow,
+                &cancel,
+                "task",
+                false,
+                &mut workspace::CommandTiming::default(),
+                || Ok(()),
+            )
+            .await
+            .unwrap();
+        journal.command(&call, w.review_version(&cancel).await, "check passed");
+        journal.save(None, &checks).unwrap();
+        drop(journal);
+        let p = ScriptedProvider::new((0..4).map(|_| Reply {
+            text: "Tests passed.".into(),
+            ..Reply::default()
+        }));
+        let turn = run_session(
+            &p,
+            Some(&w),
+            &[],
+            input("/resume"),
+            &ReviewTrace::default(),
+            cancel,
+            Extensions {
+                resume_code_journal: true,
+                ..options(dir.path())
+            },
+        )
+        .await
+        .unwrap();
+        let requests = p.requests.lock().unwrap();
+        let pending = format!("{:?}", requests[0].0).contains("The explicit test is pending");
+        assert_eq!(pending, saved != "test_limit.py", "{saved}");
+        assert_eq!(turn.paused, saved != "test_limit.py", "{saved}");
+    }
+}
+
+#[tokio::test]
+async fn compound_rejects_out_of_order_batches_before_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(w.path().join("limit.txt"), "12").unwrap();
+    let prompt = "Offline. Edit only limit.txt and run python3 -m unittest -q test_limit.py.";
+    let p = ScriptedProvider::new([true, false].into_iter().map(|mixed| {
+        let mut calls = vec![];
+        if mixed {
+            calls.push(ToolCall {
+                id: "change".into(),
+                name: "replace_text".into(),
+                arguments: json!({"path":"limit.txt","before":"12","after":"36"}).to_string(),
+            });
+        }
+        calls.push(ToolCall {
+            id: "early".into(),
+            name: "run_check".into(),
+            arguments:
+                json!({"executable":"python3","args":["-m","unittest","-q","test_limit.py"]})
+                    .to_string(),
+        });
+        Reply {
+            calls,
+            ..Reply::default()
+        }
+    }));
+    let host = ReviewTrace::default();
+    let result = run_session(
+        &p,
+        Some(&w),
+        &[],
+        input(prompt),
+        &host,
+        CancellationToken::new(),
+        Extensions {
+            verify_code_completion: true,
+            ..scripted_code_context()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(result.paused);
+    assert_eq!(p.requests.lock().unwrap().len(), 2);
+    let events = host.0.lock().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e,Event::ToolStarted{name,..} if name=="read_file"))
+    );
+    assert!(!events.iter().any(
+        |e| matches!(e,Event::ToolStarted{name,..} if name=="replace_text"||name=="run_check")
+    ));
+}
+
+#[tokio::test]
+async fn scoped_read_rejects_another_file_and_write_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    for file in ["first.py", "second.py"] {
+        std::fs::write(w.path().join(file), "VALUE = 1").unwrap();
+    }
+    let p = ScriptedProvider::new(["read_file", "replace_text"].into_iter().map(|name| Reply {
+        calls: vec![ToolCall {
+            id: name.into(),
+            name: name.into(),
+            arguments: if name == "read_file" {
+                json!({"path":"second.py"}).to_string()
+            } else {
+                json!({"path":"first.py","before":"1","after":"2"}).to_string()
+            },
+        }],
+        ..Reply::default()
+    }));
+    let host = ReviewTrace::default();
+    let result = run_session(
+        &p,
+        Some(&w),
+        &[],
+        input("Read first.py. What is the value of VALUE? Do not edit."),
+        &host,
+        CancellationToken::new(),
+        Extensions {
+            verify_code_completion: true,
+            source_routing: true,
+            defer_builtin_tools: true,
+            ..scripted_code_context()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(result.paused);
+    let requests = p.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(matches!(&requests[1].0[0],Message::System(s) if s.contains(r#"{"path":"first.py"}"#)));
+    assert!(!host.0.lock().unwrap().iter().any(
+        |e| matches!(e,Event::ToolStarted{name,..} if name=="replace_text"||name=="read_file")
+    ));
+}
+
+#[tokio::test]
+async fn scoped_read_requires_current_evidence_before_streaming_an_answer() {
+    struct Streaming(ScriptedProvider);
+    impl Provider for Streaming {
+        async fn complete(
+            &self,
+            history: &[Message],
+            tools: &[ToolSpec],
+            mut on_text: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let reply = self.0.complete(history, tools, |_| {}).await?;
+            on_text(&reply.text);
+            Ok(reply)
+        }
+    }
+    for correct in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Workspace::open(dir.path()).unwrap();
+        std::fs::write(w.path().join("data.py"), "VALUE = 'SECOND'").unwrap();
+        let text = |value: &str| Reply {
+            text: value.into(),
+            ..Reply::default()
+        };
+        let prompt = "Read data.py. What is the value of VALUE?";
+        let history = [
+            Message::User(prompt.into()),
+            Message::Assistant(text("FIRST")),
+        ];
+        let retry = if correct {
+            Reply {
+                calls: vec![ToolCall {
+                    id: "fresh".into(),
+                    name: "read_file".into(),
+                    arguments: json!({"path":"data.py"}).to_string(),
+                }],
+                ..Reply::default()
+            }
+        } else {
+            text("FIRST")
+        };
+        let p = Streaming(ScriptedProvider::new([
+            text("FIRST"),
+            retry,
+            text("SECOND"),
+        ]));
+        let host = ReviewTrace::default();
+        let result = run_session(
+            &p,
+            Some(&w),
+            &history,
+            input(prompt),
+            &host,
+            CancellationToken::new(),
+            Extensions {
+                verify_code_completion: true,
+                source_routing: true,
+                defer_builtin_tools: true,
+                ..scripted_code_context()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.paused, !correct);
+        assert_eq!(
+            p.0.requests.lock().unwrap().len(),
+            if correct { 3 } else { 2 }
+        );
+        let events = host.0.lock().unwrap();
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e,Event::Text{text} if text.contains("FIRST")))
+        );
+        assert_eq!(
+            events
+                .iter()
+                .any(|e| matches!(e,Event::Text{text} if text.contains("SECOND"))),
+            correct
+        );
+    }
+}

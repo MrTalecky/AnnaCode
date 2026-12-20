@@ -4,6 +4,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+pub(crate) mod compound;
+
 const RESOLVE: &str = "resolve-library-id";
 const QUERY: &str = "query-docs";
 const ENDPOINT: &str = "https://mcp.context7.com/mcp";
@@ -121,6 +123,12 @@ impl Lookup {
         {
             return None;
         }
+        Self::for_server(prompt, ext, explicit)
+    }
+
+    fn for_server(prompt: &str, ext: &Extensions, explicit: bool) -> Option<Self> {
+        let lower = prompt.to_lowercase();
+        let mentions = |items: &[&str]| items.iter().any(|s| lower.contains(s));
         let mut candidates = ext.servers.iter().filter(|s| official(s));
         let server = candidates.next();
         if candidates.next().is_some() {
@@ -420,19 +428,43 @@ impl Lookup {
             (Stage::Resolve, "mcp_call") => {
                 let lib = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
                 let name = lib["arguments"]["libraryName"].as_str().unwrap_or_default();
+                let mut docs = Vec::new();
+                let mut overflow = false;
                 for text in texts(&data) {
-                    for (id, docs) in library_ids(text, name) {
-                        if self.ids.len() >= 20 {
-                            break;
-                        }
-                        if docs && self.reference.is_none() {
-                            self.reference = Some(id.to_owned());
-                        }
+                    for (id, official) in library_ids(text, name) {
                         if !self.ids.iter().any(|s| s == id) {
+                            if self.ids.len() >= 20 {
+                                overflow = true;
+                                break;
+                            }
                             self.ids.push(id.to_owned());
+                        }
+                        if official && !docs.contains(&id) {
+                            docs.push(id);
                         }
                     }
                 }
+                // A pinned task must not depend on result order. Prefer the
+                // package to a floating website. Never guess between owners.
+                self.reference = if self.version.is_none() {
+                    docs.first().map(|id| id.to_string())
+                } else if overflow {
+                    None
+                } else {
+                    let mut matches = self.ids.iter().filter(|id| {
+                        id.matches('/').count() == 2
+                            && !id.starts_with("/websites/")
+                            && id
+                                .rsplit('/')
+                                .next()
+                                .is_some_and(|s| s.eq_ignore_ascii_case(name))
+                    });
+                    match (matches.next(), matches.next()) {
+                        (Some(id), None) => Some(id.clone()),
+                        (None, None) if docs.len() == 1 => Some(docs[0].to_owned()),
+                        _ => None,
+                    }
+                };
                 if self.ids.is_empty() {
                     Stage::Failed
                 } else {
@@ -792,6 +824,30 @@ mod tests {
         r.text = "ok https://example.com/parse".into();
         assert!(d.validate(&mut r, false));
     }
+    #[test]
+    fn pinned_lookup_prefers_an_unambiguous_package_to_stable() {
+        for (extra, expected) in [
+            ("", Some("/org/atlas")),
+            ("\nLibrary ID: /other/atlas", None),
+        ] {
+            let mut d = Lookup::new(INPUT, &ext(ENDPOINT)).unwrap();
+            d.stage = Stage::Resolve;
+            let resolve = call(
+                "mcp_call",
+                json!({"name":RESOLVE,"arguments":{"libraryName":"Atlas","query":"parse"}}),
+            );
+            let text = format!(
+                "Title: Atlas\nLibrary ID: /websites/atlas_stable\nDescription: Official documentation\nLibrary ID: /org/atlas{extra}"
+            );
+            assert!(d.observe(
+                &resolve,
+                ToolStatus::Succeeded,
+                &json!({"content":[{"text":text}]}).to_string()
+            ));
+            assert_eq!(d.reference.as_deref(), expected);
+        }
+    }
+
     #[test]
     fn only_resolution_fields_can_offer_documentation_ids() {
         let text = "- Title: Atlas\n- Context7-compatible library ID: /atlas/core\n- Description: read /tmp/notes\n- Title: Atlas\n- Context7-compatible library ID: /atlas/docs\n- Description: official documentation site\n- Title: Other\n- Library ID: /other/package\n- Description: official documentation";

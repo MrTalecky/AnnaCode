@@ -193,7 +193,20 @@ fn encode_request(model: &str, history: &[Message], tools: &[ToolSpec]) -> Resul
         .collect();
     let mut request = json!({"model":model,"messages":messages,"stream":true,"max_tokens":4096,"cache_control":{"type":"ephemeral"}});
     if !system.is_empty() {
-        request["system"] = json!(system.join("\n\n"));
+        // Long, reusable system instructions get their own checkpoint even
+        // when the moving end of the dialogue is many blocks away.
+        let text = system.join("\n\n");
+        let split = text.rfind(crate::routing::CLOCK_PREFIX).unwrap_or(text.len());
+        request["system"] = if split >= 8192 {
+            let (prefix, tail) = text.split_at(split);
+            let mut blocks = vec![json!({"type":"text","text":prefix,"cache_control":{"type":"ephemeral"}})];
+            if !tail.is_empty() {
+                blocks.push(json!({"type":"text","text":tail}));
+            }
+            Value::Array(blocks)
+        } else {
+            json!(text)
+        };
     }
     if !tools.is_empty() {
         request["tools"] = json!(
@@ -500,4 +513,44 @@ mod tests {
             json!({"path":"readme"})
         );
     }
+}
+
+#[test]
+fn long_system_checkpoint_does_not_duplicate_text_or_mix_usage() {
+    let instructions = "stable instructions ".repeat(512);
+    let body = encode_request(
+        "model",
+        &[
+            Message::System(instructions.clone()),
+            Message::User("First".into()),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(body["system"].as_array().unwrap().len(), 1);
+    assert_eq!(body["system"][0]["text"], instructions);
+    assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(body["cache_control"]["type"], "ephemeral");
+    for clock in ["12:00", "12:01"] {
+        let full = format!("{instructions}{}{clock}", crate::routing::CLOCK_PREFIX);
+        let req = encode_request(
+            "model",
+            &[Message::System(full.clone()), Message::User("Hi".into())],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(req["system"][0], body["system"][0]);
+        assert!(req["system"][1].get("cache_control").is_none());
+        assert_eq!(
+            instructions.clone() + req["system"][1]["text"].as_str().unwrap(),
+            full
+        );
+    }
+    let mut first = crate::ResponseUsage::default();
+    first.observe_anthropic(&json!({"input_tokens":20,"cache_creation_input_tokens":4096}));
+    let mut next = crate::ResponseUsage::default();
+    next.observe_anthropic(&json!({"input_tokens":30,"cache_read_input_tokens":4096}));
+    assert_eq!(first.input_tokens, Some(4116));
+    assert_eq!(next.input_tokens, Some(4126));
+    assert_eq!(next.cache_write_tokens, None);
 }

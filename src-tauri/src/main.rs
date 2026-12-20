@@ -1338,11 +1338,11 @@ async fn execute_turn(
     if output.is_some() && !artifact_tools {
         return Err("The selected output requires artifact tools.".into());
     }
-    let provider = connection.connect(&state.model_profiles)?;
+    let mut provider = connection.connect(&state.model_profiles)?;
     let context_window = connection.context_limit(&state.model_profiles)?;
     let identity = connection.identity();
     let agents = if private || connection.chat_only { Vec::new() } else { connection.connect_agents(&state.model_profiles)? };
-    let mut metered = usage::Recorder::new(&provider, (!private).then_some(&connection), state.recovery_directory.as_deref())?.with_agents(&agents);
+    let mut metered;
     let cancel = CancellationToken::new();
     let (steering_sender, steering_receiver) = mpsc::channel(1);
     let history = (!state.worker && !private && !connection.chat_only && !history_reference_off)
@@ -1373,6 +1373,7 @@ async fn execute_turn(
     } else { None };
     let mut transfer=None;
     let (workspace, mut turn, approval, extensions, memory_capture, workspace_history_start) = if private {
+        metered = usage::Recorder::new(&provider, None, state.recovery_directory.as_deref())?.with_agents(&agents);
         (
             None,
             state
@@ -1401,6 +1402,11 @@ async fn execute_turn(
             .and_then(Session::working_path)
             .map(library::open_project_directory)
             .transpose()?;
+        if !connection.chat_only && !background && !design && let Some(w) = &workspace
+            && let providers::ModelProvider::OpenAi(ref mut client) = provider {
+            client.scope_code_cache(&session_id, w.path(), request.plan, bypass_permissions);
+        }
+        metered = usage::Recorder::new(&provider, Some(&connection), state.recovery_directory.as_deref())?.with_agents(&agents);
         if let Some(workspace) = &workspace
             && (workspace_busy(sessions, workspace.path())
                 || state.project_processes.busy_elsewhere(&session_id, workspace.path()))

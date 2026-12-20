@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "annacode"
-version = "0.1.39"
+version = "0.1.40"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2042,6 +2042,7 @@ dependencies = [
  "calamine",
  "chrono",
  "futures-util",
+ "getrandom 0.4.3",
  "httpdate",
  "icu_locale_core",
  "libc",
@@ -2053,12 +2054,14 @@ dependencies = [
  "reqwest 0.13.5",
  "rmcp",
  "scraper",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
  "unicode-segmentation",
  "walkdir",
  "which",

@@ -480,9 +480,7 @@ impl RouteRuntime {
         } else {
             PUBLIC_REFERENCE
         });
-        let research_time = extensions.public_research_time
-            .unwrap_or_else(|| chrono::Local::now().fixed_offset());
-        system.push_str(&public_research_clock(research_time));
+        system.push('\n');
         system.push_str(include_str!("../prompts/web-research.md"));
         system.push_str(include_str!("../prompts/surface-selection.md"));
         system.push_str("\nUse separate routes for mixed sources. Preserve any explicitly chosen browser. Use browser routes for rendering, sign-in or interaction.");
@@ -1425,9 +1423,11 @@ fn parse<T: for<'de> Deserialize<'de>>(arguments: &str) -> Result<T, ToolFailure
     serde_json::from_str(arguments).map_err(|_| "Invalid source routing arguments.".into())
 }
 
-fn public_research_clock(now: chrono::DateTime<chrono::FixedOffset>) -> String {
+pub(crate) const CLOCK_PREFIX: &str = "\nLocal time at the start of this turn: ";
+
+pub(crate) fn public_research_clock(now: chrono::DateTime<chrono::FixedOffset>) -> String {
     format!(
-        "\nLocal time at the start of this turn: {} (UTC{}). Resolve relative dates such as ‘this year’ against this local date unless the user specifies another time zone. Use the resulting year in searches when it affects the answer.\n",
+        "{CLOCK_PREFIX}{} (UTC{}). Resolve relative dates such as ‘this year’ against this local date unless the user specifies another time zone. Use the resulting year in searches when it affects the answer.\n",
         now.format("%Y-%m-%d %H:%M:%S"),
         now.format("%:z"),
     )

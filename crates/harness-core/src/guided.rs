@@ -153,18 +153,14 @@ pub(crate) fn normalize_flags(call: &mut crate::ToolCall, expected: &serde_json:
     }
 }
 
+pub(crate) fn matches_check(call: &crate::ToolCall, expected: &serde_json::Value) -> bool {
+    call.name == "run_check" && serde_json::from_str::<serde_json::Value>(&call.arguments)
+        .is_ok_and(|args| args["executable"] == expected["executable"]
+            && args["args"] == expected["args"] && args["stdin"].is_null())
+}
+
 pub(crate) fn mismatched_check(reply: &Reply, expected: &serde_json::Value) -> bool {
-    reply.calls.iter().any(|call| {
-        if call.name != "run_check" {
-            return false;
-        }
-        let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else {
-            return true;
-        };
-        args["executable"] != expected["executable"]
-            || args["args"] != expected["args"]
-            || !args["stdin"].is_null()
-    })
+    reply.calls.iter().any(|call| call.name == "run_check" && !matches_check(call, expected))
 }
 
 pub(crate) fn multi_step(prompt: &str) -> bool {

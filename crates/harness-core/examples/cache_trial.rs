@@ -1,0 +1,241 @@
+//! Explicit, opt-in measurement on synthetic workspaces only. No raw prompts or keys in output.
+use harness_core::*;
+use serde_json::json;
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
+    time::Instant,
+};
+
+#[derive(Default)]
+struct Fixture {
+    reads: AtomicUsize,
+    results: Mutex<Vec<String>>,
+}
+impl Host for Fixture {
+    fn emit(&self, event: Event) {
+        if let Event::ToolFinished {
+            name,
+            status: ToolStatus::Succeeded,
+            result,
+            ..
+        } = event
+            && name == "read_file"
+        {
+            self.reads.fetch_add(1, SeqCst);
+            self.results.lock().unwrap().push(result);
+        }
+    }
+    async fn approve(&self, _: Permission) -> bool {
+        false
+    }
+}
+
+struct Meter<P> {
+    inner: P,
+    model: String,
+    mode: String,
+    trial: AtomicUsize,
+    calls: AtomicUsize,
+    previous: Mutex<Vec<u8>>,
+}
+impl<P: Provider> Meter<P> {
+    async fn measure(
+        &self,
+        h: &[Message],
+        t: &[ToolSpec],
+        kind: &str,
+        mut emit: impl FnMut(ProviderDelta<'_>) + Send,
+    ) -> Result<Reply, String> {
+        let round = self.calls.fetch_add(1, SeqCst);
+        if round >= 12 {
+            return Err("trial budget".into());
+        }
+        // Portable diagnostic proxy for prefix stability, not a provider token count.
+        let tools = t
+            .iter()
+            .map(|t| (t.name, t.description, &t.schema))
+            .collect::<Vec<_>>();
+        let current = serde_json::to_vec(&(&tools, h)).unwrap();
+        let size = current.len();
+        let common = {
+            let mut prev = self.previous.lock().unwrap();
+            let n = prev
+                .iter()
+                .zip(&current)
+                .take_while(|(a, b)| a == b)
+                .count();
+            *prev = current;
+            n
+        };
+        let now = Instant::now();
+        let mut first = None;
+        let reply = self
+            .inner
+            .complete_streaming(h, t, |d| {
+                if match &d {
+                    ProviderDelta::Text(s) | ProviderDelta::Reasoning(s) => !s.is_empty(),
+                    ProviderDelta::ToolInput { part, name, .. } => {
+                        !part.is_empty() || !name.is_empty()
+                    }
+                } {
+                    first.get_or_insert(now.elapsed().as_millis());
+                }
+                emit(d)
+            })
+            .await?;
+        let u = &reply.usage;
+        println!(
+            "{}",
+            json!({"model":self.model,"mode":self.mode,"turn":self.trial.load(SeqCst),"round":round,"kind":kind,
+            "ttft_ms":first,"ms":now.elapsed().as_millis(),"input":u.input_tokens,"read":u.cache_read_tokens,"write":u.cache_write_tokens,
+            "output":u.output_tokens,"credits":u.openrouter_cost,"tools":t.len(),"common_bytes":common,"bytes":size,"reported":u.reported_model})
+        );
+        Ok(reply)
+    }
+}
+impl<P: Provider> Provider for Meter<P> {
+    fn model_id(&self) -> &str {
+        self.inner.model_id()
+    }
+    fn model_policy(&self) -> ModelPolicy {
+        self.inner.model_policy()
+    }
+    async fn complete(
+        &self,
+        h: &[Message],
+        t: &[ToolSpec],
+        mut f: impl FnMut(&str) + Send,
+    ) -> Result<Reply, String> {
+        self.complete_streaming(h, t, |d| {
+            if let ProviderDelta::Text(s) = d {
+                f(s)
+            }
+        })
+        .await
+    }
+    async fn complete_streaming(
+        &self,
+        h: &[Message],
+        t: &[ToolSpec],
+        f: impl FnMut(ProviderDelta<'_>) + Send,
+    ) -> Result<Reply, String> {
+        let control = self.calls.load(SeqCst) == 0
+            && std::env::var_os("ANNACODE_EVAL_SKIP_REPEATS").is_none();
+        let r = self.measure(h, t, "code", f).await?;
+        if control {
+            // Same request twice. Neither reply is executed or appended to the chat.
+            for _ in 0..2 {
+                self.measure(h, t, "repeat", |_| {}).await?;
+            }
+        }
+        Ok(r)
+    }
+}
+
+async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), String> {
+    let p = Meter {
+        inner,
+        model,
+        mode,
+        trial: AtomicUsize::new(0),
+        calls: AtomicUsize::new(0),
+        previous: Default::default(),
+    };
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let w = Workspace::open(dir.path())?;
+    let cases = [
+        ("west", "CEDAR-321"),
+        ("east", "BIRCH-754"),
+        ("north", "PINE-205"),
+    ];
+    for (name, expected) in cases {
+        std::fs::write(
+            dir.path().join(format!("{name}.py")),
+            format!("ACTIVE = '{expected}'\n"),
+        )
+        .unwrap();
+    }
+    let mut history = vec![];
+    for (i, (name, expected)) in cases.into_iter().enumerate() {
+        p.trial.store(i + 1, SeqCst);
+        let host = Fixture::default();
+        let task = TurnInput {
+            id: format!("trial-{i}"),
+            prompt: format!(
+                "Read {name}.py in this project. What is the value of ACTIVE in that file? Return just the value. Do not edit."
+            ),
+            plan: false,
+        };
+        let ext = Extensions {
+            verify_code_completion: true,
+            defer_builtin_tools: true,
+            source_routing: true,
+            web_search_disabled: true,
+            history_reference_off: true,
+            context_window: Some(32768),
+            ..Default::default()
+        };
+        let result =
+            run_session(&p, Some(&w), &history, task, &host, Default::default(), ext).await?;
+        let reads = host.reads.load(SeqCst);
+        let pass = reads == 1 && host.results.lock().unwrap()[0].contains(expected)
+            && !result.paused
+            && matches!(result.messages.last(),Some(Message::Assistant(r)) if r.text.trim() == expected);
+        println!(
+            "{}",
+            json!({"model":p.model,"mode":p.mode,"turn":i+1,"reads":reads,"pass":pass})
+        );
+        history = result.messages;
+    }
+    Ok(())
+}
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), String> {
+    let model = std::env::args().nth(1).expect("qwen, luna or anthropic");
+    let mode = std::env::args().nth(2).expect("standard, guided or auto");
+    let policy = ModelPolicy {
+        mode: serde_json::from_value(json!(mode)).unwrap(),
+        ..Default::default()
+    };
+    match model.as_str() {
+        "qwen" => {
+            run(
+                OpenAiProvider::new("http://127.0.0.1:11439/v1", "qwen3:4b-instruct")?
+                    .with_stream_usage()
+                    .with_policy(policy)?,
+                model,
+                mode,
+            )
+            .await
+        }
+        "luna" => {
+            let mut client =
+                OpenAiProvider::new("https://openrouter.ai/api/v1", "openai/gpt-6-luna")?
+                    .with_api_key(
+                        &std::env::var("ANNACODE_EVAL_OPENROUTER_KEY")
+                            .map_err(|_| "missing evaluation key")?,
+                    )?
+                    .with_policy(policy)?;
+            client.scope_code_cache("trial", &std::env::temp_dir(), false, false);
+            run(client, model, mode).await
+        }
+        "anthropic" => {
+            run(
+                AnthropicProvider::new(
+                    &std::env::var("ANNACODE_EVAL_ANTHROPIC_MODEL")
+                        .map_err(|_| "missing evaluation model")?,
+                    &std::env::var("ANNACODE_EVAL_ANTHROPIC_KEY")
+                        .map_err(|_| "missing evaluation key")?,
+                )?
+                .with_policy(policy)?,
+                model,
+                mode,
+            )
+            .await
+        }
+        _ => Err("unknown evaluation profile".into()),
+    }
+}

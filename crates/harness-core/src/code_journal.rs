@@ -26,6 +26,8 @@ struct Snapshot {
     task: String,
     original_request: String,
     #[serde(default)]
+    documentation: Option<crate::documentation::compound::Receipt>,
+    #[serde(default)]
     reads: Option<crate::code_routing::Reads>,
     #[serde(default)]
     findings: crate::code_findings::Findings,
@@ -392,6 +394,7 @@ impl Journal {
                 group: Default::default(),
                 reports: Vec::new(),
                 original_request,
+                documentation: None,
                 reads: None,
                 findings: Default::default(),
                 contract: Some(crate::code_contract::Spec::from_request(request)),
@@ -495,6 +498,15 @@ impl Journal {
     pub fn store_reads(&mut self,reads:Option<&crate::code_routing::Reads>) -> Result<(),String>{
         self.snapshot.reads=reads.cloned();
         self.persist()
+    }
+
+    pub fn documentation(&self) -> Option<&crate::documentation::compound::Receipt> {
+        self.snapshot.documentation.as_ref()
+    }
+
+    pub fn record_documentation(&mut self, receipt: crate::documentation::compound::Receipt) -> Result<(), String> {
+        self.snapshot.documentation = Some(receipt);
+        self.save_observations()
     }
 
     pub fn request(&self) -> &str {

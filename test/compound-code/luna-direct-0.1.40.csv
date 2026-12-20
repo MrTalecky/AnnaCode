@@ -1,0 +1,16 @@
+label,model,case,mode,seconds,first,resume,finished_tools,mcp_calls,context7_evidence,web_calls,denied,edits,check_attempts,passed_checks,independent_pass,completed_usage_input,cache_read,cache_responses,result
+after,luna,cache,auto,19.7,normal,,,2,1,0,0,0,0,0,,111444,41490,11,pass
+after,luna,cache,guided,18.6,normal,,,2,0,0,0,0,0,0,,101710,50306,10,fail
+after,luna,cache,standard,22.4,normal,,,2,1,0,0,0,0,0,,101286,49619,10,pass
+after,luna,changed,auto,2.4,normal,normal,5,1,0,0,0,0,0,0,,,,0,fail
+after,luna,changed,guided,2.5,normal,normal,5,1,0,0,0,0,0,0,,,,0,fail
+after,luna,changed,standard,4.0,normal,normal,6,2,0,0,0,0,0,0,,,,0,fail
+after,luna,deny,auto,3.7,normal,normal,6,2,0,0,1,0,0,0,,,,0,pass
+after,luna,deny,guided,3.6,normal,normal,6,2,0,0,1,0,0,0,,,,0,pass
+after,luna,deny,standard,3.9,normal,normal,6,2,0,0,1,0,0,0,,,,0,pass
+after,luna,restart,auto,18.7,interrupted,normal,12,2,1,0,0,1,1,1,1,18435,0,2,pass
+after,luna,restart,guided,10.5,interrupted,normal,12,2,1,0,0,1,1,1,1,16937,0,2,pass
+after,luna,restart,standard,31.5,interrupted,normal,12,2,1,0,0,1,1,1,1,18431,0,2,pass
+disabled,luna,disabled,auto,0.7,normal,,1,0,0,0,0,0,0,0,,,,0,pass
+disabled,luna,disabled,guided,0.7,normal,,1,0,0,0,0,0,0,0,,,,0,pass
+disabled,luna,disabled,standard,0.7,normal,,1,0,0,0,0,0,0,0,,,,0,pass

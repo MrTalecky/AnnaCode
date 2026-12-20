@@ -1,0 +1,7 @@
+scenario,mode,exact,reads,responses,input,read,read_pct
+core,standard,3,3,7,35446,20104,56.72
+core,guided,3,3,6,26816,22223,82.87
+core,auto,3,3,7,35425,20092,56.72
+desktop_after_context7,standard,3,3,6,63491,49619,78.15
+desktop_after_context7,guided,3,3,7,70130,39322,56.07
+desktop_after_context7,auto,3,3,7,75879,42710,56.29

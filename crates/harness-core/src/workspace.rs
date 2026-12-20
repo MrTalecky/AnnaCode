@@ -474,6 +474,10 @@ impl Workspace {
         SourceVersion::from_metadata(&self.file(path).ok()?.metadata().ok()?).map(|v|v.0)
     }
 
+    pub(super) fn manifest_text(&self, relative: &str) -> Option<String> {
+        read_text(&self.file(relative).ok()?).ok()
+    }
+
     pub(super) fn version_marker(&self, relative: &str) -> Option<String> {
         let text = read_text(&self.file(relative).ok()?).ok()?;
         let marker = text.trim();
@@ -983,6 +987,22 @@ impl SourceReads {
             .then_some(value)
     }
 
+    // Only unwrap delimiters if the fresh file confirms the exact literal.
+    pub(super) fn plain_literal(&self, workspace: &Workspace, path: &str, task: &str, answer: &str) -> Option<String> {
+        self.completed_version(workspace, path)?;
+        let text = self.files.iter().find(|e| e.relative == path)?.text.trim();
+        super::code_routing::plain_literal(path, task, text, answer)
+    }
+
+    pub(super) fn unique_option_line(&self, path: &str, task: &str) -> Option<String> {
+        let text = &self.files.iter().find(|e| e.relative == path)?.text;
+        let option = task.split_whitespace().map(|t| t.trim_matches('`')).find(|t|
+            t.starts_with("--") && t.len()>2 && t.chars().all(|c| c.is_ascii_alphanumeric() || c=='-'))?;
+        let mut lines = text.lines().filter(|s| s.contains(option));
+        let line = lines.next()?;
+        (line.len() <= 240 && lines.next().is_none()).then(|| line.to_owned())
+    }
+
     pub(super) fn completed_version(&self,w:&Workspace,path:&str)->Option<[u64;7]>{
         if !matches!(self.state(w,path),"read"|"empty"){return None}
         self.files.iter().find(|e|e.relative==path).map(|e|e.version.0)
@@ -995,8 +1015,8 @@ impl SourceReads {
             return "unread";
         }
         if entry.text.is_empty(){return "empty"}
-        if entry.seen.iter().any(|(offset,receipt)| *offset==0 && serde_json::from_str::<serde_json::Value>(receipt)
-            .is_ok_and(|v|v["next_offset"].is_null())) {"read"} else {"partial"}
+        // cover() merges adjacent ranges in character offsets for this version only.
+        if entry.covered.contains(&(0, entry.text.chars().count())) { "read" } else { "partial" }
     }
 
     pub(super) fn continuation(&self, workspace: &Workspace, limit: usize) -> String {
