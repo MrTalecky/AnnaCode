@@ -1,6 +1,6 @@
 # GEPA and HALO experiments
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.39/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.40/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.

@@ -44,6 +44,18 @@ In Code, attach a project and enable Context7 in Plugins. Ask a focused question
 
 To limit the lookup, ask to use only Context7. If it is disabled or you decline access, AnnaCode stops that lookup. A documentation question never installs a connector automatically. Check the cited page before relying on version-specific behavior. A current reference may omit the release number.
 
+## Check a dependency before editing
+
+Connect Context7 in **Plugins**. Open a Code project that pins a library version. For example, in the Naval example from Click 8.1.8 with a local test, ask
+
+> Check the Click 8.1.8 documentation for the option that shows the default speed in help. Keep the default at 10. Edit only naval.py and run python3 -m pytest -q test_speed.py.
+
+When AnnaCode can identify the dependency and version, it checks the reference before proposing the edit. Review the source and approve each requested action. If you decline the lookup or the pinned version changes, the task pauses. Unversioned documentation is flagged and still needs a local check.
+
+If the app closes after an edit, reopen the same Code session and send `/resume`. AnnaCode checks the saved work and can reuse a successful Python test when the command, project and runner still match.
+
+For a short question about one file, name it directly. Code checks the current file before accepting an answer. Providers may reuse parts of the prompt. Cache hits and reported costs depend on the provider.
+
 ## Follow a check
 
 In Code, short activity rows appear between the agent’s updates. Click a row to inspect calls, results and available usage details. **View live output** appears when a running check starts producing output. Open it for the latest lines. When the check ends, expand the activity to inspect the result.
@@ -92,7 +104,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.39/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.40/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
