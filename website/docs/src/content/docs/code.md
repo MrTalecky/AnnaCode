@@ -16,6 +16,16 @@ Open the file tree to inspect sources and use **Changes** to review the working 
 
 [![A split diff for a working change](/images/v0110/anna-code-light-preview.webp)](/images/v0110/anna-code-light-retina.png)
 
+## Follow a Code session
+
+Send a first message to start a session. The sidebar uses the beginning of your request as a temporary title. When the model suggests a shorter title, it appears in the sidebar and toolbar. Choose **Rename** in the conversation menu to set your own title. A late suggestion will keep your edit.
+
+The status line shows elapsed time and the current action. During generation, **≈** marks a rough count of streamed text and tool arguments. Private reasoning is excluded. Expand the last activity row after the turn to see the output token count if your provider reported it. The estimate is never used for billing.
+
+## Narrow a task in progress
+
+If a task changes, send a follow-up such as “Only prepare the merge request. Do not merge or delegate.” In a project, Code keeps that limit through further clarifications in the same turn. Start a new task if you want to expand the scope again. A different passing test cannot clear a failed required check. Rerun the failed command and review its result. When repeated inspections return the same evidence, Code can reuse those results and try a different approach.
+
 ## Recover parallel tasks
 
 In **Code → Recent sessions**, running sessions appear first across projects. Open the original conversation and send `/resume` after restarting AnnaCode. Finished reports are kept. AnnaCode can retry unfinished Explorer tasks from the original `/parallel` list. A stopped task stays stopped.
@@ -114,7 +124,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.41/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.42/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
