@@ -13,7 +13,10 @@ impl Pivot {
     fn key(call: &ToolCall) -> Option<(String,serde_json::Value)> {
         let args:serde_json::Value=serde_json::from_str(&call.arguments).ok()?;
         let inspection=matches!(call.name.as_str(),"read_file"|"read_saved_file"|"read_check_output"|"list_files"|"search_files")
-            || (call.name=="run_check" && matches!(args["executable"].as_str(),Some("rg"|"grep"|"ls"|"stat"|"which"|"fd"|"tree")));
+            || (call.name=="run_check" && matches!(args["executable"].as_str(),Some("rg"|"grep"|"ls"|"stat"|"which"|"fd"|"tree"|"find"|"locate"|"file"|"cat"|"head"|"tail"|"nl")))
+            || (call.name=="run_check" && matches!((args["executable"].as_str(),args["args"][0].as_str()),
+                (Some("docker"|"podman"),Some("ps"|"inspect"|"images")) |
+                (Some("git"),Some("status"|"grep"|"rev-parse"|"ls-files"|"log"|"show"|"diff"))));
         inspection.then(|| (call.name.clone(),args))
     }
     pub fn start(&mut self, history:&[Message])->bool {
@@ -21,8 +24,8 @@ impl Pivot {
         self.blocked=history.iter().rev().take_while(|m|!matches!(m,Message::User(_)|Message::UserWithFiles{..}))
             .filter_map(|m|if let Message::Assistant(r)=m{Some(&r.calls)}else{None})
             .take(6).flatten().filter_map(Self::key).collect();
-        self.used=true;
-        self.active()
+        self.used=self.active();
+        self.used
     }
     pub fn active(&self)->bool { !self.blocked.is_empty() }
     pub fn blocks(&self,call:&ToolCall)->bool {Self::key(call).is_some_and(|k| self.blocked.contains(&k))}

@@ -1,0 +1,56 @@
+/* A single writing baseline. Extra rows (attachments, dictation) stay outside it. */
+.composer-lane .composer:has(.composer-line) {
+  padding: 4px 5px;
+  border-radius: 14px;
+  box-shadow: 0 2px 9px rgb(0 0 0 / 5%);
+}
+.composer-line {
+  display: grid;
+  align-items: end;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.composer-lane .composer .composer-line .composer-field,
+.composer-lane .composer .composer-line .chat-font {
+  display: block;
+  padding: max(5px, calc(17px - .5lh)) 5px;
+  min-height: 34px;
+}
+.composer-lane .composer .composer-line .code-send {
+  display: flex;
+  position: static;
+  transform: none;
+  align-items: center;
+  min-height: 34px;
+  gap: 2px;
+}
+.composer .composer-line .code-send button,
+.composer .composer-line .composer-add {
+  height: 32px;
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-radius: 50%;
+  margin-block: 1px;
+}
+.composer .composer-line .composer-add { background: transparent; }
+.composer .composer-line .code-send .send[aria-label=Stop] {
+  background: transparent;
+  border: 1.5px solid currentColor;
+  color: var(--foreground);
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-inline: 4px;
+}
+.composer-lane:not([data-code-input]) .composer:has(.composer-line) + .composer-actions:not(:has(button)) { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .composer .composer-line .composer-add:hover,
+  .composer .composer-line .code-send .send[aria-label=Stop]:hover { background: var(--surface-muted); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion=reduced]) .composer-line button {
+    transition: transform 120ms cubic-bezier(.23,1,.32,1), background-color 140ms ease;
+  }
+  :root:not([data-motion=reduced]) .composer-line button:active:not(:focus-visible) { transform: scale(.97); }
+}

@@ -47,6 +47,7 @@ pub struct Extensions {
     pub selected_agent: Option<String>,
     pub revision: CancellationToken,
     pub chat_only: bool,
+    pub stream_estimates: bool,
     pub background: bool,
     pub recovery_directory: Option<PathBuf>,
     pub code_journal: Option<(PathBuf, String)>,

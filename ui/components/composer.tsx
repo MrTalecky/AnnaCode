@@ -28,6 +28,7 @@ import { DesignTags } from './design-studio';
 import { SendGlyph } from './send-glyph';
 import { useVoiceDictation, VoiceMound } from './voice-dictation';
 import styles from './voice-dictation.module.css';
+import './composer-line.css';
 
 const promptTemplates = [
   { name: 'summarize', description: 'Summarize this conversation', prompt: 'Summarize this conversation and list the decisions and open questions.' },
@@ -107,7 +108,7 @@ function contextualFollowUp(entries: Chat['entries']) {
   }
 }
 
-function ComposerActivity({ entries, live, transcript, design }: { design?: boolean; entries: Chat['entries']; live: LiveChat; transcript: RefObject<HTMLDivElement | null> }) {
+function ComposerActivity({ entries, live, transcript, design, code }: { code: boolean; design?: boolean; entries: Chat['entries']; live: LiveChat; transcript: RefObject<HTMLDivElement | null> }) {
   const trace = entries.findLast(entry => entry.kind === 'trace');
   const hasActions = trace?.steps.some(operational);
   const firstStep = trace?.steps[0]?.id;
@@ -117,7 +118,7 @@ function ComposerActivity({ entries, live, transcript, design }: { design?: bool
   // The live line moves out of the disclosure on the first streamed element,
   // before the provider has produced a complete tool call.
   const drafting = !!draft;
-  const answering = !!design && !!live.streamingReply && live.status === 'Responding' && !draft;
+  const answering = (!code || !!design) && !!live.streamingReply && live.status === 'Responding' && !draft && !live.permission;
   const [journalVisible, setJournalVisible] = useState(false);
   useLayoutEffect(() => {
     const root = transcript.current;
@@ -597,10 +598,8 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}
   </>;
-  const actions = (
-      <div className="composer-actions">
-        <div className="composer-left">
-          {code && permissionControls}
+  const inlineControls = !chat.design && !home;
+  const addMenu = (
           <DropdownMenu.Root open={actionsOpen} onOpenChange={setActionsOpen}>
             <DropdownMenu.Trigger asChild><Button ref={actionTrigger} type="button" variant="ghost" size="sm" className="composer-add"
               aria-label="Composer actions" title="Composer actions"><Plus size={18} aria-hidden="true" /></Button></DropdownMenu.Trigger>
@@ -672,14 +671,8 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
               </DropdownMenu.Item>}
             </DropdownMenu.Content></DropdownMenu.Portal>
           </DropdownMenu.Root>
-          {(activeBudget || chat.budget) && <button type="button" className="composer-config-button budget-trigger" disabled={!!activeBudget || blocked || waveform || !!question}
-            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, false)}</button>}
-          {pauseOpen && <PauseSettings russian={false} draft={chat.budget} allowRemove onSave={onBudget}
-            onClose={() => { setPauseOpen(false); actionTrigger.current?.focus(); }}/>}
-
-        </div>
-        <div className="composer-right">
-          {home && !chat.design && !code && modelControls}
+  );
+  const voiceControls = <>
           {voice.phase === 'listening' && <Button type="button" variant="ghost" size="sm"
             aria-label="Discard dictation" title="Discard dictation (Esc)" onClick={() => { voice.cancel(); editor.current?.focus(); }}>
             <X size={15} aria-hidden="true" />
@@ -692,7 +685,23 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
             }}>
             {voice.phase === 'listening' ? <Square size={14} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
           </Button>
-          {!chat.design && !code && sendButton}
+  </>;
+  const actions = (
+      <div className="composer-actions">
+        <div className="composer-left">
+          {code && permissionControls}
+          {(!inlineControls || code) && addMenu}
+          {inlineControls && code && voiceControls}
+          {(activeBudget || chat.budget) && <button type="button" className="composer-config-button budget-trigger" disabled={!!activeBudget || blocked || waveform || !!question}
+            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, false)}</button>}
+          {pauseOpen && <PauseSettings russian={false} draft={chat.budget} allowRemove onSave={onBudget}
+            onClose={() => { setPauseOpen(false); actionTrigger.current?.focus(); }}/>}
+
+        </div>
+        <div className="composer-right">
+          {home && !chat.design && !code && modelControls}
+          {!inlineControls && voiceControls}
+          {home && !chat.design && !code && sendButton}
         </div>
         {code && outputControl}
         {code && modelControls}
@@ -766,7 +775,7 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
     </div>}
     {live.running && <AgentProgress russian={russianBudget} rows={team} title={chat.title} onOpen={onOpenAgents}
       extensionStatus={teamAction?.extension ? chatStatus(teamAction.live, russianBudget) : undefined}
-      fallback={<ComposerActivity design={chat.design} entries={chat.entries} live={live} transcript={transcript} />} />}
+      fallback={<ComposerActivity code={chat.mode === 'code'} design={chat.design} entries={chat.entries} live={live} transcript={transcript} />} />}
     <div className="composer" data-busy={live.running || undefined} data-file-drop={(draggingFiles && acceptsDrop) || undefined}
       onDragOver={event => {
         if (!event.dataTransfer.types.includes('Files')) return;
@@ -821,6 +830,8 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
         <Paperclip size={16} />{remaining > 0 ? 'Drop files to attach' : 'Attachment limit reached'}
       </div>}
       {attachmentError && <p className="attachment-error" role="alert">{attachmentError}</p>}
+      <div className={inlineControls ? 'composer-line' : undefined} data-code-line={inlineControls && code || undefined}>
+        {inlineControls && !code && addMenu}
       <div className={styles.field} data-design-field={chat.design || undefined}>
         <Textarea ref={editor} className={`composer-field ${voice.preview ? styles.masked : ''}`} label="Task" value={display}
           aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
@@ -861,6 +872,8 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
             : <span key={`${index}:${part}`} className={styles.word} data-dictated-word>{part}</span>)}
         </div>}
       </div>
+        {inlineControls && <div className="code-send">{sendButton}{!code && voiceControls}</div>}
+      </div>
       {capturing && <VoiceMound level={voice.level} listening={voice.phase === 'listening'} words={mirror} preview={voice.preview} />}
       {waveform && <div className={styles.voiceLine} aria-label="Voice input">
         <span className={styles.status} role="status">{status}</span>
@@ -870,9 +883,9 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
         {voice.phase === 'downloading' && <progress className={styles.progress} aria-label="Voice model download" max={1} value={voice.progress} />}
       </div>}
       {voice.error && <div className={styles.error} role="alert">{voice.error}</div>}
-      {code ? <div className="code-send">{sendButton}</div> : actions}
+      {!inlineControls && actions}
     </div>
-    {code && actions}
+    {inlineControls && actions}
     {!code && !chat.design && (!home || chat.output) && <div className="composer-config" role="group" aria-label="Session setup">
       {!home && !code && projectButton}
       {outputControl}

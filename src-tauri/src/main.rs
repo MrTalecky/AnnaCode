@@ -1583,6 +1583,7 @@ async fn execute_turn(
             let mut configured =
                 extensions::turn_extensions(plugins, revision, skill_id, connection.chat_only);
             configured.allow_skill_proposals = !private;
+            configured.stream_estimates = !connection.chat_only && !design && !background;
             configured.workspace_history_start = workspace_history_start;
             configured.history_reference_off = history_reference_off;
             configured.seen_connector_suggestions = seen_connector_suggestions

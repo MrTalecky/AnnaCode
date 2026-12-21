@@ -735,6 +735,7 @@ impl Check {
             "run_check requires executable and args (a JSON array of strings). Only timeout_seconds and stdin are optional. Never drop a required cwd. Request a workspace switch if needed."
         })?;
         validate_argv(&check.executable, &check.args)?;
+        if let Some(data)=&check.stdin { guard_redis(data)?; }
         if !(1..=3600).contains(&check.timeout_seconds.unwrap_or(60)) {
             return Err("Use a command timeout from 1 to 3600 seconds.".into());
         }
@@ -757,7 +758,18 @@ fn valid_executable_name(name: &str) -> bool {
         && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._+-".contains(&byte))
 }
 
+pub(super) fn guard_redis(command:&str)->Result<(),String> {
+    if command.split(|c:char| !c.is_ascii_alphanumeric() && c!='_')
+        .any(|s|s.eq_ignore_ascii_case("flushall")||s.eq_ignore_ascii_case("flushdb")) {
+        return Err("Redis database reset blocked. Do not clear existing instances. Use an isolated disposable test instance or report a blocker.".into());
+    }
+    Ok(())
+}
+
 fn validate_argv(executable: &str, args: &[String]) -> Result<(), String> {
+    if !matches!(executable,"rg"|"grep"|"cat"|"ls"|"echo") {
+        guard_redis(&format!("{executable} {}",args.join(" ")))?;
+    }
     if !valid_executable_name(executable) {
         return Err("run_check requires a bare executable name on PATH, not an absolute path or a shell command. Use args as an array of literal strings. No command ran.".into());
     }

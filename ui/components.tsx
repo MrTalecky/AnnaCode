@@ -1,5 +1,5 @@
 import { replyPrompt } from './message-replies';
-import { useContext } from 'react';
+import { useContext, useLayoutEffect } from 'react';
 import { TraceRussian, type ChatCopy } from './chat-language';
 import { SidebarFilterOptions } from './components/filter-options';
 import { CodeAuditCard } from './components/code-audit-card';
@@ -9,8 +9,8 @@ import { ProjectActions, type ProjectAction } from './components/project-actions
 import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, KeyRound, Keyboard, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, KeyRound, Keyboard, ListChecks, MessageCircle, Workflow, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
 import { Badge } from './components/arc/badge/badge';
 import { Button } from './components/arc/button/button';
 import { Alert } from './components/arc/alert/alert';
@@ -105,6 +105,23 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
   const selectAction = (action: ChatAction) => action === 'rename' ? setRenaming(true) : onAction(action);
   const label = `Actions for ${chat.title}`;
   const wait = chat.archived ? undefined : sessionWait(question, status);
+  const previousTitle = useRef(chat.title);
+  const titleElement = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const changed = previousTitle.current !== chat.title;
+    previousTitle.current = chat.title;
+    if (changed && chat.mode === 'code' && !chat.design && !chat.renamed)
+      titleElement.current?.classList.add('code-title-reveal');
+  }, [chat.title, chat.mode, chat.design, chat.renamed]);
+  const ChatIcon = useMemo(() => {
+    if (chat.mode !== 'chat') return null;
+    if (chat.design) return Palette;
+    if (chat.folder) return FolderClosed;
+    if (chat.entries.some(e => e.kind === 'trace' && e.steps.some(s => s.kind === 'subagent'))) return Workflow;
+    if (chat.plan || chat.entries.some(e => e.kind === 'task-start' || e.kind === 'tool'
+      || (e.kind === 'trace' && e.steps.some(s => s.kind === 'tool')))) return ListChecks;
+    return MessageCircle;
+  }, [chat.mode, chat.design, chat.folder, chat.plan, chat.entries]);
   const dot = wait ? 'waiting' : status?.running ? 'working' : chat.unreadResult ? 'unread' : 'idle';
   const activity = wait ? (wait.kind === 'approval' ? 'Awaiting approval' : 'Waiting for your answer')
     : status?.running ? 'Working' : chat.unreadResult ? 'New result' : undefined;
@@ -117,9 +134,12 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
         <button data-code-drag={chat.mode === 'code' && !chat.archived ? chat.id : undefined}
           draggable={chat.mode === 'code' && !chat.archived && !selected}
           className="chat-item" type="button" aria-current={selected ? 'page' : undefined} title={chat.title} onClick={onSelect}>
-          <span className="session-dot" data-state={dot} title={activity} role={activity ? 'img' : undefined}
-            aria-label={activity} aria-hidden={activity ? undefined : true} />
-          <span className="chat-item-text"><strong>{chat.title}</strong></span>
+          <span className={chat.mode === 'chat' ? 'chat-pictogram' : 'code-indicator'}>
+            {ChatIcon && <ChatIcon size={16} aria-hidden="true"/>}
+            <span className="session-dot" data-state={dot} title={activity} role={activity ? 'img' : undefined}
+              aria-label={activity} aria-hidden={activity ? undefined : true} />
+          </span>
+          <span className="chat-item-text"><strong ref={titleElement} key={chat.title}>{chat.title}</strong></span>
           {chat.pinned && !chat.archived ? <Pin size={12} role="img" aria-label="Pinned" className="pin-mark" /> : null}
         </button>
       </ContextMenu.Trigger>

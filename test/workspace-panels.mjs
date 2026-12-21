@@ -321,7 +321,8 @@ try {
             if(args.draft.target) throw new Error('This skill has changed.');
             return;
           }
-          if(command==='generate_title')return 'Artifact verification';
+          if(command==='generate_title')return window.delayTitle
+            ? new Promise(resolve=>{window.resolveTitle=resolve;}) : 'Artifact verification';
           if(command==='ask_code_side_chat') {
             window.sideRequests ??= [];
             window.sideRequests.push(args);
@@ -600,6 +601,58 @@ try {
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_CHAT_SURFACES_QA) {
+        await page.evaluate(()=>{
+          const state=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+          const chat=state.chats.find(item=>item.id===state.active);
+          const trace=chat.entries.find(e=>e.id==='coffee-trace');
+          const source=trace.steps.find(step=>step.name==='web_read');
+          Object.assign(chat,{mode:'chat',folder:null,worktree:null,title:'Coffee research',entries:[
+            {id:'request',kind:'user',text:'Research the price of coffee in 2026'},
+            {...trace,duration:459000,steps:[source,{...source,id:'duplicate'},{...source,id:'failed',status:'failed',result:'{"url":"https://example.com/failed","content":"failed"}'}]},
+            {id:'report',kind:'agent',text:'The coffee price report is ready.',complete:true},
+            {id:'file',kind:'artifact',file:{project:'/tmp',path:'Coffee prices.docx'}}
+          ]});
+          sessionStorage.setItem('fixture/workbench-restore',JSON.stringify(state));
+        });
+        await page.reload();
+        const summary=page.locator('.research-summary');
+        await summary.getByText('Some sources unavailable · 1 source · 7m 39s').waitFor();
+        await summary.getByRole('button').click();
+        await summary.getByRole('link',{name:'example.com/docs'}).waitFor();
+        assert.equal(await summary.getByRole('link').count(),1);
+        await summary.getByRole('button').click();
+        await page.locator('.chat-item[aria-current] .chat-pictogram svg').waitFor();
+        await page.getByRole('button',{name:'Preview Coffee prices.docx'}).waitFor();
+        await page.evaluate(()=>{
+          const state=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
+          const options=[{label:'First',detail:'First option'},{label:'Second',detail:'Second option'}];
+          sessionStorage.setItem('fixture/questions',JSON.stringify({[state.active]:{
+            id:'decision-fixture',prompt:'Which format?',recommendation:0,options,
+            followups:[{prompt:'Which language?',recommendation:0,options}]
+          }}));
+        });
+        await page.reload();
+        const panel=page.locator('.composer-decision');
+        await panel.getByText('1',{exact:true}).waitFor();
+        await page.locator('.composer textarea').first().waitFor();
+        for (const theme of ['light','dark']) {
+          await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+          await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{}))));
+          if(process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-chat-'+theme+'.png'});
+        }
+        await panel.press('2');
+        assert.equal(await panel.getByRole('button',{name:'Second',exact:true}).getAttribute('aria-pressed'),'true');
+        await panel.press('Meta+Enter');
+        await panel.getByText('2 of 2').waitFor();
+        assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
+        await panel.getByRole('textbox').fill('English');
+        await panel.getByRole('textbox').press('Enter');
+        await page.waitForFunction(()=>window.sentDecision);
+        assert.equal(await page.evaluate(()=>window.sentDecision.prompt),'1. Second\n2. English');
+        console.log(engine,'Chat surfaces passed');
+        continue;
+      }
       if (process.env.ANNACODE_RECENTS_QA) {
         await checkRecentSessions(page);
         console.log(engine, 'Recent sessions passed');
@@ -1299,7 +1352,9 @@ try {
         assert.equal(await row.locator('.code-live-link').count(),0);
         await page.setViewportSize({width:1150,height:490});
         await event({type:'tool_output',id:'b',stream:'stdout',text:'Checking search cache…'});
+        await row.locator('.stage-clock').waitFor({state:'visible', timeout:5000});
         await row.getByText('View live output').click();
+        await row.locator('.stage-clock').waitFor({state:'visible'});
         await event({type:'tool_output',id:'b',stream:'stdout',text:'\n12 checks passed'});
         await page.locator('.code-inline-output').filter({hasText:'12 checks passed'}).waitFor();
         await page.waitForTimeout(230);
@@ -1373,6 +1428,57 @@ try {
         console.log(engine+' selection, queue, reply, steering, output and Chat passed');
         continue;
       }
+      if(process.env.ANNACODE_CODE_TITLE_QA){
+        await page.emulateMedia({reducedMotion:'no-preference'});
+        for (const manual of [false,true]) {
+          await page.getByRole('button',{name:'New session in example'}).click();
+          await page.evaluate(()=>{window.delayTitle=true;delete window.resolveTitle;delete window.traceEvent;});
+          const prompt=manual?'Check local changes':'Review project files';
+          const form=page.getByRole('form',{name:'Send a task'});
+          await form.getByRole('textbox',{name:'Task'}).fill(prompt);
+          await form.getByRole('button',{name:'Send',exact:true}).click();
+          await page.waitForFunction(()=>window.resolveTitle && !!window.traceEvent);
+          const title=page.locator('.toolbar-title-menu');
+          await title.getByText(prompt,{exact:true}).waitFor();
+          if (manual) {
+            await title.click();
+            await page.getByRole('menuitem',{name:'Rename',exact:true}).click();
+            const field=page.getByRole('textbox',{name:'Rename conversation'});
+            await field.fill('My own title');
+            await field.press('Enter');
+          }
+          await page.evaluate(()=>window.resolveTitle('Project review'));
+          const name=manual?'My own title':'Project review';
+          await title.getByText(name,{exact:true}).waitFor();
+          const row=page.locator('.chat-row[data-current] strong').first();
+          if (!manual) await page.waitForFunction(()=>document.querySelector('.chat-row[data-current] strong.code-title-reveal'));
+          const send=e=>page.evaluate(event=>window.traceEvent(event),e);
+          await send({type:'tool_started',id:'read',name:'read_file',input:'{"path":"README.md"}'});
+          await send({type:'tool_finished',id:'read',name:'read_file',status:'succeeded',result:'OK'});
+          await send({type:'response_started'});
+          await send({type:'turn_estimate',output_tokens:135});
+          await send({type:'text',text:'I checked the project documentation.'});
+          await page.locator('.code-stream-footer').getByText(/≈135 tokens/).waitFor();
+          assert.equal(await page.locator('[data-live-turn-phase]').count(),1);
+          await send({type:'turn_usage',output_tokens:171});
+          await page.locator('.code-stream-footer').getByText(/171 tokens/).waitFor();
+          if(process.env.ANNACODE_QA_SCREENSHOTS && !manual) {
+            await page.waitForTimeout(900);
+            await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-stream.png'});
+          }
+          if (manual) {
+            await send({type:'independent_review_started',id:'review',task:'Review the result',candidate:'Done',evidence:[],history_messages:2});
+            await send({type:'independent_review_finished',id:'review',verdict:'passed',summary:'Verified'});
+          }
+          await page.evaluate(()=>window.finishReview());
+          await page.locator('.code-stream-footer').waitFor({state:'detached'});
+          await page.locator('.agent-stages [data-code-stage]').last().click();
+          await page.locator('.code-stage-details [title="171 output tokens"]').waitFor();
+          assert.equal(await row.textContent(),name);
+        }
+        console.log(engine+' Code title, rename, streaming and exact usage passed');
+        continue;
+      }
       if(process.env.ANNACODE_STATUS_QA){
         // Exercise the same live indicator before any tools in Code and in a new Chat.
         for (const mode of ['code','chat']) {
@@ -1390,6 +1496,21 @@ try {
           await live.getByText(mode==='chat'?'Думаю…':'Thinking…',{exact:true}).waitFor();
           assert.equal(await page.locator('.ds-roll').count(),0);
           await live.locator('.anna-thinking').waitFor();
+          const line = form.locator('.composer-line');
+          const add = await form.getByRole('button',{name:'Composer actions'}).boundingBox();
+          const input = await line.getByRole('textbox',{name:'Task'}).boundingBox();
+          const stop = await line.getByRole('button',{name:'Stop',exact:true}).boundingBox();
+          assert(mode === 'code' ? add.y >= input.y + input.height : add.x + add.width <= input.x);
+          assert(input.x + input.width <= stop.x + 1);
+          assert(Math.abs(input.y + input.height / 2 - stop.y - stop.height / 2) <= 1);
+          await live.locator('.stage-clock').waitFor();
+          await page.evaluate(()=>window.traceEvent({type:'turn_estimate',output_tokens:135}));
+          if (mode === 'code') {
+            await live.getByText(/≈135 tokens/).waitFor();
+            await page.evaluate(()=>window.traceEvent({type:'turn_estimate',output_tokens:1123}));
+            await live.getByText(/≈1[.,]1K/i).waitFor();
+          } else assert.doesNotMatch(await live.innerText(), /135/);
+          assert.equal(await live.locator('.stage-clock').getAttribute('aria-hidden'),'true');
           if (mode === 'code') await page.emulateMedia({reducedMotion:'no-preference'});
           const notice = page.locator('.export-notice');
           const startExport = async () => {

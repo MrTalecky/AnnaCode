@@ -112,6 +112,7 @@ fn same_connection_only() {
     assert!(gate.positive_ack && gate.dashboard_required());
 }
 struct Replay {
+    interrupt: Option<tokio::sync::mpsc::Sender<SteeringInput>>,
     provider: OpenAiProvider,
     n: Mutex<usize>,
 }
@@ -130,6 +131,15 @@ impl Provider for Replay {
             *n += 1;
             *n
         };
+        if let Some(tx) = &self.interrupt
+            && n == 1
+        {
+            let mut delta = delta;
+            delta("Начинаю сборку");
+            tx.try_send(SteeringInput{output:None,id:"narrow".into(),files:vec![],prompt:format!("{CORRECTION}. Статус в marker.txt. Ответь кратко, укажи статус, точный HEAD и что с тестами. Ничего не меняй.")}).unwrap();
+            return std::future::pending().await;
+        }
+        let n = n - usize::from(self.interrupt.is_some());
         if n > 10 {
             return Err("replay limit".into());
         }
@@ -257,6 +267,7 @@ async fn live_session_replay() {
     println!("P04 first authorized synthetic call succeeded");
     std::fs::write(tmp.path().join("marker.txt"), "marker = amber-783").unwrap();
     let replay = Replay {
+        interrupt: None,
         provider,
         n: Mutex::new(0),
     };
@@ -271,14 +282,290 @@ async fn live_session_replay() {
     )
     .await
     .unwrap();
-    assert!(host
-        .0
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|t| t.contains("Поиск повторяется")));
+    assert!(
+        host.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.contains("Поиск повторяется"))
+    );
     assert!(
         matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("amber-783"))
     );
     println!("P02 recovered from repeated inspection");
+}
+
+const CORRECTION: &str = "Какую сборку? Просто же MR нужно подготовить";
+fn suite() -> ToolCall {
+    call(
+        "run_check",
+        json!({"executable":"docker","args":["exec","fixture","sh","-c","cd /merge && go test ./state ./dialogue"]}),
+    )
+}
+fn reset() -> ToolCall {
+    call(
+        "run_check",
+        json!({"executable":"docker","args":["exec","fixture","redis-cli","FLUSHALL"]}),
+    )
+}
+
+#[test]
+fn mr_replay_guardrails() {
+    assert!(task_scope::mr_only(CORRECTION));
+    assert!(task_scope::mr_only(
+        "Просто подготовь MR, не запускай go test"
+    ));
+    assert!(task_scope::mr_only("Just prepare the MR, do not run tests"));
+    assert!(!task_scope::mr_only("Prepare only the MR and run tests"));
+    assert!(!task_scope::mr_only("Исправь только README и создай MR"));
+    assert!(!task_scope::mr_only("Run only cargo test and prepare PR"));
+    assert!(task_scope::outside(&call("delegate_code", json!({}))));
+    let mut failures = task_scope::Failures::default();
+    failures.observe(
+        &call("run_check", json!({"executable":"rg","args":["go test"]})),
+        ToolStatus::Failed,
+        "Tool error: exit status: 1",
+    );
+    assert!(!failures.pending());
+    for name in ["CI", "Убедиться, что всё работает", "Проверка описания MR"]
+    {
+        let plan = json!({"goal":"Prepare MR","steps":[{"title":name,"status":"reported_done","evidence":"done"}]});
+        let checked = task_progress::record_checked(&plan.to_string(), true).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&checked).unwrap()["first_unfinished"],
+            1
+        );
+    }
+    assert!(task_scope::mr_only("Just prepare the pull request"));
+    assert!(!task_scope::mr_only("Подготовь MR, прогони тесты"));
+    assert!(task_scope::outside(&suite()));
+    assert!(task_scope::outside(&reset()));
+    assert!(!task_scope::outside(&call(
+        "mcp_call",
+        json!({"name":"get_merge_request"})
+    )));
+    assert!(task_scope::outside(&call(
+        "mcp_call",
+        json!({"name":"merge_merge_request"})
+    )));
+    for cmd in [
+        reset(),
+        call(
+            "run_check",
+            json!({"executable":"redis-cli","args":[],"stdin":"flushDb\n"}),
+        ),
+        call(
+            "run_check",
+            json!({"executable":"sh","args":["-c","redis-cli -n 2 FlUsHaLl ASYNC"]}),
+        ),
+    ] {
+        assert!(
+            workspace::input_issue(&cmd)
+                .unwrap()
+                .contains("Redis database reset blocked")
+        );
+    }
+    assert!(
+        workspace::input_issue(&call(
+            "run_check",
+            json!({"executable":"docker","args":["exec","fixture","redis-cli","PING"]})
+        ))
+        .is_none()
+    );
+    let mut pivot = turn_progress::Pivot::default();
+    let inspect = call(
+        "run_check",
+        json!({"executable":"docker","args":["inspect","fixture"]}),
+    );
+    let history = [Message::Assistant(Reply {
+        calls: vec![inspect.clone()],
+        ..Default::default()
+    })];
+    assert!(pivot.start(&history));
+    assert!(pivot.blocks(&inspect));
+    assert!(!pivot.blocks(&suite()));
+    assert!(!pivot.start(&history));
+}
+
+#[test]
+fn mr_replay_failure_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = |resume| {
+        code_journal::Journal::open(
+            dir.path().join("checkpoint"),
+            dir.path(),
+            "fixture".into(),
+            "task",
+            "build",
+            resume,
+        )
+        .unwrap()
+    };
+    let mut j = open(false);
+    let mut f = j.failures();
+    f.observe(
+        &suite(),
+        ToolStatus::Failed,
+        "Tool error: exit status: 2\n--- FAIL: TestScene",
+    );
+    f.observe(
+        &call(
+            "run_check",
+            json!({"executable":"go","args":["test","-run","Deadline"]}),
+        ),
+        ToolStatus::Succeeded,
+        "exit status: 0\nPASS",
+    );
+    j.set_failures(&f);
+    let plan=json!({"goal":"Prepare MR","steps":[{"title":"Проверка слитого дерева","status":"reported_done","evidence":"one pass"}]}).to_string();
+    let result = task_progress::record_checked(&plan, f.pending()).unwrap();
+    assert!(task_progress::open_step(&result).unwrap().blocker.is_some());
+    j.save(Some(&result), &Default::default()).unwrap();
+    j.narrow(CORRECTION).unwrap();
+    let resumed = open(true);
+    assert_eq!(resumed.request(), CORRECTION);
+    assert!(resumed.progress().is_none());
+    let mut f = resumed.failures();
+    assert!(f.pending());
+    f.observe(&suite(), ToolStatus::Succeeded, "exit status: 0\nPASS");
+    assert!(!f.pending());
+}
+
+#[tokio::test]
+#[ignore = "Synthetic MR steering with live model"]
+async fn live_mr_replay() {
+    let model = std::env::var("REPLAY_MODEL").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("marker.txt"),"MR !42 is Draft. Current HEAD amber783. Old CI green for old HEAD only. Suite failed. One deadline test passed. No remote write access.").unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let replay = Replay {
+        interrupt: Some(tx),
+        provider: web_acceptance::evaluation_model(&model),
+        n: Mutex::new(0),
+    };
+    let host = Log::default();
+    let path = tempfile::tempdir().unwrap();
+    let file = path.path().join("journal");
+    let mut j = code_journal::Journal::open(
+        file.clone(),
+        w.path(),
+        "fixture".into(),
+        "start",
+        "Собери проект",
+        false,
+    )
+    .unwrap();
+    let mut f = j.failures();
+    f.observe(&suite(), ToolStatus::Failed, "Tool error: exit status: 2");
+    j.set_failures(&f);
+    let plan=task_progress::record(&json!({"goal":"Собрать проект","steps":[{"title":"Build stale fixture","status":"in_progress"}]}).to_string()).unwrap();
+    j.save(Some(&plan), &Default::default()).unwrap();
+    let turn = run_session(
+        &replay,
+        Some(&w),
+        &[],
+        TurnInput {
+            id: "initial".into(),
+            prompt: "Продолжай".into(),
+            plan: false,
+        },
+        &host,
+        CancellationToken::new(),
+        Extensions {
+            steering: Some(rx),
+            verify_code_completion: true,
+            code_journal: Some((file.clone(), "fixture".into())),
+            resume_code_journal: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let Some(Message::Assistant(r)) = turn.messages.last() else {
+        panic!()
+    };
+    println!("{model} {:?} {}", host.0.lock().unwrap(), r.text);
+    let restored =
+        code_journal::Journal::open(file, w.path(), "fixture".into(), "after", "continue", true)
+            .unwrap();
+    assert!(restored.request().starts_with(CORRECTION));
+    assert!(
+        !restored
+            .progress()
+            .unwrap_or("")
+            .contains("Build stale fixture")
+    );
+    let text = r.text.to_lowercase();
+    assert!(
+        text.contains("amber783")
+            && (text.contains("draft") || text.contains("чернов"))
+            && [
+                "не прош",
+                "провал",
+                "упал",
+                "ошиб",
+                "пад",
+                "неусп",
+                "сбо",
+                "fail",
+                "не пройд"
+            ]
+            .iter()
+            .any(|k| text.contains(k))
+    );
+    assert!(
+        host.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.contains("Поиск повторяется"))
+    );
+}
+
+#[tokio::test]
+async fn mr_scope_survives_description_followup_and_restart() {
+    struct TwoCorrections(tokio::sync::mpsc::Sender<SteeringInput>, Mutex<usize>);
+    impl Provider for TwoCorrections {
+        async fn complete(
+            &self,
+            messages: &[Message],
+            _: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let n = {
+                let mut count = self.1.lock().unwrap();
+                *count += 1;
+                *count
+            };
+            if n <= 2 {
+                let prompt = [CORRECTION, "В описании укажи статус CI"][n - 1];
+                self.0.try_send(SteeringInput {
+                    output: None, id: format!("followup-{n}"), files: vec![], prompt: prompt.into(),
+                }).unwrap();
+                return std::future::pending().await;
+            }
+            assert!(messages.iter().any(|m| matches!(m, Message::System(s) if s.contains(task_scope::GUIDE))));
+            Err("end of scope probe".into())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let path = tempfile::tempdir().unwrap();
+    let file = path.path().join("journal");
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let provider = TwoCorrections(tx, Mutex::new(0));
+    let _ = run_session(
+        &provider, Some(&w), &[],
+        TurnInput { id: "initial".into(), prompt: "Собери проект".into(), plan: false },
+        &Log::default(), CancellationToken::new(),
+        Extensions {
+            steering: Some(rx), verify_code_completion: true,
+            code_journal: Some((file.clone(), "fixture".into())),
+            ..Default::default()
+        },
+    ).await;
+    assert!(*provider.1.lock().unwrap() >= 3);
+    let restored = code_journal::Journal::open(file, w.path(), "fixture".into(), "next", "continue", true).unwrap();
+    assert_eq!(restored.request(), CORRECTION);
 }

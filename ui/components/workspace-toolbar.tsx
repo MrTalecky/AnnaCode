@@ -2,7 +2,7 @@ import { InlineName } from './inline-name';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useState, type ReactNode } from 'react';
 import type { ProjectPane } from './changes-panel';
-import { Network, Activity, FileDown, FolderSearch, GitFork, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
+import { Laptop, Network, Activity, FileDown, FolderSearch, GitFork, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
 import { ChatActionsMenu, type ChatAction, type ChatMenuData } from '../components';
 import { folderName, type Chat, type Mode, type ModeAttention, type View } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
@@ -131,7 +131,8 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
     </div>
     <div className="toolbar-page">
       {chatVisible ? <>
-        <div className="toolbar-session-label">
+        <div className="toolbar-session-label" data-code-title={chat.mode === 'code' && !chat.design || undefined}>
+          {chat.mode === 'code' && !chat.design && <Laptop size={16} aria-hidden="true" />}
           {chat.mode === 'code' && chat.folder && <div className="toolbar-project-crumb">
             <button type="button" className="toolbar-project-button" title={chat.folder} onClick={() => onOpenProject(chat.folder!)}>
               <FolderOpen size={15} aria-hidden="true" /><span>{data.activity?.[chat.folder]?.name || folderName(chat.folder)}</span>
@@ -146,6 +147,7 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
             <span>{chat.title}</span><ChevronDown size={14} aria-hidden="true" />
           </ChatActionsMenu>}
           </h1>
+          {chat.mode === 'code' && !chat.design && !chat.folder && <span className="code-local">Local</span>}
         </div>
         <div className="header-actions">
           {chat.mode === 'code' ? codeActions : <>

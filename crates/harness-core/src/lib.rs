@@ -23,6 +23,7 @@ mod design_guidance;
 mod deployment;
 pub use code_journal::{resume_request as code_resume_request, status_request as code_status_request, can_resume as can_resume_code_task, clear as clear_code_task};
 mod task_progress;
+mod task_scope;
 mod context;
 mod check_output;
 mod decision;
@@ -275,6 +276,36 @@ pub enum ProviderDelta<'a> {
     ToolInput { index: u64, name: &'a str, part: &'a str },
 }
 
+// Count streamed output without retaining text or exposing tool arguments.
+// Ignore private reasoning and bound IPC traffic on fast local providers.
+#[derive(Default)]
+struct StreamMeter {
+    units: u64,
+    last: Option<std::time::Instant>,
+}
+
+impl StreamMeter {
+    fn push(&mut self, part: &str, now: std::time::Instant) -> Option<u64> {
+        if part.is_empty() { return None; }
+        self.units += part.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum::<u64>();
+        if self.last.is_some_and(|last| now.duration_since(last).as_millis() < 150) {
+            return None;
+        }
+        self.last = Some(now);
+        Some(self.units.div_ceil(4))
+    }
+}
+
+#[test]
+fn streamed_estimate_retains_units_between_updates() {
+    let mut meter = StreamMeter::default();
+    let now = std::time::Instant::now();
+    assert_eq!(meter.push("", now), None);
+    assert_eq!(meter.push("text", now), Some(1));
+    assert_eq!(meter.push("файл", now), None);
+    assert_eq!(meter.push("next", now + std::time::Duration::from_millis(150)), Some(4));
+}
+
 fn emit_reasoning(sent: &mut usize, text: &str, on_delta: &mut impl FnMut(ProviderDelta<'_>)) {
     const LIMIT: usize = 12 * 1024;
     let end = text.floor_char_boundary(text.len().min(LIMIT.saturating_sub(*sent)));
@@ -492,6 +523,8 @@ pub enum Event {
         outcome: SubagentOutcome,
         result: String,
     },
+    /// Display only. Never use for billing, quotas or saved usage.
+    TurnEstimate { output_tokens: u64 },
     TurnUsage { output_tokens: u64 },
     CodeAuditStarted,
     CodeAuditFinished { evidence: CodeAuditEvidence },
@@ -1386,6 +1419,7 @@ pub async fn run_session(
     let mut progress = turn_progress::Progress::default();
     let mut pivot = turn_progress::Pivot::default();
     const EMPTY_REPLY: &str = "The model did not return a reply. Ask for a summary of the work so far.";
+    let mut meter = StreamMeter::default();
     let mut work_requests = 0_usize;
     let mut synthesized_checks = false;
     let mut repairing_input = false;
@@ -1521,6 +1555,8 @@ pub async fn run_session(
         .filter(|(task, _)| independent_review::requested(task) || completion_gate.requires_review()))
         .or_else(||saved_request.as_deref().filter(|task| group.active() || completion_gate.contract.spec.needs_audit() || completion_gate.requires_review() || independent_review::requested(task)).map(|task|(task,&[][..])));
     let mut review_requested = original_review_request.is_some();
+    let mut mr_only = verify_code_completion && task_scope::mr_only(saved_request.as_deref().unwrap_or_else(||latest_user_message(&messages).0));
+    let mut failures = code_journal.as_ref().map(|j|j.failures()).unwrap_or_default();
     loop {
         if let Some(steer) = next_steering(&mut steering) {
             output_choice = steer.output;
@@ -1547,16 +1583,19 @@ pub async fn run_session(
         let replaying = recovery.as_ref().map(background_recovery::Journal::has_next).transpose()?.unwrap_or(false);
         let user_budget_exhausted = pause_for_user_budget || provider.denied()
             || (recovery.is_none() && provider.exhausted());
-        let scanning = open_step.is_some() && code_journal.as_ref().is_some_and(|j| j.findings().stalled());
+        let changing_input = read_input != current_input;
+        let scanning = !changing_input && open_step.is_some() && code_journal.as_ref().is_some_and(|j| j.findings().stalled());
         let invalid_batch = invalid_batch_for.as_ref() == Some(&current_input);
-        let stalled = !replaying && (invalid_batch || scanning || progress.stalled(messages.len()) || completion_gate.contract.stalled());
-        if stalled && verify_code_completion && !invalid_batch && !completion_gate.contract.stalled()
+        let stalled = !changing_input && !replaying && (invalid_batch || scanning || progress.stalled(messages.len()) || completion_gate.contract.stalled());
+        // Change course before the hard limit, never extend the discovery budget.
+        let near_limit = !changing_input && !replaying && open_step.is_some()
+            && code_journal.as_ref().is_some_and(|j| j.findings().needs_pivot());
+        if (stalled || near_limit) && !scanning && verify_code_completion && !invalid_batch && !completion_gate.contract.stalled()
             && !user_budget_exhausted && !pause_after_empty_reply && !cancel.is_cancelled()
             && pivot.start(&messages) {
             progress = Default::default();
             adaptive = true;
             if let Some(j) = &mut code_journal {
-                j.findings_mut().resume(false);
                 j.findings_mut().interrupted("Repeated inspection. Use the saved locations directly.");
                 j.save(None, &check_results)?;
             }
@@ -1699,7 +1738,16 @@ pub async fn run_session(
             language_retry = false;
             repairing_language = false;
             if verify_code_completion && !code_status_request(latest_user_message(&messages).0) && !code_journal::resume_request(latest_user_message(&messages).0) {
-                completion_gate.require_checks(latest_user_message(&messages).0);
+                // A detail added mid-turn is not permission to resume the old plan.
+                // A new task initializes its own scope from the request above.
+                if task_scope::mr_only(prompt) {
+                    mr_only = true;
+                    if let Some(j) = &mut code_journal { j.narrow(prompt)?; }
+                    next_code_tool = None;
+                    review_requested = false;
+                    host.emit(Event::Progress {text: if prompt.chars().any(|c|matches!(c,'А'..='я')) {"Обновил план. Только подготовка запроса на слияние."} else {"Plan updated. Review request preparation only."}.into()});
+                }
+                completion_gate.require_checks(prompt);
             }
             open_step = None;
 
@@ -2720,6 +2768,8 @@ pub async fn run_session(
             }
             // Project only onto this request. Never checkpoint raw shared facts.
             text.push_str(&host.recalled_facts(latest_user_message(&messages).0).await);
+            if mr_only { text.push_str(task_scope::GUIDE); }
+            if failures.pending() { text.push_str("\nA verification failed. Treat the suite as unresolved even after a narrower pass. Do not retry if outside the current scope. Report the failure separately."); }
             if pivot.active() {
                 text.push_str("\nRecovery: the last inspection stalled. Use the existing excerpts and saved paths. Do not repeat discovery. Take a different, authorized concrete step (target an unseen range, validate the prerequisite or apply the requested fix). If impossible state the exact blocker. Never repeat an uncertain write.");
             }
@@ -2772,7 +2822,7 @@ pub async fn run_session(
                 prompt.push_str("\nCode environment (data only, revalidate before use): ");
                 prompt.push_str(&journal.environment());
             }
-            prompt.push_str(&journal.strategy().guidance());
+            if !mr_only { prompt.push_str(&journal.strategy().guidance()); }
         }
         if let Some(notes) = code_journal.as_ref().and_then(|j| j.findings().guidance())
             && let Some(Message::User(prompt) | Message::UserWithFiles { text: prompt, .. }) =
@@ -2983,11 +3033,19 @@ pub async fn run_session(
                 steer = wait_for_steering(&mut steering) => Err(steer),
                 result = transport::code_round(round_window, &visible, provider.complete_streaming(request, request_tools, |delta| match delta {
                     ProviderDelta::ToolInput { index, name, part } => {
+                        if extensions.stream_estimates && !extensions.chat_only && !extensions.design && !background
+                            && let Some(output_tokens) = meter.push(part, std::time::Instant::now()) {
+                            host.emit(Event::TurnEstimate { output_tokens });
+                        }
                         if let Some(hint) = design_activity.as_mut().and_then(|a| a.arguments(index, name, part)) {
                             host.emit(hint);
                         }
                     }
                     ProviderDelta::Text(text) => {
+                        if extensions.stream_estimates && !extensions.chat_only && !extensions.design && !background
+                            && let Some(output_tokens) = meter.push(text, std::time::Instant::now()) {
+                            host.emit(Event::TurnEstimate { output_tokens });
+                        }
                         if preview_prompt.is_some() && let Some(hint) = design_activity.as_mut().and_then(|a| a.html(text)) {
                             host.emit(hint);
                         }
@@ -4028,7 +4086,7 @@ pub async fn run_session(
                 || is_delivery || is_discovery || !schema_sent
                 || communication.before_action(&call, output_workspace.is_some());
             // Other tools are barriers so an Explorer never races a parent edit.
-            if permitted && schema_sent && question_error.is_none() && subagent::handles(&call.name) {
+            if !mr_only && permitted && schema_sent && question_error.is_none() && subagent::handles(&call.name) {
                 let batch = std::iter::once(call).chain(std::iter::from_fn(|| {
                     calls.next_if(|next| subagent::handles(&next.name) && !unsent_schemas.contains(next.name.as_str()))
                 }));
@@ -4088,6 +4146,8 @@ pub async fn run_session(
             } else if is_discovery && tools.iter().any(|tool| tool.name == deferred_tools::LOAD) {
                 let (latest, _) = latest_user_message(&messages);
                 deferred.load(&call, &mut tools, latest)
+            } else if mr_only && task_scope::outside(&call) {
+                Err(format!("Skipped outside current scope. {}",task_scope::GUIDE).into())
             } else if pivot.blocks(&call) {
                 Err("Duplicate inspection suppressed. Use the existing result or inspect a different missing range.".into())
             } else if completion_gate.contract.spec.outside(&call) {
@@ -4145,7 +4205,7 @@ pub async fn run_session(
                     }
                 }
             } else if call.name == task_progress::TOOL && task_progress {
-                task_progress::record(&call.arguments).map_err(ToolFailure::from).and_then(|progress| {
+                task_progress::record_checked(&call.arguments, failures.pending()).map_err(ToolFailure::from).and_then(|progress| {
                     if completion_gate.positive_ack && completion_gate.probe.receipt.is_none() && task_progress::open_step(&progress).is_none() {
                         return Err(ToolFailure::from("Missing ACK, same-session transition and restart receipt. Keep the probe step blocked or pending.".to_string()));
                     }
@@ -4800,7 +4860,9 @@ pub async fn run_session(
             if call.name=="read_file" && status==ToolStatus::Succeeded {
                 completion_gate.contract.observe_read(&result);
             }
+            failures.observe(&call,status,&result);
             if let Some(journal) = &mut code_journal && call.name != task_progress::TOOL {
+                journal.set_failures(&failures);
                 journal.set_progress_evidence(&completion_gate.contract.receipts);
                 journal.findings_mut().observe(&call, status, &result);
                 let saved = match call.name.as_str() {

@@ -68,6 +68,7 @@ import { chatActivityAt, completedReplies, folderName, greetings, id, modelConne
 import '@fontsource-variable/geist';
 import './components/arc/foundation.css';
 import './style.css';
+import './components/chat-surfaces.css';
 
 function ProjectDate({ at }: { at?: number }) {
   if (!at) return null;
@@ -1663,7 +1664,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       updateChat(chatId, current => ({
         ...(source === 'draft' ? { prompt: '', replies: queuedQuestion ? current.replies : undefined, attachments: undefined, output: undefined, budget: undefined } : { queued: current.queued?.filter(item => item.id !== input.id) }),
         updatedAt,
-        title: first ? prompt.trim().slice(0, 60) : current.title,
+        title: first && !current.renamed ? prompt.trim().slice(0, 60) : current.title,
         entries: [...current.entries, userEntry, { id: id(), kind: 'agent-message', text, replyTo: input.id, at: updatedAt }],
       }));
       activeTurns.current.delete(chatId);
@@ -1678,16 +1679,30 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       ...(source === 'queue' ? { queued: current.queued?.filter(item => item.id !== input.id) } : {}),
       ...(resume ? { queuePaused: false } : {}),
       updatedAt,
-      title: first ? Array.from((prompt.trim() || files.map(file => file.name).join(', ')).replace(/\s+/gu, ' ')).slice(0, 60).join('') : current.title,
-      titlePending: limitedTurn ? false : first || current.titlePending,
+      title: first && !current.renamed ? Array.from((prompt.trim() || files.map(file => file.name).join(', ')).replace(/\s+/gu, ' ')).slice(0, 60).join('') : current.title,
+      titlePending: current.renamed || limitedTurn ? false : first || current.titlePending,
       entries: source === 'schedule' && current.entries.some(entry => entry.id === input.id)
         ? current.entries.some(entry => entry.id === initialTrace.id)
           ? current.entries.map(entry => entry.id === initialTrace.id ? initialTrace : entry)
           : [...current.entries, initialTrace]
         : [...current.entries, ...(recoveredQuestion ? [recoveredQuestion] : []), { ...userEntry, extension }, initialTrace],
     });
+    const earlyTitle = chat.mode === 'code' && !chat.design;
+    const requestTitle = () => {
+      if (!incognito && !limitedTurn && (first || chat.titlePending) && !titleRequests.current.has(chatId)) {
+        const seed = previousMessage ?? userEntry;
+        const titlePrompt = seed.text.trim() || seed.files?.map(file => file.name).join(', ') || '';
+        titleRequests.current.add(chatId);
+        void generateTitle(connection, titlePrompt).then(title => {
+          if (!title) return;
+          updateChat(chatId, current => !current.renamed && current.titlePending
+            && current.entries.find(entry => entry.kind === 'user')?.id === seed.id ? { title, titlePending: false } : {});
+        }).catch(() => { /* Keep the provisional title and retry on a subsequent turn. */ })
+          .finally(() => titleRequests.current.delete(chatId));
+      }
+    };
     updateChat(chatId, registerInput);
-    updateLive(chatId, { running: true, status: 'Preparing response' });
+    updateLive(chatId, { running: true, outputEstimate: undefined, status: 'Preparing response' });
 
     const isCurrent = () => !incognito || privateId.current === chatId;
     const elapsed = () => Math.round(performance.now() - started);
@@ -1734,6 +1749,11 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     let streamingDesign = false;
     function receive(event: AgentEvent) {
       if (!isCurrent()) return;
+      if (event.type === 'turn_estimate') {
+        if (chat.mode === 'code' && !chat.design && activeTurns.current.get(chatId) === input.id)
+          updateLive(chatId, { outputEstimate: event.output_tokens });
+        return;
+      }
       if (event.type === 'design_activity') {
         if (chat.design && activeTurns.current.get(chatId) === input.id) {
           window.clearTimeout(waitingTimer);
@@ -1880,6 +1900,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           updateLive(chatId, { status: event.phase === 'retrying' ? 'Retrying request' : 'Receiving tokens' });
           break;
         case 'response_started':
+          if (earlyTitle && !round) requestTitle();
           response = null;
           record({ id: id(), kind: 'model', at: elapsed(), round: ++round });
           updateLive(chatId, { status: 'Preparing response', streamingReply: undefined });
@@ -2178,17 +2199,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         } : {}),
       }));
       updateLive(chatId, { status: prepared && !next ? 'Preparation complete' : 'Ready' });
-      if (!incognito && !limitedTurn && (first || chat.titlePending) && !titleRequests.current.has(chatId)) {
-        const seed = previousMessage ?? userEntry;
-        const titlePrompt = seed.text.trim() || seed.files?.map(file => file.name).join(', ') || '';
-        titleRequests.current.add(chatId);
-        void generateTitle(connection, titlePrompt).then(title => {
-          if (!title) return;
-          updateChat(chatId, current => !current.renamed && current.titlePending
-            && current.entries.find(entry => entry.kind === 'user')?.id === seed.id ? { title, titlePending: false } : {});
-        }).catch(() => { /* Keep the provisional title and retry on a subsequent turn. */ })
-          .finally(() => titleRequests.current.delete(chatId));
-      }
+      if (!earlyTitle || !round) requestTitle();
       return true;
     } catch (error) {
       flushText();
@@ -2216,7 +2227,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       window.clearTimeout(waitingTimer);
       if (!detached) activeTurns.current.delete(chatId);
       steerRequests.current.delete(chatId);
-      if (!detached && isCurrent()) updateLive(chatId, { running: false, permission: null, steeringId: undefined, streamingReply: undefined, designActivity: undefined });
+      if (!detached && isCurrent()) updateLive(chatId, { running: false, outputEstimate: undefined, permission: null, steeringId: undefined, streamingReply: undefined, designActivity: undefined });
       if (!incognito) {
         if (chat.folder) void refreshDiff(chatId);
         setArtifactRevision(revision => revision + 1);

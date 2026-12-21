@@ -148,6 +148,7 @@ export type LiveChat = {
   previewActive?: boolean;
   steeringId?: string;
   streamingReply?: string;
+  outputEstimate?: number;
   designActivity?: Extract<import('./desktop').AgentEvent, { type: 'design_activity' }>;
 };
 

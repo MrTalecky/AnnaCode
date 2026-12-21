@@ -26,6 +26,8 @@ struct Snapshot {
     task: String,
     original_request: String,
     #[serde(default)]
+    failures: crate::task_scope::Failures,
+    #[serde(default)]
     documentation: Option<crate::documentation::compound::Receipt>,
     #[serde(default)]
     reads: Option<crate::code_routing::Reads>,
@@ -394,6 +396,7 @@ impl Journal {
                 group: Default::default(),
                 reports: Vec::new(),
                 original_request,
+                failures: Default::default(),
                 documentation: None,
                 reads: None,
                 findings: Default::default(),
@@ -412,6 +415,21 @@ impl Journal {
     }
 
     pub fn findings(&self) -> &crate::code_findings::Findings { &self.snapshot.findings }
+    pub fn failures(&self) -> crate::task_scope::Failures { self.snapshot.failures.clone() }
+    pub fn set_failures(&mut self, value: &crate::task_scope::Failures) { self.snapshot.failures = value.clone(); }
+
+    pub fn narrow(&mut self, prompt: &str) -> Result<(), String> {
+        let s = &mut self.snapshot;
+        s.original_request = prompt.chars().take(6000).collect();
+        s.progress = None;
+        s.findings = Default::default();
+        s.progress_evidence = Default::default();
+        s.contract = Some(crate::code_contract::Spec::from_request(prompt));
+        s.pending_check = false;
+        s.finished = false;
+        self.persist()
+    }
+
     pub fn findings_mut(&mut self) -> &mut crate::code_findings::Findings { &mut self.snapshot.findings }
 
     // Reads cannot change HEAD or check receipts. Preserve the saved revision

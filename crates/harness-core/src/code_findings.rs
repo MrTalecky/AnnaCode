@@ -73,6 +73,7 @@ impl Findings {
     pub fn interrupted(&mut self, reason: &str) {
         self.interruption = Some(reason.into());
     }
+    pub fn needs_pivot(&self) -> bool { self.searches >= 8 }
     pub fn stalled(&self) -> bool {
         self.searches >= 12
     }

@@ -893,6 +893,7 @@ pub(crate) async fn execute_for_completion(
         "read_project_process" => Operation::Read(parse(call)?),
         "write_project_process" => {
             let args: Input = parse(call)?;
+            if let Some(text) = &args.text { crate::workspace::guard_redis(text)?; }
             if args
                 .text
                 .as_ref()

@@ -175,6 +175,7 @@ export type AgentEvent =
   | { type: 'response_started' }
   | { type: 'model_phase'; phase: 'receiving' | 'retrying' }
   | { type: 'context_usage'; estimated: number; limit: number }
+  | { type: 'turn_estimate'; output_tokens: number }
   | { type: 'turn_usage'; output_tokens: number }
   | { type: 'output_selected'; output: OutputChoice }
   | { type: 'input_steered'; id: string }

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Zap } from 'lucide-react';
+import { ChevronDown, Terminal, Search, Wrench, Zap } from 'lucide-react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import type { TraceEntry } from '../activity-trace';
+import type { TraceEntry, TraceStep } from '../activity-trace';
 import { codeDetails, groupStages, operational, stageLabel } from '../agent-stage';
 import { TraceRussian } from '../chat-language';
 import type { Entry } from '../sessions';
@@ -19,8 +19,8 @@ function RollingLabel({ label }: { label: string }) {
   </span>;
 }
 
-export function AgentLiveLine({ label, skill, design, location = 'transcript' }: {
-  design?: boolean;
+export function AgentLiveLine({ label, skill, design, clock, location = 'transcript' }: {
+  design?: boolean; clock?: string;
   label: string; skill?: string; location?: 'transcript' | 'composer' | 'team';
 }) {
   return <span className={'stage-live' + (location === 'composer' ? ' composer-agent-status' : location === 'team' ? ' agent-now' : '')}
@@ -28,14 +28,16 @@ export function AgentLiveLine({ label, skill, design, location = 'transcript' }:
     data-live-turn-phase={location === 'transcript' ? true : undefined} title={label}>
     <span aria-hidden="true" className="anna-thinking"/>
     {design ? <RollingLabel label={label}/> : <span className="stage-live-label" key={label}>{label}</span>}
+    {clock && <span className="stage-clock" aria-hidden="true">{clock}</span>}
     {skill && <ChatContextChip kind="skill" name={skill}/>}
   </span>;
 }
 
-function Stage({ title, children, request, metrics, outcome, live, code, details, ru, inline }: {
+function Stage({ title, children, request, metrics, outcome, live, code, details, ru, inline, clock, previewSteps }: {
   code?: boolean; inline?: boolean; details?: ReturnType<typeof codeDetails>; ru?: boolean;
   title: string; children: () => ReactNode; request?: object; metrics?: ReactNode; outcome?: string;
-  live?: { label: string; skill?: string; design?: boolean };
+  clock?: string; previewSteps?: TraceStep[];
+  live?: { clock?: string; label: string; skill?: string; design?: boolean };
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { if (request) setOpen(true); }, [request]);
@@ -70,10 +72,18 @@ function Stage({ title, children, request, metrics, outcome, live, code, details
       {live ? <AgentLiveLine {...live}/> : <>
         {!compact && <Zap size={14} aria-hidden="true"/>}
         <span className="stage-title" data-outcome={outcome}>{caption}{details?.agent && <> <u>{details.agent}</u></>}</span>
+        {inline && clock && <span className="stage-clock" aria-hidden="true">{clock}</span>}
         {output && <span className="code-live-link">{open ? (ru ? 'Скрыть вывод' : 'Hide output') : (ru ? 'Открыть вывод' : 'View live output')}</span>}
       </>}
       {showSummary ? <span className="code-stage-meta">{metrics}</span> : metrics}
     </TraceCollapsibleTrigger>
+    {!open && previewSteps && <div className="stage-preview">
+      {previewSteps.map(step => {
+        if (step.kind !== 'tool') return null;
+        const Icon = step.name === 'run_check' ? Terminal : /search|list|load_tools/.test(step.name) ? Search : Wrench;
+        return <span key={step.id}><Icon size={15} aria-hidden="true"/>{stageLabel([step], false, !!ru)}</span>;
+      })}
+    </div>}
     <TraceCollapsibleContent>{open && <>
       {output && <pre ref={preview} className="code-inline-output" tabIndex={0} aria-label={ru ? 'Вывод команды' : 'Live output'}>{output.split('\n').slice(-8).join('\n')}</pre>}
       {showSummary && <div className="code-stage-details">{metrics}</div>}
@@ -82,8 +92,8 @@ function Stage({ title, children, request, metrics, outcome, live, code, details
   </TraceCollapsible>;
 }
 
-export function AgentStages({ trace, entries, render, code, design, ru, label, skill, metrics, outcome, openRequest, draftTitle, answering, checking }: {
-  code?: boolean; checking?: boolean; draftTitle?: string; answering?: boolean;
+export function AgentStages({ trace, entries, render, code, design, ru, label, skill, metrics, outcome, openRequest, draftTitle, answering, checking, clock }: {
+  clock?: string; code?: boolean; checking?: boolean; draftTitle?: string; answering?: boolean;
   trace?: TraceEntry; entries: Entry[]; render: (entry: Entry) => ReactNode; design: boolean; ru: boolean;
   label: string; skill?: string; metrics?: ReactNode; outcome?: ReactNode; openRequest?: object;
 }) {
@@ -97,9 +107,9 @@ export function AgentStages({ trace, entries, render, code, design, ru, label, s
   const inline = running && checking && !skill && !!lastDetails?.output;
   const extra = entries.filter(entry => entry.kind === 'thought' || entry.kind === 'tool');
   const simple = !last || !trace;
-  const waiting = running && !draftTitle && !answering && (simple || !trace.steps.some(operational)) ? { label, skill, design } : undefined;
+  const waiting = running && !draftTitle && !answering && (simple || !trace.steps.some(operational)) ? { label, skill, design, clock } : undefined;
   const activity = ru ? 'Действия' : 'Activity';
-  return <div className="agent-stages" data-code-stages={code || undefined}>
+  return <div className="agent-stages" data-code-stages={code || undefined} data-chat-stages={!code && !design || undefined}>
     <TraceRussian.Provider value={ru}>
       {simple ? <Stage code={code} title={draftTitle ?? activity} request={openRequest} live={waiting} metrics={<>{metrics}{outcome}</>}>
         {() => entries.map(render)}
@@ -109,7 +119,9 @@ export function AgentStages({ trace, entries, render, code, design, ru, label, s
         const title = tail && draftTitle ? draftTitle : steps.some(operational) ? stageLabel(steps, design, ru) : activity;
         return <Fragment key={steps[0]?.id ?? after[0].id}>
           {steps.length > 0 && <Stage title={title} code={code} ru={ru}
-            inline={tail && inline} details={tail ? lastDetails : code ? codeDetails(steps, ru, false) : undefined} request={openRequest} outcome={tail ? trace.outcome : undefined}
+            previewSteps={running && tail && !code && !design && !waiting && !answering
+              ? steps.filter(step => step.kind === 'tool' && step.status && operational(step)).slice(-2) : undefined}
+            inline={tail && inline} clock={clock} details={tail ? lastDetails : code ? codeDetails(steps, ru, false) : undefined} request={openRequest} outcome={tail ? trace.outcome : undefined}
             live={tail ? waiting : undefined} metrics={tail && <>{metrics}{outcome}</>}>
             {() => <>{render(tail ? { ...trace, steps } : {
               ...trace, steps, duration: steps.at(-1)?.at ?? trace.duration, outcome: 'complete',
@@ -118,7 +130,7 @@ export function AgentStages({ trace, entries, render, code, design, ru, label, s
           {after.map(render)}
         </Fragment>;
       })}
-      {running && !waiting && !answering && !inline && <AgentLiveLine design={design} label={label} skill={skill}/>}
+      {running && !waiting && !answering && !inline && <AgentLiveLine clock={clock} design={design} label={label} skill={skill}/>}
     </TraceRussian.Provider>
   </div>;
 }

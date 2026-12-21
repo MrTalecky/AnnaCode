@@ -1,5 +1,5 @@
-import { AgentStages, DesignFollowUps } from './agent-stage';
-import { designLine, designTitle, stageStatus } from '../agent-stage';
+import { AgentLiveLine, AgentStages, DesignFollowUps } from './agent-stage';
+import { operational, designLine, designTitle, stageStatus } from '../agent-stage';
 import { chatCopy, chatStatus, TraceRussian } from '../chat-language';
 import { useCopyFeedback } from './arc/lib/use-copy-feedback';
 import { MissingFileCard } from './missing-file-card';
@@ -40,7 +40,34 @@ function FileConflict({ path, draft, russian, journal }: {
   </section>;
 }
 
-function Activity({ russian, code, design, entries, render, onProjectLink, journalId, openRequest, live }: { russian: boolean; design?: boolean; live?: LiveChat; journalId: string; openRequest?: object; code?: boolean; entries: Entry[]; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
+function useTurnTime(running: boolean) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  return now;
+}
+
+function turnClock(seconds: number, ru: boolean, code: boolean, exact?: number, estimate?: number) {
+  const time = seconds >= (code ? 2 : 1)
+    ? (seconds >= 60 ? Math.floor(seconds / 60) + (ru ? ' мин ' : 'm ') : '') + seconds % 60 + (ru ? ' с' : 's')
+    : '';
+  const count = exact ?? estimate;
+  const tokens = code && count ? (exact == null ? '≈' : '') + tokenCount.format(count) + (ru ? ' ток.' : ' tokens') : '';
+  return [time, tokens].filter(Boolean).join(' · ') || undefined;
+}
+
+function CodeStreamFooter({ trace, live, ru }: { trace: TraceEntry; live: LiveChat; ru: boolean }) {
+  const seconds = Math.round((useTurnTime(true) - trace.startedAt) / 1000);
+  const clock = turnClock(seconds, ru, true, trace.outputTokens, live.outputEstimate);
+  return <div className="agent-stages code-stream-footer" data-code-stages>
+    <AgentLiveLine clock={clock} label={ru ? 'Пишу ответ…' : 'Writing response…'}/>
+  </div>;
+}
+
+function Activity({ prompt, russian, code, design, entries, render, onProjectLink, journalId, openRequest, live }: { prompt: string; russian: boolean; design?: boolean; live?: LiveChat; journalId: string; openRequest?: object; code?: boolean; entries: Entry[]; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
   const trace = entries.findLast(entry => entry.kind === 'trace');
   const steps = useMemo(() => entries.flatMap(entry => entry.kind === 'trace' ? entry.steps : []), [entries]);
   const running = trace?.outcome === 'running';
@@ -67,15 +94,11 @@ function Activity({ russian, code, design, entries, render, onProjectLink, journ
     });
     return () => cancelAnimationFrame(frame);
   }, [openRequest]);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
+  const now = useTurnTime(running);
   const rounds = trace?.steps.findLast(step => step.kind === 'model')?.round ?? 0;
   const seconds = Math.max(0, Math.round((trace?.duration ?? 0) / 1000));
   const elapsedSeconds = Math.max(0, Math.round((now - (trace?.startedAt ?? now)) / 1000));
+  const clock = !design && running ? turnClock(elapsedSeconds, russian, !!code, trace.outputTokens, live?.outputEstimate) : undefined;
   const duration = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
   const outcome = trace?.outcome;
   const settled = outcome === 'complete' || outcome === 'prepared';
@@ -86,19 +109,21 @@ function Activity({ russian, code, design, entries, render, onProjectLink, journ
   const FinishedIcon = settled && verdict !== "failed" && verdict !== "blocked" ? CircleCheck : failed || verdict === "failed" ? CircleX : outcome ? CirclePause : Brain;
   const phase = liveTurnPhase(live ?? { status: '', permission: null }, running ? trace : undefined);
   const draft = design && running && !live?.permission ? live?.designActivity : undefined;
-  const label = draft ? designLine(draft, russian) : stageStatus(phase, running ? trace : undefined, !!design, russian, now);
+  const starting = code && !design && phase.thinking && !phase.skill && !steps.some(operational);
+  const label = starting && elapsedSeconds < 2 ? (russian ? 'Запускаю AnnaCode…' : 'Starting AnnaCode…')
+    : starting && elapsedSeconds < 4 ? (russian ? 'Жду ответ модели…' : 'Waiting for the model…')
+    : starting && elapsedSeconds < 15 ? (russian ? 'Думаю…' : 'Thinking…')
+    : draft ? designLine(draft, russian) : stageStatus(phase, running ? trace : undefined, !!design, russian, now);
   const metrics = <>
-        {code && trace && (running || !verdict) && <span className="code-turn-metrics">
+        {code && trace && (running || !verdict || trace.outputTokens != null) && <span className="code-turn-metrics">
           {trace.workspace && <span title={trace.workspace} aria-label={`Working directory: ${trace.workspace}`}>
             <FolderOpen size={13} aria-hidden="true" />{folderName(trace.workspace)}
           </span>}
           {rounds > 1 && <span title="Primary model requests, excluding subagents and summaries">×{rounds}</span>}
-          {running && <span title="Elapsed time">{elapsedSeconds}s</span>}
           {typeof trace.outputTokens === 'number' && <span title={trace.outputTokens.toLocaleString() + ' output tokens'}>
             <ArrowDown size={12} aria-hidden="true" />{tokenCount.format(trace.outputTokens)} {russian ? 'ток.' : 'tokens'}
           </span>}
         </span>}
-        {!code && !design && running && elapsedSeconds >= 15 && <span className="code-turn-metrics" title="Elapsed time">{elapsedSeconds}s</span>}
   </>;
   const finished = <span className="agent-current-phase" key={finishedLabel} data-outcome={outcome}>
           <FinishedIcon size={15} aria-hidden="true" />{chatStatus(settled && verdict ? (verdict === 'passed' ? 'Independent review passed' : verdict === 'failed' ? 'Review found issues' : 'Review needs evidence') : finishedLabel, russian)}{settled && verdict === 'passed' && review?.kind === 'subagent' && review.verification?.evidence.includes('Successful command from the same workspace version') && tests && <small className="subtle"> · {tests} tests passed</small>}
@@ -107,14 +132,15 @@ function Activity({ russian, code, design, entries, render, onProjectLink, journ
     <AgentStages code={code && !design} trace={trace} entries={entries} render={render} design={!!design} ru={russian}
       checking={!!phase.action && !phase.approval && live?.status !== 'Stopping'}
       draftTitle={draft && designTitle(draft.refining, russian)}
-      answering={!!design && !!live?.streamingReply && live.status === 'Responding' && !draft}
-      label={label} skill={phase.skill} metrics={metrics}
+      answering={(!code || !!design || steps.some(operational)) && !!live?.streamingReply && live.status === 'Responding' && !draft && !phase.action && !phase.approval}
+      clock={clock} label={label} skill={phase.skill} metrics={metrics}
       outcome={!running && (!design || !settled || verdict) && finished} openRequest={openRequest}/>
     {!running && readSkills.length > 0 && <div className="activity-skill-context" role="group" aria-label="Skills read during this turn">
       {readSkills.slice(0, 3).map(name => <ChatContextChip key={name} kind="skill" name={name} />)}
       {readSkills.length > 3 && <span className="subtle">+{readSkills.length - 3}</span>}
     </div>}
-    {!running && steps.length > 0 && <TurnSources steps={steps} onProjectLink={onProjectLink}/>}
+    {!running && steps.length > 0 && <TurnSources steps={steps} russian={russian}
+      research={!code && !design && outcome === 'complete' ? { prompt, seconds } : undefined} onProjectLink={onProjectLink}/>}
   </div>;
 }
 
@@ -240,7 +266,7 @@ export function TurnEntries({ design, onDesignDraft, revealAll, deferHistory, co
     const copy = chatCopy(turn);
     const russian = copy.lang === 'ru';
     const budgetNotice = trace?.outcome === 'paused' && trace.budgetPause ? turn.findLast(entry => entry.kind === 'agent') : undefined;
-    const activity = activities.length > 0 && <Activity design={design} russian={russian} key={'activity-' + turn[0].id + (running ? '-live' : '-settled')} code={code}
+    const activity = activities.length > 0 && <Activity prompt={prompt} design={design} russian={russian} key={'activity-' + turn[0].id + (running ? '-live' : '-settled')} code={code}
       entries={activities} live={trace?.outcome === 'running' ? live : undefined} render={render} onProjectLink={onProjectLink} journalId={journalId}
       openRequest={openRequest?.id === journalId && openRequest.running === running ? openRequest : undefined}/>;
 
@@ -300,6 +326,11 @@ export function TurnEntries({ design, onDesignDraft, revealAll, deferHistory, co
         </div>);
       } else if (!folded.has(entry)) output.push(<TraceRussian.Provider key={entry.id} value={russian}>{render(entry)}</TraceRussian.Provider>);
       else if (entry === activities[0]) output.push(activity);
+    }
+    if (code && !design && running && trace && live?.streamingReply && live.status === 'Responding' && steps.some(operational)) {
+      const phase = liveTurnPhase(live, trace);
+      if (!phase.action && !phase.approval)
+        output.push(<CodeStreamFooter key={'stream-' + trace.id} trace={trace} live={live} ru={russian}/>);
     }
     let hasConflict = false;
     for (const step of steps) {

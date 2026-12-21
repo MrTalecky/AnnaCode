@@ -51,7 +51,11 @@ fn line(text: &str, limit: usize) -> bool {
 }
 
 pub(crate) fn record(arguments: &str) -> Result<String, String> {
-    let progress: Progress = serde_json::from_str(arguments)
+    record_checked(arguments, false)
+}
+
+pub(crate) fn record_checked(arguments:&str, failed:bool) -> Result<String,String> {
+    let mut progress: Progress = serde_json::from_str(arguments)
         .map_err(|_| "record_task_progress expects a string goal and a steps array of {title,status,evidence}. Use pending, in_progress, reported_done or blocked.".to_string())?;
     if !line(&progress.goal, 240) {
         return Err("goal must be one nonempty line of at most 240 characters.".into());
@@ -71,6 +75,17 @@ pub(crate) fn record(arguments: &str) -> Result<String, String> {
                 return Err(format!("steps[{i}].evidence is required for reported_done or blocked. Include the observed result or blocker.")),
             _ => {}
         }
+    }
+    if failed {
+        // A runtime blocker is separate from the model's task names. Preserve
+        // unrelated work, but never let a renamed step turn the whole plan green.
+        let ru=progress.goal.chars().chain(progress.steps.iter().flat_map(|s|s.title.chars())).any(|c|matches!(c,'А'..='я'));
+        let title=if ru {"Неуспешная проверка"} else {"Unresolved verification"};
+        progress.steps.retain(|step| !matches!(step.title.as_str(),"Неуспешная проверка"|"Unresolved verification"));
+        progress.steps.push(Step {
+            title:title.into(),status:Status::Blocked,
+            evidence:Some(if ru {"Проверка завершилась ошибкой. Успех отдельного теста не подтверждает весь набор."} else {"A check failed. A narrower passing test does not verify the suite."}.into())
+        });
     }
     let next = progress.steps.iter().position(|step| step.status != Status::ReportedDone);
     Ok(json!({ "task_progress": progress, "first_unfinished": next }).to_string())

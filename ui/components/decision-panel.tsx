@@ -79,7 +79,6 @@ export function DecisionPanel({ copy, question, disabled, sending, onChoose }: {
 
   return <section ref={panel} className="composer-decision" aria-labelledby={heading} data-message-id={question.id}
     data-proposal={proposal || undefined} data-expanded={expanded} aria-busy={sending} tabIndex={0} onKeyDown={keys}>
-    {expanded && !proposal && <div className="decision-status">{copy.needed}</div>}
     {expanded && proposal && <p className="proposal-detail">{current.options[current.recommendation].detail}</p>}
     <header>
       <h2 id={heading} aria-live="polite">{current.prompt}</h2>
@@ -109,30 +108,30 @@ export function DecisionPanel({ copy, question, disabled, sending, onChoose }: {
           event.currentTarget.focus({preventScroll:true});
           setAnswers({...answers,[page]:index});
         }}>
-        <span className="decision-radio" aria-hidden="true"/>
+        <span className="decision-number" aria-hidden="true">{index + 1}</span>
         <span>{option.label}<span id={heading + '-' + index}>
           {index === current.recommendation && <em> ({copy.recommended})</em>}
           <span className="decision-detail">{option.detail}</span>
         </span></span>
       </button>)}
-      <label className="decision-other">
-        <Pencil size={15} aria-hidden="true"/>
-        <input aria-label={other} placeholder={other} disabled={disabled} value={draft}
-          onFocus={() => setAnswers({...answers,[page]:draft})}
-          onChange={event => {
-            const text = event.currentTarget.value;
-            setDrafts({ ...drafts, [page]: text });
-            setAnswers({...answers,[page]:text});
-          }}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.stopPropagation();
-              if (!event.repeat) respond(draft);
-            }
-          }}/>
-      </label>
       <footer>
+        <label className="decision-other">
+          <Pencil size={15} aria-hidden="true"/>
+          <input aria-label={other} placeholder={other} disabled={disabled} value={draft}
+            onFocus={() => setAnswers({...answers,[page]:draft})}
+            onChange={event => {
+              const text = event.currentTarget.value;
+              setDrafts({ ...drafts, [page]: text });
+              setAnswers({...answers,[page]:text});
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!event.repeat) respond(draft);
+              }
+            }}/>
+        </label>
         {!multiple && question.can_skip && <Button type="button" size="sm" variant="secondary" disabled={disabled}
           onClick={() => onChoose('skip')}>{copy.skip}</Button>}
         <Button type="button" size="sm" disabled={disabled || (typeof answer === 'string' && !answer.trim())}
