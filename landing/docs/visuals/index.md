@@ -16,6 +16,10 @@ Use the visual's own controls to select nodes, filter rows or inspect points. Fo
 
 [![Interactive studio timer](https://annacode.dev/images/v0110/anna-apps-light-preview.webp)](https://annacode.dev/images/v0110/anna-apps-light-retina.png)
 
+## Interactive HTML builds
+
+New interactive React artifacts use a fixed build template. Building an artifact may require network access to install the pinned packages. The exported HTML can run offline when all of its content is local.
+
 ## Word documents
 
 Ask for an editable document to open a Docs draft next to the chat. The outline appears first, and the pane updates as the agent saves each section. The final save reopens the file and verifies that the saved sections match. Open **Edit document** to change the title, headings or section text in Markdown, then save. **Download Markdown** exports a portable copy.

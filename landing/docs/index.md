@@ -1,8 +1,8 @@
 # AnnaCode documentation
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.40**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.41**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
-New in this preview · [Check a dependency before editing](https://annacode.dev/docs/code/#check-a-dependency-before-editing), then resume the check after a restart.
+New in this preview · [Check a merge request](https://annacode.dev/docs/code/#check-a-merge-request) and [build interactive HTML](https://annacode.dev/docs/visuals/#interactive-html-builds) with pinned dependencies.
 
 More guides · [Reply to a passage](https://annacode.dev/docs/chat/#reply-to-a-passage), [follow live checks](https://annacode.dev/docs/code/#follow-a-check) and [watch a design take shape](https://annacode.dev/docs/design/).
 
