@@ -959,6 +959,15 @@ impl RouteRuntime {
         self.attempted_pages.contains(url)
     }
 
+    pub(crate) fn has_read_connector(&self) -> bool {
+        self.plans.keys().any(|id| self.is_read_connector(id))
+    }
+
+    pub(crate) fn is_read_connector(&self, id: &str) -> bool {
+        self.plan(id).is_ok_and(|plan| plan.request.source == Source::UserData
+            && matches!(plan.request.operation, Operation::Read | Operation::Search))
+    }
+
     pub(crate) fn pending_mcp_discovery(&self) -> Option<ToolCall> {
         let (id, server) = self.pending_mcp_discovery.iter().find(|(id, _)| self.plan(id).is_ok())?;
         Some(ToolCall {

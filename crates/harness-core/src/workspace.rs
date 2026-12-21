@@ -783,6 +783,10 @@ pub(super) fn resolve_project_command(
 pub(super) fn input_issue(call: &ToolCall) -> Option<String> {
     match call.name.as_str() {
         "run_check" => {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&call.arguments)
+                && value.get("path").is_some() && value.get("executable").is_none() {
+                return Some("File reads belong to read_file with path and line or offset. run_check expects executable and an args array.".into());
+            }
             let check = match Check::parse(&call.arguments) {
                 Ok(check) => check,
                 Err(reason) => return Some(reason),

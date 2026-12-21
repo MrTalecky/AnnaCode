@@ -3480,3 +3480,83 @@ async fn scoped_read_requires_current_evidence_before_streaming_an_answer() {
         );
     }
 }
+
+#[tokio::test]
+async fn review_status_selects_route_discovers_once_then_reads_even_after_long_history() {
+    struct Approval(bool);
+    impl Host for Approval {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool { self.0 }
+    }
+    let call = |id: &str, name: &str, args: serde_json::Value| Reply {
+        calls: vec![ToolCall { id:id.into(), name:name.into(), arguments:args.to_string() }],
+        ..Reply::default()
+    };
+    let args = json!({"server":"review","route_id":"source-1","name":"get_merge_request","arguments":{"iid":72}});
+    let history = vec![
+        Message::User("No changes to this project.".into()),
+        Message::Assistant(call("old", "mcp_call", args.clone())),
+        Message::Tool { id:"old".into(), result:"old-pipeline ".repeat(30_000) },
+        Message::Assistant(Reply {text:"Last review was MR !72.".into(), ..Reply::default()}),
+    ];
+    for allow in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("calls");
+        let workspace = Workspace::open(root.path()).unwrap();
+        let ext = Extensions {
+            verify_code_completion: true, source_routing: true, defer_builtin_tools:true,
+            capabilities:vec![Capability { id:"review".into(), label:"GitLab".into(),
+                enabled:true, profile:Capability::connector_profile() }],
+            servers:vec![McpServer {
+                id:"review".into(), root:std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+                transport:McpTransport::Stdio {command:"python3".into(),
+                    args:vec!["review_status.py".into(),log.display().to_string()], env:Default::default()},
+            }],
+            ..scripted_code_context()
+        };
+        let mut replies = vec![call("select","route_source",
+            json!({"source":"user_data","operation":"read","target":"MR !72","service":"GitLab"}))];
+        if allow { replies.push(call("fresh","mcp_call",args.clone())); }
+        replies.push(Reply { text:if allow {"MR !72 is open. Head Birch-708."} else {"Access was declined."}.into(), ..Reply::default() });
+        let model = ScriptedProvider::new(replies);
+        let turn = run_session(&model,Some(&workspace),&history,input("Did you push everything? And how is the MR?"),
+            &Approval(allow),CancellationToken::new(),ext).await.unwrap();
+        let requests = model.requests.lock().unwrap();
+        assert_eq!(requests.len(), if allow {3} else {2});
+        assert!(requests[0].1.contains(&"route_source"));
+        assert!(!requests[0].1.contains(&"mcp_call"));
+        assert!(!requests[0].1.contains(&"mcp_tools"));
+        for (msgs,_) in requests.iter() {
+            assert!(msgs.iter().any(|m| matches!(m,Message::User(s) if s.contains("No changes"))));
+            assert!(!msgs.iter().any(|m| matches!(m,Message::Tool{id,..} if id=="old")));
+        }
+        assert!(matches!(&turn.messages[2], Message::Tool { result,.. } if result.len()>300_000));
+        assert!(turn.checkpoint.is_none());
+        if allow {
+            assert!(requests[1].1.contains(&"mcp_call"));
+            assert!(requests[1].0.iter().any(|m| matches!(m,Message::Tool {result,..} if result.contains("get_merge_request"))));
+            assert!(requests[2].0.iter().any(|m| matches!(m,Message::Tool {result,..} if result.contains("Birch-708"))));
+            assert_eq!(std::fs::read_to_string(log).unwrap(),"tools/list\ntools/call\n");
+        } else {
+            assert!(!log.exists());
+        }
+    }
+}
+
+#[test]
+fn positive_ack_contract_survives_reopening_a_saved_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("project");
+    std::fs::create_dir(&workspace).unwrap();
+    let file = dir.path().join("journal.json");
+    let prompt = "Повтори EFBIG-пробу на изолированной паре. При ошибке AOF проверь ACK и следующий переход в той же активной сессии.";
+    let mut journal = code_journal::Journal::open(file.clone(),&workspace,"fixture".into(),"task",prompt,false).unwrap();
+    journal.save(None, &workspace::CheckResults::default()).unwrap();
+    drop(journal);
+    let restored = code_journal::Journal::open(file,&workspace,"fixture".into(),"next","/resume",true).unwrap();
+    let mut gate = code_completion::Gate::default();
+    gate.require_checks(restored.request());
+    assert!(gate.positive_ack && gate.external_probe() && gate.dashboard_required());
+    gate.require_checks("Повтори EFBIG-пробу и проверь отсутствие ACK.");
+    assert!(!gate.positive_ack);
+}

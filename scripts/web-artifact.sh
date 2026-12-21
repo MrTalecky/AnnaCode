@@ -18,7 +18,7 @@ command -v node >/dev/null && command -v pnpm >/dev/null || {
   exit 1
 }
 node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || major === 22 && minor >= 12 ? 0 : 1)' || {
-  echo 'Use Node.js 22.12 or newer for the current Vite template.' >&2
+  echo 'Use Node.js 22.12 or newer for the artifact builder.' >&2
   exit 1
 }
 export CI=1
@@ -29,22 +29,19 @@ if [ "$operation" = init ]; then
   staging=$(mktemp -d "${TMPDIR:-/tmp}/annacode-web-artifact.XXXXXXXX")
   staging=$(CDPATH= cd -- "$staging" && pwd -P)
   printf 'Builder workspace: %s\n' "$staging" >&2
-  cd "$staging"
-  bash "$upstream/init-artifact.sh" "$name" >&2
-  cd "$name"
-  # The upstream bootstrap uses the latest template, which now includes React 19
-  # and an absolute favicon path Parcel cannot resolve.
-  pnpm add --save-exact react@18.3.1 react-dom@18.3.1 >&2
-  pnpm add -D --save-exact @types/react@18.3.28 @types/react-dom@18.3.7 annacode-typescript-parser@npm:typescript@5.9.3 >&2
-  node <<'JS'
-const fs = require("node:fs");
-const html = fs.readFileSync("index.html", "utf8");
-fs.writeFileSync("index.html", html.replace(/^[\t ]*<link rel="icon"[^>]+href="\/favicon\.svg"[^>]*>\r?\n/m, ""));
-const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
-manifest["@parcel/resolver-default"] = { packageExports: true };
-fs.writeFileSync("package.json", JSON.stringify(manifest, null, 2) + "\n");
-JS
-  : > .annacode-web-artifact
+  # Freeze the official builder's generated scaffolding. Re-running create-vite
+  # and pnpm add for each request made identical TSX depend on today's registry.
+  template="$script_dir/web-artifact-template"
+  mkdir -p "$staging/$name/src"
+  cd "$staging/$name"
+  for file in index.html package.json pnpm-lock.yaml postcss.config.js tailwind.config.js tsconfig.json src/main.tsx src/index.css; do
+    cp "$template/$file" "$file"
+  done
+  cp "$template/parcelrc.json" .parcelrc
+  tar -xzf "$upstream/shadcn-components.tar.gz" -C src/
+  printf '%s\n' 'export default function App() { return <main /> }' > src/App.tsx
+  pnpm install --frozen-lockfile --ignore-scripts --prefer-offline >&2
+  printf '%s\n' frozen-v1 > .annacode-web-artifact
   printf '%s\n' "$staging/$name"
   exit 0
 fi
@@ -76,7 +73,13 @@ trap finish_build EXIT
 trap 'exit 1' HUP INT TERM
 if [ -f bundle.html ]; then cp bundle.html .annacode-builder-running/bundle.html; fi
 started=yes
-bash "$upstream/bundle-artifact.sh" >&2
+if grep -qx frozen-v1 .annacode-web-artifact; then
+  pnpm exec parcel build index.html --dist-dir dist --no-source-maps --no-autoinstall >&2
+  pnpm exec html-inline dist/index.html > bundle.html
+else
+  # Preserve the CLI for legacy, manually maintained Vite projects.
+  bash "$upstream/bundle-artifact.sh" >&2
+fi
 [ -s bundle.html ]
 published=yes
 printf '%s/bundle.html\n' "$(pwd -P)"

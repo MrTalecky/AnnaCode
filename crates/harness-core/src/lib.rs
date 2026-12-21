@@ -10,6 +10,7 @@ mod communication;
 mod design_activity;
 mod memory_context;
 mod code_journal;
+mod merge_preview;
 mod code_completion;
 mod probe_evidence;
 mod code_contract;
@@ -1313,6 +1314,9 @@ pub async fn run_session(
         }
     }
     if let Some(workspace) = workspace {
+        if code_journal.as_ref().is_some_and(|j| j.resumed()) && merge_preview::pending(workspace.path()) {
+            system.push_str("\nThe active checkout has a pending merge. Before resuming, inspect its status and both staged and unstaged diffs. The last saved plan may predate the merge. Do not replay a merge, abort, commit or change the merge target without explicit user direction.");
+        }
         system.push_str("\nActive workspace: ");
         system.push_str(&serde_json::to_string(workspace.path()).unwrap_or_default());
         system.push_str(". Relative paths and commands start here.");
@@ -1406,6 +1410,11 @@ pub async fn run_session(
     let mut recurring_failure = None;
     let verify_code_completion = extensions.verify_code_completion
         && workspace.is_some() && !input.plan && !background && !extensions.chat_only;
+    let merge_history_start = if code_journal.as_ref().is_some_and(|j| j.resumed()) {
+        extensions.workspace_history_start.min(history.len())
+    } else {
+        history.len()
+    };
     let mut open_step = code_journal.as_ref().and_then(|journal| journal.progress()).and_then(task_progress::open_step);
     let mut step_retries = 0;
     let mut completion_gate = code_completion::Gate::default();
@@ -1711,6 +1720,11 @@ pub async fn run_session(
         let (latest_user, has_files) = latest_user_message(&messages);
         let local_route = verify_code_completion && workspace.is_some() && !background
             && !input.plan && !parallel_turn && !recovering_timeout && !replaying && !has_files;
+        let review_status = local_route && current_input == input.id && !extensions.resume_code_journal
+            && !code_journal.as_ref().is_some_and(|j| j.resumed())
+            && Message::pending_decision(history).is_none() && output_choice.is_none()
+            && matches!(messages.get(history.len()+1), Some(Message::User(prompt))
+                if prompt == latest_user && context::asks_review_status(prompt));
         let step_tool = local_route.then_some(open_step.as_ref()).flatten().and_then(code_routing::step_tool);
         if let Some(tool) = step_tool {
             deferred.automatic(tool, "open Code milestone", &mut tools, latest_user, host);
@@ -2395,6 +2409,14 @@ pub async fn run_session(
         let request_tools = if read_route.as_ref().is_some_and(code_routing::Route::finished) {
             &[][..]
         } else {request_tools};
+        // Old tool receipts can contain plausible route IDs from an earlier turn.
+        // Expose the routed connector only after selecting a fresh read route.
+        let status_tools;
+        let request_tools = if review_status && routing_enabled && !routes.has_read_connector() {
+            status_tools = request_tools.iter().filter(|t| !matches!(t.name, "mcp_call" | "mcp_tools"))
+                .cloned().collect::<Vec<_>>();
+            &status_tools[..]
+        } else { request_tools };
         if !replaying && provider.exhausted() {
             pause_for_user_budget = true;
             continue;
@@ -2402,6 +2424,10 @@ pub async fn run_session(
         let mut request = if replaying {
             // Recover existing replies and tool results without charging for context maintenance.
             context.project(&provider_messages)
+        } else if review_status
+            && let Some(view) = context.review_status_view(&provider_messages, history.len(), request_tools)
+        {
+            Some(view)
         } else {
             context.prepare(
                 provider, &provider_messages, request_tools, host, &cancel,
@@ -2909,9 +2935,10 @@ pub async fn run_session(
                 return Some(vec![ToolCall {id:format!("harness-public-{current_input}-only"),
                     name:routing::WEB_READ.into(), arguments:serde_json::json!({"url":url}).to_string()}]);
             }
-            if !replay && docs.as_ref().is_some_and(documentation::Lookup::discovery)
-                && request_tools.iter().any(|t| t.name=="mcp_tools")
-                && let Some(call) = &mcp_discovery {
+            if !replay && request_tools.iter().any(|t| t.name=="mcp_tools")
+                && let Some(call) = &mcp_discovery
+                && (docs.as_ref().is_some_and(documentation::Lookup::discovery)
+                    || (review_status && routes.mcp(call).is_ok_and(|id| routes.is_read_connector(&id)))) {
                 return Some(vec![call.clone()]);
             }
             if !replay && comparing && request_tools.iter().any(|t| t.name == chat_history::SEARCH)
@@ -3011,10 +3038,15 @@ pub async fn run_session(
                             (false,true) => "The model response timed out.",
                             (false,false) => "The model response was interrupted.",
                         }.to_owned();
+                        let merging = workspace.is_some_and(|w| merge_preview::pending(w.path()));
                         if let Some(journal) = &mut code_journal {
                             journal.save(None, &check_results)?;
-                            text.push_str(if ru { " Прогресс сохранён. Продолжите с помощью /resume." }
-                                else { " Paused. Use /resume to continue from saved results." });
+                            text.push_str(match (ru, merging) {
+                                (true, true) => " Прогресс сохранён.",
+                                (false, true) => " Progress saved.",
+                                (true, false) => " Прогресс сохранён. Продолжите с помощью /resume.",
+                                (false, false) => " Paused. Use /resume to continue from saved results.",
+                            });
                         } else {
                             text.push_str(if ru { " Проверьте выполненные шаги перед продолжением." }
                                 else { " Paused. Review the completed steps before continuing." });
@@ -3025,8 +3057,11 @@ pub async fn run_session(
                             text.push_str(if ru { "\nПолучено результатов инструментов — " } else { "\nTool results received — " });
                             text.push_str(&count.to_string());
                         }
-                        if let Some(step) = &open_step {
-                            text.push_str(if ru { "\nНезавершённый шаг — " } else { "\nUnfinished step — " });
+                        if merging {
+                            text.push_str(if ru { "\nВ рабочей папке не завершено слияние Git. Перед продолжением проверьте git status, git diff и git diff --cached." }
+                                else { "\nA Git merge is pending in the active checkout. Before continuing, inspect git status, git diff and git diff --cached." });
+                        } else if let Some(step) = &open_step {
+                            text.push_str(if ru { "\nОткрытый шаг в сохранённом плане — " } else { "\nOpen step in the saved plan — " });
                             text.push_str(&step.title);
                         }
                         host.emit(Event::ResponseStarted);
@@ -4045,7 +4080,11 @@ pub async fn run_session(
             } else if !schema_sent {
                 let (latest, _) = latest_user_message(&messages);
                 deferred.automatic(&call.name, "tool requested before schema was visible", &mut tools, latest, host);
-                Err("This tool’s schema was not available in the request that made this call. It is now loaded automatically. No action ran. Call it directly with valid arguments next, without load_tools.".into())
+                if call.name == "replace_text" {
+                    Err("The replace_text schema was not visible. No action ran. Check the target file, then send only path, before and after for a single unique match. Do not send edits or route_id.".into())
+                } else {
+                    Err("This tool’s schema was not available in the request that made this call. It is now loaded automatically. No action ran. Call it directly with valid arguments next, without load_tools.".into())
+                }
             } else if is_discovery && tools.iter().any(|tool| tool.name == deferred_tools::LOAD) {
                 let (latest, _) = latest_user_message(&messages);
                 deferred.load(&call, &mut tools, latest)
@@ -4592,6 +4631,10 @@ pub async fn run_session(
                 && let Some(reason) = workspace::input_issue(&call) {
                 // Invalid calls in Standard or mixed batches must not pay for two snapshots.
                 Err(format!("{reason} No command ran.").into())
+            } else if call.name == "run_check" && let Some(w) = workspace
+                && let Some(reason) = merge_preview::issue(w.path(), &messages[1 + merge_history_start..], &call)
+            {
+                Err(reason.into())
             } else if call.name == "run_check" && completion_gate.external_probe()
                 && let Some(w) = workspace
                 && completion_gate.probe.receipt.is_some()
