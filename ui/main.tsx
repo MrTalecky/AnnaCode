@@ -69,6 +69,7 @@ import '@fontsource-variable/geist';
 import './components/arc/foundation.css';
 import './style.css';
 import './components/chat-surfaces.css';
+import './components/chat-sidebar.css';
 
 function ProjectDate({ at }: { at?: number }) {
   if (!at) return null;
@@ -899,6 +900,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     if (!draft && !studio) {
       const reusable = [chat, ...latestChats.current].find(item =>
         item.mode === mode && (item.folder === (project ?? null) || (!project && item.id === chat.id)) && !!item.design === design && item.output === output &&
+        (!output || !item.connection.chatOnly) &&
         !item.archived && !item.entries.length && !item.prompt && !item.attachments?.length &&
         !item.queued?.length && !item.worktree && !item.renamed && !item.pinned &&
         !item.skill && !item.group && !item.diffComments?.length && !creating.current.has(item.id) &&
@@ -2589,7 +2591,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           onClearSkill={() => updateChat(chat.id, { skill: undefined })}
           preferences={composerPreferences} onReplies={replies => updateChat(chat.id, { replies: replies.length ? replies : undefined })} onDraft={(prompt, consumedSuggestion) => updateChat(chat.id, consumedSuggestion ? { prompt, consumedSuggestion } : { prompt })}
           showStarterPrompts={showStarterPrompts} onStarter={starter => updateChat(chat.id, { starter })} onUseSkill={(skill, prompt) => updateChat(chat.id, prompt === undefined ? { skill } : { skill, prompt })}
-          onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={(text, immediate) => sendDraft(chat, text, immediate)}
+          onAttachments={attachments => updateChat(chat.id, { attachments })} onSend={(text, immediate, inChat) => sendDraft(inChat ? { ...chat, output: 'chat' } : chat, text, immediate)}
           onContext={() => { activatePane(chat); animatePanels(() => setContextVisible(v => !v)); }}
           team={team} onOpenAgents={() => { activatePane(chat); animatePanels(() => setAgentsVisible(true)); }}
           onBudget={budget => updateChat(chat.id, { budget })}
@@ -2674,7 +2676,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
         onChatAction={action => chatMenuAction(chat.id, action)} onChanges={() => changesOpen ? closeChanges() : openChanges()}
         onRevealProject={revealCurrentProject} onExport={codePanels.onExport}
         onIncognito={offerIncognito} />
-      <Sidebar activity={projectActivity} onProjectAction={manageProject} onNewProject={() => setCatalogProjectOpen('code')} onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden}
+      <Sidebar activity={projectActivity} onProjectAction={manageProject} onNewProject={() => { setProjectError(''); setCatalogProjectOpen(chat.mode === 'code' ? 'code' : 'hub'); }}
+        onOpenProject={openProject} selectedProject={selectedProject}
+        onStartArtifact={(output, draft) => void createChat('chat', selectedProject, draft, output === 'design', output)} onNewProjectChat={folder => void createChat('code', folder)} chats={chats} current={chat} view={view} live={live} questions={questions} hidden={sidebarHidden}
         onSelect={chatId => splitChat && (chatId === splitId || chatId === primaryChat.id) ? focusSessionInput(chatId) : select(chatId, chat.mode)}
         onNew={() => createChat()} onSearch={openSearch} onNavigate={navigate}
         onChatAction={chatMenuAction} data={chatMenu} profileName={workspacePreferences.profileName} theme={theme} onThemeChange={changeAppearance}

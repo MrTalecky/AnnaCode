@@ -1,4 +1,6 @@
+use chrono::Datelike;
 mod exa;
+mod public_results;
 mod tavily;
 
 use std::{
@@ -28,11 +30,13 @@ pub struct WebSearch {
 struct Cooldowns {
     exa: Option<Instant>,
     tavily: Option<Instant>,
+    public_results: Option<Instant>,
 }
 
 static COOLDOWNS: Mutex<Cooldowns> = Mutex::new(Cooldowns {
     exa: None,
     tavily: None,
+    public_results: None,
 });
 
 #[derive(Debug)]
@@ -168,6 +172,66 @@ impl WebSearch {
             .await
     }
 
+    // A general index may ignore site: and return unrelated links even for
+    // a focused search. Compare parsed hosts instead of matching URL text.
+    fn missing_candidates(query: &str, raw: &str) -> bool {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+            return false;
+        };
+        if value["provider"] != public_results::LABEL {
+            return false;
+        }
+        let Some(hits) = value["results"].as_array() else {
+            return false;
+        };
+        let (_, publisher) = public_results::publisher_query(query);
+        let Some(site) = publisher.as_deref() else {
+            return hits.is_empty();
+        };
+        !hits.iter().any(|hit| {
+            hit["url"]
+                .as_str()
+                .and_then(|u| Url::parse(u).ok())
+                .is_some_and(|u| {
+                    u.domain()
+                        .is_some_and(|h| h == site || h.ends_with(&format!(".{site}")))
+                })
+        })
+    }
+
+    // A secondary index with no matches is not a successful primary-source lookup.
+    // Retry a focused follow-up at most once and only after a short provider cooldown.
+    pub(crate) async fn search_with_recovery(
+        &self,
+        query: &str,
+        cancel: &CancellationToken,
+        focused: bool,
+        mut report: impl FnMut(SearchAttempt),
+    ) -> Result<String, ToolFailure> {
+        let result = self.search(query, cancel, &mut report).await;
+        if !focused || self.reserve.is_none() {
+            return result;
+        }
+        let degraded = match &result {
+            Ok(raw) => Self::missing_candidates(query, raw),
+            Err(e) => e.status == ToolStatus::RetryableError,
+        };
+        if !degraded {
+            return result;
+        }
+        let until = COOLDOWNS.lock().expect("search cooldown").exa;
+        let delay = until
+            .map(|u| u.saturating_duration_since(Instant::now()))
+            .unwrap_or(Duration::from_secs(3));
+        if delay > Duration::from_secs(65) {
+            return result;
+        }
+        tokio::select! {
+            _=cancel.cancelled()=>Err(ToolFailure::canceled()),
+            _=tokio::time::sleep(delay)=>self.search(query,cancel,report).await,
+        }
+    }
+
     async fn search_with_cooldowns(
         &self,
         query: &str,
@@ -215,11 +279,29 @@ impl WebSearch {
                 .await;
                 match result {
                     Ok(hits) => Ok(search_result(tavily::LABEL, query, hits)),
-                    Err(error) => {
+                    Err(mut error) => {
                         keep_cooldown(
                             &mut cooldowns.lock().expect("search cooldown").tavily,
                             error.cooldown,
                         );
+                        if error.outcome.status == ToolStatus::RetryableError {
+                            if endpoint.as_str() == tavily::ENDPOINT && self.endpoint.as_str() == exa::ENDPOINT {
+                                let until = cooldowns.lock().expect("search cooldown").public_results;
+                                let label = public_results::LABEL;
+                                match attempt(label, true, until, cancel, public_results::search(query), &mut on_attempt).await {
+                                    Ok(hits) => {
+                                        let mut result = json!({"provider":label, "query":query,"results":normalized(hits)});
+                                        result["guidance"]=json!("Secondary index only. If no relevant primary links, search by the short title of the publication, institution or subject in its original language, or open a known primary URL. Never treat a link as verified.");
+                                        return Ok(result.to_string());
+                                    }
+                                    Err(last) => {
+                                        keep_cooldown(&mut cooldowns.lock().expect("search cooldown").public_results, last.cooldown);
+                                        error = last;
+                                    }
+                                }
+                            }
+                            error.outcome.detail.push_str(" Search failed, not page access. Use web_read on a known authoritative public URL if available. Do not invent URLs or create a document to report a search failure.");
+                        }
                         Err(error.outcome)
                     }
                 }
@@ -343,6 +425,34 @@ async fn attempt(
     result
 }
 
+// A second unsuccessful strategy needs a different source class. Keep the
+// instructions beside the result for small models. Never forward chat text.
+#[derive(Default)]
+pub(crate) struct ResearchSteps {
+    searches: usize,
+    dated: bool,
+}
+
+impl ResearchSteps {
+    pub(crate) fn guide(&mut self, query: &str, raw: String) -> String {
+        let Ok(mut result) = serde_json::from_str::<serde_json::Value>(&raw) else {return raw};
+        let Some(hits) = result["results"].as_array() else { return raw };
+        self.searches += 1;
+        self.dated |= query.split(|c: char| !c.is_ascii_digit())
+            .any(|token| token.len()==4 && token.parse::<i32>()
+                .is_ok_and(|year| (1000..chrono::Utc::now().date_naive().year()).contains(&year)));
+        let step = if self.dated && self.searches <= 2 {
+            "Check an original dated record. If these results lack one, change strategy now: locate a contemporaneous publication or digitized periodical by place and publication date, without the subject keywords. Follow the catalog's actual links. For scans use web_read with pdf.find, check the publication date separately and cite both passages. Keep estimates and forecasts separate from observations."
+        } else if hits.is_empty() {
+            "No matching links. Try the short original-language name of the subject or publisher, or read a known authoritative page."
+        } else {
+            "Open the relevant original with web_read before answering. Match the exact subject and cite the passage naming it together with the passage supporting the answer."
+        };
+        result["next_step"] = json!(step);
+        result.to_string()
+    }
+}
+
 fn search_result(provider: &str, query: &str, hits: Vec<Hit>) -> String {
     json!({"provider":provider, "query":query, "results":normalized(hits)}).to_string()
 }
@@ -407,10 +517,11 @@ struct Hit {
 pub(crate) fn spec() -> ToolSpec {
     ToolSpec {
         name: TOOL,
-        description: "Run the public search selected by route_source. Results are candidate URLs and excerpts. Open a relevant authoritative page to verify current claims and cite the pages that actually support the answer.",
+        description: "Run the public search selected by route_source, or supply a short public query directly without private details. Results are candidate URLs and excerpts. Open a relevant authoritative page to verify current claims and cite the pages that actually support the answer.",
         schema: json!({"type":"object","properties":{
-            "route_id":{"type":"string","description":"The exact route_id returned by route_source for public_web with operation search. Set the search query in that route's target."}
-        },"required":["route_id"],"additionalProperties":false}),
+            "route_id":{"type":"string","description":"The exact route_id returned by route_source for public_web with operation search."},
+            "query":{"type":"string","description":"Only if no route_id. Public search terms, no private data."}
+        },"additionalProperties":false}),
     }
 }
 
@@ -696,4 +807,32 @@ pub(crate) mod fixture {
             ToolStatus::Canceled
         );
     }
+}
+
+#[test]
+fn dated_research_guidance_is_bounded_and_topic_independent() {
+    let mut steps = ResearchSteps::default();
+    let raw = json!({"results":[]}).to_string();
+    assert!(!steps.guide("catalog 100000", raw.clone()).contains("periodical"));
+    assert!(steps.guide("historic transit 1874", raw.clone()).contains("periodical"));
+    assert!(!steps.guide("transit again", raw).contains("periodical"));
+}
+
+#[test]
+fn secondary_results_must_match_requested_publisher() {
+    let result =
+        |url: &str| json!({"provider":public_results::LABEL,"results":[{"url":url}]}).to_string();
+    let query = "regatta site:museum.example";
+    assert!(WebSearch::missing_candidates(
+        query,
+        &result("https://notmuseum.example/museum.example")
+    ));
+    assert!(!WebSearch::missing_candidates(
+        query,
+        &result("https://archive.museum.example/results")
+    ));
+    assert!(!WebSearch::missing_candidates(
+        "regatta",
+        &result("https://library.example/")
+    ));
 }

@@ -222,7 +222,7 @@ function WebSearchSettings({ selected, busy, onChange }: {
     <h3 id="web-search-heading">Web search</h3>
     <p className="settings-intro">{mode === 'off'
       ? 'Public search is off. You can still ask to open a known public page or check the weather.'
-      : 'Automatic search uses Exa and can switch to Tavily if Exa hits a limit or has a temporary error. The provider receives the public search query.'}</p>
+      : 'Automatic search uses Exa and can switch to Tavily, then Wikipedia references, on limits or temporary errors. Each provider tried receives the public search query.'}</p>
     <Select label="Search provider" value={mode ?? 'automatic'} options={searchProviders}
       disabled={busy || !mode} onValueChange={value => {
         if (value === 'automatic' || value === 'exa' || value === 'brave' || value === 'off') onChange(value);

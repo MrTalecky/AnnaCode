@@ -1,7 +1,8 @@
+import { artifactStarters } from './components/artifact-starters';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { SidebarFilterOptions } from './components/filter-options';
 import { ProjectFileList } from './components/project-file-list';
-import { Braces, CalendarClock, File, Presentation, Plus, Grid2X2, List, ListFilter, Package, Palette, Plug, RefreshCw, Search } from 'lucide-react';
+import { Braces, CalendarClock, Plus, Grid2X2, List, ListFilter, Package, Palette, Plug, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Alert } from './components/arc/alert/alert';
 import { Button } from './components/arc/button/button';
@@ -92,12 +93,6 @@ const artifactKinds = [
   { title: 'Documents', extensions: ['pdf', 'doc', 'docs', 'docx', 'odt', 'rtf', 'md', 'txt', 'pages', 'json'] },
   { title: 'Other files', extensions: [] },
 ];
-
-const artifactStarters = [
-  { output: 'docs', title: 'Docs', Icon: File, draft: '' },
-  { output: 'artifact', title: 'Slides', Icon: Presentation, draft: 'Create a PPTX presentation about ' },
-  { output: 'design', title: 'Design', Icon: Palette, draft: '' },
-] as const;
 
 function Artifacts({ revision, project, projects = [], design, onPreview, onStart, busy }: {
   revision: number;

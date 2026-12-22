@@ -18,8 +18,8 @@ body { margin: 0; }
 button, input, textarea { font: inherit; }
 .workbench {
   --rail-surface: var(--workspace-rail, color-mix(in oklab, var(--surface) 96%, var(--foreground)));
-  --rail-hover: color-mix(in oklab, var(--rail-surface) 94%, var(--foreground));
-  --rail-selected: color-mix(in oklab, var(--rail-surface) 90%, var(--foreground));
+  --rail-hover: var(--scheme-hover, color-mix(in oklab, var(--rail-surface) 94%, var(--foreground)));
+  --rail-selected: var(--scheme-active, color-mix(in oklab, var(--rail-surface) 90%, var(--foreground)));
   --rail-row: max(30px, 2.15rem);
   --sidebar-width: clamp(224px, 24vw, 290px);
   display: grid;

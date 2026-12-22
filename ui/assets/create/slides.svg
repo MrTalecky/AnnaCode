@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="288" height="168" viewBox="0 0 288 168">
+  <defs>
+    <linearGradient id="peach" x2=".6" y2="1">
+      <stop stop-color="#ffecd8"/><stop offset="1" stop-color="#ffcaab"/>
+    </linearGradient>
+    <filter id="shadow" x="-40%" y="-50%" width="180%" height="220%">
+      <feDropShadow dy="7" stdDeviation="8" flood-color="#71270f" flood-opacity=".26"/>
+    </filter>
+    <clipPath id="frame"><rect x="50" y="59" width="188" height="96" rx="8"/></clipPath>
+  </defs>
+  <path fill="url(#peach)" d="M0 0h288v168H0z"/>
+  <g transform="rotate(8 197 56)">
+    <rect filter="url(#shadow)" x="122" y="13" width="150" height="86" rx="7" fill="#281747"/>
+    <path d="M180 64l19-17 13 9 21-24 13 9 14-17" stroke="#ff976b" stroke-width="7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(-8 94 58)">
+    <rect filter="url(#shadow)" x="19" y="16" width="150" height="86" rx="7" fill="#ffda54"/>
+    <text x="31" y="46" font-family="Arial Black, Helvetica, sans-serif" font-size="22" font-weight="900" letter-spacing="-1" fill="#241749">+86% reach</text>
+  </g>
+  <g>
+    <rect x="50" y="59" width="188" height="96" rx="8" fill="#f45329" filter="url(#shadow)"/>
+    <g clip-path="url(#frame)">
+      <circle cx="209" cy="143" r="49" fill="#ff8967"/>
+      <circle cx="209" cy="143" r="37" fill="#ffbb99"/>
+      <circle cx="209" cy="143" r="25" fill="#fff0b9"/>
+      <path d="M132 149q31-26 64-5t58-10v36H132" fill="#742759"/>
+      <path d="M145 158q30-20 62-4t52-15v29H145" fill="#27173f"/>
+      <text font-family="Georgia, serif" font-size="22" letter-spacing="-.8" fill="#fff6e3">
+        <tspan x="64" y="90">Beyond</tspan><tspan x="64" y="113">the shore</tspan>
+      </text>
+    </g>
+  </g>
+</svg>

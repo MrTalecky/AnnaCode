@@ -236,26 +236,34 @@
 
 /* Shared by the workbench and the miniature previews in Appearance. */
 :root[data-scheme="anna"], :root [data-swatch="anna"] {
-  --scheme-canvas: #fbfbfa;
-  --scheme-rail: #f3f3f2;
-  --scheme-bubble: #ededeb;
+  --scheme-canvas: #ffffff;
+  --scheme-rail: #fafafa;
+  --scheme-bubble: #f1f1f1;
   --scheme-raised: #ffffff;
-  --scheme-ink: #242423;
-  --scheme-muted: #60605e;
-  --scheme-line: #e0e0dc;
+  --scheme-ink: #191919;
+  --scheme-muted: #666666;
+  --scheme-line: #dedede;
+  --scheme-hover: #efefef;
+  --scheme-active: #e8e8e8;
   --scheme-accent: #345e94;
   --scheme-selection: #e4ebf5;
 }
 :root[data-theme="dark"][data-scheme="anna"], :root[data-theme="dark"] [data-swatch="anna"] {
-  --scheme-canvas: #1c1c1d;
-  --scheme-rail: #19191a;
-  --scheme-bubble: #303032;
-  --scheme-raised: #262628;
-  --scheme-ink: #f1f1f0;
-  --scheme-muted: #b3b3b2;
-  --scheme-line: #3b3b3e;
+  --scheme-canvas: #1c1c1c;
+  --scheme-rail: #191919;
+  --scheme-bubble: #303030;
+  --scheme-raised: #262626;
+  --scheme-ink: #f1f1f1;
+  --scheme-muted: #b3b3b3;
+  --scheme-line: #3b3b3b;
+  --scheme-hover: #292929;
+  --scheme-active: #383838;
   --scheme-accent: #a5c4ef;
   --scheme-selection: #2a3647;
+}
+:root[data-scheme="anna"] {
+  --menu-surface: var(--scheme-raised);
+  --menu-selection: var(--scheme-active);
 }
 :root[data-scheme="paper"], :root [data-swatch="paper"] {
   --scheme-canvas: #fcf9f3;

@@ -12,7 +12,7 @@ export function setScheduledWakeups(times: { day: number; hour: number; minute: 
   return invoke<void>('set_scheduled_wakeups', { times });
 }
 
-export type OutputChoice = 'docs' | 'design' | 'artifact';
+export type OutputChoice = 'chat' | 'docs' | 'design' | 'artifact';
 
 export type UsageTokens = { tokens: number; responses: number };
 export type UsageLimits = {

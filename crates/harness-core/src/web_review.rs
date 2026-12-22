@@ -23,6 +23,7 @@ const MAX_CHECKS: usize = 2;
 pub(crate) struct WebReview {
     task: String,
     checks: usize,
+    pub(crate) rejected: Vec<String>,
     inventory: Option<(String, Inventory)>,
     retained: Option<(usize, CitedDraft)>,
 }
@@ -75,6 +76,7 @@ impl WebReview {
     pub(crate) fn select_task(&mut self, task: &str) {
         if self.task != task {
             self.task = task.into();
+            self.rejected.clear();
             self.checks = 0;
             self.inventory = None;
             self.retained = None;
@@ -103,6 +105,16 @@ impl WebReview {
                 });
             }
             *draft = verified;
+        }
+        // Relative dates in scanned prose refer to the publication, not
+        // to the current session. Label the source date, not the event date.
+        if let Some(date) = evidence.cited_publication(draft) {
+            let label = if russian {
+                format!("Выпуск от {}", date.format("%d.%m.%Y"))
+            } else {
+                format!("Issue dated {date}")
+            };
+            draft.text = format!("**{label}**\n\n{}", draft.text);
         }
         if !draft.citations.is_empty() && missing {
             draft.text.push_str("\n\n");
@@ -144,6 +156,7 @@ impl WebReview {
             });
         }
         self.checks += 1;
+        self.rejected.clear();
         let mut packets = review_packets(task, &draft, evidence, window)?;
         if exhaustive {
             let inventory = self
@@ -174,7 +187,72 @@ impl WebReview {
         if exhaustive && pages.iter().any(|page| !evidence.has_page(page)) {
             return Err(Issue::Completeness);
         }
+        // A small verifier can mistake a crew list for proof of an action
+        // or silently change the time of a reported observation.
+        for item in &mut verdict.claims {
+            if let Some(claim) = draft.claims.get(item.id.wrapping_sub(1)) {
+                let excerpts: Vec<_> = draft
+                    .citations
+                    .iter()
+                    .zip(&draft.citation_claim_ids)
+                    .filter(|(_, id)| **id == item.id)
+                    .map(|(c, _)| c.excerpt.as_str())
+                    .collect();
+                let scanned = draft
+                    .citations
+                    .iter()
+                    .zip(&draft.citation_claim_ids)
+                    .filter(|(c, id)| **id == item.id && c.url.contains("#page="))
+                    .map(|(c, _)| c.excerpt.as_str())
+                    .collect::<Vec<_>>();
+                let forecast_only = !scanned.is_empty()
+                    && draft
+                        .citations
+                        .iter()
+                        .zip(&draft.citation_claim_ids)
+                        .filter(|(c, id)| **id == item.id && c.url.contains("#page="))
+                        .all(|(c, _)| evidence.forecast_only(&c.marker));
+                let qualified = claim
+                    .to_lowercase()
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|w| {
+                        w.starts_with("прогноз")
+                            || w.starts_with("ожида")
+                            || w.starts_with("forecast")
+                            || w.starts_with("expect")
+                            || matches!(w, "завтра" | "tomorrow" | "will")
+                    });
+                if (forecast_only && !qualified)
+                    || (crate::web_archive::named_count(task)
+                        && excerpts.iter().all(|s| names_only(s)))
+                    || (evidence.has_dated_scan() && conflicting_period(claim, &scanned.join(" ")))
+                {
+                    item.supported = false;
+                }
+            }
+        }
         if let Err(issue) = verdict.validate(&draft, &packets.snapshots, inventory) {
+            if issue == Issue::Claims {
+                self.rejected = verdict
+                    .claims
+                    .iter()
+                    .filter(|c| !c.supported)
+                    .filter_map(|c| {
+                        let text = draft.claims.get(c.id.checked_sub(1)?)?;
+                        Some(format!(
+                            "{} {}",
+                            text.chars().take(240).collect::<String>(),
+                            c.reason
+                                .as_deref()
+                                .unwrap_or("")
+                                .chars()
+                                .take(240)
+                                .collect::<String>()
+                        ))
+                    })
+                    .take(4)
+                    .collect();
+            }
             if issue == Issue::Claims
                 && !exhaustive
                 && inventory.is_none()
@@ -256,7 +334,7 @@ pub(crate) async fn select_heading_range(
     (contains(&section.from) && section.through.as_deref().is_none_or(contains)).then_some(section)
 }
 
-async fn ask<T: serde::de::DeserializeOwned>(
+pub(crate) async fn ask<T: serde::de::DeserializeOwned>(
     provider: &impl Provider,
     cancel: &CancellationToken,
     prompt: &str,
@@ -279,6 +357,82 @@ async fn ask<T: serde::de::DeserializeOwned>(
         .and_then(|body| body.strip_suffix("```"))
         .map_or(text, str::trim);
     serde_json::from_str(text).map_err(|_| Issue::Unavailable)
+}
+
+fn names_only(text: &str) -> bool {
+    // A heading or role label can define the group. Leave such excerpts to
+    // semantic review. Only a bare, unlabelled enumeration is insufficient.
+    if text.contains([':', '\n', '—']) || !text.contains([',', ';']) {
+        return false;
+    }
+    let mut names = text
+        .split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .peekable();
+    names.peek().is_some()
+        && names.all(|name| {
+            let words = name.split_whitespace().collect::<Vec<_>>();
+            (1..=4).contains(&words.len())
+                && words.iter().all(|w| {
+                    w.trim_start_matches(['“', '«', '"'])
+                        .starts_with(char::is_uppercase)
+                })
+        })
+}
+
+fn conflicting_period(claim: &str, text: &str) -> bool {
+    fn periods(s: &str) -> u8 {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphabetic())
+            .fold(0, |mask, w| {
+                mask | match w {
+                    "ночью" | "ночной" | "ночная" | "night" | "overnight" => 1,
+                    "утром" | "утра" | "morning" => 2,
+                    "днём" | "днем" | "дня" | "полдень" | "noon" | "afternoon" => {
+                        4
+                    }
+                    "вечером" | "вечера" | "evening" => 8,
+                    _ => 0,
+                }
+            })
+    }
+    // Clock notation can express a period without a word like "evening".
+    // Let semantic review handle conversions and intervals in this case.
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:[01]?\d|2[0-3])(?::[0-5]\d|\s*(?:час\p{L}*|am|pm|h))\b").unwrap()
+    });
+    if CLOCK.is_match(claim) || CLOCK.find_iter(text).any(|m| m.as_str().contains(':')) {
+        return false;
+    }
+    let source = periods(text);
+    source != 0 && periods(claim) & !source != 0
+}
+
+#[test]
+fn rejects_bare_rosters_and_invented_times() {
+    assert!(names_only("Dana Jones, Sami Ahmed, Lara Park"));
+    assert!(!names_only("Commission Members\nDana Jones\nSami Ahmed"));
+    assert!(!names_only("Winners: Dana Jones, Sami Ahmed"));
+    assert!(!conflicting_period(
+        "Вечером в 19:00 пошёл дождь",
+        "Утром было тепло. В 19:00 пошёл дождь."
+    ));
+    assert!(!conflicting_period(
+        "С утра до шести вечера",
+        "С утра до 18:00"
+    ));
+    assert!(!names_only(
+        "Dana Jones and Sami Ahmed crossed the finish line."
+    ));
+    assert!(conflicting_period(
+        "Вечером был концерт",
+        "Концерт прошёл ночью и в 12 часов дня"
+    ));
+    assert!(!conflicting_period(
+        "В 9 часов утра",
+        "В 9 часов утра играл квартет"
+    ));
 }
 
 fn is_russian(text: &str) -> bool {
@@ -308,12 +462,29 @@ impl ReviewPackets<'_> {
         cancel: &CancellationToken,
     ) -> Result<Verdict, Issue> {
         let packet = self.claims.to_string();
+        #[cfg(test)]
+        if std::env::var_os("ANNA_TRACE_EVIDENCE").is_some() {
+            println!("judge {packet}");
+        }
         if packet.len() > self.limit {
             return Err(if self.claims.get("independent_inventory").is_some() {
                 Issue::Completeness
             } else {
                 Issue::Unavailable
             });
+        }
+        if self.claims["request"]
+            .as_str()
+            .is_some_and(crate::web_archive::named_count)
+        {
+            let mut instruction = format!(
+                "{PROMPT}\nFor each unsupported claim include a short reason in an optional reason field in its claim object. Identify the missing evidence, without adding facts. The document opening identifies the source only. Resolve each ref in passages_by_ref if provided. Check the number separately before accepting the claim. If the passages mention a larger group, locate an explicit total for the action or account for the remaining members during that action. Reject a total based on silence about another member. A later reunion or a roster does not establish their role at the time."
+            );
+            if self.claims["claims"].as_array().is_some_and(|claims| claims.iter().any(|c|
+                c["text"].as_str().is_some_and(|text| text.ends_with(" — 0.")))) {
+                instruction.push_str(" A count of zero requires an explicit statement that nobody performed the requested action. An unrelated denial, an empty list or a lack of information cannot establish zero.");
+            }
+            return ask(provider, cancel, &instruction, packet).await;
         }
         ask(provider, cancel, PROMPT, packet).await
     }
@@ -346,6 +517,13 @@ fn review_packets<'a>(
             .and_then(|index| groups.get_mut(index))
             .ok_or(Issue::Unavailable)?;
         let mut passage = json!({"source":source,"ref":citation.marker,"passage":citation.excerpt});
+        if crate::web_archive::named_count(task) {
+            passage["document_opening_for_identification_only"] =
+                json!(evidence.source_heading(source));
+        }
+        if let Some(catalog) = evidence.catalog_for(source) {
+            passage["document_linked_from_source"] = json!(catalog);
+        }
         if let Some(scope) = evidence.scope(source) {
             passage["section"] = json!(scope);
         }
@@ -359,8 +537,33 @@ fn review_packets<'a>(
         .enumerate()
         .map(|(index, (claim, passages))| json!({"id":index+1,"text":claim,"passages":passages}))
         .collect();
-    let claims = json!({"request":task,"answer":draft.text,"claims":facts});
+    // Highlight targets repeat the evidence in percent-encoded form. Keep
+    // all visible answer text and every verbatim excerpt for the reviewer.
+    let mut visible = draft.text.clone();
+    for citation in &draft.citations {
+        visible = visible.replace(&format!("](<{}>)", citation.url), "]");
+    }
+    let mut claims = json!({"request":task,"answer":visible,"claims":facts});
     let max_bytes = window.saturating_mul(2).min(24 * 1024);
+    if claims.to_string().len() > max_bytes
+        && claim_count > 1
+        && crate::web_archive::named_count(task)
+    {
+        // Preserve the exact mapping for each sentence while sharing identical
+        // excerpts. No references are removed and the byte limit stays in force.
+        let mut shared = BTreeMap::new();
+        for claim in claims["claims"].as_array_mut().ok_or(Issue::Unavailable)? {
+            for passage in claim["passages"].as_array_mut().ok_or(Issue::Unavailable)? {
+                let key = passage["ref"]
+                    .as_str()
+                    .ok_or(Issue::Unavailable)?
+                    .to_owned();
+                shared.entry(key.clone()).or_insert_with(|| passage.take());
+                *passage = json!({"ref":key});
+            }
+        }
+        claims["passages_by_ref"] = json!(shared);
+    }
     if claims.to_string().len() > max_bytes || claim_count == 0 {
         return Err(Issue::Unavailable);
     }
@@ -402,6 +605,8 @@ struct Verdict {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClaimVerdict {
+    #[serde(default)]
+    reason: Option<String>,
     id: usize,
     supported: bool,
 }
@@ -570,5 +775,40 @@ impl Verdict {
             return Err(Issue::Completeness);
         }
         Ok(())
+    }
+}
+
+#[test]
+fn shared_blocks_preserve_per_claim_evidence_under_review_limit() {
+    let mut evidence = WebEvidence::default();
+    let content = (0..36)
+        .map(|i| format!("Line {i} {}", "x".repeat(390)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    evidence
+        .annotate_read(json!({"url":"https://museum.example/info","content":content}).to_string());
+    let task = "How many attended and who spoke?";
+    let draft = evidence
+        .submit_attribution(
+            r#"{"text":"Two attended. Both spoke.","blocks":[1,2,3]}"#,
+            task,
+            32768,
+        )
+        .unwrap();
+    let Ok(packet) = review_packets(task, &draft, &evidence, 32768) else {
+        panic!("shared passages exceeded review limit")
+    };
+    assert_eq!(
+        packet.claims["passages_by_ref"].as_object().unwrap().len(),
+        3
+    );
+    for claim in packet.claims["claims"].as_array().unwrap() {
+        assert_eq!(claim["passages"].as_array().unwrap().len(), 3);
+        for id in claim["passages"].as_array().unwrap() {
+            assert!(
+                packet.claims["passages_by_ref"][id["ref"].as_str().unwrap()]["passage"]
+                    .is_string()
+            );
+        }
     }
 }

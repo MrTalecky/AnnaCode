@@ -171,7 +171,7 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
   onStarter: (name?: string) => void;
   onUseSkill: (skill: SelectedSkill, prompt?: string) => void;
   onReplies: (replies: MessageReply[]) => void;
-  onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string, immediate?: boolean) => void;
+  onDraft: (prompt: string, consumedSuggestion?: string) => void; onAttachments: (files: ChatAttachment[]) => void; onSend: (prompt: string, immediate?: boolean, inChat?: boolean) => void;
   onBudget: (budget?: ModelBudget) => void; onBudgetResume?: (text: string, budget: ModelBudget) => Promise<boolean>;
   onContext: () => void;
   onAnswer: (questionId: string, choice: DecisionAnswer) => void;
@@ -238,9 +238,26 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
   const [attachmentError, setAttachmentError] = useState('');
   const blocked = disabled || choosingFiles || !chat.connection.model.trim();
   const withStarter = (text: string) => starter ? starter.prompt + text : text;
+  const [pendingDocs, setPendingDocs] = useState<{id:string; text:string; immediate:boolean}>();
+  const checkFormat = (text:string) => chat.output === 'docs' && !question && !incognito && !chat.connection.chatOnly &&
+    !(chat.mode === 'code' && chat.plan) && !files.length && !hasReply &&
+    /^(?:(?:пожалуйста|please)[, ]+)?(?:поищи|найди|узнай|како[йеия]|какая|сколько|когда|где|search|find|look up|what|when|where|how many)(?:\s|[?,])/iu.test(text.trim()) &&
+    !/(?:документ|отч[её]т|сохрани|оформи|\b(?:docs?|document|report|save|export)\b)/iu.test(text);
+  const choosingDocs = pendingDocs?.id === chat.id && pendingDocs.text === withStarter(chat.prompt) && checkFormat(pendingDocs.text);
+  useEffect(() => { if (!choosingDocs) setPendingDocs(undefined); }, [choosingDocs]);
+  function sendPrompt(draft:string, immediate = false) {
+    const text = withStarter(draft);
+    if (checkFormat(text)) {
+      if (draft !== chat.prompt) onDraft(draft);
+      setPendingDocs({id:chat.id, text, immediate});
+      return;
+    }
+    onSend(text, immediate);
+    onStarter();
+  }
   const voice = useVoiceDictation(preferences.language, (text, send) => {
     const full = appendDictation(chat.prompt, text);
-    if (send && !blocked) { onSend(withStarter(full)); onStarter(); }
+    if (send && !blocked) sendPrompt(full);
     else onDraft(full);
     editor.current?.focus();
   });
@@ -329,8 +346,7 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
     if (blocked) return;
     if (capturing) { void voice.finish(true); return; }
     if (voice.phase === 'idle' && (chat.prompt.trim() || hasReply || (!question && files.length))) {
-      onSend(withStarter(chat.prompt), immediate);
-      onStarter();
+      sendPrompt(chat.prompt, immediate);
     }
   }
 
@@ -766,6 +782,15 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
         ? 'Продолжи актуальное поручение с первого незавершённого шага.'
         : 'Continue the current task from its first unfinished step.', budget))}
       onDetails={() => openBudgetDetails(latestTrace.id)} />}
+    {choosingDocs && <div className="agent-routing-tip" role="group" aria-label="Docs">
+      <span role="status">{routingRu ? 'Выбран Docs. Где показать результат?' : 'Docs selected. Where should the answer go?'}</span>
+      {[true, false].map(inChat => <Button key={String(inChat)} type="button" size="sm" variant="ghost" disabled={blocked || capturing}
+        onClick={() => {
+          setPendingDocs(undefined);
+          onSend(pendingDocs.text, pendingDocs.immediate, inChat);
+          onStarter();
+        }}>{inChat ? (routingRu ? 'В чате' : 'In chat') : (routingRu ? 'Создать Docs' : 'Create Docs')}</Button>)}
+    </div>}
     {showRouting && <div className="agent-routing-tip">
       <Button type="button" size="sm" variant="ghost" onClick={event => onSourceSettings('agents', event.currentTarget)}>
         {routingRu ? 'Выбрать модели для сабагентов' : 'Choose models for subagents'}

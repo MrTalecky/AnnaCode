@@ -1,3 +1,6 @@
+import { besideRail, CreateMenu, railActionKey, SidebarFlyout } from './components/sidebar-flyout';
+import { SquarePen, GalleryVerticalEnd } from 'lucide-react';
+import type { OutputChoice } from './desktop';
 import { replyPrompt } from './message-replies';
 import { useContext, useLayoutEffect } from 'react';
 import { TraceRussian, type ChatCopy } from './chat-language';
@@ -50,26 +53,27 @@ export type ChatMenuData = { projects: string[]; groups: string[]; activity?: Pr
 
 type MenuProps = { chat: Chat; busy: boolean; data: ChatMenuData; onAction: (action: ChatAction) => void };
 
-function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { context?: boolean }) {
+function ChatMenuItems({ context, chat, busy, data, onAction, rail }: MenuProps & { context?: boolean; rail?: boolean }) {
   const Menu = context ? ContextMenu : DropdownMenu;
   if (chat.archived) return <Menu.Item className="chat-context-item" disabled={busy} onSelect={() => onAction('restore')}>
     <ArchiveRestore size={15} aria-hidden="true" />Restore session
   </Menu.Item>;
   return <>
     <Menu.Item className="chat-context-item" onSelect={() => onAction('pin')}>
-      {chat.pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}{chat.pinned ? 'Unpin' : 'Pin'}
+      {chat.pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}{chat.pinned ? 'Unpin' : 'Pin'}{rail && <kbd aria-hidden>P</kbd>}
     </Menu.Item>
-    <Menu.Item className="chat-context-item" onSelect={() => onAction('rename')}><Pencil size={15} aria-hidden="true" />Rename</Menu.Item>
+    <Menu.Item className="chat-context-item" onSelect={() => onAction('rename')}><Pencil size={15} aria-hidden="true" />Rename{rail && <kbd aria-hidden>R</kbd>}</Menu.Item>
     {chat.mode === 'code' && <Menu.Item className="chat-context-item" onSelect={() => onAction('open-in-split')}>
       <PanelsTopLeft size={15} aria-hidden="true" />Open in Split-screen
     </Menu.Item>}
     {chat.mode === 'code' && chat.folder && chat.entries.length > 0 && <Menu.Item
       className="chat-context-item" disabled={busy} onSelect={() => onAction('branch')}><GitFork size={15} aria-hidden="true" />Branch session</Menu.Item>}
+    {rail && <Menu.Separator className="chat-context-divider" />}
     <Menu.Sub>
       <Menu.SubTrigger className="chat-context-item chat-sub-trigger" disabled={busy}><FolderOpen size={15} aria-hidden="true" />
         <span>{chat.folder ? 'Change project…' : 'Add to project…'}</span><ChevronRight size={14} aria-hidden="true" />
       </Menu.SubTrigger>
-      <Menu.Portal><Menu.SubContent className="chat-context chat-submenu sidebar-menu" collisionPadding={8} sideOffset={4}>
+      <Menu.Portal><Menu.SubContent className={rail ? "chat-context chat-submenu sidebar-menu rail-flyout" : "chat-context chat-submenu sidebar-menu"} collisionPadding={8} sideOffset={4}>
         <Menu.Item className="chat-context-item" onSelect={() => onAction('choose-project')}><Search size={15} aria-hidden="true" />Find or open a project…</Menu.Item>
         <Menu.Item className="chat-context-item" onSelect={() => onAction('create-project')}><FolderPlus size={15} aria-hidden="true" />New project…</Menu.Item>
         {!!data.projects.length && <Menu.Separator className="chat-context-divider" />}
@@ -81,7 +85,7 @@ function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { co
     </Menu.Sub>
     <Menu.Sub>
       <Menu.SubTrigger className="chat-context-item chat-sub-trigger"><Folders size={15} aria-hidden="true" /><span>Move to group</span><ChevronRight size={14} aria-hidden="true" /></Menu.SubTrigger>
-      <Menu.Portal><Menu.SubContent className="chat-context chat-submenu sidebar-menu" collisionPadding={8} sideOffset={4}>
+      <Menu.Portal><Menu.SubContent className={rail ? "chat-context chat-submenu sidebar-menu rail-flyout" : "chat-context chat-submenu sidebar-menu"} collisionPadding={8} sideOffset={4}>
         <Menu.Item className="chat-context-item" onSelect={() => onAction('new-group')}><Plus size={15} aria-hidden="true" />New group…</Menu.Item>
         {chat.group && <Menu.Item className="chat-context-item" onSelect={() => onAction({ kind: 'group' })}>Remove from group</Menu.Item>}
         {!!data.groups.length && <Menu.Separator className="chat-context-divider" />}
@@ -93,7 +97,7 @@ function ChatMenuItems({ context, chat, busy, data, onAction }: MenuProps & { co
     {chat.mode === 'code' && <Menu.Item className="chat-context-item" disabled={busy} onSelect={() => onAction('archive')}>
       <Archive size={15} aria-hidden="true" />Archive session
     </Menu.Item>}
-    <Menu.Item className="chat-context-item" data-danger disabled={busy} onSelect={() => onAction('delete')}><Trash2 size={15} aria-hidden="true" />Delete</Menu.Item>
+    <Menu.Item className="chat-context-item" data-danger disabled={busy} onSelect={() => onAction('delete')}><Trash2 size={15} aria-hidden="true" />Delete{rail && <kbd aria-hidden>⌫</kbd>}</Menu.Item>
   </>;
 }
 
@@ -140,30 +144,34 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
               aria-label={activity} aria-hidden={activity ? undefined : true} />
           </span>
           <span className="chat-item-text"><strong ref={titleElement} key={chat.title}>{chat.title}</strong></span>
-          {chat.pinned && !chat.archived ? <Pin size={12} role="img" aria-label="Pinned" className="pin-mark" /> : null}
+          {chat.pinned && chat.mode === 'code' && !chat.archived ? <Pin size={12} role="img" aria-label="Pinned" className="pin-mark" /> : null}
         </button>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className="chat-context sidebar-menu" aria-label={label} collisionPadding={8}>
-          <ChatMenuItems context chat={chat} busy={!!status?.running} data={data} onAction={selectAction} />
+        <ContextMenu.Content className={chat.mode === 'chat' ? "chat-context sidebar-menu rail-flyout rail-actions" : "chat-context sidebar-menu"}
+          onKeyDownCapture={chat.mode === 'chat' ? railActionKey : undefined} aria-label={label} collisionPadding={8}>
+          <ChatMenuItems context rail={chat.mode === 'chat'} chat={chat} busy={!!status?.running} data={data} onAction={selectAction} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>}
-    <ChatActionsMenu chat={chat} busy={!!status?.running} data={data} onAction={selectAction} className="chat-more" label={label}>
+    <ChatActionsMenu rail={chat.mode === 'chat'} chat={chat} busy={!!status?.running} data={data} onAction={selectAction} className="chat-more" label={label}>
       <MoreHorizontal size={15} aria-hidden="true" />
     </ChatActionsMenu>
   </div>;
 }
 
-export function ChatActionsMenu({ chat, busy, data, onAction, className, label, children }: MenuProps & {
+export function ChatActionsMenu({ chat, busy, data, onAction, className, label, children, rail }: MenuProps & {
+  rail?: boolean;
   className: string; label: string; children: ReactNode;
 }) {
   const editing = useRef(false);
   return <DropdownMenu.Root>
     <DropdownMenu.Trigger className={className} type="button" aria-label={label} title={label}>{children}</DropdownMenu.Trigger>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content className="chat-context sidebar-menu" aria-label={label} sideOffset={5} align="end" collisionPadding={8} onCloseAutoFocus={event => { if (editing.current) event.preventDefault(); editing.current = false; }}>
-        <ChatMenuItems chat={chat} busy={busy} data={data} onAction={action => { editing.current = action === 'rename'; onAction(action); }} />
+      <DropdownMenu.Content className={rail ? "chat-context sidebar-menu rail-flyout rail-actions" : "chat-context sidebar-menu"}
+        aria-label={label} {...(rail ? { ...besideRail, sideOffset: 20 } : { sideOffset: 5, align: 'end', collisionPadding: 8 } as const)}
+        onKeyDownCapture={rail ? railActionKey : undefined} onCloseAutoFocus={event => { if (editing.current) event.preventDefault(); editing.current = false; }}>
+        <ChatMenuItems rail={rail} chat={chat} busy={busy} data={data} onAction={action => { editing.current = action === 'rename'; onAction(action); }} />
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>;
@@ -230,7 +238,7 @@ function recentByDate(chats: Chat[], today: number) {
   return days;
 }
 
-export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onNewProjectChat, onNewProject, onProjectAction, activity, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, updateNotice, onUpdates, onKeyboardShortcuts, onModelSettings }: {
+export function Sidebar({ chats, current, view, live, questions, hidden, onSelect, onNew, onNewProjectChat, onNewProject, onStartArtifact, onOpenProject, selectedProject, onProjectAction, activity, onSearch, onNavigate, onChatAction, data, profileName, theme, onThemeChange, onSettings, updateNotice, onUpdates, onKeyboardShortcuts, onModelSettings }: {
   chats: Chat[];
   current: Chat;
   view: View;
@@ -241,6 +249,9 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   onNew: () => void;
   activity: ProjectActivity;
   onNewProject: () => void;
+  onStartArtifact: (output: OutputChoice, draft: string) => void;
+  onOpenProject: (folder: string) => void;
+  selectedProject?: string;
   onProjectAction: (folder:string, action:ProjectAction)=>void;
   onNewProjectChat: (folder: string) => void;
   onSearch: (trigger: HTMLElement) => void;
@@ -268,7 +279,8 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const [sort, setSort] = useState('activity');
   const [sessionStatus, setSessionStatus] = useState('active');
   const [filter, setFilter] = useState('');
-  const [showAll, setShowAll] = useState(false);
+  const [expandedLists, setExpandedLists] = useState({ chat: false, code: false });
+  const showAll = expandedLists[current.mode];
   const [codeGroupedByDate, setCodeGroupedByDate] = useState(() => {
     try { return localStorage.getItem('annacode/group-code-sessions-by-date') === 'true'; } catch { return false; }
   });
@@ -291,11 +303,11 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   }
   const code = current.mode === 'code';
   const groupedByDate = code ? codeGroupedByDate : chatGroupedByDate;
-  const conversationLabel = code ? 'Recent sessions' : 'Chats and tasks';
-  const recentLimit = code ? 12 : 24;
+  const conversationLabel = code ? 'Recent sessions' : 'Recents';
+  const recentLimit = code ? 12 : 3;
   const shortcut = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
   const term = filter.trim().toLocaleLowerCase();
-  const running = (chat: Chat) => code && !!live[chat.id]?.running;
+  const running = (chat: Chat) => !!live[chat.id]?.running;
   const runningFirst = (a: Chat, b: Chat) => Number(running(b)) - Number(running(a));
   const compare = (a: Chat, b: Chat) => sort === 'title' ? a.title.localeCompare(b.title) : chatActivityAt(b) - chatActivityAt(a);
   const cutoff = recency === 'all' ? 0 : Date.now() - Number(recency) * 86_400_000;
@@ -317,28 +329,61 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     }
   }
   const pinned = matches.filter(chat => chat.pinned && (!code || !chat.folder || activity[chat.folder]?.removed));
+  const freshChat = !code && view === 'session' && !current.entries.length && !current.renamed &&
+    !current.prompt && !current.queued?.length && !current.pinned && !current.group && !current.folder && !current.attachments?.length &&
+    !current.skill && !current.design && !current.output && !running(current) && !questions[current.id];
   // Code recents span projects even after a turn finishes. Chat keeps separate pinned and grouped lists.
   const recent = matches.filter(chat => code
     ? running(chat) || !chat.folder || !activity[chat.folder]?.archived
-    : !chat.pinned && !chat.group)
+    : !chat.pinned && !chat.group && !(freshChat && chat.id === current.id))
     .sort((a, b) => runningFirst(a, b) || compare(a, b));
-  const visible = showAll || term ? recent : recent.filter((chat, index) => running(chat) || index < recentLimit || chat.id === current.id);
+  // In Chat, reserve a slot for a selected conversation below the fold. Keep every live turn.
+  const limit = !code && recent.findIndex(item => item.id === current.id) >= recentLimit ? recentLimit - 1 : recentLimit;
+  const visible = showAll || term ? recent : recent.filter((chat, index) => running(chat) || index < limit || chat.id === current.id);
   const row = (chat: Chat) => <ConversationRow key={chat.id} chat={chat} selected={view === 'session' && chat.id === current.id}
     status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
     onAction={action => onChatAction(chat.id, action)} />;
 
-  return <aside id="workspace-sidebar" className="sidebar" data-mode={code ? "code" : undefined} aria-label="Workspace sidebar" hidden={hidden}>
+  const pinnedProjects = code ? [] : data.projects.filter(folder => activity[folder]?.pinned &&
+    (!term || [folder, activity[folder]?.name].some(text => text?.toLocaleLowerCase().includes(term))));
+  const list = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const node = list.current;
+    const content = node?.firstElementChild;
+    if (code || hidden || !node || !content) return;
+    const measure = () => {
+      const remaining = node.scrollHeight - node.clientHeight;
+      node.toggleAttribute('data-overflow', remaining > 1);
+      node.toggleAttribute('data-fade', remaining - node.scrollTop > 1);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    observer.observe(content);
+    node.addEventListener('scroll', measure);
+    measure();
+    return () => { observer.disconnect(); node.removeEventListener('scroll', measure); };
+  }, [code, hidden]);
+  const search = <button className="nav-item sidebar-search" type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
+          title="Open workspace search (⌘/Ctrl+K)" onClick={event => onSearch(event.currentTarget)}>
+          <Search size={16} aria-hidden="true" /><span>Search</span><kbd aria-hidden="true">{shortcut}K</kbd>
+        </button>;
+  const library = chatNavigation.filter(item => item.view !== 'plugins');
+  const more = recentOpen && !term && recent.length > recentLimit && (showAll || visible.length < recent.length) &&
+    <button type="button" className="chat-view-all" onClick={() => setExpandedLists(lists => ({ ...lists, [current.mode]: !showAll }))}>
+      {code ? (showAll ? 'Show recent' : `View all ${recent.length}`) : (showAll ? 'Show less' : 'Show more')}
+    </button>;
+
+  return <aside id="workspace-sidebar" className={code ? 'sidebar' : 'sidebar chat-rail'} data-mode={code ? "code" : undefined} aria-label="Workspace sidebar" hidden={hidden}>
     <div className="sidebar-actions">
       <nav className="sidebar-nav" aria-label={code ? 'Code navigation' : 'Chat navigation'}>
         <button className="nav-item new-session" type="button" aria-label={code ? 'New' : 'New chat'}
+          aria-current={freshChat ? 'page' : undefined}
           aria-keyshortcuts="Meta+N Control+N" onClick={onNew}>
-          <Plus size={16} aria-hidden="true" /><span>New</span><kbd aria-hidden="true">{shortcut}N</kbd>
-        </button>
-        <button className="nav-item sidebar-search" type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"
-          title="Open workspace search (⌘/Ctrl+K)" onClick={event => onSearch(event.currentTarget)}>
-          <Search size={16} aria-hidden="true" /><span>Search</span><kbd aria-hidden="true">{shortcut}K</kbd>
+          {code ? <><Plus size={16} aria-hidden="true" /><span>New</span><kbd aria-hidden="true">{shortcut}N</kbd></>
+            : <><SquarePen size={16} aria-hidden="true"/><span>New chat</span></>}
         </button>
         {code ? <>
+          {search}
           {chatNavigation.filter(item => item.view !== 'design').map(({ view: destination, label, icon: Icon }) =>
             <button key={destination} className="nav-item" type="button" aria-current={view === destination ? 'page' : undefined}
               onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>)}
@@ -355,17 +400,32 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
                 </DropdownMenu.Item>)}
             </DropdownMenu.Content></DropdownMenu.Portal>
           </DropdownMenu.Root>
-        </> : chatNavigation.map(({ view: destination, label, icon: Icon }) => (
-          <button key={destination} className="nav-item" type="button" aria-current={view === destination ? 'page' : undefined}
-            onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>
-        ))}
+        </> : <CreateMenu chatOnly={!!current.connection.chatOnly} onStartArtifact={onStartArtifact} onNewProject={onNewProject}/>}
       </nav>
     </div>
-    <nav className="chat-list" aria-label={code ? "Sessions" : conversationLabel}>
-      {pinned.length > 0 && <div className="conversation-group">
+    <nav ref={list} className="chat-list" aria-label={code ? "Sessions" : conversationLabel}>
+      <div className="conversation-groups">
+      {(pinned.length > 0 || pinnedProjects.length > 0) && <div className="conversation-group">
         <h2><button className="conversation-toggle" type="button" aria-expanded={pinnedOpen} aria-controls={`${groupId}-pinned`}
           onClick={() => setPinnedOpen(value => !value)}>Pinned <ChevronDown className="conversation-chevron" size={13} aria-hidden="true" /></button></h2>
-        <div id={`${groupId}-pinned`} hidden={!pinnedOpen}>{pinned.map(row)}</div>
+        <div id={`${groupId}-pinned`} hidden={!pinnedOpen}>
+          {pinnedProjects.map(folder => {
+            const name = activity[folder]?.name || folderName(folder);
+            const selected = view === 'projects' && selectedProject === folder;
+            return <div key={folder} className="chat-row" data-current={selected || undefined}>
+              {renameFolder === folder ? <InlineName value={name} label="Rename project" onFinish={value => {
+                if (value) data.renameProject(folder, value);
+                setRenameFolder(undefined);
+              }}/> : <button className="chat-item" type="button" title={folder} aria-current={selected ? 'page' : undefined}
+                onClick={() => onOpenProject(folder)}>
+                <span className="chat-pictogram"><GalleryVerticalEnd size={16} aria-hidden="true"/></span>
+                <span className="chat-item-text"><strong>{name}</strong></span>
+              </button>}
+              <ProjectActions rail name={name} pinned select={action => action === 'rename' ? setRenameFolder(folder) : onProjectAction(folder, action)}/>
+            </div>;
+          })}
+          {pinned.map(row)}
+        </div>
       </div>}
       {code && <section className="conversation-group code-project-list" aria-label="Code projects">
         <div className="conversation-heading">
@@ -430,7 +490,8 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
               <ListFilter size={15} aria-hidden="true"/>
             </Button></DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content className="chat-context sidebar-menu sidebar-filter-menu" align="end" sideOffset={5} collisionPadding={8}
+              <DropdownMenu.Content className={code ? "chat-context sidebar-menu sidebar-filter-menu" : "chat-context sidebar-menu rail-flyout rail-filter"}
+                {...(code ? { align: 'end', sideOffset: 5, collisionPadding: 8 } as const : { ...besideRail, sideOffset: 20 })}
                 onCloseAutoFocus={event => {
                   if (searchOpen) { event.preventDefault(); searchInput.current?.focus(); }
                 }}>
@@ -438,15 +499,16 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
                 <DropdownMenu.Separator className="chat-context-divider"/>
                 {code && <SidebarFilterOptions label="Status" value={sessionStatus} options={ [['active','Active'], ['all','All'], ['archived','Archived']] }
                   onChange={value => { setSessionStatus(value); setArchiveOpen(value !== 'active'); }}/>}
-                <SidebarFilterOptions label="Last activity" value={recency} options={ [['all','Any time'], ['7','Last 7 days'], ['30','Last 30 days']] } onChange={setRecency}/>
+                <SidebarFilterOptions inline={!code} label={code ? "Last activity" : "From"} value={recency} options={ [['all','Any time'], ['7','Last 7 days'], ['30','Last 30 days']] } onChange={setRecency}/>
                 <DropdownMenu.Separator className="chat-context-divider"/>
-                <SidebarFilterOptions label="Group by" value={groupedByDate ? 'date' : 'none'} options={ [['none','None'], ['date','Date']] } onChange={value => {
+                <SidebarFilterOptions inline={!code} label="Group by" value={groupedByDate ? 'date' : 'none'} options={ [['none','None'], ['date','Date']] } onChange={value => {
                   const next = value === 'date';
                   if (code) setCodeGroupedByDate(next);
                   else setChatGroupedByDate(next);
                   try { localStorage.setItem(code ? 'annacode/group-code-sessions-by-date' : chatDateGroupingKey, String(next)); } catch { /* Optional preference. */ }
                 }}/>
-                <SidebarFilterOptions label="Sort by" value={sort} options={ [['activity','Last activity'], ['title','Title']] } onChange={setSort}/>
+                {!code && <DropdownMenu.Separator className="chat-context-divider"/>}
+                <SidebarFilterOptions inline={!code} label="Sort by" value={sort} options={ [['activity','Last activity'], ['title','Title']] } onChange={setSort}/>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -460,7 +522,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
             }}
             onKeyDown={event => { if (event.key === 'Escape') { setFilter(''); setSearchOpen(false); } }} />
         </div>}
-        {term && !conversations.length && <p className="sidebar-empty">No matches</p>}
+        {term && !conversations.length && !pinnedProjects.length && <p className="sidebar-empty">No matches</p>}
         <div id={`${groupId}-recent`} role="group" aria-label={conversationLabel} hidden={!recentOpen}>
           {visible.filter(running).map(row)}
           {groupedByDate ? [...recentByDate(visible.filter(chat => !running(chat)), today)].map(([day, bucket]) => <section key={day} className="conversation-date" aria-labelledby={`${groupId}-${day}`}>
@@ -476,13 +538,21 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         </button></h2>
         <div id={`${groupId}-archive`} hidden={!archiveOpen && !term}>{archived.map(row)}</div>
       </div>}
+      {!code && more}
+      </div>
     </nav>
-    <div className="sidebar-list-footer">
-      {recentOpen && !term && recent.length > recentLimit && (showAll || visible.length < recent.length) &&
-        <button type="button" className="chat-view-all" onClick={() => setShowAll(value => !value)}>
-          {showAll ? 'Show recent' : `View all ${recent.length}`}
-        </button>}
-    </div>
+    {code ? <div className="sidebar-list-footer">{more}</div> :
+      <nav className="sidebar-nav chat-shortcuts" aria-label="Chat shortcuts">
+        <SidebarFlyout label="Your library" current={library.some(item => item.view === view)}>
+          {library.map(({ view: destination, label, icon: Icon }) =>
+            <DropdownMenu.Item key={destination} className="chat-context-item" aria-current={view === destination ? 'page' : undefined}
+              onSelect={() => onNavigate(destination)}><Icon size={16} aria-hidden="true"/>{label}</DropdownMenu.Item>)}
+        </SidebarFlyout>
+        <button className="nav-item" type="button" aria-current={view === 'plugins' ? 'page' : undefined} onClick={() => onNavigate('plugins')}>
+          <Plug2 size={16} aria-hidden="true"/><span>Plugins</span>
+        </button>
+        {search}
+      </nav>}
     <footer className="sidebar-account">
       <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', avatarSrc }} showName align="start"
         theme={theme} onThemeChange={onThemeChange}
@@ -651,9 +721,9 @@ export function ActivityEntry({ design, code, sessionId, entry, pending = false,
         {!!entry.files?.length && <ul className="message-files" aria-label="Attached files">
           {entry.files.map(file => <li key={file.id}><AttachmentTile file={file} sessionId={sessionId}/></li>)}
         </ul>}
-        {(entry.extension || entry.output) && <div className="chat-message-context" role="group" aria-label="Message context">
+        {(entry.extension || (entry.output && entry.output !== 'chat')) && <div className="chat-message-context" role="group" aria-label="Message context">
           {entry.extension && <ChatContextChip kind={entry.extension.kind ?? 'skill'} name={entry.extension.name} />}
-          {entry.output && <ChatContextChip kind={entry.output} />}
+          {entry.output && entry.output !== 'chat' && <ChatContextChip kind={entry.output} />}
         </div>}
         {entry.replies?.map((r, i) => <div key={i} className="sent-reply"><blockquote>{r.quote}</blockquote>{r.note}</div>)}
         {entry.text && (design && (entry.text.length>480 || entry.text.split('\n').length>8) ?

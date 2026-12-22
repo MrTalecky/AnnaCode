@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{Event, Extensions, Host, ToolCall, ToolSpec, ToolStatus, tool_result::ToolFailure};
 
-pub(crate) const PUBLIC_REFERENCE: &str = "\nWhen asked to find a public source, check a reference, or verify a current public fact, use route_source with source public_web and operation search. Set target to a short query without private details. Open an exact public URL directly with web_read. If you select a route, execute its next_tool before answering. If results conflict, verify against the authority for the fact.";
+pub(crate) const PUBLIC_REFERENCE: &str = "\nWhen asked to find a public source, check a reference, or verify a current public fact, use route_source with source public_web and operation search. Set target to a short query without private details. For historical questions keep the place and full date. Seek original records. If results are summaries, estimates, inaccessible or lack the requested period, run a second, DIFFERENT search for a primary publication before stopping. Search for the dated publication itself, omitting the topic if it would exclude non-indexed scans. Follow catalog links from year to month to edition and verify the date in metadata. Do not retry a provider on cooldown. Search in the original language for contemporary publications, digitized periodicals, official records, archive catalogs or filetype:pdf. In a scanned publication use pdf.find with a short local-language heading without page to locate the relevant page. Follow links returned by web_read, inspect dates and adjacent issues, distinguish observations from predictions. If search is rate limited try known authoritative URLs directly. Wikipedia references are discovery leads only. Prefer an original publisher. If leads are irrelevant, retry with JUST the short subject name, no question or modifiers. Never invent links. Inspect PDFs with web_read, use pdf.page and pdf.find to zoom a scan. Check OCR against context before citing. Open an exact public URL directly with web_read. If you select a route, execute its next_tool before answering. If results conflict, verify against the authority for the fact.";
 pub(crate) const CATALOG: &str = "catalog_capabilities";
 pub(crate) const ROUTE: &str = "route_source";
 pub(crate) const WEB_READ: &str = "web_read";
@@ -460,10 +460,18 @@ impl RouteRuntime {
             },
             ToolSpec {
                 name: WEB_READ,
-                description: "Open an exact public HTTPS page and get text with numbered citation passages. Pass url directly from search results or use the route_id of a public READ route. An ID from a search is not a read route. For a truncated page, pass section with exact heading anchors returned in headings to read a complete section. Use an authorized connector or browser for private or rendered pages.",
+                description: "Open public HTTPS HTML or PDF, including scanned pages via local OCR, and get text with numbered citation passages. Pass url directly from search results or use the route_id of a public READ route. An ID from a search is not a read route. For a truncated page, pass section with exact heading anchors returned in headings to read a complete section. Use an authorized connector or browser for private or rendered pages.",
                 schema: json!({"type":"object","properties":{
                     "url":{"type":"string","description":"Exact HTTPS page URL from search results or the user. Uses the public read route automatically."},
                     "route_id":{"type":"string","description":"Existing public read route ID, used instead of url."},
+                    "find_text":{"type":"string","description":"Find literal text in a large plain-text file, CSV, JSON, or HTML page. Use a short identifier or date in the source format. Returns nearby lines."},
+                    "link_page":{"type":"integer","minimum":1,"description":"For HTML follow next_link_page to see later links, 20 per page."},
+                    "pdf":{"type":"object","description":"Optional PDF controls. Check pages count, then read the relevant page. Use find on short headings to magnify a scan. Without page or region, find searches the first four pages. For later pages specify page.","properties":{
+                        "page":{"type":"integer","minimum":1,"description":"1-based page, default 1"},
+                        "find":{"type":"string","description":"Literal heading or phrase on this page"},
+                        "ocr":{"type":"boolean","description":"Force OCR even with embedded text"},
+                        "region":{"type":"array","items":{"type":"number","minimum":0,"maximum":1},"minItems":4,"maxItems":4,"description":"Crop [left,top,width,height] as fractions of the page from upper left"}
+                    },"additionalProperties":false},
                     "section":{"type":"object","properties":{
                         "from":{"type":"string","description":"Starting heading anchor copied from headings, without #."},
                         "through":{"type":"string","description":"Optional final heading anchor, inclusive, at the same level and in page order."}
@@ -1005,19 +1013,25 @@ impl RouteRuntime {
                 arguments: json!({"route_id": id}).to_string(),
             });
         }
-        // Keep this fallback to one validated search result on the normal public reader.
+        // Bound recovery to three distinct candidates when no readable source was obtained.
         // Browser choices and outstanding access restrictions are left to their own routes.
-        if !allow_search_candidate || !self.attempted_pages.is_empty() || self.web_search_disabled
+        if !allow_search_candidate || self.attempted_pages.len() >= 3 || !self.evidence.is_empty() || self.web_search_disabled
         {
             return None;
         }
         let url = self.evidence_candidates.iter()
-            .find_map(|candidate| crate::public_web::url(candidate).ok())?;
+            .filter_map(|candidate| crate::public_web::url(candidate).ok())
+            .find(|url| !self.attempted_pages.contains(url))?;
         Some(ToolCall {
-            id: format!("harness-public-{input_id}-candidate"),
+            id: format!("harness-public-{input_id}-candidate-{}", self.attempted_pages.len()),
             name: WEB_READ.into(),
             arguments: json!({"url": url.as_str()}).to_string(),
         })
+    }
+
+    pub(crate) fn can_follow_public(&self) -> bool {
+        !self.web_search_disabled && self.browser_pins.is_empty() && self.restricted.is_empty()
+            && self.pending_public_access.is_empty()
     }
 
     pub(crate) fn access_was_denied(&self) -> bool {
@@ -1097,8 +1111,22 @@ impl RouteRuntime {
         Ok(())
     }
 
-    pub(crate) fn web_query(&self, call: &ToolCall) -> Result<(String, String), ToolFailure> {
-        let args: RouteId = parse(&call.arguments)?;
+    pub(crate) fn web_query(&mut self, call: &ToolCall, host: &impl Host) -> Result<(String, String), ToolFailure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Query { route_id: Option<String>, query: Option<String> }
+        let query: Query = parse(&call.arguments)?;
+        let args = match (query.route_id, query.query) {
+            (Some(route_id), None) => RouteId {route_id},
+            (None, Some(target)) => {
+                let route = self.select(&ToolCall {
+                    id: call.id.clone(), name: ROUTE.into(),
+                    arguments: json!({"source":"public_web","operation":"search","target":target}).to_string(),
+                }, host)?;
+                parse(&route)?
+            }
+            _ => return Err("Supply a public query or an existing search route_id, never both.".into()),
+        };
         let plan = self.plan(&args.route_id)?;
         if plan.capability.id != web_search::ADAPTER {
             return Err("Use the adapter selected by route_source.".into());
@@ -1108,8 +1136,24 @@ impl RouteRuntime {
 
     pub(crate) fn web_url(
         &mut self, call: &ToolCall, host: &impl Host,
-    ) -> Result<(String, reqwest::Url, Option<crate::public_web::SectionRequest>), ToolFailure> {
+    ) -> Result<(String, reqwest::Url, Option<crate::public_web::SectionRequest>, Option<crate::public_web::View>), ToolFailure> {
         let args: WebRead = parse(&call.arguments)?;
+        use crate::public_web::View;
+        let view = if let Some(term) = args.find_text {
+            if args.pdf.is_some() || args.section.is_some() || args.link_page.is_some()
+                || term.trim().is_empty() || term.len()>160 || term.chars().any(char::is_control) {
+                return Err("Supply one short find_text without other view options.".into());
+            }
+            Some(View::Find(term))
+        } else { match (args.pdf, args.link_page) {
+            (None, None) => None,
+            (Some(pdf), None) if args.section.is_none() => {
+                pdf.validate()?;
+                Some(View::Pdf(pdf))
+            }
+            (None, Some(n)) if args.section.is_none() && n > 0 => Some(View::Links(n)),
+            _ => return Err("Choose one HTML section, positive link_page, or PDF options.".into()),
+        }};
         let route_id = match (args.route_id, args.url) {
             (Some(id), None) => id,
             (None, Some(url)) => {
@@ -1128,10 +1172,10 @@ impl RouteRuntime {
         if plan.capability.id != PUBLIC_WEB {
             return Err("Use the exact HTTPS URL from the search result or select a public read route. A search route cannot read a page.".into());
         }
-        if plan.verification && args.section.is_some() {
+        if plan.verification && (args.section.is_some() || view.is_some()) {
             return Err("Verification of an unresolved write requires reading the whole exact URL.".into());
         }
-        Ok((route_id, crate::public_web::url(plan.request.target.trim())?, args.section))
+        Ok((route_id, crate::public_web::url(plan.request.target.trim())?, args.section, view))
     }
 
     pub(crate) fn after_deployment_probe(
@@ -1420,6 +1464,9 @@ struct WebRead {
     route_id: Option<String>,
     url: Option<String>,
     section: Option<crate::public_web::SectionRequest>,
+    pdf: Option<crate::web_pdf::Options>,
+    link_page: Option<u32>,
+    find_text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1539,7 +1586,7 @@ mod tests {
         let read = |url| ToolCall {
             id: "read".into(), name: WEB_READ.into(), arguments: json!({"url":url}).to_string(),
         };
-        let (id, url, _) = routes.web_url(&read("https://example.com/notice"), &IdleHost).unwrap();
+        let (id, url, _, _) = routes.web_url(&read("https://example.com/notice"), &IdleHost).unwrap();
         assert_eq!(url.as_str(), "https://example.com/notice");
         assert_eq!(routes.plans[&id].capability.id, PUBLIC_WEB);
         routes.after(&id, &Err(ToolFailure::new(ToolStatus::PermissionDenied, "Declined.")), &IdleHost);
@@ -1556,14 +1603,18 @@ mod tests {
         ];
         assert!(routes.pending_public_retrieval("turn", false).is_none());
         let call = routes.pending_public_retrieval("turn", true).unwrap();
-        let (id, url, _) = routes.web_url(&call, &IdleHost).unwrap();
+        let (id, url, _, _) = routes.web_url(&call, &IdleHost).unwrap();
         assert_eq!(url.as_str(), "https://example.com/official");
 
         let call = routes.pending_public_retrieval("turn", false).unwrap();
-        let (next_id, next_url, section) = routes.web_url(&call, &IdleHost).unwrap();
+        let (next_id, next_url, section, _) = routes.web_url(&call, &IdleHost).unwrap();
         assert_eq!((next_id, next_url), (id.clone(), url));
         assert!(section.is_none());
         routes.after(&id, &Err(ToolFailure::new(ToolStatus::Unavailable, "Unavailable.")), &IdleHost);
+        let second = routes.pending_public_retrieval("turn", true).unwrap();
+        let (second_id, other, _, _) = routes.web_url(&second, &IdleHost).unwrap();
+        assert_eq!(other.as_str(), "https://example.org/other");
+        routes.after(&second_id, &Err(ToolFailure::new(ToolStatus::Unavailable, "Unavailable.")), &IdleHost);
         assert!(routes.pending_public_retrieval("turn", true).is_none());
 
         routes.next_input();

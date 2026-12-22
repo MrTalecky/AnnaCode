@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::{ToolStatus, tool_result::ToolFailure};
+use crate::{web_pdf, ToolStatus, tool_result::ToolFailure};
 
 const EVIDENCE_LIMIT: usize = 32 * 1024;
 const HTML_DOWNLOAD_LIMIT: usize = 512 * 1024;
@@ -74,11 +74,22 @@ pub(crate) async fn with_fixture_pages<T>(
 }
 
 pub(crate) async fn read(url: Url, cancel: &CancellationToken) -> Result<String, ToolFailure> {
-    read_with_redirects(url, cancel, true, None).await
+    read_with_redirects(url, cancel, true, None, None, None).await
+}
+
+pub(crate) enum View {
+    Pdf(web_pdf::Options),
+    Links(u32),
+    Find(String),
+}
+
+#[cfg(test)]
+pub(crate) async fn read_view(url: Url, cancel: &CancellationToken, view: &View) -> Result<String, ToolFailure> {
+    read_with_redirects(url, cancel, true, None, Some(view), None).await
 }
 
 pub(crate) async fn read_exact(url: Url, cancel: &CancellationToken) -> Result<String, ToolFailure> {
-    read_with_redirects(url, cancel, false, None).await
+    read_with_redirects(url, cancel, false, None, None, None).await
 }
 
 pub(crate) async fn read_section(
@@ -87,11 +98,22 @@ pub(crate) async fn read_section(
     if !valid_anchor(&section.from) || section.through.as_deref().is_some_and(|id| !valid_anchor(id)) {
         return Err("Use exact heading anchors from the web reader's heading list.".into());
     }
-    read_with_redirects(url, cancel, true, Some(section)).await
+    read_with_redirects(url, cancel, true, Some(section), None, None).await
+}
+
+// Keep only the most recent PDF in this turn. Never share bytes across users,
+// turns or verification reads. Match the entire request URL including query.
+#[derive(Default)]
+pub(crate) struct TurnPdf(Option<(Url, Url, Vec<u8>)>);
+
+impl TurnPdf {
+    pub(crate) async fn read(&mut self, url: Url, cancel: &CancellationToken, view: Option<&View>) -> Result<String, ToolFailure> {
+        read_with_redirects(url, cancel, true, None, view, Some(self)).await
+    }
 }
 
 async fn read_with_redirects(
-    url: Url, cancel: &CancellationToken, follow_redirects: bool, section: Option<&SectionRequest>,
+    url: Url, cancel: &CancellationToken, follow_redirects: bool, section: Option<&SectionRequest>, view: Option<&View>, cache: Option<&mut TurnPdf>,
 ) -> Result<String, ToolFailure> {
     #[cfg(test)]
     if let Ok(result) = FIXTURE_PAGES.try_with(|pages| pages.get(url.as_str()).cloned()) {
@@ -99,18 +121,23 @@ async fn read_with_redirects(
             return Err(ToolFailure::canceled());
         }
         let page = result.ok_or_else(|| ToolFailure::new(ToolStatus::Unavailable, "No test page for this URL."))?;
+        if page == "fixture:scan" {
+            let bytes = tokio::fs::read(std::env::var_os("ANNA_REPLAY_ARCHIVE").unwrap()).await.unwrap();
+            return web_pdf::extract(&url, &bytes, match view { Some(View::Pdf(opt)) => Some(opt), _ => None }).await;
+        }
         if page.starts_with('<') {
-            return page_evidence(&url, "text/html", &page, false, section);
+            return page_evidence(&url, "text/html", &page, false, section, view);
         }
         if section.is_some() {
             return Err("The test page has no HTML headings.".into());
         }
         return Ok(page);
     }
+    let seconds = if matches!(view, Some(View::Pdf(_))) || url.path().to_ascii_lowercase().ends_with(".pdf") { 180 } else { 60 };
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(ToolFailure::canceled()),
-        result = tokio::time::timeout(Duration::from_secs(20), fetch(url, follow_redirects, section)) => {
+        result = tokio::time::timeout(Duration::from_secs(seconds), fetch(url, follow_redirects, section, view, cache)) => {
             result.map_err(|_| ToolFailure::new(ToolStatus::RetryableError, "The public page did not respond in time."))?
         },
     }
@@ -221,15 +248,20 @@ pub(crate) async fn product_thumbnail(image: &Url, cancel: &CancellationToken) -
 }
 
 async fn fetch(
-    mut page: Url, follow_redirects: bool, section: Option<&SectionRequest>,
+    mut page: Url, follow_redirects: bool, section: Option<&SectionRequest>, view: Option<&View>, cache: Option<&mut TurnPdf>,
 ) -> Result<String, ToolFailure> {
+    if let Some((request,source,bytes)) = cache.as_ref().and_then(|c|c.0.as_ref())
+        && request == &page && matches!(view, None | Some(View::Pdf(_))) {
+        return web_pdf::extract(source, bytes, match view { Some(View::Pdf(opt)) => Some(opt), _ => None }).await;
+    }
+    let request = page.clone();
     for _ in 0..5 {
         let client = public_client(&page).await?;
-        let mut response = client
+        let mut response = tokio::time::timeout(Duration::from_secs(15), client
             .get(page.clone())
-            .header(header::ACCEPT, "text/html, text/plain, application/json")
-            .send()
-            .await
+            .header(header::ACCEPT, "text/html, text/plain, application/json, application/pdf, application/octet-stream")
+            .send()).await
+            .map_err(|_| ToolFailure::new(ToolStatus::RetryableError, "Timed out waiting for response headers."))?
             .map_err(|error| {
                 let status = if error.is_connect() {
                     ToolStatus::Unavailable
@@ -259,13 +291,13 @@ async fn fetch(
             })?;
             continue;
         }
-        return document(&page, &mut response, section).await;
+        return document(&page, &mut response, section, view, cache.map(|c|(c, request))).await;
     }
     Err("The public page exceeded the redirect limit.".into())
 }
 
 async fn document(
-    page: &Url, response: &mut reqwest::Response, section: Option<&SectionRequest>,
+    page: &Url, response: &mut reqwest::Response, section: Option<&SectionRequest>, view: Option<&View>, cache: Option<(&mut TurnPdf, Url)>,
 ) -> Result<String, ToolFailure> {
     let status = response.status();
     if matches!(status.as_u16(), 401 | 403 | 407) {
@@ -291,17 +323,24 @@ async fn document(
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    if !matches!(
+    let is_pdf = content_type == "application/pdf"
+        || (matches!(content_type.as_str(), "application/octet-stream" | "") && page.path().to_ascii_lowercase().ends_with(".pdf"));
+    if is_pdf && (section.is_some() || matches!(view, Some(View::Links(_) | View::Find(_)))) || !is_pdf && matches!(view, Some(View::Pdf(_))) {
+        return Err("The requested section or PDF options do not match the response type.".into());
+    }
+    if !is_pdf && !matches!(
         content_type.as_str(),
-        "text/plain" | "text/html" | "application/json" | "application/xhtml+xml" | "text/markdown"
+        "text/plain" | "text/csv" | "text/html" | "application/json" | "application/xhtml+xml" | "text/markdown"
     ) {
         return Err(ToolFailure::new(
             ToolStatus::Unavailable,
-            "The public web reader supports text, HTML, Markdown and JSON pages.",
+            "The public web reader supports text, HTML, Markdown, PDF and JSON pages.",
         ));
     }
     let html = matches!(content_type.as_str(), "text/html" | "application/xhtml+xml");
-    let download_limit = if html {
+    let download_limit = if is_pdf { web_pdf::MAX_BYTES } else if !html && matches!(view,Some(View::Find(_))) {
+        8 * 1024 * 1024
+    } else if html {
         HTML_DOWNLOAD_LIMIT
     } else {
         EVIDENCE_LIMIT
@@ -320,12 +359,20 @@ async fn document(
             break;
         }
     }
-    page_evidence(page, &content_type, &String::from_utf8_lossy(&bytes), truncated, section)
+    if is_pdf {
+        if truncated { return Err("PDF exceeds the 32 MiB download limit.".into()); }
+        let result = web_pdf::extract(page, &bytes, match view { Some(View::Pdf(opt)) => Some(opt), _ => None }).await;
+        if result.is_ok() && let Some((cache, request)) = cache {
+            cache.0 = Some((request, page.clone(), bytes));
+        }
+        return result;
+    }
+    page_evidence(page, &content_type, &String::from_utf8_lossy(&bytes), truncated, section, view)
 }
 
 fn page_evidence(
     page: &Url, content_type: &str, downloaded: &str, truncated: bool,
-    section: Option<&SectionRequest>,
+    section: Option<&SectionRequest>, view: Option<&View>,
 ) -> Result<String, ToolFailure> {
     let html = matches!(content_type, "text/html" | "application/xhtml+xml");
     if section.is_some() && (!html || truncated) {
@@ -333,7 +380,24 @@ fn page_evidence(
     }
     let mut scope = None;
     let mut headings = Vec::new();
-    let (content, evidence_truncated) = if html {
+    let mut links = Vec::new();
+    let (content, evidence_truncated) = if let Some(View::Find(term)) = view {
+        let visible;
+        let text = if html {
+            let document = Html::parse_document(downloaded);
+            visible = visible_text_limit(content_root(&document), None, HTML_DOWNLOAD_LIMIT);
+            &visible
+        } else { downloaded };
+        let re = regex::RegexBuilder::new(&regex::escape(term.trim())).case_insensitive(true)
+            .build().map_err(|_| "Invalid literal search.")?;
+        let Some(hit) = re.find(text) else {
+            return Err(if truncated { "Not found in downloaded prefix. Source truncated." }
+                else { "No matching text in this response." }.into());
+        };
+        let start = text.ceil_char_boundary(hit.start().saturating_sub(600));
+        let end = text.floor_char_boundary((hit.end()+1600).min(text.len()));
+        (text[start..end].to_owned(),start>0 || end<text.len())
+    } else if html {
         let document = Html::parse_document(downloaded);
         if let Some(section) = section {
             let (body, selected) = section_evidence(&document, section)?;
@@ -345,6 +409,29 @@ fn page_evidence(
                     element.value().id().filter(|id| valid_anchor(id))?;
                     Some(heading(element, level))
                 }).take(80).collect();
+            let mut seen = std::collections::HashSet::new();
+            for a in content_root(&document).descendent_elements().filter(|a| a.value().name()=="a") {
+                if hidden_element(a) || a.ancestors().filter_map(ElementRef::wrap).any(hidden_element) { continue; }
+                let Some(href) = a.attr("href").filter(|h| !h.starts_with('#') && !h.is_empty()) else {continue};
+                let Ok(link) = page.join(href) else {continue};
+                if link.as_str().len()>400 || url(link.as_str()).is_err() || link.query().is_some()
+                    || !seen.insert(link.to_string()) {continue;}
+                let label = a.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+                let pdf = link.path().to_ascii_lowercase().ends_with(".pdf");
+                links.push((!pdf,json!({"url":link.as_str(),"title":label.chars().take(240).collect::<String>()})));
+
+            }
+            // Some catalog viewers expose the download only in embedded metadata.
+            // Treat it solely as untrusted link candidates. Never execute page scripts.
+            let pattern = regex::Regex::new(r#"(?i)"[a-z0-9_-]{1,48}"\s*:\s*"(https?://[^"?#\s\\]{1,380}\.pdf)""#).unwrap();
+            for entry in pattern.captures_iter(downloaded) {
+                let target = entry[1].strip_prefix("http://").map(|rest| format!("https://{rest}"))
+                    .unwrap_or_else(||entry[1].to_owned());
+                let Ok(link) = url(&target) else { continue };
+                if seen.insert(link.to_string()) {
+                    links.push((false,json!({"url":link.as_str(),"title":"PDF link in page metadata"})));
+                }
+            }
             html_evidence(&document)
         }
     } else if !truncated && let Some(summary) = nhl_game_statistics(page, downloaded) {
@@ -353,7 +440,9 @@ fn page_evidence(
         bounded_text(downloaded)
     };
     let mut reference = page.clone();
-    reference.set_query(None);
+    if !reference.query().is_some_and(|q|q.strip_prefix("page=").is_some_and(|n|!n.is_empty() && n.len()<=5 && n.bytes().all(|b|b.is_ascii_digit()))) {
+        reference.set_query(None);
+    }
     let mut result = json!({
         "url": reference.as_str(),
         "content_type": content_type,
@@ -361,6 +450,18 @@ fn page_evidence(
         "product_image": if html && section.is_none() { product_image_url(page, downloaded).map(|url| url.to_string()) } else { None },
         "content": content
     });
+    let index = match view { Some(View::Links(n)) => *n as usize, _ => 1 };
+    let offset = index.saturating_sub(1).saturating_mul(20);
+    if index == 0 || (index > 1 && offset >= links.len()) {
+        return Err(format!("Invalid link_page. Found {} links, 20 per page.", links.len()).into());
+    }
+    if !links.is_empty() {
+        result["link_count"] = json!(links.len());
+        if index>1 { result["link_page"]=json!(index); }
+        if links.len() > offset+20 { result["next_link_page"] = json!(index+1); }
+        links.sort_by_key(|(other,l)| (*other, !l["title"].as_str().is_some_and(|s|s.chars().filter(char::is_ascii_digit).count()>=5)));
+        result["links"] = json!(links.into_iter().skip(offset).take(20).map(|(_,link)|link).collect::<Vec<_>>());
+    }
     if let Some(scope) = scope {
         result["section"] = json!(scope);
     } else if !truncated && !headings.is_empty() {
@@ -471,6 +572,10 @@ fn section_evidence(
 }
 
 fn visible_text(root: ElementRef<'_>, range: Option<(ElementRef<'_>, Option<ElementRef<'_>>)>) -> String {
+    visible_text_limit(root, range, EVIDENCE_LIMIT)
+}
+
+fn visible_text_limit(root: ElementRef<'_>, range: Option<(ElementRef<'_>, Option<ElementRef<'_>>)>, limit: usize) -> String {
     let mut result = String::new();
     let mut previous_block = None;
     let mut trailing_space = false;
@@ -523,7 +628,7 @@ fn visible_text(root: ElementRef<'_>, range: Option<(ElementRef<'_>, Option<Elem
             previous_block = block;
         }
         trailing_space = text.ends_with(char::is_whitespace);
-        if result.len() > EVIDENCE_LIMIT {
+        if result.len() > limit {
             break;
         }
     }
@@ -599,10 +704,10 @@ mod tests {
             ("end", Some("start")), ("start", Some("end")),
         ] {
             let section = SectionRequest { from: start.into(), through: end.map(str::to_owned) };
-            assert!(page_evidence(&page, "text/html", html, false, Some(&section)).is_err(), "{start} {end:?}");
+            assert!(page_evidence(&page, "text/html", html, false, Some(&section), None).is_err(), "{start} {end:?}");
         }
         let section = SectionRequest { from: "start".into(), through: None };
-        assert!(page_evidence(&page, "text/html", html, true, Some(&section)).is_err());
+        assert!(page_evidence(&page, "text/html", html, true, Some(&section), None).is_err());
     }
 
     #[test]

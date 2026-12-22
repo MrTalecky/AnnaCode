@@ -1,3 +1,4 @@
+import { checkChatSidebar, openLibrary } from './chat-sidebar.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -653,6 +654,11 @@ try {
         console.log(engine,'Chat surfaces passed');
         continue;
       }
+      if (process.env.ANNACODE_SIDEBAR_QA) {
+        await checkChatSidebar(page, engine);
+        console.log(engine, 'Chat sidebar passed');
+        continue;
+      }
       if (process.env.ANNACODE_RECENTS_QA) {
         await checkRecentSessions(page);
         console.log(engine, 'Recent sessions passed');
@@ -1055,7 +1061,7 @@ try {
         };
         const click = (node,name) => node.getByRole('button',{name,exact:true}).click();
         await click(page,'Chat mode');
-        const nav = page.getByRole('navigation',{name:'Chat navigation'});
+        const nav = page.getByRole('navigation',{name:'Chat shortcuts'});
         await page.locator('.sidebar-account-trigger').click();
         await snap('account');
         await page.getByRole('menuitem',{name:/Settings/}).click();
@@ -1280,7 +1286,7 @@ try {
         await snap('suggestion');
         await click(suggestion,'Review connector');
         await main.locator('.mcp-server[open]').waitFor();
-        await click(nav,'Design');
+        await openLibrary(page,'Design');
         await page.locator('.ds-cover iframe').contentFrame().getByText('Field Notes').waitFor();
         assert.equal(await page.locator('.ds-cover iframe').getAttribute('sandbox'),'');
         await page.locator('.ds-cover img').waitFor();
@@ -1479,6 +1485,22 @@ try {
         console.log(engine+' Code title, rename, streaming and exact usage passed');
         continue;
       }
+      if(process.env.ANNACODE_DOCS_QA){
+        const form=page.getByRole('form',{name:'Send a task'});
+        await form.locator('button[aria-label="Output format: Auto"]').click();
+        await page.getByRole('menuitemradio',{name:/Editable document/}).click();
+        await form.getByRole('textbox',{name:'Task'}).fill('Поищи мне информаци о том какой была погода в 1945 в Москве 15 августа');
+        await form.getByRole('button',{name:'Send',exact:true}).click();
+        const choice=form.getByRole('group',{name:'Docs',exact:true});
+        await choice.waitFor({timeout:4000});
+        assert.equal(await page.evaluate(()=>window.sentReview),undefined);
+        const docs=process.env.ANNACODE_DOCS_QA==='docs';
+        await choice.getByRole('button').nth(docs?1:0).click();
+        await page.waitForFunction(()=>!!window.sentReview);
+        assert.equal(await page.evaluate(()=>window.sentReview.output),docs?'docs':'chat');
+        console.log(engine+' confirmed '+(docs?'Docs':'chat'));
+        continue;
+      }
       if(process.env.ANNACODE_STATUS_QA){
         // Exercise the same live indicator before any tools in Code and in a new Chat.
         for (const mode of ['code','chat']) {
@@ -1564,7 +1586,7 @@ try {
         await page.getByRole('button',{name:'Code mode',exact:true}).click();
         const click=name=>page.getByRole('button',{name,exact:true}).click();
         await click('Chat mode');
-        await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Design'}).click();
+        await openLibrary(page,'Design');
         await page.setViewportSize({width:1420,height:940});
         await page.getByPlaceholder('Project name').fill('Ledgerline');
         await click('Create');
@@ -1670,7 +1692,7 @@ try {
         await page.setViewportSize({width:1400,height:840});
         const click=name=>page.getByRole('button',{name,exact:true}).click();
         await click('Chat mode');
-        await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Design'}).click();
+        await openLibrary(page,'Design');
         await page.getByPlaceholder('Project name').fill('Test studio');
         const snap=async label=>{if(process.env.ANNACODE_QA_SCREENSHOTS)await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+label+'.png'})};
         const resizing = async (label, reset) => {
@@ -1964,7 +1986,7 @@ try {
         await click('Save system');
         await page.getByText('Saved to Design systems').waitFor();
         await page.reload();
-        await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Design'}).click();
+        await openLibrary(page,'Design');
         await click('Design systems');
         await page.locator('.ds-cards button').filter({hasText:'Studio brand'}).click();
         await page.getByRole('button',{name:/Overview.*of 8/}).click();
@@ -2094,6 +2116,7 @@ try {
         };
         const key = 'agent-harness/workspace-preferences/v1';
         const root = page.locator('html');
+        const normalize = value => value.replace(/^#([a-f0-9])([a-f0-9])([a-f0-9])$/i,'#$1$1$2$2$3$3');
         const scheme = name => settings.getByRole('group',{name:'Color scheme'}).getByRole('button',{name,exact:true});
         const choose = async name => {
           await settings.getByRole('combobox',{name:'Accent color'}).click();
@@ -2101,12 +2124,22 @@ try {
         };
         await appearance();
         assert.equal(await scheme('Anna').getAttribute('aria-pressed'),'true');
-        for (const [name,light,dark] of [['Paper','#fcf9f3','#211f1c'],['Slate','#f7f9fc','#191d24'],['Anna','#fbfbfa','#1c1c1d']]) {
+        for (const [name,light,dark] of [['Paper','#fcf9f3','#211f1c'],['Slate','#f7f9fc','#191d24'],['Anna','#ffffff','#1c1c1c']]) {
           await scheme(name).click();
           for (const [theme,color] of [['light',light],['dark',dark]]) {
             await page.setViewportSize({width:theme==='light'?1120:740,height:790});
             await page.evaluate(t=>{document.documentElement.dataset.theme=t},theme);
-            assert.equal(await root.evaluate(el=>getComputedStyle(el).getPropertyValue('--conversation-canvas').trim()),color);
+            assert.equal(normalize(await root.evaluate(el=>getComputedStyle(el).getPropertyValue('--conversation-canvas').trim())),color);
+            if (name === 'Anna') {
+              const tones = await page.locator('.workbench').evaluate(node => {
+                const css = getComputedStyle(node);
+                return ['--rail-surface','--rail-hover','--rail-selected','--menu-selection','--menu-surface']
+                  .map(key => css.getPropertyValue(key).trim());
+              });
+              assert.deepEqual(tones.map(normalize), theme === 'light'
+                ? ['#fafafa','#efefef','#e8e8e8','#e8e8e8','#ffffff']
+                : ['#191919','#292929','#383838','#383838','#262626']);
+            }
             assert.equal(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
             if(process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+theme+name+'.png'});
           }
@@ -3476,7 +3509,7 @@ try {
 
       await projectWorkspace.getByRole('button',{name:'All projects'}).click();
       await page.getByRole('group',{name:'Workspace mode'}).getByRole('button',{name:/^Chat mode/}).click();
-      await page.getByRole('navigation',{name:'Chat navigation'}).getByRole('button',{name:'Projects',exact:true}).click();
+      await openLibrary(page,'Projects');
       await page.locator('.project-link').filter({hasText:'Code sandbox'}).click();
       await page.getByRole('group',{name:'Workspace mode'}).getByRole('button',{name:'Code mode',exact:true}).waitFor();
       await projectWorkspace.waitFor();
@@ -3601,14 +3634,14 @@ try {
       const nav=sidebar.getByRole('navigation',{name:'Chat navigation'});
       await nav.getByRole('button',{name:'New chat'}).waitFor();
       assert.deepEqual(await nav.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label') ?? node.textContent.trim().replace(/⌘K$/, ''))),
-        ['New chat','Search','Projects','Artifacts','Plugins','Design']);
+        ['New chat','Create']);
+      const shortcuts=sidebar.getByRole('navigation',{name:'Chat shortcuts'});
       const recentChat=sidebar.getByRole('button',{name:'Recent chat',exact:true});
       await recentChat.waitFor();
       assert.equal(await recentChat.getAttribute('aria-current'),'page');
       assert.equal(await sidebar.locator('.conversation-date').count(),0);
       const filterChats=sidebar.getByRole('button',{name:'Filter chats'});
       await filterChats.click();
-      await page.getByRole('menuitem',{name:'Group by None'}).hover();
       await page.getByRole('menuitemradio',{name:'Date',exact:true}).click();
       assert.equal(await sidebar.locator('.conversation-date').count(),2);
       await page.reload();
@@ -3622,7 +3655,7 @@ try {
       await sidebar.getByRole('searchbox',{name:'Search chats'}).press('Escape');
       await recentChat.waitFor();
       assert.equal(await sidebar.getByRole('button',{name:/Dispatch/}).count(),0);
-      await nav.getByRole('button',{name:'Search',exact:true}).click();
+      await shortcuts.getByRole('button',{name:'Search',exact:true}).click();
       const searchDialog=page.getByRole('dialog',{name:'Search workspace'});
       const query=searchDialog.getByRole('combobox');
       await query.waitFor();
@@ -3795,7 +3828,7 @@ try {
       await motionPage.close();
 
       await page.getByRole('group',{name:'Workspace mode'}).getByRole('button',{name:'Chat mode',exact:true}).click();
-      await nav.getByRole('button',{name:'Projects',exact:true}).click();
+      await openLibrary(page,'Projects');
       const main=page.getByRole('main');
       await main.getByRole('heading',{name:'Projects',exact:true}).waitFor();
       await main.getByRole('button',{name:'Search projects'}).click();
@@ -3808,7 +3841,7 @@ try {
           errors:['/tmp/missing-project: No such file or directory'],
         };
       });
-      await nav.getByRole('button',{name:'Artifacts',exact:true}).click();
+      await openLibrary(page,'Artifacts');
       await main.getByRole('heading',{name:'Artifacts',exact:true}).waitFor();
       const card=main.getByRole('button',{name:'Preview release-notes.md'});
       await card.waitFor();
@@ -3843,7 +3876,7 @@ try {
       await outputMenu.waitFor({state:'hidden'});
 
 
-      await nav.getByRole('button',{name:'Plugins',exact:true}).click();
+      await shortcuts.getByRole('button',{name:'Plugins',exact:true}).click();
       await main.getByRole('heading',{name:'Your plugins'}).waitFor();
       await main.getByRole('button',{name:'Actions for plugin Docs fixture'}).waitFor();
       await main.locator('.installed-list .plugin-summary').first().click();

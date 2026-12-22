@@ -18,6 +18,7 @@ pub(crate) const INSTRUCTIONS: &str = include_str!("../prompts/result-delivery.m
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputChoice {
+    Chat,
     Docs,
     Design,
     Artifact,
@@ -26,6 +27,7 @@ pub enum OutputChoice {
 impl OutputChoice {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::Chat => "Chat",
             Self::Docs => "Docs",
             Self::Design => "Design",
             Self::Artifact => "Artifact",
@@ -34,6 +36,7 @@ impl OutputChoice {
 
     pub(crate) fn instructions(self) -> &'static str {
         match self {
+            Self::Chat => "Answer directly in chat without creating any document or file.",
             Self::Docs => {
                 "Call route_result with destination artifact and format docs. Create the outline, fill the sections and reopen the saved document with verify_document."
             }
@@ -54,6 +57,7 @@ impl OutputChoice {
             return;
         };
         let delivery = match self {
+            Self::Chat => "Answer directly in chat. Do not create a document or file.",
             Self::Docs => "Create an editable Docs document in the editor.",
             Self::Design => "Create a saved HTML prototype for the Design preview.",
             Self::Artifact => "Create a saved artifact. Choose its format based on my request.",
@@ -63,13 +67,13 @@ impl OutputChoice {
     }
 
     fn accepts(self, selection: &Selection) -> bool {
-        (selection.destination == Destination::Artifact
-            || (self == Self::Artifact && selection.destination == Destination::AttachmentEdit))
-            && match self {
-                Self::Docs => selection.format.as_deref() == Some("docs"),
-                Self::Design => selection.format.as_deref() == Some("html"),
-                Self::Artifact => selection.format.is_some() && selection.writer().is_some(),
-            }
+        match self {
+            Self::Chat => selection.destination == Destination::Chat && selection.format.is_none(),
+            Self::Docs => selection.destination == Destination::Artifact && selection.format.as_deref() == Some("docs"),
+            Self::Design => selection.destination == Destination::Artifact && selection.format.as_deref() == Some("html"),
+            Self::Artifact => matches!(selection.destination, Destination::Artifact | Destination::AttachmentEdit)
+                && selection.format.is_some() && selection.writer().is_some(),
+        }
     }
 }
 
@@ -536,4 +540,17 @@ mod tests {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn explicit_chat_cannot_route_to_docs() {
+    let mut routes = ResultRoutes::default();
+    let call = ToolCall {
+        id: "route".into(), name: TOOL.into(),
+        arguments: json!({"destination":"artifact","format":"docs","reason":"Search results"}).to_string(),
+    };
+    assert!(routes.select("weather", &call, &Extensions::default(), Some(OutputChoice::Chat)).is_err());
+    assert!(!routes.can_create_document("weather"));
+    assert!(routes.select("weather", &call, &Extensions::default(), Some(OutputChoice::Docs)).is_ok());
+    assert!(routes.can_create_document("weather"));
 }

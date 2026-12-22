@@ -7,7 +7,7 @@ import type { ChatCard, QuizProgress, VisualCaption } from './chat-cards';
 import type { AgentDecision, Artifact, BrowserPage, ChatAttachment, CloudProvider, Connection, ConnectorSuggestion, ModelProfile, OutputChoice, Permission, ProviderConnection, WorktreeDiff } from './desktop';
 
 export type QueuedMessage = { replies?: MessageReply[]; id: string; text: string; files?: ChatAttachment[]; output?: OutputChoice; budget?: ModelBudget };
-export const outputLabels: Record<OutputChoice, string> = { docs: 'Docs', design: 'Design', artifact: 'Artifact' };
+export const outputLabels: Record<OutputChoice, string> = { chat: 'Chat', docs: 'Docs', design: 'Design', artifact: 'Artifact' };
 export type UserEntry = QueuedMessage & { kind: 'user'; at?: number; model?: string; extension?: Pick<SelectedSkill, 'kind' | 'name'> };
 export type ArtifactDelivery = { turnId: string; project: string; keepLinks?: boolean };
 export type BrowserPageEntry = BrowserPage & { id: string; kind: 'browser-page' };

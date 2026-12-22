@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="288" height="168" viewBox="0 0 288 168">
+  <defs>
+    <linearGradient id="mint" x1=".8" y1="0" x2=".3" y2="1">
+      <stop stop-color="#ecf8e5"/><stop offset="1" stop-color="#b3e4c4"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dy="8" stdDeviation="9" flood-color="#145938" flood-opacity=".24"/>
+    </filter>
+  </defs>
+  <path fill="url(#mint)" d="M0 0h288v168H0z"/>
+  <rect x="28" y="18" width="232" height="132" rx="10" fill="#fff" filter="url(#shadow)"/>
+  <path d="M28 44V28q0-10 10-10h212q10 0 10 10v16" fill="#f0faf1"/>
+  <path d="M28 44h232M28 70h232M28 96h232M28 122h232" stroke="#e7eeea"/>
+  <g font-family="Arial, sans-serif" font-size="12" fill="#232b26">
+    <g font-size="10" fill="#77837d" text-anchor="middle">
+      <text x="41" y="35">1</text><text x="41" y="61">2</text><text x="41" y="87">3</text>
+      <text x="41" y="113">4</text><text x="41" y="140">5</text>
+    </g>
+    <g fill="#166438" font-weight="bold">
+      <text x="55" y="35">Festival</text><text x="174" y="35" text-anchor="end">Budget</text><text x="247" y="35" text-anchor="end">Spent</text>
+    </g>
+    <text x="55" y="61">Stage</text><text x="55" y="87">Lights</text><text x="55" y="113">Sound</text>
+    <g text-anchor="end" fill="#6a736e">
+      <text x="174" y="61">$3,500</text><text x="174" y="87">$1,200</text><text x="174" y="113">$2,800</text>
+    </g>
+    <g text-anchor="end">
+      <text x="247" y="61">$3,200</text><text x="247" y="87">$1,150</text><text x="247" y="113">$2,650</text>
+      <text x="247" y="140" font-weight="bold">$7,000</text>
+    </g>
+    <text x="55" y="140" fill="#167843" font-family="monospace" font-size="11">=SUM(C2:C4)</text>
+  </g>
+  <rect x="192" y="124" width="64" height="23" rx="4" stroke="#108445" stroke-width="2" fill="none"/>
+</svg>
