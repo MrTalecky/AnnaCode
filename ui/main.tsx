@@ -2710,7 +2710,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
           onDesign={() => navigate('design',chat.id,selectedProject)}
           onChat={item => select(item.id, item.mode)} onHistoryLink={openHistoryMessage} onFiles={() => navigate('artifacts', chat.id, selectedProject)} onScreenshot={previewFile} />
       ) : (
-        <SidebarPage onProjectAction={manageProject} onRenameProject={renameProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
+        <SidebarPage live={live} chats={chats} onNavigate={navigate} onSelect={select} onProjectAction={manageProject} onRenameProject={renameProject} key={view} view={view} projects={catalogFolders.filter(p=>!projectActivity[p]?.removed)} activity={projectActivity} projectError={projectError} chat={chat} picking={picking || state.running} artifactRevision={artifactRevision}
           project={selectedProject} connector={selectedConnector} onPreview={previewFile}
 
           onStartArtifact={(output, draft) => void createChat('chat', selectedProject, draft, output === 'design', output)}

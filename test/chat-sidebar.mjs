@@ -137,7 +137,17 @@ export async function checkChatSidebar(page, engine) {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({state:'hidden'});
   await openLibrary(page, 'Artifacts');
-  await page.getByRole('main').getByRole('heading', {name:'Artifacts',exact:true}).waitFor();
+  await page.getByRole('main').getByRole('heading', {name:'Your library',exact:true}).waitFor();
+  const tabs = page.getByRole('navigation',{name:'Library'});
+  await tabs.getByText('Recents').click();
+  await page.getByLabel('Search recents').fill('Captive');
+  await page.getByRole('main').getByText(/Captive/).waitFor();
+  await tabs.getByText('Artifacts').click();
+  await page.getByLabel('New artifact',{exact:true}).click();
+  await page.getByRole('menuitem',{name:'Other artifact'}).waitFor();
+  await page.keyboard.press('Escape');
+  const size = () => rail.locator('.new-session').evaluate(el => getComputedStyle(el).fontSize);
+  const chatSize = await size();
   const divider = page.getByRole('separator', {name:'Sidebar width',exact:true});
   for (const key of ['Home', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight']) {
     await divider.press(key);
@@ -161,4 +171,10 @@ export async function checkChatSidebar(page, engine) {
   await page.getByRole('dialog').waitFor({state:'hidden'});
   await page.getByRole('button', {name:'Code mode',exact:true}).click();
   await page.getByRole('navigation', {name:'Code navigation'}).waitFor();
+  assert.equal(await size(), chatSize);
+  await button('Explore').click();
+  await page.getByRole('heading',{name:'Explore',exact:true}).waitFor();
+  await page.locator('.explore-links button').first().click();
+  await page.locator('.installed-list .plugin-summary').filter({hasText:'Docs fixture'}).click();
+  await page.getByRole('region',{name:'MCP servers'}).waitFor();
 }

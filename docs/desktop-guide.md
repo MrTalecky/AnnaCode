@@ -209,6 +209,10 @@ If only the second marker is stale, correct it and send `/resume`. AnnaCode rech
 
 ## Resume Code work
 
+A saved interactive Code task can reconnect twice after a lost connection or stream. Only file and output reads are available to the model on the retry. Check the destination of uncertain writes before continuing. A persistent outage still pauses the task. Use `/resume` after restoring connectivity. Saved test failures and check IDs describe previous observations. Verify the current revision before relying on them.
+
+Open **Your library** for recent sessions, projects and artifacts in either mode. Open **Explore** to browse connectors, install a package from GitHub or choose a local package.
+
 Switch models on the same server to continue a saved Code task. Before sending the task to a different server, AnnaCode asks for one-time permission even in Bypass mode. Check the first response for the model identifier reported by the server, when available.
 
 Code keeps the requested outcomes during recovery. If repeated reads stop producing new information, AnnaCode limits retries and redirects the agent to the next unresolved step. It can refresh a stale MCP tool listing without automatically repeating a write.

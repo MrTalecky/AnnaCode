@@ -151,6 +151,14 @@ impl Provider for Replay {
                 ..Default::default()
             });
         }
+        if self.interrupt.is_some() {
+            if n == 5 { return Err("Could not connect to the model provider.".into()); }
+            if n == 6 { return Err("The model response was interrupted.".into()); }
+            if n == 7 {
+                assert!(tools.iter().all(|t| matches!(t.name,"read_file"|"read_saved_file"|"read_check_output")));
+                assert!(h.iter().any(|m| matches!(m,Message::Tool{result,..} if result.contains("amber783"))));
+            }
+        }
         self.provider.complete(h, tools, delta).await
     }
 }
@@ -385,6 +393,11 @@ fn mr_replay_guardrails() {
     assert!(pivot.blocks(&inspect));
     assert!(!pivot.blocks(&suite()));
     assert!(!pivot.start(&history));
+    let alternate = call("list_files",json!({"path":"src"}));
+    let other = [Message::Assistant(Reply { calls: vec![alternate.clone()], ..Default::default() })];
+    assert!(pivot.start(&other));
+    assert!(pivot.final_pivot() && pivot.blocks(&alternate) && pivot.blocks(&inspect));
+    assert!(!pivot.start(&other));
 }
 
 #[test]
@@ -568,4 +581,28 @@ async fn mr_scope_survives_description_followup_and_restart() {
     assert!(*provider.1.lock().unwrap() >= 3);
     let restored = code_journal::Journal::open(file, w.path(), "fixture".into(), "next", "continue", true).unwrap();
     assert_eq!(restored.request(), CORRECTION);
+    assert!(restored.findings().guidance().unwrap().contains("В описании укажи статус CI"));
+}
+
+#[test]
+fn generation_resume_keeps_only_typed_evidence_and_respects_correction() {
+    for s in ["НУ продолжай", "ну продолжай!", "Продолжить с этого места"] {
+        assert!(code_resume_request(s));
+    }
+    assert!(!code_resume_request("ну продолжай, но только подготовь MR"));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("state");
+    let open = |resume| code_journal::Journal::open(file.clone(),dir.path(),"mock".into(),"task","prepare",resume).unwrap();
+    let mut j = open(false);
+    j.findings_mut().observe(&call("mcp_call",json!({})),ToolStatus::Succeeded,
+        &json!({"content":[{"type":"text","text":json!({"id":123,"sha":"abcde123","status":"failed","secret":"private-url"}).to_string()}]}).to_string());
+    j.findings_mut().observe(&suite(),ToolStatus::Failed,"--- FAIL: TestWorker/other (30s)\nlinux/arm64\npanic: test timed out after 30s\nprivate-url");
+    j.narrow(CORRECTION).unwrap();
+    let j = open(true);
+    let notes = j.findings().guidance().unwrap();
+    for token in ["123 at abcde123: failed","TestWorker/other","linux/arm64","cause unconfirmed"] {
+        assert!(notes.contains(token),"{notes}");
+    }
+    assert!(!std::fs::read_to_string(file).unwrap().contains("private-url"));
+    assert!(task_scope::mr_only(j.request()) && task_scope::outside(&suite()));
 }

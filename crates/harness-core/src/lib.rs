@@ -10,6 +10,7 @@ mod communication;
 mod design_activity;
 mod memory_context;
 mod code_journal;
+mod recovery_evidence;
 mod merge_preview;
 mod code_completion;
 mod probe_evidence;
@@ -1441,6 +1442,7 @@ pub async fn run_session(
     let mut repairing_language = false;
     let mut oversized_retry = false;
     let mut timeout_retry_for = None;
+    let mut reconnects = 0u8;
     let mut recovering_timeout = false;
     let mut compact_arguments = false;
     let turn_started = std::time::Instant::now();
@@ -1599,6 +1601,7 @@ pub async fn run_session(
             && code_journal.as_ref().is_some_and(|j| j.findings().needs_pivot());
         if (stalled || near_limit) && !scanning && verify_code_completion && !invalid_batch && !completion_gate.contract.stalled()
             && !user_budget_exhausted && !pause_after_empty_reply && !cancel.is_cancelled()
+            && (!pivot.active() || stalled)
             && pivot.start(&messages) {
             progress = Default::default();
             adaptive = true;
@@ -1738,6 +1741,8 @@ pub async fn run_session(
                 continue;
             }
             pivot = Default::default();
+            recovering_timeout = false;
+            reconnects = 0;
             group = Default::default();
             read_input = current_input.clone();
             repairing_input = false;
@@ -1756,6 +1761,9 @@ pub async fn run_session(
                     next_code_tool = None;
                     review_requested = false;
                     host.emit(Event::Progress {text: if prompt.chars().any(|c|matches!(c,'А'..='я')) {"Обновил план. Только подготовка запроса на слияние."} else {"Plan updated. Review request preparation only."}.into()});
+                }
+                if mr_only && !task_scope::mr_only(prompt) && let Some(j) = &mut code_journal {
+                    j.remember_detail(prompt)?;
                 }
                 completion_gate.require_checks(prompt);
             }
@@ -2785,7 +2793,9 @@ pub async fn run_session(
             text.push_str(&host.recalled_facts(latest_user_message(&messages).0).await);
             if mr_only { text.push_str(task_scope::GUIDE); }
             if failures.pending() { text.push_str("\nA verification failed. Treat the suite as unresolved even after a narrower pass. Do not retry if outside the current scope. Report the failure separately."); }
-            if pivot.active() {
+            if pivot.final_pivot() {
+                text.push_str("\nThe alternate inspection also stalled. Stop enumerating files and containers. Compare the saved observations with the outstanding goal. Use one targeted check of a different prerequisite (revision, architecture, tool availability or permissions), or give a precise partial result and missing evidence. Do not retry a write.");
+            } else if pivot.active() {
                 text.push_str("\nRecovery: the last inspection stalled. Use the existing excerpts and saved paths. Do not repeat discovery. Take a different, authorized concrete step (target an unseen range, validate the prerequisite or apply the requested fix). If impossible state the exact blocker. Never repeat an uncertain write.");
             }
             if progress.revisiting() {
@@ -3098,18 +3108,39 @@ pub async fn run_session(
                         pause_for_user_budget = true;
                         continue;
                     }
-                    Err(error) if transport::timed_out(&error) && !background && workspace.is_some()
-                        && partial.is_empty() && timeout_retry_for.as_ref() != Some(&current_input)
+                    Err(error) if !background && workspace.is_some()
+                        && ((transport::timed_out(&error) && partial.is_empty()
+                            && timeout_retry_for.as_ref() != Some(&current_input))
+                            || (code_journal.is_some() && reconnects < 2
+                                && transport::interrupted(&error)
+                                && matches!(transport::interruption_kind(&error), "connect_failed" | "stream_interrupted")
+                                && (partial.is_empty() || withhold_draft || current_results() > 0)))
+                        && !cancel.is_cancelled()
                         && recovery.is_none() && !provider.exhausted() && !provider.denied()
                         && host.unresolved_source_writes().is_empty() => {
                         if let Some(journal) = &mut code_journal {
                             journal.findings_mut().interrupted(transport::interruption_kind(&error));
                             journal.save(None, &check_results)?;
                         }
+                        if !transport::timed_out(&error) {
+                            reconnects += 1;
+                            // Only retry generation. Preserve the completed tool transcript;
+                            // partial tool arguments are never dispatched.
+                            if !partial.is_empty() && !withhold_draft {
+                                host.emit(Event::Text { text: "\n\n".into() });
+                            }
+                            tokio::select! {
+                                _ = cancel.cancelled() => return Err("Turn canceled.".into()),
+                                _ = tokio::time::sleep(std::time::Duration::from_millis(300 * u64::from(reconnects))) => {}
+                            }
+                        }
                         timeout_retry_for = Some(current_input.clone());
                         recovering_timeout = true;
                         let ru = russian_reply;
-                        host.emit(Event::Progress {text: if ru {
+                        host.emit(Event::Progress {text: if !transport::timed_out(&error) {
+                            if ru {"Восстанавливаю связь с моделью. Выполненные команды не повторяю."}
+                            else {"Reconnecting to the model without replaying commands."}
+                        } else if ru {
                             "Модель не ответила вовремя. Повторяю запрос без запуска команд."
                         } else { "Model timed out. Retrying once without running commands." }.into()});
                         continue;
@@ -3183,9 +3214,9 @@ pub async fn run_session(
                 if retrying && reply.calls.iter().any(|c| !request_tools.iter().any(|t| t.name == c.name)) {
                     // Reject the whole batch before question handling, journaling or dispatch.
                     let text = if russian_reply {
-                        "После таймаута модель запросила действие. Я не выполнил его повторно. Проверьте последние шаги перед продолжением."
+                        "После обрыва связи модель запросила действие. Я не выполнил его повторно. Проверьте последние шаги перед продолжением."
                     } else {
-                        "The retry requested an action after a timeout. No action was replayed. Review the saved steps before continuing."
+                        "The retry requested an action after an interruption. No action was replayed. Review the saved steps before continuing."
                     }.to_owned();
                     host.emit(Event::Text {text: text.clone()});
                     messages.push(Message::Assistant(Reply {text,..Default::default()}));
@@ -4921,6 +4952,7 @@ pub async fn run_session(
                 journal.findings_mut().observe(&call, status, &result);
                 let saved = match call.name.as_str() {
                     "run_check" => journal.save(None, &check_results),
+                    "mcp_call" | "search_files" | "list_files" => journal.save_observations(),
                     "read_file" | "read_saved_file" | "read_check_output" if status == ToolStatus::Succeeded => journal.save_observations(),
                     _ => Ok(()),
                 };

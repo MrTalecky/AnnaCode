@@ -69,6 +69,12 @@ export async function checkRecentSessions(page) {
   await finish('Other project', second);
   // A completed background session must stay in Recents, behind the still-running one.
   assert.deepEqual((await titles()).slice(0, 2), ['Generation', 'Other project']);
+  await sidebar.getByRole('button', { name: 'Your library' }).click();
+  await page.getByRole('menuitem', { name: 'Recents', exact: true }).click();
+  const collection = page.locator('.library-recent button span');
+  await collection.first().waitFor();
+  assert.deepEqual((await collection.allTextContents()).slice(0, 2), ['Generation', 'Other project']);
+  assert.equal(await collection.count(), 17);
   await finish('Generation', first);
   assert.deepEqual((await titles()).slice(0, 2), ['Generation', 'Other project']);
   await page.waitForFunction(id => JSON.parse(localStorage.getItem('agent-harness/workbench/v1'))

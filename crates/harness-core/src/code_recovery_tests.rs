@@ -701,6 +701,11 @@ async fn guided_repairs_before_dispatch_and_pauses_on_stream_loss() {
                     matches!(history.first(),Some(Message::System(s)) if s.contains("No call from the previous batch ran"))
                 ),
                 3 => return Err("The model response was interrupted.".into()),
+                4 | 5 => {
+                    assert!(tools.iter().all(|t| matches!(t.name, "read_file" | "read_saved_file" | "read_check_output")));
+                    assert_eq!(history.iter().filter(|m| matches!(m, Message::Tool { .. })).count(), 1);
+                    return Err("Could not connect to the model provider.".into());
+                }
                 _ => panic!("automatic replay after interrupted stream"),
             }
             Ok(Reply {
@@ -1434,7 +1439,11 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
                     if self.1 == 3 {
                         delta("Черновик");
                     }
-                    Err("The model response timed out.".into())
+                    match self.1 {
+                        4 => Err("Could not connect to the model provider.".into()),
+                        5 => Err("The model response was interrupted.".into()),
+                        _ => Err("The model response timed out.".into()),
+                    }
                 }
                 3 => {
                     assert!(tools.iter().all(|t| matches!(
@@ -1445,7 +1454,7 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
                         |m| matches!(m,Message::Tool{result,..} if result.contains("marker-ok"))
                     ));
                     match self.1 {
-                        0 => Ok(Reply {
+                        0 | 4 | 5 => Ok(Reply {
                             text: "Проверка завершена.".into(),
                             ..Default::default()
                         }),
@@ -1458,7 +1467,7 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
             }
         }
     }
-    for case in 0..4 {
+    for case in 0..6 {
         let dir = tempfile::tempdir().unwrap();
         let w = Workspace::open(dir.path()).unwrap();
         std::fs::write(
@@ -1485,8 +1494,8 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
             std::fs::read_to_string(dir.path().join("count")).unwrap(),
             "run\n"
         );
-        assert_eq!(turn.paused, case != 0);
-        if case >= 2 {
+        assert_eq!(turn.paused, matches!(case, 1..=3));
+        if matches!(case, 2 | 3) {
             assert!(
                 matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("вовремя") && r.text.contains("/resume"))
             );

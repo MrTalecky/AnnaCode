@@ -176,7 +176,26 @@ export function PluginCatalog({ settings, browse, customize, project, connector,
   const inEditor = kind === 'Skills' && (!!skillId || !!create || customize);
   const inspecting = kind === 'Connectors' && !!selectedServer;
   return <div className="plugins-view">
-    {!settings && <div className="catalog-heading"><h1>{customize ? 'Customize' : 'Plugins'}</h1>
+    {!settings && !customize && !inEditor && !inspecting && <section className="explore-home">
+      <h1>Explore</h1>
+      <h2>Apps and extensions</h2>
+      <div className="explore-links">
+        {(['Connectors','Skills'] as const).map(type => <button key={type} onClick={() => {
+          setKind(type); setState('all'); setQuery(''); setShowAll(false);
+          requestAnimationFrame(() => document.querySelector('.explore-home + .catalog-heading')?.scrollIntoView({block:'start'}));
+        }}>
+          {type === 'Connectors' ? <Plug size={20}/> : <ScrollText size={20}/>}
+          {type}<small>{type === 'Connectors' ? 'Services and MCP' : 'Reusable workflows'}</small>
+        </button>)}
+        <button disabled={busy || disableSelection || (!plugins && !error)} onClick={() => setGithub(true)}>
+          <ConnectorGlyph label="GitHub" size={20}/>GitHub<small>Install from a repository</small>
+        </button>
+        <button disabled={busy || disableSelection || (!plugins && !error)} onClick={() => add('package')}>
+          <FileArchive size={20}/>Local package<small>Import a plugin or skill</small>
+        </button>
+      </div>
+    </section>}
+    {!settings && <div className="catalog-heading">{customize ? <h1>Customize</h1> : <h2>Plugins</h2>}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label="Plugin options"><MoreHorizontal size={17}/></Button></DropdownMenu.Trigger>
         <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="end">

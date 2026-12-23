@@ -29,7 +29,7 @@
   --sidebar-chat-ink: var(--foreground);
   --sidebar-caption-ink: var(--text-secondary);
   --rail-row: max(32px, 2rem);
-  --rail-type: max(14px, .94rem);
+  --rail-type: max(13px, .875rem);
 }
 .sidebar.chat-rail .sidebar-actions { padding: 5px 10px 20px; }
 .sidebar.chat-rail .sidebar-nav { gap: 2px; }
@@ -135,7 +135,7 @@
 .rail-flyout .chat-context-item, .rail-flyout .chat-filter-label {
   display: flex;
   align-items: center;
-  font-size: max(14px, .94rem);
+  font-size: max(13px, .875rem);
   min-height: 28px;
   padding: 4px 10px;
   line-height: 1.35;
@@ -227,4 +227,101 @@
 .create-caption { padding: 8px 6px 4px; color: var(--text-secondary); font-size: 13px; line-height: 18px; }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) [data-create]:has(:focus-visible) { animation: none; }
+}
+
+.sidebar.chat-rail .code-project-group .conversation-toggle { font-size: var(--rail-type); }
+.section-content:is([data-catalog="recents"],[data-catalog="projects"],[data-catalog="artifacts"],[data-catalog="plugins"]) {
+  width: min(100% - 48px, 960px);
+  padding-block: 24px;
+  position: relative;
+}
+.section-content > h1:has(+ .collection-tabs), .section-content .explore-home h1 {
+  font: bold 26px/1.2 Georgia, serif;
+  letter-spacing: -.6px;
+  margin: 0 0 20px;
+}
+.collection-tabs {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 24px;
+  flex-wrap: wrap;
+}
+.collection-tabs button {
+  background: transparent;
+  color: inherit;
+  border: none;
+  border-bottom: 1.5px solid transparent;
+  padding: 6px 0;
+  font: inherit;
+  font-size: 14px;
+}
+.collection-tabs button[aria-current] { border-color: currentColor; }
+.library-recent button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+  padding: 14px 6px;
+  text-align: left;
+}
+.library-recent span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.library-recent small { color: var(--text-secondary); }
+.library-recent input, .artifact-library-toolbar input[type=search] {
+  background: var(--surface-muted);
+  color: inherit;
+  border: 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  width: min(100%, 240px);
+  min-height: 32px;
+}
+.artifact-library[data-grid] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr));
+  gap: 32px 16px;
+}
+.section:has(.collection-tabs) { container: collection / inline-size; }
+@container collection (min-width: 650px) {
+  .library-recent input, .artifact-library-toolbar input[type=search] { position: absolute; right: 0; top: 24px; }
+}
+.plugins-view .explore-home h2 { font-size: 13px; font-weight: 400; color: var(--text-secondary); margin-bottom: 16px; }
+.plugins-view .catalog-heading h2 { font-size: 15px; font-weight: 530; margin: 0; }
+.explore-links { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+.explore-links button {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 3px;
+  color: inherit;
+  background: var(--surface-muted);
+  padding: 13px;
+  border: none;
+  border-radius: 12px;
+  font: 400 14px/1.35 var(--font-system);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.explore-links button > :first-child { margin-bottom: 14px; }
+.explore-links small { color: var(--text-secondary); font-size: 13px; }
+@container directory (max-width: 680px) { .explore-links { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (hover:hover) and (pointer:fine) {
+  .collection-tabs button:hover { color: var(--text-secondary); }
+  .explore-links button:enabled:hover, .library-recent button:hover { background: var(--rail-hover); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .explore-links button:enabled:active:not(:focus-visible) { transform: scale(.98); }
+}
+.artifact-library .artifact-card[data-gallery] { border: none; background: transparent; }
+.artifact-library .artifact-thumbnail { aspect-ratio: 16/9; border-radius: 14px; border: 0; }
+.artifact-library .artifact-card[data-gallery] .catalog-copy { gap: 6px; padding: 12px 40px 0 6px; }
+.artifact-library .artifact-card[data-gallery] .catalog-copy strong { font-size: 14px; font-weight: 400; }
+.artifact-library-toolbar { justify-content: flex-end; }
+@container collection (min-width: 800px) {
+  .section-content[data-catalog="artifacts"] .collection-tabs { margin-right: 355px; }
+  .artifact-library-toolbar { position: absolute; top: 74px; right: 0; }
+  .artifact-library-toolbar input[type=search] { top: -50px; }
 }

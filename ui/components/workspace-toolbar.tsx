@@ -9,8 +9,8 @@ import { AnimatedChoices } from './animated-choices';
 import { Button } from './arc/button/button';
 
 const pageTitles: Record<Exclude<View, 'session'>, string> = {
-  projects: 'Projects', artifacts: 'Artifacts', design: 'Design',
-  plugins: 'Plugins', scheduled: 'Scheduled', customize: 'Customize',
+  recents: 'Recents', projects: 'Projects', artifacts: 'Artifacts', design: 'Design',
+  plugins: 'Explore', scheduled: 'Scheduled', customize: 'Customize',
 };
 
 type CodeWorkspaceMenuProps = {
@@ -115,7 +115,7 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
       {indicator && <span className="workspace-mode-indicator" data-state={indicator} aria-hidden="true" />}
     </span> };
   });
-  const chatRail = chat.mode === 'chat' && !sidebarHidden;
+  const chatRail = !sidebarHidden;
   const historyButtons = <>
       <Button className="toolbar-icon" size="sm" variant="ghost" type="button" aria-label="Go back" title="Go back"
         disabled={!canBack} onClick={() => onHistory(-1)}><ChevronLeft size={17} aria-hidden="true" /></Button>

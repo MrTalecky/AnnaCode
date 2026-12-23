@@ -2,11 +2,11 @@ use crate::{Message, ToolCall, workspace::Check};
 use std::collections::{VecDeque, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 
-/// One bounded pivot per turn. Only suppress repeated read-only inspections,
+/// At most two pivots per turn. Only suppress repeated read-only inspections,
 /// never retry or synthesize commands, approvals or remote calls.
 #[derive(Default)]
 pub(super) struct Pivot {
-    used: bool,
+    attempts: u8,
     blocked: Vec<(String, serde_json::Value)>,
 }
 impl Pivot {
@@ -14,19 +14,26 @@ impl Pivot {
         let args:serde_json::Value=serde_json::from_str(&call.arguments).ok()?;
         let inspection=matches!(call.name.as_str(),"read_file"|"read_saved_file"|"read_check_output"|"list_files"|"search_files")
             || (call.name=="run_check" && matches!(args["executable"].as_str(),Some("rg"|"grep"|"ls"|"stat"|"which"|"fd"|"tree"|"find"|"locate"|"file"|"cat"|"head"|"tail"|"nl")))
-            || (call.name=="run_check" && matches!((args["executable"].as_str(),args["args"][0].as_str()),
-                (Some("docker"|"podman"),Some("ps"|"inspect"|"images")) |
-                (Some("git"),Some("status"|"grep"|"rev-parse"|"ls-files"|"log"|"show"|"diff"))));
+            || (call.name=="run_check" && serde_json::from_value::<Check>(args.clone()).is_ok_and(|c| {
+                matches!((c.executable.as_str(), crate::code_findings::subcommand(&c)),
+                    ("docker"|"podman", Some("ps"|"inspect"|"images")) |
+                    ("git", Some("status"|"grep"|"rev-parse"|"ls-files"|"log"|"show"|"diff")))
+            }));
         inspection.then(|| (call.name.clone(),args))
     }
     pub fn start(&mut self, history:&[Message])->bool {
-        if self.used {return false;}
-        self.blocked=history.iter().rev().take_while(|m|!matches!(m,Message::User(_)|Message::UserWithFiles{..}))
+        if self.attempts >= 2 {return false;}
+        let previous = self.blocked.len();
+        for key in history.iter().rev().take_while(|m|!matches!(m,Message::User(_)|Message::UserWithFiles{..}))
             .filter_map(|m|if let Message::Assistant(r)=m{Some(&r.calls)}else{None})
-            .take(6).flatten().filter_map(Self::key).collect();
-        self.used=self.active();
-        self.used
+            .take(6).flatten().filter_map(Self::key) {
+            if !self.blocked.contains(&key) { self.blocked.push(key); }
+        }
+        if self.blocked.len() == previous { return false; }
+        self.attempts += 1;
+        true
     }
+    pub fn final_pivot(&self) -> bool { self.attempts == 2 && self.active() }
     pub fn active(&self)->bool { !self.blocked.is_empty() }
     pub fn blocks(&self,call:&ToolCall)->bool {Self::key(call).is_some_and(|k| self.blocked.contains(&k))}
     pub fn observe(&mut self,call:&ToolCall,status:crate::ToolStatus) {

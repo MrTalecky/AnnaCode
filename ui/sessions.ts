@@ -90,7 +90,7 @@ export function selectComposerModel(chat: Chat, next: ModelSelection): Partial<C
 
 export type Mode = 'chat' | 'code';
 export type ModeAttention = 'waiting' | 'unread';
-export type View = 'session' | 'projects' | 'artifacts' | 'design' | 'plugins' | 'scheduled' | 'customize';
+export type View = 'recents' | 'session' | 'projects' | 'artifacts' | 'design' | 'plugins' | 'scheduled' | 'customize';
 export type SelectedSkill = { id: string; name: string; folder: string; kind?: 'agent' };
 
 export const greetings = [
@@ -161,6 +161,13 @@ export type SessionWait = { kind: 'approval' | 'question'; text: string; questio
 export function sessionWait(question?: AgentDecision | null, live?: LiveChat): SessionWait | undefined {
   if (live?.permission) return { kind: 'approval', text: live.permission.title };
   if (question && !live?.running) return { kind: 'question', text: question.prompt, questionId: question.id };
+}
+
+export function recentOrder(live: Record<string, LiveChat>, activity: Record<string, { archived?: boolean }>) {
+  const running = (item: Chat) => !!live[item.id]?.running;
+  const runningFirst = (a: Chat, b: Chat) => Number(running(b)) - Number(running(a));
+  const visibleProject = (item: Chat) => item.mode !== 'code' || running(item) || !item.folder || !activity[item.folder]?.archived;
+  return { running, runningFirst, visibleProject };
 }
 
 export function chatActivityAt(chat: Chat): number {

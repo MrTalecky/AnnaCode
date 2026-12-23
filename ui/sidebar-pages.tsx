@@ -2,7 +2,7 @@ import { artifactStarters } from './components/artifact-starters';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { SidebarFilterOptions } from './components/filter-options';
 import { ProjectFileList } from './components/project-file-list';
-import { Braces, CalendarClock, Plus, Grid2X2, List, ListFilter, Package, Palette, Plug, RefreshCw, Search } from 'lucide-react';
+import { Braces, CalendarClock, ChevronDown, Grid2X2, List, ListFilter, Package, Palette, Plug, RefreshCw } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Alert } from './components/arc/alert/alert';
 import { Button } from './components/arc/button/button';
@@ -12,14 +12,18 @@ import { ArtifactCard, artifactSource } from './components/artifact-panel';
 import { PluginCatalog } from './components/plugin-catalog';
 import type { ProjectAction } from './components/project-actions';
 import { ProjectCatalog, type ProjectActivity } from './components/project-catalog';
-import { folderName, type Chat, type SelectedSkill, type View } from './sessions';
+import { recentOrder, type LiveChat, chatActivityAt, folderName, type Chat, type SelectedSkill, type View } from './sessions';
 
 const titles = {
-  projects: 'Projects', artifacts: 'Artifacts', design: 'Design',
+  recents: 'Recents', projects: 'Projects', artifacts: 'Artifacts', design: 'Design',
   plugins: 'Plugins', scheduled: 'Scheduled', customize: 'Customize',
 };
 
-export function SidebarPage({ view, projects, activity, projectError, chat, picking, artifactRevision, onOpenProject, onPickProject, onNewProject, onPinProject, onProjectAction, onRenameProject, onSettings, onExtensions, onUseSkill, onDeactivate, project, connector, onPreview, onStartArtifact }: {
+export function SidebarPage({ live, chats, onNavigate, onSelect, view, projects, activity, projectError, chat, picking, artifactRevision, onOpenProject, onPickProject, onNewProject, onPinProject, onProjectAction, onRenameProject, onSettings, onExtensions, onUseSkill, onDeactivate, project, connector, onPreview, onStartArtifact }: {
+  live: Record<string, LiveChat>;
+  chats: Chat[];
+  onNavigate: (view: View) => void;
+  onSelect: (id: string, mode: Chat['mode']) => void;
   view: Exclude<View, 'session' | 'design'>;
   projects: string[];
   activity: ProjectActivity;
@@ -43,8 +47,24 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
   onUseSkill: (skill: SelectedSkill) => void;
   onDeactivate: (folder: string) => void;
 }) {
+  const [search, setSearch] = useState('');
+  const library = view === 'recents' || view === 'projects' || view === 'artifacts';
   let content: ReactNode;
   switch (view) {
+    case 'recents': {
+      const { runningFirst, visibleProject } = recentOrder(live, activity);
+      const recent = chats.filter(item => visibleProject(item) && !item.archived && item.mode === chat.mode &&
+        item.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+        .sort((a,b) => runningFirst(a,b) || chatActivityAt(b) - chatActivityAt(a));
+      content = <div className="library-recent">
+        <input type="search" placeholder="Search" aria-label="Search recents" value={search} onChange={e => setSearch(e.target.value)}/>
+        {recent.map(item => <button key={item.id} onClick={() => onSelect(item.id, item.mode)}>
+          <span>{item.title}</span><small>{chatActivityAt(item) ? new Date(chatActivityAt(item)).toLocaleDateString() : ''}</small>
+        </button>)}
+        {!recent.length && <p>No recent conversations</p>}
+      </div>;
+      break;
+    }
     case 'projects':
       content = <>
         {projectError && <p className="activity-error" role="alert">{projectError}</p>}
@@ -77,7 +97,14 @@ export function SidebarPage({ view, projects, activity, projectError, chat, pick
   }
   return <main className="section">
     <div className="section-content tab-reveal" data-catalog={view}>
-      {view !== 'projects' && view !== 'plugins' && view !== 'customize' && <h1>{titles[view]}</h1>}
+      {library && <>
+        <h1>Your library</h1>
+        <nav className="collection-tabs" aria-label="Library">
+          {(['recents','projects','artifacts'] as const).map(tab =>
+            <button key={tab} aria-current={tab === view ? 'page' : undefined} onClick={() => onNavigate(tab)}>{titles[tab]}</button>)}
+        </nav>
+      </>}
+      {view === 'scheduled' && <h1>{titles[view]}</h1>}
       {content}
     </div>
   </main>;
@@ -107,8 +134,8 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
   const [sort, setSort] = useState('recent');
-  const [grid, setGrid] = useState(false);
-  const [searching, setSearching] = useState(false);
+  const [grid, setGrid] = useState(true);
+
   const [origin, setOrigin] = useState('All');
   const [refresh, setRefresh] = useState(0);
   const scope = projects.includes(picked) ? picked : undefined;
@@ -149,12 +176,16 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
   return <>
     {design ? <div className="section-actions">{refreshButton}</div> :
       <div className="artifact-library-toolbar" aria-label="Artifact library controls">
-        <div className="library-tabs">
-          {['All', 'Chats', 'Projects'].map(tab => <button key={tab} aria-pressed={tab === origin}
-            onClick={() => { setOrigin(tab); setPicked(''); }}>{tab}</button>)}
-        </div>
-        <Button size="sm" variant="ghost" className="catalog-icon" aria-label="Search artifacts" aria-expanded={searching}
-          onClick={() => { setSearching(!searching); setQuery(''); }}><Search size={16} /></Button>
+        <Menu.Root>
+          <Menu.Trigger asChild><Button size="sm" variant="ghost" aria-label={'Source: ' + origin}>
+            {origin === 'All' ? 'All sources' : origin} <ChevronDown size={14}/>
+          </Button></Menu.Trigger>
+          <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={5}>
+            <SidebarFilterOptions inline label="Source" value={origin} onChange={value => { setOrigin(value); setPicked(''); }}
+              options={[['All','All sources'],['Chats','Chats'],['Projects','Projects']]}/>
+          </Menu.Content></Menu.Portal>
+        </Menu.Root>
+
         <Menu.Root modal={false}>
           <Menu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label="Filter artifacts"
             data-filtered={scope || kind || sort !== 'recent' ? true : undefined}><ListFilter size={16} /></Button></Menu.Trigger>
@@ -171,12 +202,18 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
         <Button size="sm" variant="ghost" className="catalog-icon" aria-label={grid ? 'Show as list' : 'Show as grid'} onClick={() => setGrid(value => !value)}>
           {grid ? <List size={16} /> : <Grid2X2 size={16} />}
         </Button>
-        {onStart && <Button size="sm" variant="ghost" className="catalog-icon" aria-label="New artifact" disabled={busy} onClick={() => onStart('artifact')}><Plus size={18}/></Button>}
-        {searching && <input autoFocus type="search" aria-label="Search artifacts" placeholder="Search artifacts" value={query}
-          onKeyDown={event => { if (event.key === 'Escape') { setQuery(''); setSearching(false); } }}
-          onChange={event => setQuery(event.currentTarget.value)} />}
+        {onStart && <Menu.Root>
+          <Menu.Trigger asChild><Button size="sm" aria-label="New artifact" disabled={busy}>New <ChevronDown size={14}/></Button></Menu.Trigger>
+          <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={5}>
+            {artifactStarters.map(({output, title, draft, Icon}) =>
+              <Menu.Item className="chat-context-item" key={output} onSelect={() => onStart(output,draft)}><Icon size={16}/>{title}</Menu.Item>)}
+            <Menu.Item className="chat-context-item" onSelect={() => onStart('artifact')}>Other artifact</Menu.Item>
+          </Menu.Content></Menu.Portal>
+        </Menu.Root>}
+        <input type="search" aria-label="Search artifacts" placeholder="Search" value={query}
+          onChange={event => setQuery(event.currentTarget.value)} />
       </div>}
-    {onStart && !term && !kind && <section className="artifact-start">
+    {onStart && !grid && !term && !kind && <section className="artifact-start">
       <h2>Make something new</h2>
       <div className="artifact-start-options">
         {artifactStarters.map(({ output, title, draft, Icon }) =>

@@ -152,7 +152,7 @@ fn normalized_request(prompt: &str) -> String {
 pub fn resume_request(prompt: &str) -> bool {
     matches!(normalized_request(prompt).as_str(),
         "/resume" | "continue" | "continue from here" | "keep working" | "продолжи"
-        | "продолжай" | "продолжить с этого места" | "работай дальше"
+        | "продолжай" | "ну продолжай" | "ну продолжи" | "давай продолжай" | "продолжить с этого места" | "работай дальше"
         | "давай работай дальше" | "ну давай работай дальше")
 }
 
@@ -418,11 +418,16 @@ impl Journal {
     pub fn failures(&self) -> crate::task_scope::Failures { self.snapshot.failures.clone() }
     pub fn set_failures(&mut self, value: &crate::task_scope::Failures) { self.snapshot.failures = value.clone(); }
 
+    pub fn remember_detail(&mut self, prompt: &str) -> Result<(), String> {
+        self.snapshot.findings.detail(prompt);
+        self.persist()
+    }
+
     pub fn narrow(&mut self, prompt: &str) -> Result<(), String> {
         let s = &mut self.snapshot;
         s.original_request = prompt.chars().take(6000).collect();
         s.progress = None;
-        s.findings = Default::default();
+        s.findings.narrow();
         s.progress_evidence = Default::default();
         s.contract = Some(crate::code_contract::Spec::from_request(prompt));
         s.pending_check = false;
@@ -656,7 +661,7 @@ impl Journal {
     fn refresh_head(&mut self) {
         let revision = head(&self.snapshot.workspace);
         if revision != self.snapshot.head {
-            self.snapshot.findings = Default::default();
+            self.snapshot.findings.resume(true);
             // The group retains its own version and must survive an interrupted edit.
             self.snapshot.outcomes.clear();
             self.snapshot.probe = Default::default();

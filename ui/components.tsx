@@ -29,7 +29,7 @@ import type { Artifact } from './desktop';
 import { ThoughtLine, ThoughtTrace } from './components/thought-line';
 import { isEmptyReplyError, toolLabel, toolStatus } from './activity-trace';
 import { UserMenu, type ThemePreference } from './components/arc/user-menu/user-menu';
-import { chatActivityAt, folderName, sessionWait, type Chat, type Entry, type LiveChat, type View } from './sessions';
+import { recentOrder, chatActivityAt, folderName, sessionWait, type Chat, type Entry, type LiveChat, type View } from './sessions';
 import type { AgentDecision, Permission } from './desktop';
 import { historyAuthor, type HistoryAnchor, type HistorySource } from './chat-history';
 import { localWorkspacePortrait } from './workspace-portrait';
@@ -41,7 +41,6 @@ const chatNavigation = [
   { view: 'design', label: 'Design', icon: Palette },
 ] as const;
 const codeDestinations = [
-  ...chatNavigation.filter(item => item.view === 'design'),
   { view: 'customize', label: 'Customize', icon: Settings2 },
   { view: 'scheduled', label: 'Scheduled', icon: CalendarClock },
 ] as const;
@@ -118,7 +117,7 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
       titleElement.current?.classList.add('code-title-reveal');
   }, [chat.title, chat.mode, chat.design, chat.renamed]);
   const ChatIcon = useMemo(() => {
-    if (chat.mode !== 'chat') return null;
+    if (chat.mode === 'code') return SquareTerminal;
     if (chat.design) return Palette;
     if (chat.folder) return FolderClosed;
     if (chat.entries.some(e => e.kind === 'trace' && e.steps.some(s => s.kind === 'subagent'))) return Workflow;
@@ -138,7 +137,7 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
         <button data-code-drag={chat.mode === 'code' && !chat.archived ? chat.id : undefined}
           draggable={chat.mode === 'code' && !chat.archived && !selected}
           className="chat-item" type="button" aria-current={selected ? 'page' : undefined} title={chat.title} onClick={onSelect}>
-          <span className={chat.mode === 'chat' ? 'chat-pictogram' : 'code-indicator'}>
+          <span className="chat-pictogram">
             {ChatIcon && <ChatIcon size={16} aria-hidden="true"/>}
             <span className="session-dot" data-state={dot} title={activity} role={activity ? 'img' : undefined}
               aria-label={activity} aria-hidden={activity ? undefined : true} />
@@ -148,13 +147,13 @@ function ConversationRow({ chat, selected, status, question, data, onSelect, onA
         </button>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className={chat.mode === 'chat' ? "chat-context sidebar-menu rail-flyout rail-actions" : "chat-context sidebar-menu"}
-          onKeyDownCapture={chat.mode === 'chat' ? railActionKey : undefined} aria-label={label} collisionPadding={8}>
-          <ChatMenuItems context rail={chat.mode === 'chat'} chat={chat} busy={!!status?.running} data={data} onAction={selectAction} />
+        <ContextMenu.Content className="chat-context sidebar-menu rail-flyout rail-actions"
+          onKeyDownCapture={railActionKey} aria-label={label} collisionPadding={8}>
+          <ChatMenuItems context rail chat={chat} busy={!!status?.running} data={data} onAction={selectAction} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>}
-    <ChatActionsMenu rail={chat.mode === 'chat'} chat={chat} busy={!!status?.running} data={data} onAction={selectAction} className="chat-more" label={label}>
+    <ChatActionsMenu rail chat={chat} busy={!!status?.running} data={data} onAction={selectAction} className="chat-more" label={label}>
       <MoreHorizontal size={15} aria-hidden="true" />
     </ChatActionsMenu>
   </div>;
@@ -307,8 +306,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const recentLimit = code ? 12 : 3;
   const shortcut = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
   const term = filter.trim().toLocaleLowerCase();
-  const running = (chat: Chat) => !!live[chat.id]?.running;
-  const runningFirst = (a: Chat, b: Chat) => Number(running(b)) - Number(running(a));
+  const { running, runningFirst, visibleProject } = recentOrder(live, activity);
   const compare = (a: Chat, b: Chat) => sort === 'title' ? a.title.localeCompare(b.title) : chatActivityAt(b) - chatActivityAt(a);
   const cutoff = recency === 'all' ? 0 : Date.now() - Number(recency) * 86_400_000;
   const conversations = chats.filter(chat => chat.mode === current.mode && (running(chat) || chatActivityAt(chat) >= cutoff)
@@ -334,7 +332,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     !current.skill && !current.design && !current.output && !running(current) && !questions[current.id];
   // Code recents span projects even after a turn finishes. Chat keeps separate pinned and grouped lists.
   const recent = matches.filter(chat => code
-    ? running(chat) || !chat.folder || !activity[chat.folder]?.archived
+    ? visibleProject(chat)
     : !chat.pinned && !chat.group && !(freshChat && chat.id === current.id))
     .sort((a, b) => runningFirst(a, b) || compare(a, b));
   // In Chat, reserve a slot for a selected conversation below the fold. Keep every live turn.
@@ -367,26 +365,23 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
           title="Open workspace search (⌘/Ctrl+K)" onClick={event => onSearch(event.currentTarget)}>
           <Search size={16} aria-hidden="true" /><span>Search</span><kbd aria-hidden="true">{shortcut}K</kbd>
         </button>;
-  const library = chatNavigation.filter(item => item.view !== 'plugins');
+  const library = [{ view: 'recents', label: 'Recents', icon: CalendarClock } as const,
+    ...chatNavigation.filter(item => item.view !== 'plugins')];
   const more = recentOpen && !term && recent.length > recentLimit && (showAll || visible.length < recent.length) &&
     <button type="button" className="chat-view-all" onClick={() => setExpandedLists(lists => ({ ...lists, [current.mode]: !showAll }))}>
       {code ? (showAll ? 'Show recent' : `View all ${recent.length}`) : (showAll ? 'Show less' : 'Show more')}
     </button>;
 
-  return <aside id="workspace-sidebar" className={code ? 'sidebar' : 'sidebar chat-rail'} data-mode={code ? "code" : undefined} aria-label="Workspace sidebar" hidden={hidden}>
+  return <aside id="workspace-sidebar" className="sidebar chat-rail" data-mode={code ? "code" : undefined} aria-label="Workspace sidebar" hidden={hidden}>
     <div className="sidebar-actions">
       <nav className="sidebar-nav" aria-label={code ? 'Code navigation' : 'Chat navigation'}>
         <button className="nav-item new-session" type="button" aria-label={code ? 'New' : 'New chat'}
           aria-current={freshChat ? 'page' : undefined}
           aria-keyshortcuts="Meta+N Control+N" onClick={onNew}>
-          {code ? <><Plus size={16} aria-hidden="true" /><span>New</span><kbd aria-hidden="true">{shortcut}N</kbd></>
+          {code ? <><SquarePen size={16} aria-hidden="true" /><span>New</span><kbd aria-hidden="true">{shortcut}N</kbd></>
             : <><SquarePen size={16} aria-hidden="true"/><span>New chat</span></>}
         </button>
         {code ? <>
-          {search}
-          {chatNavigation.filter(item => item.view !== 'design').map(({ view: destination, label, icon: Icon }) =>
-            <button key={destination} className="nav-item" type="button" aria-current={view === destination ? 'page' : undefined}
-              onClick={() => onNavigate(destination)}><Icon size={16} aria-hidden="true" /><span>{label}</span></button>)}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button className="nav-item code-more" type="button" aria-current={codeDestinations.some(item => item.view === view) ? 'page' : undefined}>
@@ -538,10 +533,10 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         </button></h2>
         <div id={`${groupId}-archive`} hidden={!archiveOpen && !term}>{archived.map(row)}</div>
       </div>}
-      {!code && more}
+      {more}
       </div>
     </nav>
-    {code ? <div className="sidebar-list-footer">{more}</div> :
+
       <nav className="sidebar-nav chat-shortcuts" aria-label="Chat shortcuts">
         <SidebarFlyout label="Your library" current={library.some(item => item.view === view)}>
           {library.map(({ view: destination, label, icon: Icon }) =>
@@ -549,10 +544,10 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
               onSelect={() => onNavigate(destination)}><Icon size={16} aria-hidden="true"/>{label}</DropdownMenu.Item>)}
         </SidebarFlyout>
         <button className="nav-item" type="button" aria-current={view === 'plugins' ? 'page' : undefined} onClick={() => onNavigate('plugins')}>
-          <Plug2 size={16} aria-hidden="true"/><span>Plugins</span>
+          <Plug2 size={16} aria-hidden="true"/><span>Explore</span>
         </button>
         {search}
-      </nav>}
+      </nav>
     <footer className="sidebar-account">
       <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', avatarSrc }} showName align="start"
         theme={theme} onThemeChange={onThemeChange}

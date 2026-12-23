@@ -1167,7 +1167,7 @@ try {
         await click(nav,'Search');
         await click(search,'Close dialog');
         await search.waitFor({state:'hidden'});
-        await click(nav,'Plugins');
+        await click(nav,'Explore');
         const main = page.getByRole('main');
         await click(main,'Connectors');
         await main.locator('.installed-list .plugin-summary').first().click();
@@ -3251,7 +3251,7 @@ try {
       await panel.getByRole('button',{name:'Close changes'}).click();
       const newChat=page.getByRole('button',{name:'New',exact:true});
       await newChat.click();
-      const codeNav=page.getByRole('navigation',{name:'Code navigation'});
+      await page.getByRole('navigation',{name:'Code navigation'}).waitFor();
       const projectsGroup=page.getByRole('region',{name:'Code projects'});
       const projectsToggle=projectsGroup.getByRole('button',{name:'Projects',exact:true});
       await projectsToggle.click();
@@ -3332,7 +3332,7 @@ try {
       await page.getByRole('button',{name:'Manage project Tools demo'}).click();
       await page.getByRole('menuitem',{name:'Archive'}).click();
       await page.getByRole('region',{name:'Code project Tools demo'}).waitFor({state:'hidden'});
-      await codeNav.getByRole('button',{name:'Projects',exact:true}).click();
+      await openLibrary(page,'Projects');
       await page.getByRole('button',{name:'Show archived'}).click();
       await page.getByRole('button',{name:'Manage project Tools demo'}).click();
       await page.getByRole('menuitem',{name:'Restore'}).click();
@@ -3521,7 +3521,7 @@ try {
       await created.waitFor({state:'hidden'});
       await projectWorkspace.waitFor({state:'hidden'});
       assert.ok((await saved()).chats.some(c=>c.id===activeProject.active));
-      await codeNav.getByRole('button',{name:'Plugins',exact:true}).click();
+      await page.locator('#workspace-sidebar').getByRole('button',{name:'Explore',exact:true}).click();
       await page.getByRole('button',{name:'Connectors',exact:true}).click();
       const directory=page.getByRole('region',{name:'MCP servers'});
       await page.locator('.installed-list .plugin-summary').filter({hasText:'Docs fixture'}).click();
@@ -3842,9 +3842,10 @@ try {
         };
       });
       await openLibrary(page,'Artifacts');
-      await main.getByRole('heading',{name:'Artifacts',exact:true}).waitFor();
+      await main.getByRole('heading',{name:'Your library',exact:true}).waitFor();
       const card=main.getByRole('button',{name:'Preview release-notes.md'});
       await card.waitFor();
+      await main.getByRole('button',{name:'Show as list'}).click();
       await main.getByRole('button',{name:'Show as grid'}).click();
       await card.locator('.artifact-thumbnail-paper').getByText(/Release checklist/).waitFor();
       assert.equal(await main.getByText('/tmp/missing-project',{exact:false}).isVisible(),false);
@@ -3876,7 +3877,7 @@ try {
       await outputMenu.waitFor({state:'hidden'});
 
 
-      await shortcuts.getByRole('button',{name:'Plugins',exact:true}).click();
+      await shortcuts.getByRole('button',{name:'Explore',exact:true}).click();
       await main.getByRole('heading',{name:'Your plugins'}).waitFor();
       await main.getByRole('button',{name:'Actions for plugin Docs fixture'}).waitFor();
       await main.locator('.installed-list .plugin-summary').first().click();
