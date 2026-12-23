@@ -124,7 +124,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.42/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.43/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
@@ -135,3 +135,15 @@ When a failure is tied to a specific commit, name it in your request. For exampl
 For the supported Docker AOF fault probe, Code can retain a successful run separately from later commands such as `git status`. The workflow uses a fresh Go build, an isolated binary directory and a new run directory under `.agent-harness`. Code checks the binary hash, the runner output and the JSON report, including whether acknowledgement was withheld during the write error and the control request succeeded after recovery.
 
 On `/resume`, Code checks the working copy, commit, report and binary again before passing the result to independent review. Old sessions without this evidence may need a fresh run. Other custom runners may require manual verification.
+
+## Recover after a connection loss
+
+In a saved interactive Code task, AnnaCode can reconnect to the model up to twice after a connection failure or a dropped stream. The retry can use the completed results and read files or saved output. It cannot run commands. If a write has an unknown outcome, check the destination before continuing. Use `/resume` after a persistent failure.
+
+Code can carry forward check IDs, revisions, outcomes and failing test names from supported output. Treat them as historical observations. Check the current revision before relying on them. To narrow an active task, try “Only prepare the merge request. Do not build or push.”
+
+## Find saved work
+
+Open **Your library** and choose **Recents**, **Projects** or **Artifacts**. Running sessions appear first in Recents. Search artifacts by name or source, filter by type and switch between grid and list.
+
+![Artifacts in Your library](/images/extensions/anna-library-light-preview.webp)
