@@ -1,0 +1,42 @@
+name: Documentation sync
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: Reviewed documentation inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check this repository against the reviewed four-repository snapshot
+        run: |
+          # A truncated file can still pass sha256sum. Count distinct input paths too.
+          test "$(cut -c67- .github/docs-sync.sha256 | sort -u | wc -l)" -eq 16 || {
+            echo "::error::Unexpected documentation input set. Review the manifest and workflow together."
+            exit 1
+          }
+          sha256sum --strict --check .github/docs-sync.sha256 || {
+            echo "::error::Documentation inputs changed. Run annacode-docs-sync in all four checkouts and review the differences."
+            exit 1
+          }
+      - name: Check Desktop requirements, test references and local links
+        run: |
+          python3 -B scripts/requirements.py
+          python3 -B test/requirements_test.py
+      - name: Check approved manifest version
+        run: |
+          digest=$(sha256sum .github/docs-sync.sha256 | cut -d' ' -f1)
+          awk -v expected="$digest  desktop" '
+            BEGIN { split("web qa course desktop", sides, " ") }
+            length($1) != 64 || $1 !~ /^[0-9a-f]+$/ || $0 != $1 "  " sides[NR] { bad=1 }
+            $0 == expected { found=1 }
+            END { exit (bad || NR != 4 || !found) }
+          ' .github/docs-sync.registry || {
+            echo "::error::This manifest differs from the reviewed set in Desktop. Check all four revisions."
+            exit 1
+          }
