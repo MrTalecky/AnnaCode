@@ -148,7 +148,15 @@ impl Context {
             .sum();
         let before = fixed + request_tokens(current.as_deref().unwrap_or(messages));
         // Leave headroom for the reply and provider-specific framing in the estimated window.
-        let trigger = self.window - self.window / 4;
+        let mut trigger = self.window - self.window / 4;
+        // A large advertised window is not a target request size. Limit the
+        // variable transcript independently of fixed schemas and pinned inputs.
+        if self.check_output && trigger > 32_768 {
+            let pinned_cost = history.iter().enumerate()
+                .filter(|(index, message)| pinned(*index, message, &self.protected))
+                .map(|(_, m)| message_tokens(m)).sum::<usize>();
+            trigger = trigger.min(fixed + message_tokens(&messages[0]) + pinned_cost + 32_768);
+        }
         // Healthy windows never pay for a handoff on a request counter. After a
         // failed summary, retry only on material growth or a newly urgent window.
         if before <= trigger || self.failed_at.is_some_and(|(len, size)| {
@@ -191,12 +199,16 @@ impl Context {
             .map_or("", |checkpoint| checkpoint.summary.as_str());
 
         host.emit(Event::ContextCompactionStarted);
+        let mut archive = std::borrow::Cow::Borrowed(&history[covered..cutoff]);
+        if self.check_output && archive.iter().any(|m| matches!(m, Message::Assistant(r) if r.calls.iter().any(|c| c.name=="mcp_tools"))) {
+            crate::check_output::project_catalogs(archive.to_mut(), &history[covered..cutoff]);
+        }
         let summary = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err("Turn canceled.".into()),
             result = tokio::time::timeout(
                 Duration::from_secs(provider.model_policy().summary_secs),
-                summarize(provider, old_summary, &history[covered..cutoff], self.window, summary_budget, self.code_evidence_budget > 0),
+                summarize(provider, old_summary, &archive, self.window, summary_budget, self.code_evidence_budget > 0),
             ) => result.map_err(|_| "Summarizing the context timed out.".to_owned()).and_then(|result| result),
         };
         let summary = match summary {
@@ -1082,6 +1094,67 @@ mod tests {
         assert!(handoff.contains("Archived task progress from a prior request"));
         assert!(matches!(requests[0].last(), Some(Message::User(text)) if text == request));
         assert_eq!(saved.messages.len(), history.len() + 2);
+    }
+
+    #[tokio::test]
+    async fn long_code_turn_projects_catalogs_and_bounds_working_history() {
+        let mut context = Context::new(Some(230_000), None, &[], 0);
+        context.enable_check_output();
+        context.preserve_code_evidence();
+        let provider = RecordingProvider::default();
+        let host = RecordingHost::default();
+        let mut messages = vec![
+            Message::System("Code".into()),
+            Message::User("Report CI only".into()),
+        ];
+        let (mut original, mut projected) = (0, 0);
+        for n in 0..116 {
+            let id = n.to_string();
+            let (name, result) = if n < 4 {
+                (
+                    "mcp_tools",
+                    serde_json::json!({"nextCursor":id, "tools":[
+                    {"name":"query", "inputSchema":{"description":"x".repeat(30000)}}]})
+                    .to_string(),
+                )
+            } else {
+                (
+                    "run_check",
+                    format!("exit status: 0\n{n} {}", "data".repeat(400)),
+                )
+            };
+            messages.push(Message::Assistant(Reply {
+                calls: vec![ToolCall {
+                    id: id.clone(),
+                    name: name.into(),
+                    arguments: "{}".into(),
+                }],
+                ..Default::default()
+            }));
+            messages.push(Message::Tool { id, result });
+            original += request_tokens(&messages);
+            let request = context
+                .prepare(&provider, &messages, &[], &host, &CancellationToken::new())
+                .await
+                .unwrap()
+                .unwrap_or_else(|| messages.clone());
+            assert!(
+                request
+                    .iter()
+                    .any(|m| matches!(m, Message::User(s) if s == "Report CI only"))
+            );
+            assert!(matches!(request.last(), Some(Message::Tool{id,..}) if *id == n.to_string()));
+            projected += request_tokens(&request);
+        }
+        let summaries = provider.summaries.lock().unwrap();
+        let handoff: usize = summaries.iter().map(|s| tokens(s)).sum();
+        println!(
+            "116 rounds, estimated message tokens: {original} original, {projected} projected, {handoff} summary bodies, {} handoffs",
+            summaries.len()
+        );
+        assert!((1..=8).contains(&summaries.len()));
+        assert!(projected + handoff < original / 2);
+        assert!(matches!(&messages[3], Message::Tool{result,..} if result.len()>30000));
     }
 
     #[tokio::test]

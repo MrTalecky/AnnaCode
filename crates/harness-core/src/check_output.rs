@@ -251,7 +251,7 @@ pub(crate) fn has_results(history: &[Message], tool: &str) -> bool {
 }
 
 pub(crate) fn has_any_results(history: &[Message]) -> bool {
-    results(history).next().is_some()
+    results(history).next().is_some() || old_catalogs(history).next().is_some()
 }
 
 pub(crate) fn has_saved_file(call: &ToolCall, result: &str) -> bool {
@@ -275,9 +275,75 @@ pub(crate) fn process_evidence(result: &str, reference: usize) -> Option<(u64, u
     ))
 }
 
+// Do not broadcast full connector schemas on every subsequent model round.
+// Keep the two newest batches intact for immediate use, including pagination.
+// Never replace actual MCP call results or use the index to authorize a call.
+fn old_catalogs(history: &[Message]) -> impl Iterator<Item = (usize, &str)> {
+    let cutoff = history
+        .iter()
+        .rposition(|m| matches!(m, Message::User(_) | Message::UserWithFiles { .. }))
+        .unwrap_or(0);
+    let recent = history
+        .iter()
+        .enumerate()
+        .rev()
+        .filter_map(|(i, m)| matches!(m, Message::Assistant(r) if !r.calls.is_empty()).then_some(i))
+        .nth(1)
+        .unwrap_or(0)
+        .max(cutoff);
+    history[..recent]
+        .iter()
+        .enumerate()
+        .flat_map(move |(i, m)| {
+            let calls = match m {
+                Message::Assistant(r) => r.calls.as_slice(),
+                _ => &[],
+            };
+            calls
+                .iter()
+                .zip(&history[i + 1..recent])
+                .enumerate()
+                .filter_map(move |(offset, (call, m))| {
+                    let Message::Tool { id, result } = m else {
+                        return None;
+                    };
+                    (call.name == "mcp_tools" && call.id == *id && result.len() > 4096)
+                        .then_some((i + offset + 1, result.as_str()))
+                })
+        })
+}
+
+pub(crate) fn project_catalogs(projected: &mut [Message], history: &[Message]) {
+    for (index, raw) in old_catalogs(history) {
+        let Ok(mut page) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        let Some(tools) = page["tools"].as_array() else {
+            continue;
+        };
+        let names: Option<Vec<_>> = tools.iter().map(|t| t["name"].as_str()).collect();
+        let Some(names) = names.filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let names = json!(names);
+        page.as_object_mut().unwrap().remove("tools");
+        page["historical_tool_names"] = names;
+        page["projection_note"] = json!(
+            "Historical discovery only. Use mcp_tools on the authorized route for exact schemas if needed. Do not replay operations."
+        );
+        let summary = page.to_string();
+        if summary.len() < raw.len()
+            && let Message::Tool { result, .. } = &mut projected[index]
+        {
+            *result = summary;
+        }
+    }
+}
+
 pub(crate) fn append_previews(request: &mut Vec<Message>, history: &[Message], start: usize) {
     let output_start = request.len();
     request.extend_from_slice(history);
+    project_catalogs(&mut request[output_start..], history);
     for (index, recorded) in results(history) {
         let Message::Tool {
             result: preview, ..

@@ -12,6 +12,12 @@ pub(super) struct Findings {
     build_outputs: VecDeque<String>,
     step: usize,
     searches: usize,
+    // Interleaving another file or a catalog query must not mask repeated
+    // searches that produce exactly the same output under different argv.
+    #[serde(skip)]
+    recent_searches: VecDeque<u64>,
+    #[serde(skip)]
+    redundant: usize,
     interruption: Option<String>,
     observed: VecDeque<String>,
     latest_detail: String,
@@ -79,13 +85,16 @@ impl Findings {
         }
         // A resume gives the agent room to act but does not restart a full scan.
         self.searches = self.searches.min(4);
+        self.recent_searches.clear();
+        self.redundant = 0;
     }
     pub fn interrupted(&mut self, reason: &str) {
         self.interruption = Some(reason.into());
     }
-    pub fn needs_pivot(&self) -> bool { self.searches >= 8 }
+    pub fn repeating(&self) -> bool { self.redundant >= 4 }
+    pub fn needs_pivot(&self) -> bool { self.searches >= 8 || self.repeating() }
     pub fn stalled(&self) -> bool {
-        self.searches >= 12
+        self.searches >= 12 || self.redundant >= 11
     }
     pub fn guidance(&self) -> Option<String> {
         if self.observed.is_empty() && self.latest_detail.is_empty() && self.read.is_empty()
@@ -125,6 +134,8 @@ impl Findings {
                 && step as usize > self.step
             {
                 self.step = step as usize;
+                self.redundant = 0;
+                self.recent_searches.clear();
                 self.searches = 0;
             }
             return;
@@ -152,7 +163,7 @@ impl Findings {
                     return;
                 };
                 let success = ok && result.starts_with("exit status: 0\n");
-                let docker = c.executable == "docker";
+                let docker = matches!(c.executable.as_str(), "docker" | "podman");
                 search = matches!(
                     c.executable.as_str(),
                     "find"
@@ -218,6 +229,22 @@ impl Findings {
                     }
                 }
             }
+        }
+        if search {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            result.hash(&mut hash);
+            let digest = hash.finish();
+            if self.recent_searches.contains(&digest) {
+                self.redundant += 1;
+            } else {
+                self.redundant = 0;
+                if self.recent_searches.len() >= 12 { self.recent_searches.pop_front(); }
+                self.recent_searches.push_back(digest);
+            }
+        } else if advance && call.name != "read_file" && call.name != "read_saved_file" && call.name != "read_check_output" {
+            self.recent_searches.clear();
+            self.redundant = 0;
         }
         if advance {
             self.searches = 0;

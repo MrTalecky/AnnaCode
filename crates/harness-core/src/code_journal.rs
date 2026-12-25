@@ -26,6 +26,8 @@ struct Snapshot {
     task: String,
     original_request: String,
     #[serde(default)]
+    previous_goal: Option<String>,
+    #[serde(default)]
     failures: crate::task_scope::Failures,
     #[serde(default)]
     documentation: Option<crate::documentation::compound::Receipt>,
@@ -396,6 +398,7 @@ impl Journal {
                 group: Default::default(),
                 reports: Vec::new(),
                 original_request,
+                previous_goal: None,
                 failures: Default::default(),
                 documentation: None,
                 reads: None,
@@ -416,7 +419,20 @@ impl Journal {
 
     pub fn findings(&self) -> &crate::code_findings::Findings { &self.snapshot.findings }
     pub fn failures(&self) -> crate::task_scope::Failures { self.snapshot.failures.clone() }
-    pub fn set_failures(&mut self, value: &crate::task_scope::Failures) { self.snapshot.failures = value.clone(); }
+    pub fn set_failures(&mut self, value: &crate::task_scope::Failures) {
+        if self.snapshot.failures.blocking() && !value.blocking() {
+            crate::task_progress::detach_marker(&mut self.snapshot.progress);
+        }
+        self.snapshot.failures = value.clone();
+    }
+
+    pub fn decision_answer(&mut self, answer: &str) -> Result<(), String> {
+        if crate::task_scope::mr_only(answer) || crate::task_scope::evidence_only(answer) {
+            self.narrow(answer)?;
+        }
+        self.snapshot.findings.detail(answer);
+        self.save_observations()
+    }
 
     pub fn remember_detail(&mut self, prompt: &str) -> Result<(), String> {
         self.snapshot.findings.detail(prompt);
@@ -425,9 +441,18 @@ impl Journal {
 
     pub fn narrow(&mut self, prompt: &str) -> Result<(), String> {
         let s = &mut self.snapshot;
+        if s.previous_goal.is_none() {
+            s.previous_goal = Some(s.original_request.clone());
+        }
         s.original_request = prompt.chars().take(6000).collect();
+        s.group = Default::default();
+        s.reports.clear();
         s.progress = None;
+        s.outcomes.clear();
+        s.reads = None;
+        s.documentation = None;
         s.findings.narrow();
+        s.failures.new_scope();
         s.progress_evidence = Default::default();
         s.contract = Some(crate::code_contract::Spec::from_request(prompt));
         s.pending_check = false;
@@ -631,6 +656,7 @@ impl Journal {
                 "pending_check":self.snapshot.pending_check,
                 "historical_command_only":self.snapshot.last_command,
                 "original_request": self.snapshot.original_request,
+                "previous_goal_for_subject_only": self.snapshot.previous_goal,
                 "progress": self.snapshot.progress.as_deref().and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok()),
                 "recorded_checks": self.snapshot.checks.iter().map(|(check, _, output)| serde_json::json!({
                     "command": check,

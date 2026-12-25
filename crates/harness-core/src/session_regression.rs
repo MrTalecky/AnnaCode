@@ -606,3 +606,392 @@ fn generation_resume_keeps_only_typed_evidence_and_respects_correction() {
     assert!(!std::fs::read_to_string(file).unwrap().contains("private-url"));
     assert!(task_scope::mr_only(j.request()) && task_scope::outside(&suite()));
 }
+
+#[test]
+fn legacy_failure_diagnostics_and_scope_are_not_success_receipts() {
+    let c = call(
+        "run_check",
+        json!({"executable":"docker","args":["exec","box","go","test","./..."]}),
+    );
+    let hash = serde_json::from_str::<workspace::Check>(&c.arguments)
+        .unwrap()
+        .receipt_hash();
+    let mut failures: task_scope::Failures = serde_json::from_value(json!([hash])).unwrap();
+    let history = [
+        Message::Assistant(Reply {
+            calls: vec![c.clone()],
+            ..Default::default()
+        }),
+        Message::Tool {
+            id: c.id.clone(),
+            result: "exit status: 0\ngo version go1.26 linux/arm64\nFAIL\tprivate [build failed]"
+                .into(),
+        },
+    ];
+    let facts = failures.diagnostics(&history);
+    assert!(
+        facts.contains("linux/arm64")
+            && facts.contains("build failed")
+            && !facts.contains("private")
+    );
+    failures.new_scope();
+    assert!(failures.historical() && !failures.blocking());
+    failures.observe(&suite(), ToolStatus::Succeeded, "exit status: 0\nPASS");
+    assert!(failures.pending());
+    failures.observe(&c, ToolStatus::Succeeded, "exit status: 0\n--- FAIL: TestA");
+    assert!(failures.blocking());
+    failures.observe(&c, ToolStatus::Succeeded, "exit status: 0\nPASS");
+    assert!(!failures.pending());
+}
+
+#[test]
+fn rotated_queries_interleaved_with_file_reads_have_bounded_retries() {
+    let mut f = code_findings::Findings::default();
+    for i in 0..12 {
+        f.observe(
+            &call("read_file", json!({"path":format!("source-{i}")})),
+            ToolStatus::Succeeded,
+            "file",
+        );
+        f.observe(
+            &call(
+                "run_check",
+                json!({"executable":"grep","args":["-C",i.to_string(),"pattern","test.log"]}),
+            ),
+            ToolStatus::Succeeded,
+            "exit status: 0\nsame",
+        );
+        assert_eq!(f.stalled(), i == 11);
+    }
+    f.observe(
+        &call("replace_text", json!({})),
+        ToolStatus::Succeeded,
+        "updated",
+    );
+    assert!(!f.stalled());
+}
+
+#[test]
+fn catalog_projection_keeps_cursor_and_fresh_pages_without_changing_archive() {
+    let mut history = vec![];
+    for i in 0..4 {
+        let page = json!({"catalog_restarted":true,"file_write":{"requirement":"read_back"},"nextCursor":format!("cursor-{i}"),"tools":[{"name":format!("query_{i}"),"inputSchema":{"description":"x".repeat(30000)}}]});
+        history.push(Message::Assistant(Reply {
+            calls: vec![call("mcp_tools", json!({}))],
+            ..Default::default()
+        }));
+        history.push(Message::Tool {
+            id: "test".into(),
+            result: page.to_string(),
+        });
+    }
+    let mut projected = vec![];
+    check_output::append_previews(&mut projected, &history, 0);
+    assert!(
+        matches!(&projected[1],Message::Tool{result,..} if result.len()<400 && result.contains("cursor-0") && result.contains("query_0") && result.contains("read_back") && result.contains("catalog_restarted"))
+    );
+    assert!(matches!(&projected[5],Message::Tool{result,..} if result.len()>30000));
+    assert!(matches!(&history[1],Message::Tool{result,..} if result.len()>30000));
+}
+
+#[tokio::test]
+async fn answered_decision_preserves_report_and_previous_failure_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let file = dir.path().join("journal");
+    let open = |resume| {
+        code_journal::Journal::open(
+            file.clone(),
+            w.path(),
+            "fixture".into(),
+            "task",
+            "Run tests before reporting from result.txt",
+            resume,
+        )
+        .unwrap()
+    };
+    let mut j = open(false);
+    let mut f = j.failures();
+    f.observe(&suite(), ToolStatus::Failed, "Tool error: exit status: 1");
+    j.set_failures(&f);
+    let mut group = group_recovery::Group::default();
+    group.reserve(&call("delegate_code", json!({})), "pending editor");
+    j.save_group(&group, &Default::default()).unwrap();
+    assert!(open(true).group().active());
+    let plan=json!({"goal":"Review status","steps":[{"title":"Report CI","status":"reported_done","evidence":"CI success"}]}).to_string();
+    j.save(
+        Some(&task_progress::record_checked(&plan, true).unwrap()),
+        &Default::default(),
+    )
+    .unwrap();
+    let history=[Message::User("Review status".into()),Message::Decision{
+        decision:serde_json::from_value(json!({"id":"d","prompt":"Which evidence?","recommendation":0,
+        "options":[{"label":"CI only","detail":"Report CI"},{"label":"Both","detail":"Include local"}]})).unwrap(),
+        preface:String::new()}];
+    let model = crate::tests::ScriptedProvider::new([
+        Reply {
+            calls: vec![call(
+                task_progress::TOOL,
+                serde_json::from_str(&plan).unwrap(),
+            )],
+            ..Default::default()
+        },
+        Reply {
+            text: "The requested CI report is ready.".into(),
+            ..Default::default()
+        },
+    ]);
+    let turn = run_session(
+        &model,
+        Some(&w),
+        &history,
+        TurnInput {
+            id: "answer".into(),
+            prompt: "CI only".into(),
+            plan: false,
+        },
+        &Log::default(),
+        CancellationToken::new(),
+        Extensions {
+            verify_code_completion: true,
+            code_journal: Some((file.clone(), "fixture".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("CI report") && r.text.contains("Earlier checks failed")),
+        "{:?}",
+        turn.messages.last()
+    );
+    let saved = open(true);
+    assert!(saved.failures().historical() && !saved.failures().blocking());
+    assert!(saved.findings().guidance().unwrap().contains("CI only"));
+    assert_eq!(saved.request(), "CI only");
+    assert!(saved.handoff().unwrap().contains("result.txt"));
+    assert!(!saved.group().active());
+    assert!(
+        saved
+            .progress()
+            .and_then(task_progress::open_step)
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn separate_outages_recover_after_successful_reads() {
+    struct Intermittent(Mutex<usize>);
+    impl Provider for Intermittent {
+        async fn complete(
+            &self,
+            _: &[Message],
+            tools: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let mut n = self.0.lock().unwrap();
+            *n += 1;
+            match *n {
+                1 | 5 => Err("Could not connect to the model provider.".into()),
+                3 => Err("The model response timed out.".into()),
+                2 | 4 | 6 => {
+                    assert!(tools.iter().all(|t| matches!(
+                        t.name,
+                        "read_file" | "read_saved_file" | "read_check_output"
+                    )));
+                    let mut read = call("read_file", json!({"path":format!("{}.txt",*n)}));
+                    read.id = n.to_string();
+                    Ok(Reply {
+                        calls: vec![read],
+                        ..Default::default()
+                    })
+                }
+                7 => Ok(Reply {
+                    text: "Three files checked.".into(),
+                    ..Default::default()
+                }),
+                _ => panic!("Unexpected replay"),
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    for n in [2, 4, 6] {
+        std::fs::write(dir.path().join(format!("{n}.txt")), format!("content-{n}")).unwrap();
+    }
+    let turn = run_session(
+        &Intermittent(Mutex::new(0)),
+        Some(&w),
+        &[],
+        TurnInput {
+            id: "a".into(),
+            prompt: "Inspect these files".into(),
+            plan: false,
+        },
+        &Log::default(),
+        CancellationToken::new(),
+        Extensions {
+            verify_code_completion: true,
+            code_journal: Some((dir.path().join("journal"), "fixture".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!turn.paused);
+    assert_eq!(
+        turn.messages
+            .iter()
+            .filter(|m| matches!(m,Message::Tool{result,..} if result.contains("content-")))
+            .count(),
+        3
+    );
+}
+
+#[tokio::test]
+#[ignore = "Explicit model, synthetic workspace, no connector or command access"]
+async fn live_resume_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("result.txt"),"CI build id quartz-7231 passed. Local suite failed at TestLedger. Only one isolated test passed.").unwrap();
+    let file = saved.path().join("journal");
+    let mut j=code_journal::Journal::open(file.clone(),w.path(),"fixture".into(),"previous","Read result.txt and report the exact CI build ID and failed local test. Do not execute commands or change files.",false).unwrap();
+    let mut f = j.failures();
+    f.observe(&suite(), ToolStatus::Failed, "Tool error: exit status: 1");
+    j.set_failures(&f);
+    j.decision_answer("Report only").unwrap();
+    drop(j);
+    let name = std::env::var("REPLAY_MODEL").unwrap();
+    let provider = web_acceptance::evaluation_model(&name);
+    let turn = run_session(
+        &provider,
+        Some(&w),
+        &[Message::User("Earlier conversation".into())],
+        TurnInput {
+            id: "resume".into(),
+            prompt: "Continue".into(),
+            plan: false,
+        },
+        &Log::default(),
+        CancellationToken::new(),
+        Extensions {
+            verify_code_completion: true,
+            code_journal: Some((file, "fixture".into())),
+            resume_code_journal: true,
+            fresh_code_context: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let Some(Message::Assistant(r)) = turn.messages.last() else {
+        panic!()
+    };
+    let calls = turn
+        .messages
+        .iter()
+        .filter_map(|m| {
+            if let Message::Assistant(r) = m {
+                Some(&r.calls)
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .map(|c| c.name.as_str())
+        .collect::<Vec<_>>();
+    println!("{name}: {calls:?} {}", r.text);
+    assert!(!turn.paused && r.text.contains("quartz-7231") && r.text.contains("TestLedger"));
+    assert!(calls.contains(&"read_file") && calls.len() <= 6 && !calls.contains(&"run_check"));
+}
+
+#[test]
+fn only_explicit_scope_changes_retire_failed_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("journal");
+    let open = |resume| {
+        code_journal::Journal::open(
+            file.clone(),
+            dir.path(),
+            "fixture".into(),
+            "task",
+            "Run tests",
+            resume,
+        )
+        .unwrap()
+    };
+    let mut j = open(false);
+    let mut f = j.failures();
+    f.observe(&suite(), ToolStatus::Failed, "Tool error: exit status: 1");
+    j.set_failures(&f);
+    for answer in [
+        "Yes",
+        "Russian",
+        "Fix and rerun all tests",
+        "CI only\n2. Run tests",
+        "исправь и повтори весь набор",
+        "Не только MR, исправь ошибку и повтори весь набор",
+        "Not only MR, fix the failure and rerun the suite",
+    ] {
+        j.decision_answer(answer).unwrap();
+        assert!(open(true).failures().blocking());
+        assert_eq!(open(true).request(), "Run tests");
+    }
+    assert!(task_scope::evidence_only(
+        "1. Считать CI достаточным\n2. Нет, не нужно"
+    ));
+    j.decision_answer("1. Только MR").unwrap();
+    assert!(task_scope::mr_only(open(true).request()));
+    assert!(!open(true).failures().blocking() && open(true).failures().pending());
+}
+
+#[tokio::test]
+async fn repeated_empty_searches_without_a_plan_stop_before_next_probe() {
+    struct AllowSearch;
+    impl Host for AllowSearch {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool {
+            p.details.contains("/find\nArguments:")
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let replies = (0..13).flat_map(|i| {
+        std::fs::write(dir.path().join(format!("f{i}")), format!("data {i}")).unwrap();
+        let mut read = call("read_file", json!({"path":format!("f{i}")}));
+        read.id = format!("read-{i}");
+        let mut search = call(
+            "run_check",
+            json!({"executable":"find","args":[".","-name",format!("missing-{i}")]}),
+        );
+        search.id = format!("search-{i}");
+        [read, search].map(|c| Reply {
+            calls: vec![c],
+            ..Default::default()
+        })
+    });
+    let model = crate::tests::ScriptedProvider::new(replies);
+    let turn = run_session(
+        &model,
+        Some(&w),
+        &[],
+        TurnInput {
+            id: "a".into(),
+            prompt: "Find missing input".into(),
+            plan: false,
+        },
+        &AllowSearch,
+        CancellationToken::new(),
+        Extensions {
+            verify_code_completion: true,
+            context_window: Some(64000),
+            code_journal: Some((dir.path().join("journal"), "fixture".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(turn.paused);
+    assert_eq!(turn.messages.iter().filter(|m| matches!(m,Message::Tool{id,result} if id.starts_with("search-") && result.starts_with("exit status: 0"))).count(),12);
+}

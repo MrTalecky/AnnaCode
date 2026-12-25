@@ -54,6 +54,24 @@ pub(crate) fn record(arguments: &str) -> Result<String, String> {
     record_checked(arguments, false)
 }
 
+// Only detach the exact marker injected by the runtime. Never discard an
+// independently blocked user task with a similar title.
+pub(crate) fn detach_marker(saved: &mut Option<String>) {
+    let Some(raw) = saved.as_ref() else { return };
+    let Ok(mut data) = serde_json::from_str::<serde_json::Value>(raw) else { return };
+    let Some(steps) = data["task_progress"]["steps"].as_array_mut() else { return };
+    let Some(step) = steps.last() else { return };
+    if step["status"] != "blocked" || !matches!(
+        (step["title"].as_str(), step["evidence"].as_str()),
+        (Some("Неуспешная проверка"), Some("Проверка завершилась ошибкой. Успех отдельного теста не подтверждает весь набор.")) |
+        (Some("Unresolved verification"), Some("A check failed. A narrower passing test does not verify the suite."))
+    ) { return; }
+    steps.pop();
+    let next = steps.iter().position(|s| s["status"] != "reported_done");
+    data["first_unfinished"] = json!(next);
+    *saved = Some(data.to_string());
+}
+
 pub(crate) fn record_checked(arguments:&str, failed:bool) -> Result<String,String> {
     let mut progress: Progress = serde_json::from_str(arguments)
         .map_err(|_| "record_task_progress expects a string goal and a steps array of {title,status,evidence}. Use pending, in_progress, reported_done or blocked.".to_string())?;
