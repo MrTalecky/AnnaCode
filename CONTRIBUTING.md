@@ -6,6 +6,10 @@ Review the staged diff and run relevant checks before pushing. Keep private note
 
 For prompt changes, update the corresponding rule and acceptance evidence in the [prompt audit](PROMPT-AUDIT.md).
 
+## Check the user outcome
+
+Follow [the development skill](docs/skills/annacode-dev/SKILL.md) in this checkout. See [the requirements map](docs/requirements/index.md) and [product review](docs/quality/product-review.md). Run `python3 scripts/requirements.py` and `python3 -B test/requirements_test.py` with Python 3.9 or later. These check the map, not the application. For local Codex discovery copy `docs/skills/annacode-dev` into your skills directory if absent. Keep the checkout version authoritative when switching branches.
+
 ## Verify an approved change on macOS
 
 Commit the approved changes on the branch that contains the full set of work under test. Run `sh scripts/package-qa-macos.sh` from that checkout. Each package gets a new QA version with the build time and commit SHA, uses its own app profile, and records the exact bundle in `/private/tmp/annacode-latest-qa/latest.json`. Use that bundle for subsequent checks. A test of the updater starts on the preceding version in a separate profile and finishes on the latest version.

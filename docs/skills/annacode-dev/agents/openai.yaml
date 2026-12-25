@@ -1,0 +1,4 @@
+interface:
+  display_name: "AnnaCode Development"
+  short_description: "Разработка AnnaCode по требованиям и регрессиям"
+  default_prompt: "Используй $annacode-dev для изменения AnnaCode с проверкой требований и независимым ревью."
