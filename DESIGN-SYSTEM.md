@@ -2,7 +2,7 @@
 
 ## Visual foundation
 
-UIArc supplies the foundations, components and motion. The workbench defaults to the system appearance, with light and dark overrides in the user menu. It uses regular-weight system typography with bundled Geist as a fallback and keeps the violet accent. A neutral sidebar holds Chat and Code navigation and the main pane gives the active conversation or catalog the rest of the window. [UIArc introduction](https://uiarc.dev/docs/introduction), [UIArc theming](https://uiarc.dev/docs/theming)
+UIArc supplies the foundations, components and motion. The workbench defaults to the system appearance, with light and dark overrides in the user menu. It uses regular-weight system typography with optional bundled Geist. The selected color scheme supplies the accent. A neutral sidebar holds Chat and Code navigation and the main pane gives the active conversation or catalog the rest of the window. [UIArc introduction](https://uiarc.dev/docs/introduction), [UIArc theming](https://uiarc.dev/docs/theming)
 
 ## Upcoming P0 states
 
@@ -19,14 +19,32 @@ The [P0 implementation backlog](CLAUDE-CODE-HARNESS.md#ближайший-бэк
 
 An explicit website-design request opens the ready preview. Implementation source is available in the activity disclosure and Source. A widget follow-up fills a draft. Sending the message and authorizing an external action are separate. [Implementation stages](CLAUDE-CODE-HARNESS.md#дополнения-к-p0-и-порядок-реализации)
 
+## Workspace component library
+
+Use [workspace-kit](ui/components/workspace-kit) with the existing UIArc controls. Change [type.css](ui/components/workspace-kit/type.css) to adjust the scale. Compact has a 14 px root. All text roles scale with Settings → Appearance → Text size.
+
+| Role | Token | Compact | Use |
+| --- | --- | --- | --- |
+| Label | `--ui-label` | 13 px regular | Sidebar rows, tabs, Settings values and menu actions |
+| Note | `--ui-note` | 12 px regular | Descriptions, keyboard hints and menu details |
+| Caption | `--ui-caption` | 11 px | Sidebar section labels |
+| Heading | `--ui-heading` | 14 px medium | Settings title and section headings |
+| Message | `--ui-prose` | 14 px regular, 1.39 line height | User and assistant messages with the selected chat font |
+| Library title | `--ui-title` | 24 px bold serif | Collection heading |
+
+- Use [CollectionHeader and ViewSwitch](ui/components/workspace-kit/collection.tsx) for library pages. Pass the current view, navigation callback, controlled search value and actions supported by that view. The [layout](ui/components/workspace-kit/collection.css) wraps the controls on narrow screens.
+- For Radix dropdowns, submenus and right-click actions, apply `chat-context` to Content, `chat-context-item` to each action and `chat-context-divider` to group separators. [Menu styles](ui/components/workspace-kit/menu.css) cover focus, disabled and destructive actions. Keep keyboard behavior in the underlying components. UIArc UserMenu, Select and composer suggestions share `--ui-menu-font` on their own surfaces. Tokens live on the root so detached portals follow preferences.
+- Check measured sizes and navigation in [the sidebar regression](test/chat-sidebar.mjs). Set `ANNACODE_QA_SCREENSHOTS` to a local directory when running `npm run test:panels` to capture both browser engines.
+
 ## Components
 
 | Surface | Components and states |
 | --- | --- |
-| Chat sidebar | New and Search are the first navigation rows. Recent chats use a flat list, with optional per-date grouping under Filter chats. Neutral dots mark idle chats. Activity keeps its status color, and the active row uses a quiet accent edge. |
+| Chat sidebar | New chat and Create sit above recent chats. Your library, Explore, Search and the account menu stay below the list. The active row uses a neutral highlight. Activity keeps its status color. |
 | Workspace toolbar | A compact row gives access to the sidebar toggle, back and forward history, and direct Chat and Code buttons. The conversation title opens its actions. Project, diff and local Markdown export controls appear when available. |
-| Sidebar | Search opens the workspace palette from above New chat or New session. Recent conversations are grouped by local date. Pinned conversations and named groups have their own sections. A title and project filter and an expanded recent list help find older sessions. Status dots indicate active work, waiting and unviewed results. |
+| Sidebar | Search opens the workspace palette. Date grouping is optional. Pinned conversations and named groups have their own sections. A title and project filter and an expanded recent list help find older sessions. Status dots indicate active work, waiting and unviewed results. |
 | Code start screen | Pending questions and approvals appear in a list above Code activity. Each row opens the requesting session at the question or approval. The inactive mode also signals pending decisions and new results. |
+| Your library | One click opens Recents. Projects and Artifacts share the same header and search shortcut. Design opens from Recents. Artifact controls filter by type, source and project, sort and switch between grid and list. |
 | Catalog pages | Projects appear as tiles with their own action menu. Installed plugins use expandable rows with type and status filters. Both pages use UIArc controls and adapt to the available width. |
 | Workspace search | A UIArc dialog keeps the active page visible behind it. The search field retains focus during result navigation. Type filters, row icons and keyboard hints help distinguish chats, sessions, projects and artifacts. |
 | Composer | The UIArc Textarea grows to five lines, then scrolls. Attachments, skills, dictation and send stay with the text field. Type `@` in an open project to find a file by name or path. The file list accepts arrow keys, Enter, Tab and Escape. The composer highlights file drops and keeps the selected files in removable chips until send. The plus menu shows connector access and links to plugin and search settings. Its memory and history switches use the current workspace preferences. The row below shows the project on the left and the model, available reasoning effort and Code permission mode on the right. The model menu opens its full connection settings. Enter sends by default and Shift+Enter inserts a newline. |

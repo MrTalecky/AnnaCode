@@ -18,7 +18,34 @@ pub(crate) struct Spec {
     reads: Vec<String>,
 }
 
+// Catch a runner invoked with only the trailing flags of the user's check.
+// Ask for corrected arguments. Never fill in missing arguments or execute them.
+pub(crate) fn omitted_arguments(call: &ToolCall, expected: &serde_json::Value) -> bool {
+    if call.name != "run_check" { return false; }
+    let Ok(actual) = serde_json::from_str::<Check>(&call.arguments) else { return false };
+    let Some(args) = expected["args"].as_array() else { return false };
+    if expected["executable"] != actual.executable || actual.args.is_empty() { return false; }
+    if actual.args.len() < args.len() {
+        return actual.args.iter().all(|arg| arg.starts_with('-'))
+            && args.ends_with(&actual.args.iter().map(|arg| serde_json::json!(arg)).collect::<Vec<_>>());
+    }
+    // A lost dash can turn a runner option into a positional target.
+    // Ask for a corrected call, never rewrite or approve the proposed command.
+    let mut missing = false;
+    actual.args.len()==args.len() && actual.args.iter().zip(args).all(|(got,want)| {
+        if want==got { return true; }
+        missing = want.as_str().is_some_and(|s|s.starts_with('-') && !got.is_empty()
+            && s.trim_start_matches('-')==got);
+        missing
+    }) && missing
+}
+
 impl Spec {
+    pub fn resume_constraints(&self)->serde_json::Value {
+        // Do not duplicate raw argv or env assignments in the provider prefix.
+        serde_json::json!({"criteria":self.criteria,"scenarios":self.scenarios,"required_checks":self.commands.len()})
+    }
+
     pub fn from_request(prompt: &str) -> Self {
         let mut spec = Self::default();
         let lower_prompt = prompt.to_lowercase();
@@ -494,8 +521,39 @@ impl Contract {
     }
     pub fn remember_output(&mut self, call: &ToolCall, output: &str) {
         if let Some(i) = self.spec.index(call).filter(|i| self.passed.contains(i)) {
-            self.excerpts.insert(i, output.chars().take(800).collect());
+            // Keep the runner summary and skipped count together. Never
+            // splice a truncated line onto an unrelated earlier message.
+            let start=output.char_indices().rev().nth(799).map_or(0,|(i,_)|i);
+            let tail=&output[start..];
+            let tail=if start>0 && !output[..start].ends_with('\n') {
+                tail.split_once('\n').map_or(tail,|(_,rest)|rest)
+            } else {tail};
+            self.excerpts.insert(i,tail.to_owned());
         }
+    }
+
+    // A request-only hint for an explicitly named local check. Do not
+    // reconstruct shell scripts or copy arguments from arbitrary tool output.
+    pub fn simple_check(&self) -> Option<serde_json::Value> {
+        let [cmd] = self.spec.commands.as_slice() else { return None };
+        if !self.passed.is_empty() || !matches!(cmd.first()?.as_str(),
+            "python" | "python3" | "pytest" | "cargo" | "go" | "npm" | "pnpm")
+            || cmd.iter().map(String::len).sum::<usize>() > 256
+            || !cmd.iter().all(|arg| arg.chars().all(|c| c.is_ascii_alphanumeric() || "./_:-".contains(c)))
+        {
+            return None;
+        }
+        Some(serde_json::json!({"executable":cmd.first()?,"args":&cmd[1..]}))
+    }
+
+    pub fn failed_check(&self) -> Option<serde_json::Value> {
+        let [cmd] = self.spec.commands.as_slice() else { return None };
+        (self.receipts.blockers.get(&cmd.join(" ")) == Some(&Blocker::Failed))
+            .then(|| self.simple_check()).flatten()
+    }
+
+    pub fn awaiting_first_result(&self) -> bool {
+        self.spec.exact() && self.passed.is_empty() && self.receipts.blockers.is_empty()
     }
 
     pub fn remaining_check(&self) -> Option<serde_json::Value> {
@@ -540,6 +598,12 @@ impl Contract {
             serde_json::json!({"argv":argv,"verified":self.passed.contains(&i),"output_excerpt":self.excerpts.get(&i)})).collect::<Vec<_>>();
         serde_json::json!({"scenarios":self.spec.scenarios,"criteria":self.spec.criteria,"commands":commands,"receipt_version":self.version,
             "required_reads":self.spec.reads,"verified_read_excerpts":self.read_excerpts,"blockers":self.receipts.blockers})
+    }
+
+    pub fn sole_verified(&self) -> Option<(&[String], &str)> {
+        let [argv] = self.spec.commands.as_slice() else { return None };
+        if self.version.is_none() || self.missing() { return None; }
+        Some((argv, self.excerpts.get(&0)?))
     }
 
     pub fn pending_commands(&self) -> Vec<String> {

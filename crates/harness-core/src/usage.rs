@@ -79,9 +79,14 @@ impl RateLimits {
 
 impl ResponseUsage {
     pub(crate) fn observe_openai(&mut self, usage: &Value) {
-        self.cache_read_tokens = usage["prompt_tokens_details"]["cached_tokens"].as_u64().or(self.cache_read_tokens);
-        self.input_tokens = usage["prompt_tokens"].as_u64().or(self.input_tokens);
-        self.output_tokens = usage["completion_tokens"].as_u64().or(self.output_tokens);
+        // Preserve an explicit zero and leave an absent counter unknown. Never
+        // sum aliases or infer a provider hit from locally matching bytes.
+        self.cache_read_tokens = usage["prompt_tokens_details"]["cached_tokens"].as_u64()
+            .or_else(||usage["input_tokens_details"]["cached_tokens"].as_u64())
+            .or_else(||usage["prompt_cache_hit_tokens"].as_u64())
+            .or(self.cache_read_tokens);
+        self.input_tokens = usage["prompt_tokens"].as_u64().or_else(||usage["input_tokens"].as_u64()).or(self.input_tokens);
+        self.output_tokens = usage["completion_tokens"].as_u64().or_else(||usage["output_tokens"].as_u64()).or(self.output_tokens);
         self.openrouter_cost = usage["cost"].as_f64()
             .filter(|cost| cost.is_finite() && *cost >= 0.0)
             .or(self.openrouter_cost);

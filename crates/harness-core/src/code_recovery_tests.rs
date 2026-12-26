@@ -729,7 +729,7 @@ async fn guided_repairs_before_dispatch_and_pauses_on_stream_loss() {
         &Faults(Mutex::new(0)),
         Some(&workspace),
         &[],
-        input("Read marker.txt"),
+        input("/budget 5\nRead marker.txt"),
         &ReviewTrace::default(),
         CancellationToken::new(),
         options(dir.path()),
@@ -840,7 +840,7 @@ async fn interrupted_after_approved_edit_resumes_without_replaying_write() {
         verify_code_completion: false,
         ..options(root.path())
     };
-    let turn = run_session(&BreakAfterEdit, Some(&workspace), &[], input("Change old to new"),
+    let turn = run_session(&BreakAfterEdit, Some(&workspace), &[], input("/budget 4\nChange old to new"),
         &host, CancellationToken::new(), settings()).await.unwrap();
     assert!(turn.paused);
     assert!(approvals.try_recv().is_ok());
@@ -2134,7 +2134,7 @@ async fn resume_paths(live: bool) {
     drop(j);
     let host = ReviewTrace::default();
     let opts = || Extensions {resume_code_journal:true, auto_code_context:true, context_window:Some(32000), ..options(dir.path())};
-    let pause = run_session(&Offline,Some(&w),&[],input("/resume"),&host,CancellationToken::new(),opts()).await.unwrap();
+    let pause = run_session(&Offline,Some(&w),&[],input("/budget 5\n/resume"),&host,CancellationToken::new(),opts()).await.unwrap();
     assert!(pause.paused);
     let saved = code_journal::Journal::open(file,w.path(),"fixture".into(),"next","/resume",true).unwrap();
     let notes = saved.findings().guidance().unwrap();
@@ -3568,4 +3568,88 @@ fn positive_ack_contract_survives_reopening_a_saved_task() {
     assert!(gate.positive_ack && gate.external_probe() && gate.dashboard_required());
     gate.require_checks("Повтори EFBIG-пробу и проверь отсутствие ACK.");
     assert!(!gate.positive_ack);
+}
+
+#[tokio::test]
+async fn correction_filters_only_one_round_and_skips_duplicate_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let load = |id:&str,arguments:serde_json::Value| Reply {
+        calls: vec![ToolCall {id:id.into(),name:"load_tools".into(),arguments:arguments.to_string()}],
+        ..Reply::default()
+    };
+    let p=ScriptedProvider::new([
+        load("bad",json!({"names":["replace_text"],"reason":"private mark"})),
+        load("valid",json!({"names":["replace_text"]})),
+        load("duplicate",json!({"names":["replace_text"]})),
+        Reply{text:"The requested schema is available.".into(),..Reply::default()}
+    ]);
+    let host=ReviewTrace::default();
+    let _=run_session(&p,Some(&w),&[],input("Describe a local editing capability"),
+        &host, CancellationToken::new(),options(dir.path())).await.unwrap();
+    let req=p.requests.lock().unwrap();
+    assert_eq!(req.len(),4);
+    for (index,tool) in [(1,"load_tools"),(3,"replace_text")] {
+        assert!(req[index].1.contains(&tool),"{:?}", req[index].1);
+        assert!(req[index].1.iter().all(|n|*n==tool || *n==decision::ASK_USER));
+    }
+    assert!(req[2].1.contains(&"read_file"));
+    assert!(!req[1].0.iter().any(|m|matches!(m,Message::System(s) if s.contains("private mark"))));
+    assert!(!host.0.lock().unwrap().iter().any(|e|matches!(e, Event::ToolStarted{id,..} if id=="bad"||id=="duplicate")));
+}
+
+#[tokio::test]
+async fn repeated_report_pauses_without_a_third_summary() {
+    let dir=tempfile::tempdir().unwrap();
+    let w=Workspace::open(dir.path()).unwrap();
+    let host=ReviewTrace::default();
+    let p=ScriptedProvider::new((0..3).map(|_|Reply{text:"Again the same draft is repeated. ".repeat(120),..Reply::default()}));
+    let turn=run_session(&p,Some(&w),&[],input("Report only"),&host,CancellationToken::new(),options(dir.path())).await.unwrap();
+    assert!(turn.paused);
+    assert_eq!(p.requests.lock().unwrap().len(),2);
+    assert!(!turn.messages.iter().any(|m|matches!(m,Message::Assistant(r) if r.text.contains("same draft"))));
+}
+
+#[tokio::test]
+async fn negative_read_scope_does_not_force_inspection() {
+    for prompt in ["Compare public.txt and summary.txt. Skip private.txt.", "Find record AM25 in this project. No file reads."] {
+        let dir=tempfile::tempdir().unwrap();
+        let w=Workspace::open(dir.path()).unwrap();
+        let host=ReviewTrace::default();
+        for file in ["public.txt","summary.txt","private.txt"] { std::fs::write(dir.path().join(file),"example").unwrap(); }
+        let p=ScriptedProvider::new([Reply{text:"More information is needed.".into(),..Reply::default()}]);
+        let _=run_session(&p,Some(&w),&[],input(prompt),&host,CancellationToken::new(),options(dir.path())).await;
+        assert!(p.requests.lock().unwrap()[0].0.iter().all(|m|!matches!(m,Message::System(s) if s.contains(code_focus::GUIDE))));
+        assert!(!host.0.lock().unwrap().iter().any(|e|matches!(e,Event::ToolStarted{name,..} if name=="read_file")));
+    }
+}
+
+#[tokio::test]
+async fn report_only_blocks_preview_even_with_an_approving_host() {
+    struct Open;
+    impl Host for Open {
+        fn emit(&self, _:Event) {}
+        async fn approve(&self,_:Permission)->bool {true}
+        fn preview_available(&self)->bool {true}
+        async fn start_preview(&self,_: PreviewLaunch)->Result<PreviewInfo,String> {panic!("report started server")}
+    }
+    let dir=tempfile::tempdir().unwrap();
+    let w=Workspace::open(dir.path()).unwrap();
+    let p=ScriptedProvider::new((0..3).map(|i|Reply{calls:vec![ToolCall{id:i.to_string(),name:"start_preview".into(),arguments:"{}".into()}],..Reply::default()}));
+    let turn=run_session(&p,Some(&w),&[],input("Report only"),&Open,CancellationToken::new(),options(dir.path())).await.unwrap();
+    assert!(turn.paused);
+    assert_eq!(p.requests.lock().unwrap().len(),2);
+    assert!(!turn.messages.iter().any(|m|matches!(m,Message::Tool{..})));
+}
+
+#[tokio::test]
+async fn unavailable_operand_cannot_support_a_comparison() {
+    let dir=tempfile::tempdir().unwrap();
+    let w=Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("first.txt"),"abc").unwrap();
+    let p=ScriptedProvider::new([
+        Reply{calls:vec![ToolCall{id:"1".into(),name:"read_file".into(),arguments:json!({"path":"first.txt"}).to_string()}],..Reply::default()},
+        Reply{text:"The files are identical.".into(),..Reply::default()}]);
+    let turn=run_session(&p,Some(&w),&[],input("Compare first.txt and missing.txt"),&ReviewTrace::default(),CancellationToken::new(),options(dir.path())).await.unwrap();
+    assert!(matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("missing.txt") && !r.text.contains("identical")));
 }

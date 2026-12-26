@@ -22,6 +22,11 @@ enum Obstacle {
 }
 
 impl Strategy {
+    pub fn clear_guidance(&mut self) {
+        self.obstacle = None;
+        self.environment.clear();
+    }
+
     pub fn refused(&self, call: &ToolCall) -> bool {
         serde_json::from_str::<Check>(&call.arguments)
             .is_ok_and(|c| self.refused.contains(&c.receipt_hash()))

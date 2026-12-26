@@ -1,0 +1,123 @@
+/* Each toolbar wraps in document order so labels never occupy the search or tabs. */
+.section:has(.collection-header) { container: collection / inline-size; }
+.section-content:has(.collection-header) {
+  width: min(876px, 100% - clamp(32px, 10cqi, 96px));
+  padding-block: 10px 40px;
+  font: 400 var(--ui-label)/1.4 var(--font-body);
+}
+.collection-header { display: grid; gap: 12px; margin-block-end: 26px; }
+.collection-header > div, .collection-tabs, .collection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+.collection-header > div { justify-content: space-between; }
+.section-content .collection-header h1 {
+  font: bold var(--ui-title)/1.1 "Times New Roman", Georgia, serif;
+  letter-spacing: -.025em;
+  margin: 0;
+}
+.collection-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  width: min(100%, 220px);
+  min-height: var(--ui-field);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  border-radius: 7px;
+}
+.collection-search:focus-within { outline: 2px solid var(--accent); }
+.collection-search input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  border: none;
+  padding: 0;
+  outline: none;
+  color: var(--foreground);
+  background: transparent;
+}
+.collection-search input::placeholder { color: var(--text-secondary); }
+.collection-search span { display: flex; gap: 2px; pointer-events: none; }
+.collection-search:focus-within span { display: none; }
+.collection-search kbd {
+  font: 400 var(--ui-caption)/1.4 var(--font-body);
+  min-width: 16px;
+  text-align: center;
+  padding-inline: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.collection-tabs { gap: 6px 24px; }
+.collection-tabs button {
+  font: inherit;
+  min-height: var(--ui-field);
+  background: transparent;
+  color: inherit;
+  border: none;
+  border-bottom: 1px solid transparent;
+  padding: 4px 0 3px;
+  cursor: pointer;
+}
+.collection-tabs button[aria-current] { border-color: currentColor; }
+.collection-actions {
+  --primary-button-ink: var(--surface);
+  --primary-button-fill: var(--foreground);
+  gap: 6px;
+}
+.collection-actions button {
+  min-height: var(--ui-field);
+  border-radius: 7px;
+  padding: 0 7px;
+  font: inherit;
+  letter-spacing: normal;
+}
+.collection-actions .collection-filter { color: var(--foreground); }
+.collection-actions svg { stroke-width: var(--ui-stroke); }
+.collection-layout {
+  display: inline-flex;
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+.collection-layout button { padding: 0; min-width: var(--ui-field); }
+.collection-layout button[aria-pressed=true] {
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--foreground);
+}
+.library-recent button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+  padding: 14px 6px;
+  text-align: left;
+}
+.library-recent span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.library-recent small { color: var(--text-secondary); font-size: inherit; }
+@media (hover: hover) and (pointer: fine) {
+  .collection-tabs button:not([aria-current]):hover { color: var(--text-secondary); }
+  .library-recent button:hover { background: var(--rail-hover); }
+}
+.artifact-library[data-grid] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 225px), 1fr));
+  gap: 30px 22px;
+}
+.artifact-library .artifact-card[data-gallery] { border: none; background: transparent; }
+.artifact-library .artifact-thumbnail { aspect-ratio: 16/9; border-radius: 14px; border: 0; }
+.artifact-library .artifact-thumbnail img { aspect-ratio: 16/9; }
+.artifact-library .artifact-thumbnail-paper {
+  width: 86%;
+  height: 79%;
+  box-shadow: 0 5px 16px rgb(0 0 0 / .1);
+}
+.artifact-library .artifact-card[data-gallery] .catalog-copy { gap: 4px; padding: 12px 36px 0 8px; }
+.artifact-library .artifact-card[data-gallery] .catalog-copy :is(strong,small) { font-size: var(--ui-label); font-weight: 400; }

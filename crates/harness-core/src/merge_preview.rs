@@ -159,7 +159,7 @@ mod tests {
             &[],
             crate::TurnInput {
                 id: "prepare".into(),
-                prompt: "Подготовь к мержу".into(),
+                prompt: "/budget 5\nПодготовь к мержу".into(),
                 plan: false,
             },
             &Offline,

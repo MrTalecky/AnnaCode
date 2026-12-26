@@ -52,16 +52,34 @@ async fn busy_stream_without_a_finished_round_stops() {
     assert_eq!(code_round(None, &visible, async { Ok(3) }).await, Ok(3));
 }
 
+// Slow probes are ordinary budgeted model calls. No command or group is restarted.
+pub(crate) fn retry_delay(index: usize, stream_lost: bool, remaining: Option<Duration>) -> Duration {
+    let fast: &[u64] = if stream_lost { &[1,4] } else { &[1,4,12,30] };
+    let seconds = fast.get(index).copied().unwrap_or_else(|| {
+        (60u64 << index.saturating_sub(fast.len()).min(3)).min(300)
+    });
+    Duration::from_secs(seconds).min(remaining.unwrap_or(Duration::MAX))
+}
+
 pub(crate) fn timed_out(error: &str) -> bool {
     [FIRST, IDLE, "The model response timed out.", "The model provider timed out"]
         .iter().any(|prefix| error.starts_with(prefix))
 }
 
 // Stable, low-cardinality diagnostics. Do not echo provider messages/URLs.
+// Only explicit transient gateway responses. Authentication, quota,
+// invalid requests and arbitrary provider body text must not trigger retries.
+fn gateway_unavailable(error: &str) -> bool {
+    ["Provider returned ", "Provider ", "Anthropic returned "].iter()
+        .filter_map(|prefix|error.strip_prefix(prefix))
+        .any(|rest|matches!(rest.split([' ','.',':']).next(),Some("502"|"503"|"504")))
+}
+
 pub(crate) fn interruption_kind(error: &str) -> &'static str {
     if error.starts_with(FIRST) { "first_event_timeout" }
     else if error.starts_with(IDLE) { "stream_idle" }
     else if error == UNFINISHED { "round_deadline" }
+    else if gateway_unavailable(error) { "gateway_unavailable" }
     else if error.starts_with("Could not connect") { "connect_failed" }
     else if error.starts_with("The model response was interrupted.") { "stream_interrupted" }
     else if timed_out(error) { "provider_timeout" }
@@ -69,7 +87,7 @@ pub(crate) fn interruption_kind(error: &str) -> &'static str {
 }
 
 pub(crate) fn interrupted(error: &str) -> bool {
-    [
+    gateway_unavailable(error) || [
         FIRST,
         IDLE,
         "The model response timed out.",

@@ -1,0 +1,38 @@
+/* Shared by dropdowns, secondary clicks, nested menus and export menus. */
+
+.chat-context {
+  z-index: 20;
+  min-width: min(154px, calc(100vw - 20px));
+  max-width: min(calc(100vw - 20px), var(--radix-dropdown-menu-content-available-width, var(--radix-context-menu-content-available-width, 100vw)));
+  max-height: min(70dvh, var(--radix-dropdown-menu-content-available-height, var(--radix-context-menu-content-available-height, 70dvh)));
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--overlay-edge);
+  border-radius: var(--ui-menu-radius);
+  background: var(--surface-raised);
+  box-shadow: var(--ui-menu-shadow);
+  font: var(--ui-menu-font);
+  --text-xs: var(--ui-note);
+  --text-sm: var(--ui-label);
+}
+.chat-context-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px 9px;
+  min-height: var(--ui-field);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+  font: inherit;
+  outline: none;
+  user-select: none;
+}
+.chat-context-item svg { flex: none; color: currentColor; stroke-width: var(--ui-stroke); }
+.chat-context-item[data-highlighted] { background: var(--menu-selection); }
+.chat-context-item[data-highlighted][data-danger] { background: color-mix(in oklab, var(--danger) 11%, var(--surface-raised)); }
+.chat-context-item[data-disabled] { opacity: .48; }
+.chat-context-item[data-danger], .chat-context-item[data-danger] svg { color: var(--danger); }
+.chat-context-divider { border-top: 1px solid var(--border); margin: 4px 9px; }
+.chat-context .chat-filter-label { color: var(--text-secondary); font: inherit; padding: 4px 9px; }
+.chat-context.visual-menu { z-index: 90; }

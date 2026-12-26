@@ -1,0 +1,1024 @@
+{
+  "before": {
+    "qwen-standard": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 8158,
+          "ttft": 7958,
+          "equal_read_results": null,
+          "input": 5378,
+          "output": 7,
+          "read": 0,
+          "tools": 2,
+          "bytes": 26357
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 7166,
+          "ttft": 5258,
+          "equal_read_results": null,
+          "input": 23677,
+          "output": 61,
+          "read": 18747,
+          "tools": 34,
+          "bytes": 107395
+        },
+        {
+          "case": 3,
+          "passed": false,
+          "requests": 1,
+          "calls": 1,
+          "loads": 1,
+          "ms": 6459,
+          "ttft": 5414,
+          "equal_read_results": null,
+          "input": 7903,
+          "output": 79,
+          "read": 3910,
+          "tools": 12,
+          "bytes": 35706
+        }
+      ],
+      "restart": [
+        {
+          "calls": 8,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            35.8,
+            17.1
+          ],
+          "messages_compacted": 6,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 2,
+          "rejected_edits": 0,
+          "answer_sha256": "1c5e95a4698969012836c3b5366b978d1139f6159722d92bdb68ba3901817654"
+        },
+        {
+          "calls": 12,
+          "loads": 6,
+          "repeat": 1,
+          "passed": false
+        }
+      ]
+    },
+    "qwen-guided": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 5175,
+          "ttft": 4989,
+          "equal_read_results": null,
+          "input": 4785,
+          "output": 7,
+          "read": 177,
+          "tools": 2,
+          "bytes": 23302
+        },
+        {
+          "case": 2,
+          "passed": false,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 10068,
+          "ttft": 2449,
+          "equal_read_results": null,
+          "input": 20126,
+          "output": 145,
+          "read": 14142,
+          "tools": 26,
+          "bytes": 92050
+        },
+        {
+          "case": 3,
+          "passed": false,
+          "requests": 1,
+          "calls": 1,
+          "loads": 1,
+          "ms": 7079,
+          "ttft": 5846,
+          "equal_read_results": null,
+          "input": 7373,
+          "output": 88,
+          "read": 3316,
+          "tools": 12,
+          "bytes": 32986
+        }
+      ],
+      "restart": [
+        {
+          "calls": 8,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            45.7,
+            23.5
+          ],
+          "messages_compacted": 8,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "0d7a61d1286eff3abb03c1a29bbe3511d288ccfbe3563b6bf8694a1192c85a09"
+        },
+        {
+          "calls": 14,
+          "loads": 6,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            26.4,
+            78.3
+          ],
+          "messages_compacted": 6,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 4,
+          "rejected_edits": 0,
+          "answer_sha256": "a54610b2c924c0703645a458bd98080928713d8e5e8865e99c929a511ba0332e"
+        }
+      ]
+    },
+    "qwen-auto": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 2311,
+          "ttft": 2119,
+          "equal_read_results": null,
+          "input": 4784,
+          "output": 7,
+          "read": 3316,
+          "tools": 2,
+          "bytes": 23302
+        },
+        {
+          "case": 2,
+          "passed": false,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 10718,
+          "ttft": 2546,
+          "equal_read_results": null,
+          "input": 20123,
+          "output": 177,
+          "read": 14140,
+          "tools": 26,
+          "bytes": 92052
+        },
+        {
+          "case": 3,
+          "passed": false,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 15625,
+          "ttft": 5970,
+          "equal_read_results": null,
+          "input": 22224,
+          "output": 210,
+          "read": 14163,
+          "tools": 34,
+          "bytes": 100024
+        }
+      ],
+      "restart": [
+        {
+          "calls": 6,
+          "loads": 4,
+          "repeat": 1,
+          "passed": false
+        },
+        {
+          "calls": 13,
+          "loads": 6,
+          "repeat": 1,
+          "passed": false
+        }
+      ]
+    },
+    "luna-standard": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 1095,
+          "ttft": 639,
+          "equal_read_results": null,
+          "input": 4964,
+          "output": 8,
+          "read": 0,
+          "tools": 2,
+          "bytes": 26357
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 4,
+          "calls": 4,
+          "loads": 1,
+          "ms": 4487,
+          "ttft": 929,
+          "equal_read_results": null,
+          "input": 26694,
+          "output": 146,
+          "read": 12728,
+          "tools": 45,
+          "bytes": 143172
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 4,
+          "calls": 4,
+          "loads": 1,
+          "ms": 5288,
+          "ttft": 1127,
+          "equal_read_results": null,
+          "input": 26603,
+          "output": 168,
+          "read": 12732,
+          "tools": 45,
+          "bytes": 142646
+        }
+      ],
+      "restart": [
+        {
+          "calls": 8,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            13.6,
+            5.7
+          ],
+          "messages_compacted": 8,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "3000b9a5185ab6ae8425c2d33d06d7200f0049cb59e9686ca2c122a3acb459f6"
+        },
+        {
+          "calls": 19,
+          "loads": 6,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            12.5,
+            20.9
+          ],
+          "messages_compacted": 8,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 6,
+          "rejected_edits": 0,
+          "answer_sha256": "ae3cfef653dd3620ee15d4e526f829ded585cfef653df3aa50d7a1d072c69775"
+        }
+      ]
+    },
+    "luna-guided": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 855,
+          "ttft": 569,
+          "equal_read_results": null,
+          "input": 4376,
+          "output": 9,
+          "read": 0,
+          "tools": 2,
+          "bytes": 23302
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 2455,
+          "ttft": 572,
+          "equal_read_results": null,
+          "input": 17128,
+          "output": 67,
+          "read": 5878,
+          "tools": 26,
+          "bytes": 91674
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 3530,
+          "ttft": 926,
+          "equal_read_results": null,
+          "input": 18419,
+          "output": 65,
+          "read": 5878,
+          "tools": 34,
+          "bytes": 99020
+        }
+      ],
+      "restart": [
+        {
+          "calls": 7,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            12.2,
+            5.6
+          ],
+          "messages_compacted": 6,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "fbc716112853f606204aad030a48ff3ce0d5ff9efe41427110f272357a9be51b"
+        },
+        {
+          "calls": 18,
+          "loads": 7,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            17.8,
+            19.0
+          ],
+          "messages_compacted": 8,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 5,
+          "rejected_edits": 0,
+          "answer_sha256": "ef9a1b9fcc1344f03bded050b5453a54ffc30d81ea060035c71ab2647851594e"
+        }
+      ]
+    },
+    "luna-auto": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 867,
+          "ttft": 665,
+          "equal_read_results": null,
+          "input": 4964,
+          "output": 9,
+          "read": 0,
+          "tools": 2,
+          "bytes": 26357
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 2577,
+          "ttft": 752,
+          "equal_read_results": null,
+          "input": 20040,
+          "output": 101,
+          "read": 6365,
+          "tools": 34,
+          "bytes": 107397
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 5575,
+          "ttft": 1320,
+          "equal_read_results": null,
+          "input": 19928,
+          "output": 151,
+          "read": 6364,
+          "tools": 34,
+          "bytes": 106836
+        }
+      ],
+      "restart": [
+        {
+          "calls": 8,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            14.7,
+            5.0
+          ],
+          "messages_compacted": 8,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "80ffce45ed27c16b740d7ba41cc85b15f64fa250d80947e8f3e7ea7a181ff45e"
+        },
+        {
+          "calls": 17,
+          "loads": 6,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            15.6,
+            11.5
+          ],
+          "messages_compacted": 10,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 5,
+          "rejected_edits": 0,
+          "answer_sha256": "bffecb318bfcc3ed0560fb109de11794938e35e8e91ac6c164d3a3b35ed25ed1"
+        }
+      ]
+    }
+  },
+  "after": {
+    "qwen-standard": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 2418,
+          "ttft": 2213,
+          "equal_read_results": 0,
+          "input": 5266,
+          "output": 7,
+          "read": 3797,
+          "tools": 2,
+          "bytes": 25810
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 2,
+          "calls": 3,
+          "loads": 1,
+          "ms": 3553,
+          "ttft": 1881,
+          "equal_read_results": 0,
+          "input": 10339,
+          "output": 69,
+          "read": 8315,
+          "tools": 3,
+          "bytes": 51453
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 4119,
+          "ttft": 1388,
+          "equal_read_results": 0,
+          "input": 15155,
+          "output": 48,
+          "read": 12409,
+          "tools": 4,
+          "bytes": 75974
+        }
+      ],
+      "restart": [
+        {
+          "calls": 7,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            34.5,
+            20.2
+          ],
+          "messages_compacted": 6,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "5f7c138032ed973d96bf76b573ec709ca027e8b3bfb9f9381141d951f1c2bfa9"
+        },
+        {
+          "calls": 15,
+          "loads": 6,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            26.8,
+            44.3
+          ],
+          "messages_compacted": 6,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 4,
+          "rejected_edits": 1,
+          "answer_sha256": "3111ff6062356caba8e2450028e63f3c8b30991379fa2af804db31fc98217f86"
+        }
+      ]
+    },
+    "qwen-guided": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 2061,
+          "ttft": 1859,
+          "equal_read_results": 0,
+          "input": 4729,
+          "output": 7,
+          "read": 3260,
+          "tools": 2,
+          "bytes": 23032
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 2,
+          "calls": 3,
+          "loads": 1,
+          "ms": 4185,
+          "ttft": 1945,
+          "equal_read_results": 0,
+          "input": 9429,
+          "output": 69,
+          "read": 6875,
+          "tools": 3,
+          "bytes": 46760
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 6375,
+          "ttft": 1214,
+          "equal_read_results": 0,
+          "input": 13990,
+          "output": 186,
+          "read": 10746,
+          "tools": 4,
+          "bytes": 69929
+        }
+      ],
+      "restart": [
+        {
+          "calls": 7,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            34.9,
+            20.6
+          ],
+          "messages_compacted": 6,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "5acb98fc39a6d84c807081714c8a12b63e86fbc8d556d098ace46cce821b0aea"
+        },
+        {
+          "calls": 13,
+          "loads": 6,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            28.8,
+            41.8
+          ],
+          "messages_compacted": 6,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 3,
+          "rejected_edits": 0,
+          "answer_sha256": "2ce2352cbaa8856e9cf7f2dd2f0e5b25a7562f0d04ef555a50cb73f8dd285a9b"
+        }
+      ]
+    },
+    "qwen-auto": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 1904,
+          "ttft": 1706,
+          "equal_read_results": 0,
+          "input": 4728,
+          "output": 7,
+          "read": 3260,
+          "tools": 2,
+          "bytes": 23032
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 2,
+          "calls": 3,
+          "loads": 1,
+          "ms": 4003,
+          "ttft": 1858,
+          "equal_read_results": 0,
+          "input": 9429,
+          "output": 69,
+          "read": 6875,
+          "tools": 3,
+          "bytes": 46760
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 5905,
+          "ttft": 1183,
+          "equal_read_results": 0,
+          "input": 13927,
+          "output": 159,
+          "read": 10748,
+          "tools": 4,
+          "bytes": 69543
+        }
+      ],
+      "restart": [
+        {
+          "calls": 7,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            27.6,
+            31.6
+          ],
+          "messages_compacted": 6,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "31e6342e222db1620599941ed1d06a604e4c65af45ff5a717f7495dea26b8ccd"
+        },
+        {
+          "calls": 14,
+          "loads": 6,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            37.5,
+            46.9
+          ],
+          "messages_compacted": 8,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 3,
+          "rejected_edits": 0,
+          "answer_sha256": "ee4a621bb983d162dc609ad43b7c48645dc26e9f181011d181fd1553e5fbb85e"
+        }
+      ]
+    },
+    "luna-standard": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 928,
+          "ttft": 758,
+          "equal_read_results": 0,
+          "input": 4850,
+          "output": 9,
+          "read": 0,
+          "tools": 2,
+          "bytes": 25810
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 2,
+          "calls": 3,
+          "loads": 1,
+          "ms": 1938,
+          "ttft": 753,
+          "equal_read_results": 0,
+          "input": 9744,
+          "output": 79,
+          "read": 0,
+          "tools": 3,
+          "bytes": 51445
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 1969,
+          "ttft": 509,
+          "equal_read_results": 0,
+          "input": 14387,
+          "output": 46,
+          "read": 0,
+          "tools": 4,
+          "bytes": 76004
+        }
+      ],
+      "restart": [
+        {
+          "calls": 9,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            11.0,
+            5.7
+          ],
+          "messages_compacted": 9,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "a30e24ede2f7e27fce7562e1b33ff4b493d67d7e620ead340c41ae6ff7751571"
+        },
+        {
+          "calls": 17,
+          "loads": 6,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            17.1,
+            32.6
+          ],
+          "messages_compacted": 9,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 5,
+          "rejected_edits": 0,
+          "answer_sha256": "5137971c30ffaa894c76d03a6074248cf9ccbe528c7b8ac2a8d2df0ebc36c929"
+        }
+      ]
+    },
+    "luna-guided": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 823,
+          "ttft": 638,
+          "equal_read_results": 0,
+          "input": 4319,
+          "output": 8,
+          "read": 0,
+          "tools": 2,
+          "bytes": 23032
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 3,
+          "calls": 4,
+          "loads": 1,
+          "ms": 2905,
+          "ttft": 514,
+          "equal_read_results": 0,
+          "input": 13065,
+          "output": 106,
+          "read": 0,
+          "tools": 4,
+          "bytes": 68983
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 1875,
+          "ttft": 530,
+          "equal_read_results": 0,
+          "input": 13067,
+          "output": 46,
+          "read": 0,
+          "tools": 4,
+          "bytes": 69061
+        }
+      ],
+      "restart": [
+        {
+          "calls": 8,
+          "loads": 5,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            11.1,
+            4.0
+          ],
+          "messages_compacted": 7,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "394b5d8bcd1b89aaefc2cfd37dd27a1855ffda299af0bde4ffc814ae72bb87d3"
+        },
+        {
+          "calls": 15,
+          "loads": 7,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            11.6,
+            12.7
+          ],
+          "messages_compacted": 7,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 4,
+          "rejected_edits": 0,
+          "answer_sha256": "dc0e672ec8c9b4a9cc80b218990aecae3d53092884956ef866f42793d3342c3d"
+        }
+      ]
+    },
+    "luna-auto": {
+      "lookup": [
+        {
+          "case": 1,
+          "passed": true,
+          "requests": 1,
+          "calls": 2,
+          "loads": 1,
+          "ms": 745,
+          "ttft": 565,
+          "equal_read_results": 0,
+          "input": 4850,
+          "output": 9,
+          "read": 0,
+          "tools": 2,
+          "bytes": 25810
+        },
+        {
+          "case": 2,
+          "passed": true,
+          "requests": 2,
+          "calls": 3,
+          "loads": 1,
+          "ms": 1790,
+          "ttft": 814,
+          "equal_read_results": 0,
+          "input": 9742,
+          "output": 80,
+          "read": 0,
+          "tools": 3,
+          "bytes": 51445
+        },
+        {
+          "case": 3,
+          "passed": true,
+          "requests": 3,
+          "calls": 3,
+          "loads": 1,
+          "ms": 1939,
+          "ttft": 606,
+          "equal_read_results": 0,
+          "input": 14387,
+          "output": 46,
+          "read": 0,
+          "tools": 4,
+          "bytes": 76004
+        }
+      ],
+      "restart": [
+        {
+          "calls": 8,
+          "loads": 4,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            15.6,
+            5.2
+          ],
+          "messages_compacted": 8,
+          "edits": 0,
+          "exits": [
+            1
+          ],
+          "resume_reads": 1,
+          "rejected_edits": 0,
+          "answer_sha256": "50f7116576b3f060ffa123be146d0979f3069e2fe81618bd07ec5c795b262b59"
+        },
+        {
+          "calls": 17,
+          "loads": 6,
+          "repeat": 1,
+          "passed": true,
+          "seconds": [
+            14.6,
+            12.5
+          ],
+          "messages_compacted": 9,
+          "edits": 1,
+          "exits": [
+            1,
+            0
+          ],
+          "resume_reads": 5,
+          "rejected_edits": 0,
+          "answer_sha256": "4b39dcd634390a31c492261634e909fb1a3680b463b96d260b05bf4503aee299"
+        }
+      ]
+    }
+  }
+}

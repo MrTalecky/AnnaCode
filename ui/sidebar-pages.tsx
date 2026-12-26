@@ -1,8 +1,9 @@
+import { CollectionHeader, ViewSwitch } from './components/workspace-kit/collection';
 import { artifactStarters } from './components/artifact-starters';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { SidebarFilterOptions } from './components/filter-options';
 import { ProjectFileList } from './components/project-file-list';
-import { Braces, CalendarClock, ChevronDown, Grid2X2, List, ListFilter, Package, Palette, Plug, RefreshCw } from 'lucide-react';
+import { Braces, CalendarClock, ChevronDown, ListFilter, Package, Palette, Plug, RefreshCw } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Alert } from './components/arc/alert/alert';
 import { Button } from './components/arc/button/button';
@@ -48,7 +49,6 @@ export function SidebarPage({ live, chats, onNavigate, onSelect, view, projects,
   onDeactivate: (folder: string) => void;
 }) {
   const [search, setSearch] = useState('');
-  const library = view === 'recents' || view === 'projects' || view === 'artifacts';
   let content: ReactNode;
   switch (view) {
     case 'recents': {
@@ -56,24 +56,28 @@ export function SidebarPage({ live, chats, onNavigate, onSelect, view, projects,
       const recent = chats.filter(item => visibleProject(item) && !item.archived && item.mode === chat.mode &&
         item.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
         .sort((a,b) => runningFirst(a,b) || chatActivityAt(b) - chatActivityAt(a));
-      content = <div className="library-recent">
-        <input type="search" placeholder="Search" aria-label="Search recents" value={search} onChange={e => setSearch(e.target.value)}/>
-        {recent.map(item => <button key={item.id} onClick={() => onSelect(item.id, item.mode)}>
-          <span>{item.title}</span><small>{chatActivityAt(item) ? new Date(chatActivityAt(item)).toLocaleDateString() : ''}</small>
-        </button>)}
-        {!recent.length && <p>No recent conversations</p>}
-      </div>;
+      content = <>
+        <CollectionHeader view="recents" onNavigate={onNavigate} query={search} onSearch={setSearch}>
+          <Button size="sm" variant="ghost" onClick={() => onNavigate('design')}><Palette size={16}/>Design</Button>
+        </CollectionHeader>
+        <div className="library-recent">
+          {recent.map(item => <button key={item.id} onClick={() => onSelect(item.id, item.mode)}>
+            <span>{item.title}</span><small>{chatActivityAt(item) ? new Date(chatActivityAt(item)).toLocaleDateString() : ''}</small>
+          </button>)}
+          {!recent.length && <p>No recent conversations</p>}
+        </div>
+      </>;
       break;
     }
     case 'projects':
       content = <>
         {projectError && <p className="activity-error" role="alert">{projectError}</p>}
-        <ProjectCatalog mode={chat.mode} onAction={onProjectAction} onRename={onRenameProject} projects={projects} activity={activity} busy={picking} onOpen={onOpenProject}
+        <ProjectCatalog onNavigate={onNavigate} mode={chat.mode} onAction={onProjectAction} onRename={onRenameProject} projects={projects} activity={activity} busy={picking} onOpen={onOpenProject}
           onNew={onNewProject} onPick={onPickProject} onPin={onPinProject} />
       </>;
       break;
     case 'artifacts':
-      content = <Artifacts key={project} revision={artifactRevision} project={project} projects={projects} onPreview={onPreview} onStart={onStartArtifact} busy={picking} />;
+      content = <Artifacts onNavigate={onNavigate} key={project} revision={artifactRevision} project={project} projects={projects} onPreview={onPreview} onStart={onStartArtifact} busy={picking} />;
       break;
     case 'plugins':
       content = <PluginCatalog project={chat.folder ?? undefined} key={connector} connector={connector} disableSelection={picking} onUseSkill={onUseSkill} onDeactivate={onDeactivate} />;
@@ -97,13 +101,6 @@ export function SidebarPage({ live, chats, onNavigate, onSelect, view, projects,
   }
   return <main className="section">
     <div className="section-content tab-reveal" data-catalog={view}>
-      {library && <>
-        <h1>Your library</h1>
-        <nav className="collection-tabs" aria-label="Library">
-          {(['recents','projects','artifacts'] as const).map(tab =>
-            <button key={tab} aria-current={tab === view ? 'page' : undefined} onClick={() => onNavigate(tab)}>{titles[tab]}</button>)}
-        </nav>
-      </>}
       {view === 'scheduled' && <h1>{titles[view]}</h1>}
       {content}
     </div>
@@ -121,11 +118,11 @@ const artifactKinds = [
   { title: 'Other files', extensions: [] },
 ];
 
-function Artifacts({ revision, project, projects = [], design, onPreview, onStart, busy }: {
+function Artifacts({ revision, project, projects = [], onNavigate, onPreview, onStart, busy }: {
   revision: number;
   project?: string;
   projects?: string[];
-  design?: boolean;
+  onNavigate: (view: View) => void;
   busy?: boolean;
   onStart?: (output: OutputChoice, draft?: string) => void;
   onPreview: (file: Artifact) => void;
@@ -150,7 +147,6 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
   const files = (result?.library?.files ?? []).filter(file => {
     const extension = folderName(file.path).split('.').at(-1)?.toLowerCase() ?? '';
     const category = artifactKinds.find(item => item.extensions.includes(extension))?.title ?? 'Other files';
-    if (design && category !== 'Prototypes') return false;
     if (origin !== 'All' && file.project.startsWith('chat:') !== (origin === 'Chats')) return false;
     return (!kind || category === kind) &&
       (!term || `${file.path} ${artifactSource(file)}`.toLocaleLowerCase().includes(term));
@@ -170,49 +166,48 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
     return () => { current = false; };
   }, [revision, refresh, scope]);
 
-  const refreshButton = <Button size="sm" variant="ghost" className="catalog-icon" aria-label="Refresh artifacts" title="Refresh artifacts"
-    onClick={() => setRefresh(count => count + 1)}><RefreshCw size={16} aria-hidden="true" /></Button>;
-
   return <>
-    {design ? <div className="section-actions">{refreshButton}</div> :
-      <div className="artifact-library-toolbar" aria-label="Artifact library controls">
-        <Menu.Root>
-          <Menu.Trigger asChild><Button size="sm" variant="ghost" aria-label={'Source: ' + origin}>
-            {origin === 'All' ? 'All sources' : origin} <ChevronDown size={14}/>
-          </Button></Menu.Trigger>
-          <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={5}>
-            <SidebarFilterOptions inline label="Source" value={origin} onChange={value => { setOrigin(value); setPicked(''); }}
-              options={[['All','All sources'],['Chats','Chats'],['Projects','Projects']]}/>
-          </Menu.Content></Menu.Portal>
-        </Menu.Root>
+    <CollectionHeader view="artifacts" onNavigate={onNavigate} query={query} onSearch={setQuery}>
+      <Menu.Root>
+        <Menu.Trigger asChild><Button size="sm" variant="ghost" className="collection-filter" aria-label={'Type: ' + (kind || 'Any')}>
+          {kind || 'Type'} <ChevronDown size={14}/>
+        </Button></Menu.Trigger>
+        <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={5}>
+          <SidebarFilterOptions inline label="Type" value={kind} onChange={setKind}
+            options={[['','Any'],...artifactKinds.map(({title}) => [title,title] as const)]} />
+        </Menu.Content></Menu.Portal>
+      </Menu.Root>
+      <Menu.Root>
+        <Menu.Trigger asChild><Button size="sm" variant="ghost" className="collection-filter" aria-label={'Source: ' + origin}>
+          {origin === 'All' ? 'All sources' : origin} <ChevronDown size={14}/>
+        </Button></Menu.Trigger>
+        <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={5}>
+          <SidebarFilterOptions inline label="Source" value={origin} onChange={value => { setOrigin(value); setPicked(''); }}
+            options={[['All','All sources'],['Chats','Chats'],['Projects','Projects']]}/>
+        </Menu.Content></Menu.Portal>
+      </Menu.Root>
 
-        <Menu.Root modal={false}>
-          <Menu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label="Filter artifacts"
-            data-filtered={scope || kind || sort !== 'recent' ? true : undefined}><ListFilter size={16} /></Button></Menu.Trigger>
-          <Menu.Portal><Menu.Content className="chat-context sidebar-menu sidebar-filter-menu" align="end" sideOffset={6} collisionPadding={8}>
-            <SidebarFilterOptions label="Sort by" value={sort} onChange={setSort} options={[['recent','Recently modified'],['name','Name']]} />
-            <SidebarFilterOptions label="Project" value={scope ?? ''} onChange={value => { setPicked(value); setOrigin('All'); }}
-              options={[['','All'],...projects.map(path => [path,folderName(path)] as const)]} />
-            <SidebarFilterOptions label="Type" value={kind} onChange={setKind}
-              options={[['','Any'],...artifactKinds.map(({title}) => [title,title] as const)]} />
-            <Menu.Separator className="chat-context-divider" />
-            <Menu.Item className="chat-context-item" onSelect={() => setRefresh(count => count + 1)}><RefreshCw size={14} />Refresh artifacts</Menu.Item>
-          </Menu.Content></Menu.Portal>
-        </Menu.Root>
-        <Button size="sm" variant="ghost" className="catalog-icon" aria-label={grid ? 'Show as list' : 'Show as grid'} onClick={() => setGrid(value => !value)}>
-          {grid ? <List size={16} /> : <Grid2X2 size={16} />}
-        </Button>
-        {onStart && <Menu.Root>
-          <Menu.Trigger asChild><Button size="sm" aria-label="New artifact" disabled={busy}>New <ChevronDown size={14}/></Button></Menu.Trigger>
-          <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={5}>
-            {artifactStarters.map(({output, title, draft, Icon}) =>
-              <Menu.Item className="chat-context-item" key={output} onSelect={() => onStart(output,draft)}><Icon size={16}/>{title}</Menu.Item>)}
-            <Menu.Item className="chat-context-item" onSelect={() => onStart('artifact')}>Other artifact</Menu.Item>
-          </Menu.Content></Menu.Portal>
-        </Menu.Root>}
-        <input type="search" aria-label="Search artifacts" placeholder="Search" value={query}
-          onChange={event => setQuery(event.currentTarget.value)} />
-      </div>}
+      <ViewSwitch grid={grid} onChange={setGrid}/>
+      <Menu.Root modal={false}>
+        <Menu.Trigger asChild><Button size="sm" variant="ghost" className="catalog-icon" aria-label="Filter artifacts"
+          data-filtered={scope || sort !== 'recent' ? true : undefined}><ListFilter size={16} /></Button></Menu.Trigger>
+        <Menu.Portal><Menu.Content className="chat-context sidebar-menu sidebar-filter-menu" align="end" sideOffset={6} collisionPadding={8}>
+          <SidebarFilterOptions label="Sort by" value={sort} onChange={setSort} options={[['recent','Recently modified'],['name','Name']]} />
+          <SidebarFilterOptions label="Project" value={scope ?? ''} onChange={value => { setPicked(value); setOrigin('All'); }}
+            options={[['','All'],...projects.map(path => [path,folderName(path)] as const)]} />
+          <Menu.Separator className="chat-context-divider" />
+          <Menu.Item className="chat-context-item" onSelect={() => setRefresh(count => count + 1)}><RefreshCw size={14} />Refresh artifacts</Menu.Item>
+        </Menu.Content></Menu.Portal>
+      </Menu.Root>
+      {onStart && <Menu.Root>
+        <Menu.Trigger asChild><Button size="sm" aria-label="New artifact" disabled={busy}>New <ChevronDown size={14}/></Button></Menu.Trigger>
+        <Menu.Portal><Menu.Content className="chat-context" align="end" sideOffset={5}>
+          {artifactStarters.map(({output, title, draft, Icon}) =>
+            <Menu.Item className="chat-context-item" key={output} onSelect={() => onStart(output,draft)}><Icon size={16}/>{title}</Menu.Item>)}
+          <Menu.Item className="chat-context-item" onSelect={() => onStart('artifact')}>Other artifact</Menu.Item>
+        </Menu.Content></Menu.Portal>
+      </Menu.Root>}
+    </CollectionHeader>
     {onStart && !grid && !term && !kind && <section className="artifact-start">
       <h2>Make something new</h2>
       <div className="artifact-start-options">
@@ -234,14 +229,13 @@ function Artifacts({ revision, project, projects = [], design, onPreview, onStar
     {result?.library ? (
       files.length ? !grid ? <ProjectFileList rows={files.map(file => ({
         id: JSON.stringify([file.project, file.path]), content: <ArtifactCard file={file} onPreview={onPreview} libraryRow showSource />
-      }))} /> : <ul className={design ? "catalog" : "catalog artifact-library"} data-grid={grid || undefined}>
+      }))} /> : <ul className="catalog artifact-library" data-grid={grid || undefined}>
         {files.map(file => <li key={JSON.stringify([file.project, file.path])}>
           <ArtifactCard file={file} onPreview={onPreview} compact={grid} gallery={grid} showSource />
         </li>)}
       </ul> : <EmptyState className="page-empty" icon={<Package size={23} />}
-        title={design ? 'No prototypes yet' : term || kind ? 'No matching artifacts' : 'No artifacts yet'}
-        description={design ? 'HTML prototypes created in your projects appear here.' :
-          term || kind ? 'Try another search or change the file type.' : 'Saved outputs from your chats and projects appear here.'} />
+        title={term || kind ? 'No matching artifacts' : 'No artifacts yet'}
+        description={term || kind ? 'Try another search or change the file type.' : 'Saved outputs from your chats and projects appear here.'} />
     ) : !result?.error && <p className="subtle" role="status">Loading artifacts…</p>}
   </>;
 }

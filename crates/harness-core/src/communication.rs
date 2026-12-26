@@ -609,6 +609,34 @@ impl TurnCommunication {
     }
 }
 
+pub(crate) fn claims_check_result(call: &ToolCall) -> bool {
+    static RESULT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+        r"(?i)\b(?:ran\s+\d+\s+tests?|\d+\s+(?:passed|failed)|tests?\s+(?:passed|failed)|тесты\s+(?:прошли|пройдены|упали)|запуск[^.\n]{0,120}выполнен)\b"
+    ).unwrap());
+    serde_json::from_str::<serde_json::Value>(&call.arguments).is_ok_and(|v|
+        v["text"].as_str().is_some_and(|text| RESULT.is_match(text)))
+}
+
+pub(crate) fn unsupported_activity(call:&ToolCall)->bool {
+    if !matches!(call.name.as_str(),USER_MESSAGE|TASK_START) {return false;}
+    let Ok(value)=serde_json::from_str::<serde_json::Value>(&call.arguments) else{return false};
+    let Some(text)=value["text"].as_str() else{return false};
+    claims_active_check(text)
+}
+
+pub(crate) fn claims_active_check(text:&str)->bool {
+    static ACTIVE:std::sync::LazyLock<regex::Regex>=std::sync::LazyLock::new(||regex::Regex::new(concat!(
+        r"(?i)(?:^|[.!?…\n]\s*)(?:(?:сейчас|теперь|я|now)\s+)*",
+        r"(?:прогоняю|(?:запускаю|гоняю|выполняю)\s+(?:тест\w*|провер\w*|go test|pytest)|",
+        r"тесты (?:идут|запущены)|ид[её]т прогон|выполняется проверка|",
+        r"(?:i(?: am|['’]m) |we(?: are|['’]re) )running (?:the )?(?:unit tests|tests|suite|go test|cargo test|pytest)|",
+        r"tests (?:are running|in progress))\b|",
+        r"^running (?:the )?(?:unit tests|tests|suite|go test|cargo test|pytest)(?:[.!…]|$)"
+    )).unwrap());
+    let text=text.trim().to_lowercase();
+    ACTIVE.is_match(&text)
+}
+
 fn validate(text: &str, max: usize) -> Result<(), String> {
     if text.trim().is_empty() || text.chars().count() > max || text.contains('\0') {
         return Err(format!(

@@ -939,7 +939,6 @@
   gap: 12px;
   align-items: center;
   min-height: 34px;
-  font-size: var(--text-sm);
 }
 .ds-menu-line {
   height: 1px;

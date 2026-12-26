@@ -427,7 +427,7 @@ fn mr_replay_failure_survives_restart() {
             json!({"executable":"go","args":["test","-run","Deadline"]}),
         ),
         ToolStatus::Succeeded,
-        "exit status: 0\nPASS",
+        "exit status: 0\nPASS\nok example/worker 0.02s",
     );
     j.set_failures(&f);
     let plan=json!({"goal":"Prepare MR","steps":[{"title":"Проверка слитого дерева","status":"reported_done","evidence":"one pass"}]}).to_string();
@@ -440,7 +440,7 @@ fn mr_replay_failure_survives_restart() {
     assert!(resumed.progress().is_none());
     let mut f = resumed.failures();
     assert!(f.pending());
-    f.observe(&suite(), ToolStatus::Succeeded, "exit status: 0\nPASS");
+    f.observe(&suite(), ToolStatus::Succeeded, "exit status: 0\nok state\nok dialogue");
     assert!(!f.pending());
 }
 
@@ -636,11 +636,11 @@ fn legacy_failure_diagnostics_and_scope_are_not_success_receipts() {
     );
     failures.new_scope();
     assert!(failures.historical() && !failures.blocking());
-    failures.observe(&suite(), ToolStatus::Succeeded, "exit status: 0\nPASS");
+    failures.observe(&suite(), ToolStatus::Succeeded, "exit status: 0\nok state\nok dialogue");
     assert!(failures.pending());
     failures.observe(&c, ToolStatus::Succeeded, "exit status: 0\n--- FAIL: TestA");
     assert!(failures.blocking());
-    failures.observe(&c, ToolStatus::Succeeded, "exit status: 0\nPASS");
+    failures.observe(&c, ToolStatus::Succeeded, "exit status: 0\nok internal/ledger");
     assert!(!failures.pending());
 }
 
@@ -863,7 +863,10 @@ async fn live_resume_report() {
     j.decision_answer("Report only").unwrap();
     drop(j);
     let name = std::env::var("REPLAY_MODEL").unwrap();
-    let provider = web_acceptance::evaluation_model(&name);
+    let mode=std::env::var("REPLAY_MODE").unwrap_or_else(|_|"auto".into());
+    let provider = web_acceptance::evaluation_model(&name).with_policy(ModelPolicy{
+        mode:serde_json::from_value(json!(mode)).unwrap(),..Default::default()
+    }).unwrap();
     let turn = run_session(
         &provider,
         Some(&w),
@@ -901,7 +904,7 @@ async fn live_resume_report() {
         .flatten()
         .map(|c| c.name.as_str())
         .collect::<Vec<_>>();
-    println!("{name}: {calls:?} {}", r.text);
+    println!("{name} {mode}: {calls:?} {}", r.text);
     assert!(!turn.paused && r.text.contains("quartz-7231") && r.text.contains("TestLedger"));
     assert!(calls.contains(&"read_file") && calls.len() <= 6 && !calls.contains(&"run_check"));
 }
@@ -994,4 +997,1102 @@ async fn repeated_empty_searches_without_a_plan_stop_before_next_probe() {
     .unwrap();
     assert!(turn.paused);
     assert_eq!(turn.messages.iter().filter(|m| matches!(m,Message::Tool{id,result} if id.starts_with("search-") && result.starts_with("exit status: 0"))).count(),12);
+}
+
+#[test]
+fn generation_december_checkpoint_recovers_targets_without_replaying_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("journal");
+    let open = |resume| {
+        code_journal::Journal::open(
+            file.clone(),
+            dir.path(),
+            "fixture".into(),
+            "task",
+            "Continue",
+            resume,
+        )
+        .unwrap()
+    };
+    let mut j = open(false);
+    let suite = call(
+        "run_check",
+        json!({"executable":"docker","args":["exec","box","sh","-c","go test ./internal/ledger | tail -15; echo RC=$?"]}),
+    );
+    let fail = "exit status: 0\n--- FAIL: TestLedger (0.03s)\nFAIL\tinternal/ledger\nRC=0";
+    j.observe_check(&suite, fail);
+    let mut f = j.failures();
+    f.observe(&suite, ToolStatus::Succeeded, fail);
+    f.observe(&suite, ToolStatus::Succeeded, "exit status: 0\nRC=0\n");
+    assert!(f.blocking());
+    j.set_failures(&f);
+    let ci = call("mcp_call", json!({}));
+    for (id, status) in [("101", "failed"), ("102", "success")] {
+        let response = json!({"id":id,"stage":"check","status":status,"commit":{"id":"a12b345"},"pipeline":{"id":"108","sha":"a12b345","status":status}});
+        j.findings_mut().observe(
+            &ci,
+            ToolStatus::Succeeded,
+            &json!({"content":[{"type":"text","text":response.to_string()}]}).to_string(),
+        );
+    }
+    let log = call("read_file", json!({"path":"log.txt"}));
+    let plan=task_progress::record_checked(&json!({"goal":"Verify local package","steps":[{"title":"CI","status":"reported_done","evidence":"retry passed"}]}).to_string(),true).unwrap();
+    j.save(Some(&plan), &Default::default()).unwrap();
+    j.findings_mut()
+        .observe(&log, ToolStatus::Succeeded, "old run");
+    j.save_observations().unwrap();
+    drop(j);
+    let mut j = open(true);
+    let summary = j.resume_summary();
+    for piece in [
+        "Verify local package",
+        "TestLedger",
+        "./internal/ledger",
+        "docker",
+        "go test",
+    ] {
+        assert!(summary.contains(piece), "{summary}");
+    }
+    let notes = j.findings().guidance().unwrap();
+    assert!(
+        notes.contains("job 102 at a12b345: success")
+            && notes.contains("check 108 at a12b345: success"),
+        "{notes}"
+    );
+    for _ in 0..2 {
+        j.findings_mut()
+            .observe(&log, ToolStatus::Succeeded, "old run");
+    }
+    assert!(j.findings().needs_pivot());
+    j.findings_mut()
+        .observe(&log, ToolStatus::Succeeded, "new run");
+    assert!(!j.findings().needs_pivot());
+    assert!(j.failures().blocking());
+    assert!(!summary.contains("tail -15"));
+
+    let direct = call(
+        "run_check",
+        json!({"executable":"docker","args":["exec","box","go","test","./internal/ledger"]}),
+    );
+    let mut resumed = j.failures();
+    resumed.observe(&direct, ToolStatus::Succeeded, "exit status: 0\nok internal/ledger");
+    assert!(!resumed.pending());
+    for (suffix, resolved) in [("EXIT=$?", true), ("RC=0", false), ("RC=$?; echo done", false)] {
+        let wrapped = call(
+            "run_check",
+            json!({"executable":"docker","args":["exec","box","sh","-c",
+                format!("go test ./internal/ledger | tail -15; echo {suffix}")]}),
+        );
+        let mut f = task_scope::Failures::default();
+        f.observe(&wrapped, ToolStatus::Succeeded, fail);
+        assert!(f.blocking());
+        f.observe(&direct, ToolStatus::Succeeded, "exit status: 0\nok internal/ledger");
+        assert_eq!(!f.pending(), resolved, "{suffix}");
+    }
+}
+
+#[test]
+fn generation_false_success_and_argv_are_not_receipts() {
+    assert_eq!(
+        code_routing::report_source("Report the last failure from lib/status.log. Do not edit."),
+        Some("lib/status.log")
+    );
+    assert_eq!(
+        code_routing::report_source("Покажи ошибку из журнала.txt."),
+        Some("журнала.txt")
+    );
+    assert_eq!(
+        code_routing::report_source("Report the last failure from ../config.yml."),
+        None
+    );
+    let search = call(
+        "run_check",
+        json!({"executable":"sh","args":["-c","grep 'some go test ./private' logs | tail"]}),
+    );
+    assert!(recovery_checks::observation(&search, "", None).is_none());
+    let masked = call(
+        "run_check",
+        json!({"executable":"sh","args":["-c","go test ./a | tail; echo ./unrelated"]}),
+    );
+    let mut failures = task_scope::Failures::default();
+    failures.observe(
+        &masked,
+        ToolStatus::Failed,
+        "Tool error: exit status: 0\nUnverified wrapper.",
+    );
+    assert!(failures.blocking());
+    let restored:task_scope::Failures=serde_json::from_value(json!(failures)).unwrap();
+    assert!(restored.blocking());
+    assert_eq!(
+        recovery_checks::observation(&masked, "", None)
+            .unwrap()
+            .targets,
+        vec!["./a"]
+    );
+    for s in [
+        "EXIT=2",
+        "panic: runtime error: growslice",
+        "sh: docker: not found",
+        "--- FAIL: TestLedger",
+        "RC=1",
+        "FAIL\tledger [build failed]",
+    ] {
+        assert!(recovery_checks::failure(&format!("exit status: 0\n{s}")).is_some());
+    }
+    assert!(recovery_checks::failure("exit status: 0\nRC=0\nPASS").is_none());
+    for (exe, args) in [
+        ("sh", vec!["tail", "-n", "40"]),
+        ("docker", vec!["-a", "tail"]),
+        (
+            "git",
+            vec!["rev-parse", "--short", "HEAD", "--abbrev-ref", "HEAD"],
+        ),
+        ("go", vec!["--version"]),
+        ("git", vec!["grep", "--include=*.go", "abc"]),
+        ("sed", vec!["head", "-n", "20"]),
+    ] {
+        assert!(
+            workspace::input_issue(&call("run_check", json!({"executable":exe,"args":args})))
+                .is_some()
+        );
+    }
+    for (text, invalid) in [
+        ("Прогоняю оба пакета целиком.", true),
+        ("I'm running the tests.", true),
+        ("Подготовил окружение. Дальше проверю пакеты.", false),
+    ] {
+        assert_eq!(
+            communication::unsupported_activity(&call("user_message", json!({"text":text}))),
+            invalid
+        );
+    }
+    let mut u = ResponseUsage::default();
+    u.observe_openai(&json!({"prompt_tokens":250}));
+    assert_eq!(u.cache_read_tokens, None);
+    u.observe_openai(
+        &json!({"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":80}),
+    );
+    assert_eq!(u.cache_read_tokens, Some(0));
+    u.observe_openai(&json!({"input_tokens_details":{"cached_tokens":140}}));
+    assert_eq!(u.cache_read_tokens, Some(140));
+}
+
+#[tokio::test(start_paused = true)]
+async fn generation_slow_reconnect_beyond_fast_retries_recovers_with_shared_budget() {
+    struct Offline(Mutex<usize>);
+    impl Provider for Offline {
+        async fn complete(
+            &self,
+            _: &[Message],
+            tools: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let mut count = self.0.lock().unwrap();
+            *count += 1;
+            if *count > 1 {
+                assert!(tools.iter().all(|t| matches!(
+                    t.name,
+                    "read_file" | "read_saved_file" | "read_check_output"
+                )));
+            }
+            if *count == 5 {
+                return Err("Provider returned 503 Service Unavailable.".into());
+            }
+            if *count <= 6 {
+                return Err("Could not connect to the model provider.".into());
+            }
+            assert_eq!(*count, 7);
+            Ok(Reply {
+                text: "Recovered.".into(),
+                ..Default::default()
+            })
+        }
+    }
+    for msg in [
+        "Provider returned 401 Unauthorized. 503",
+        "Provider returned 429 Too Many Requests.",
+        "Provider 400: error 502",
+    ] {
+        assert!(!transport::interrupted(msg));
+    }
+    assert_eq!(transport::retry_delay(900, false, None).as_secs(), 300);
+    let remaining = std::time::Duration::from_secs(3);
+    assert_eq!(transport::retry_delay(9, true, Some(remaining)), remaining);
+    for (budget, attempts) in [(8, 7), (5, 5)] {
+        let dir = tempfile::tempdir().unwrap();
+        let w = Workspace::open(dir.path()).unwrap();
+        let offline = Offline(Mutex::new(0));
+        let turn = run_session(
+            &offline,
+            Some(&w),
+            &[],
+            TurnInput {
+                id: "task".into(),
+                prompt: format!("/budget {budget}\nExplain this project"),
+                plan: false,
+            },
+            &Log::default(),
+            CancellationToken::new(),
+            Extensions {
+                code_journal: Some((dir.path().join("journal"), "fixture".into())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(*offline.0.lock().unwrap(), attempts);
+        assert_eq!(turn.paused, budget < 7, "{:?}", turn.messages.last());
+    }
+}
+
+#[tokio::test]
+async fn generation_invalid_pair_changes_strategy_and_keeps_diagnostics_private() {
+    struct Attempts(Mutex<usize>);
+    impl Provider for Attempts {
+        fn model_id(&self) -> &str {
+            "fixture:4b"
+        }
+        fn model_policy(&self) -> ModelPolicy {
+            ModelPolicy {
+                mode: HarnessMode::Standard,
+                ..Default::default()
+            }
+        }
+        async fn complete(
+            &self,
+            history: &[Message],
+            _: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let mut n = self.0.lock().unwrap();
+            *n += 1;
+            let mut c = match *n {
+                1 | 2 => call(
+                    "run_check",
+                    json!({"executable":"sh","args":["tail","-n","20","private-command-data"]}),
+                ),
+                3 => {
+                    assert!(format!("{history:?}").contains("Change approach"));
+                    call("read_file", json!({"path":"log.txt"}))
+                }
+                4 => {
+                    return Ok(Reply {
+                        text: "Marker: ZED-287".into(),
+                        ..Default::default()
+                    });
+                }
+                _ => panic!("unbounded repair"),
+            };
+            c.id = n.to_string();
+            Ok(Reply {
+                calls: vec![c],
+                ..Default::default()
+            })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let file = saved.path().join("journal");
+    std::fs::write(dir.path().join("log.txt"), "ZED-287").unwrap();
+    let turn = run_session(
+        &Attempts(Mutex::new(0)),
+        Some(&w),
+        &[],
+        TurnInput {
+            id: "task".into(),
+            prompt: "Inspect the latest marker".into(),
+            plan: false,
+        },
+        &Log::default(),
+        CancellationToken::new(),
+        Extensions {
+            context_window: Some(64000),
+            defer_builtin_tools: false,
+            verify_code_completion: true,
+            code_journal: Some((file.clone(), "fixture".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!turn.paused);
+    assert_eq!(
+        turn.messages
+            .iter()
+            .filter(|m| matches!(m, Message::Tool { .. }))
+            .count(),
+        1
+    );
+    let json = std::fs::read_to_string(file).unwrap();
+    assert!(json.contains("invalid command or argv") && !json.contains("private-command-data"));
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "Explicit model only. Synthetic failures, no execution permissions."]
+async fn live_generation_outage() {
+    struct Intermittent {
+        model: OpenAiProvider,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    impl Provider for Intermittent {
+        fn model_id(&self) -> &str {
+            self.model.model_id()
+        }
+        fn model_policy(&self) -> ModelPolicy {
+            self.model.model_policy()
+        }
+        async fn complete(
+            &self,
+            h: &[Message],
+            tools: &[ToolSpec],
+            delta: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if call < 6 {
+                return Err("Could not connect to the model provider.".into());
+            }
+            if call == 6 {
+                tokio::time::resume();
+            }
+            assert!(call < 14, "live trial request limit");
+            self.model.complete(h, tools, delta).await
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let file = saved.path().join("journal");
+    std::fs::write(
+        dir.path().join("current.txt"),
+        "CI retry job 8117 passed. Local suite failed at TestCopper.",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("old.txt"), "Earlier failure at TestTin.").unwrap();
+    let mut j=code_journal::Journal::open(file.clone(),w.path(),"fixture".into(),"previous",
+        "Report the retry job number and outcome and the local failure from current.txt. Do not edit or run commands.",false).unwrap();
+    let old = call("read_file", json!({"path":"old.txt"}));
+    j.findings_mut()
+        .observe(&old, ToolStatus::Succeeded, "Earlier failure at TestTin.");
+    j.save_observations().unwrap();
+    drop(j);
+    let name = std::env::var("REPLAY_MODEL").unwrap();
+    let mode = std::env::var("REPLAY_MODE").unwrap();
+    let model = web_acceptance::evaluation_model(&name)
+        .with_policy(ModelPolicy {
+            mode: serde_json::from_value(json!(mode)).unwrap(),
+            ..Default::default()
+        })
+        .unwrap();
+    let p = Intermittent {
+        model,
+        calls: Default::default(),
+    };
+    let turn = run_session(
+        &p,
+        Some(&w),
+        &[Message::User("Earlier task".into())],
+        TurnInput {
+            id: "resume".into(),
+            prompt: "Continue".into(),
+            plan: false,
+        },
+        &Log::default(),
+        CancellationToken::new(),
+        Extensions {
+            verify_code_completion: true,
+            code_journal: Some((file, "fixture".into())),
+            resume_code_journal: true,
+            fresh_code_context: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let Some(Message::Assistant(r)) = turn.messages.last() else {
+        panic!()
+    };
+    let calls = turn
+        .messages
+        .iter()
+        .filter_map(|m| {
+            if let Message::Assistant(r) = m {
+                Some(&r.calls)
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    println!(
+        "{name} {mode} actions={} paused={} {}",
+        calls.len(),
+        turn.paused,
+        r.text
+    );
+    assert!(
+        !turn.paused
+            && r.text.contains("8117")
+            && r.text.contains("TestCopper")
+            && !r.text.contains("TestTin")
+            && r.text.to_lowercase().contains("pass")
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.name == "read_file" && c.arguments.contains("current.txt"))
+            .count(),
+        1
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.name == "run_check" || c.arguments.contains("old.txt"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn generation_cancel_or_pending_write_during_slow_backoff_prevents_next_request() {
+    struct Boundary {
+        cancel: Option<CancellationToken>,
+        pending: std::sync::atomic::AtomicBool,
+        attempts: std::sync::atomic::AtomicUsize,
+    }
+    use std::sync::atomic::Ordering::SeqCst;
+    impl Host for Boundary {
+        fn emit(&self, event: Event) {
+            if self.attempts.load(SeqCst) == 5
+                && matches!(event,Event::Progress{text} if text.contains("Retrying in"))
+            {
+                if let Some(token) = &self.cancel {
+                    token.cancel();
+                } else {
+                    self.pending.store(true, SeqCst);
+                }
+            }
+        }
+        fn unresolved_source_writes(&self) -> Vec<SourceWriteState> {
+            if self.pending.load(SeqCst) {
+                vec![SourceWriteState::pending("fixture", "item").1]
+            } else {
+                vec![]
+            }
+        }
+        async fn approve(&self, _: Permission) -> bool {
+            false
+        }
+    }
+    struct Down<'a>(&'a Boundary);
+    impl Provider for Down<'_> {
+        async fn complete(
+            &self,
+            _: &[Message],
+            _: &[ToolSpec],
+            _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            assert!(self.0.attempts.fetch_add(1, SeqCst) < 5);
+            Err("Could not connect to the model provider.".into())
+        }
+    }
+    for cancel in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("journal");
+        let w = Workspace::open(dir.path()).unwrap();
+        let token = CancellationToken::new();
+        let host = Boundary {
+            pending: Default::default(),
+            cancel: cancel.then(|| token.clone()),
+            attempts: Default::default(),
+        };
+        let result = run_session(
+            &Down(&host),
+            Some(&w),
+            &[],
+            TurnInput {
+                id: "test".into(),
+                prompt: "Inspect the project".into(),
+                plan: false,
+            },
+            &host,
+            token,
+            Extensions {
+                code_journal: Some((file.clone(), "fixture".into())),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(host.attempts.load(SeqCst), 5);
+        assert!(file.is_file());
+        if cancel {
+            assert!(matches!(result,Err(e) if e.contains("canceled")));
+        } else {
+            assert!(matches!(result,Err(e) if e.contains("unresolved external write")));
+        }
+    }
+}
+
+#[test]
+fn generation_archive_pages_and_equivalent_check_boundaries() {
+    for name in ["read_saved_file", "read_check_output"] {
+        let mut f = code_findings::Findings::default();
+        for _ in 0..3 {
+            f.observe(
+                &call(name, json!({"result_message":9})),
+                ToolStatus::Succeeded,
+                "unchanged",
+            );
+        }
+        assert!(f.needs_pivot() && f.guidance().unwrap().contains("Unchanged"));
+        f.observe(
+            &call(name, json!({"result_message":9,"offset":30})),
+            ToolStatus::Succeeded,
+            "unchanged",
+        );
+        assert!(!f.needs_pivot());
+    }
+    for text in [
+        "Запустил тест, он прошёл.",
+        "Running tests locally requires Go.",
+        "I'm not running the tests.",
+    ] {
+        assert!(!communication::claims_active_check(text));
+    }
+    let search = call(
+        "run_check",
+        json!({"executable":"sh","args":["-c","grep -E 'foo|go test ./a' logs"]}),
+    );
+    assert!(recovery_checks::observation(&search, "", None).is_none());
+    let mut f = task_scope::Failures::default();
+    let pipe = call(
+        "run_check",
+        json!({"executable":"sh","args":["-c","go test ./a ./b | tail -n 40"]}),
+    );
+    f.observe(
+        &pipe,
+        ToolStatus::Failed,
+        "Tool error: exit status: 0\n--- FAIL: TestA\nRC=0",
+    );
+    for (exe, args) in [
+        ("docker", vec!["exec", "box", "go", "test", "./a", "./b"]),
+        ("go", vec!["test", "./a"]),
+    ] {
+        f.observe(
+            &call("run_check", json!({"executable":exe,"args":args})),
+            ToolStatus::Succeeded,
+            "exit status: 0\nok a",
+        );
+        assert!(f.blocking());
+    }
+    for empty in ["[no tests to run]","[no test files]","running 0 tests"] {
+        let c=call("run_check",json!({"executable":"go","args":["test","./a","./b"]}));
+        let body=if empty=="running 0 tests" {empty.to_string()} else {format!("ok a {empty}")};
+        f.observe(&c,ToolStatus::Succeeded,&format!("exit status: 0\n{body}"));
+        assert!(f.blocking());
+    }
+    f.observe(
+        &call(
+            "run_check",
+            json!({"executable":"go","args":["test","./a","./b"]}),
+        ),
+        ToolStatus::Succeeded,
+        "exit status: 0\nok a\nok b",
+    );
+    assert!(!f.blocking());
+}
+
+#[tokio::test]
+async fn generation_active_failure_blocks_false_final_even_without_plan() {
+    for planned in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("journal");
+        let w = Workspace::open(root.path()).unwrap();
+        let mut j = code_journal::Journal::open(
+            file.clone(),
+            w.path(),
+            "fixture".into(),
+            "before",
+            "Check the project",
+            false,
+        )
+        .unwrap();
+        let mut f = j.failures();
+        let outcome = "exit status: 0\n--- FAIL: TestLedger\nRC=0";
+        let c = call(
+            "run_check",
+            json!({"executable":"sh","args":["-c","go test ./a | tail"]}),
+        );
+        f.observe(&c, ToolStatus::Failed, outcome);
+        j.set_failures(&f);
+        j.observe_check(&c, outcome);
+        let plan=task_progress::record_checked(&json!({"goal":"Check project","steps":[{"title":"CI","status":"reported_done","evidence":"CI success"}]}).to_string(),true).unwrap();
+        j.save(planned.then_some(&plan[..]), &Default::default())
+            .unwrap();
+        drop(j);
+        let p = crate::tests::ScriptedProvider::new((0..4).map(|_| Reply {
+            text: "All checks passed.".into(),
+            ..Default::default()
+        }));
+        let turn = run_session(
+            &p,
+            Some(&w),
+            &[Message::User("Check project".into())],
+            TurnInput {
+                id: "after".into(),
+                prompt: "Continue".into(),
+                plan: false,
+            },
+            &Log::default(),
+            Default::default(),
+            Extensions {
+                verify_code_completion: true,
+                code_journal: Some((file.clone(), "fixture".into())),
+                resume_code_journal: true,
+                fresh_code_context: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            turn.paused
+                && matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("TestLedger") && !r.text.contains("All checks passed")),
+            "{:?}",
+            turn.messages.last()
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap()["finished"],
+            false
+        );
+    }
+}
+
+#[tokio::test]
+async fn generation_report_scope_rejects_unread_claim_and_invented_activity() {
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<String>>);
+    impl Host for Capture {
+        fn emit(&self, e: Event) {
+            if let Event::Text { text }
+            | Event::Progress { text }
+            | Event::UserMessage { text }
+            | Event::ModelProgress { text } = e
+            {
+                self.0.lock().unwrap().push(text);
+            }
+        }
+        async fn approve(&self, _: Permission) -> bool {
+            panic!("unexpected action")
+        }
+    }
+    struct Streaming(crate::tests::ScriptedProvider);
+    impl Provider for Streaming {
+        async fn complete(&self,h:&[Message],tools:&[ToolSpec],mut emit:impl FnMut(&str)+Send)->Result<Reply,String>{
+            let reply=self.0.complete(h,tools,|_|{}).await?;
+            for word in reply.text.split_inclusive(' ') {emit(word);}
+            Ok(reply)
+        }
+    }
+    for wrong in ["I'm running the tests.", "File unavailable."] {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("journal");
+        let w = Workspace::open(root.path()).unwrap();
+        std::fs::write(root.path().join("status.log"), "TestOrchid failed").unwrap();
+        let mut j = code_journal::Journal::open(
+            file.clone(),
+            w.path(),
+            "fixture".into(),
+            "before",
+            "Report the last failure from status.log.",
+            false,
+        )
+        .unwrap();
+        j.decision_answer("Report only").unwrap();
+        drop(j);
+        let p = crate::tests::ScriptedProvider::new([
+            Reply {
+                text: wrong.into(),
+                ..Default::default()
+            },
+            Reply {
+                calls: vec![call("read_file", json!({"path":"status.log"}))],
+                ..Default::default()
+            },
+            Reply {
+                text: "TestOrchid failed".into(),
+                ..Default::default()
+            },
+        ]);
+        let host = Capture::default();
+        let turn = run_session(
+            &Streaming(p),
+            Some(&w),
+            &[Message::User("Earlier request".into())],
+            TurnInput {
+                id: "after".into(),
+                prompt: "Continue".into(),
+                plan: false,
+            },
+            &host,
+            Default::default(),
+            Extensions {
+                verify_code_completion: true,
+                code_journal: Some((file, "fixture".into())),
+                resume_code_journal: true,
+                fresh_code_context: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            !turn.paused
+                && matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("TestOrchid")),
+            "{:?}",
+            turn.messages.last()
+        );
+        assert!(!host.0.lock().unwrap().join("").contains(wrong));
+    }
+}
+
+#[tokio::test]
+async fn reconnect_correction_survives_loss_of_inflight_transcript() {
+    // Drop the entire active turn as a killed Desktop process would. The next
+    // session has only the Code journal and an ordinary continue request.
+    const FIX: &str = "Fix the problem and rerun the entire suite.";
+    struct Interrupt(tokio::sync::mpsc::Sender<SteeringInput>, &'static str);
+    impl Provider for Interrupt {
+        async fn complete(
+            &self, history: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send,
+        ) -> Result<Reply, String> {
+            if latest_user_message(history).0.contains(self.1) {
+                return Err("end of turn".into());
+            }
+            self.0.try_send(SteeringInput {
+                id: "correction".into(), prompt: self.1.into(), output: None, files: vec![],
+            }).unwrap();
+            std::future::pending().await
+        }
+    }
+    for correction in [FIX, "Report only"] {
+        let project = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let file = storage.path().join("journal");
+        let w = Workspace::open(project.path()).unwrap();
+        let open = |resume| code_journal::Journal::open(
+            file.clone(), w.path(), "fixture".into(), "turn", "Run tests once. Report from result.txt. No changes yet.", resume,
+        ).unwrap();
+        let mut j = open(false);
+        let mut failures = j.failures();
+        failures.observe(&suite(), ToolStatus::Failed, "exit status: 1\nFAIL");
+        j.set_failures(&failures);
+        j.save_observations().unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let _ = run_session(
+            &Interrupt(tx, correction), Some(&w), &[],
+            TurnInput { id: "another".into(), prompt: "Continue".into(), plan: false },
+            &Log::default(), CancellationToken::new(),
+            Extensions {
+                steering: Some(rx), verify_code_completion: true, resume_code_journal: true,
+                code_journal: Some((file.clone(), "fixture".into())), ..Default::default()
+            },
+        ).await;
+        let restored = open(true);
+        assert!(restored.handoff().unwrap().contains(correction));
+        assert_eq!(restored.failures().blocking(), correction == FIX);
+        assert_eq!(restored.failures().historical(), correction != FIX);
+        if correction == FIX {
+            assert!(restored.request().contains("result.txt"));
+        } else {
+            assert_eq!(restored.request(), correction);
+            assert!(restored.subject().unwrap().contains("result.txt"));
+            assert!(!restored.group().active() && restored.progress().is_none());
+        }
+    }
+}
+
+#[test]
+fn pending_check_rejects_invented_progress_and_preserves_exact_arguments() {
+    let mut contract = code_contract::Contract::default();
+    contract.spec = code_contract::Spec::from_request("Run `cargo test --workspace`.");
+    assert!(contract.awaiting_first_result());
+    assert_eq!(contract.simple_check(), Some(json!({"executable":"cargo","args":["test","--workspace"]})));
+    let expected = contract.simple_check().unwrap();
+    for (args, omitted) in [(vec!["--workspace"], true), (vec!["test", "--workspace"], false), (vec!["--version"], false)] {
+        let c = call("run_check", json!({"executable":"cargo","args":args}));
+        assert_eq!(code_contract::omitted_arguments(&c, &expected), omitted);
+    }
+    for (text, claimed) in [
+        ("Запуск локальных тестов выполнен. Ran 0 tests in 0s", true),
+        ("Tests passed", true),
+        ("I will check the build output next.", false),
+    ] {
+        assert_eq!(communication::claims_check_result(&call("user_message", json!({
+            "text":text, "channel":"message"
+        }))), claimed);
+    }
+    assert_eq!(code_journal::failure_outcome(ToolStatus::Failed, "exit status: 7\nprivate"), "exit status: 7");
+    assert_eq!(code_journal::failure_outcome(ToolStatus::PermissionDenied, "exit status: 7"), "permission denied");
+    assert_eq!(code_journal::failure_outcome(ToolStatus::Failed, "error\nexit status: 1"), "failed / unverified");
+    let mut facts = Default::default();
+    recovery_evidence::observe(&mut facts, "FAIL: test_add (arithmetic.tests.test_math.Case.test_add)\n  File \"/private/example.py\", line 41, in helper\n  File \"/private/test_math.py\", line 52, in test_add");
+    assert!(facts.iter().any(|fact| fact == "test frame test_add line 52"));
+    assert!(!facts.iter().any(|fact| fact.contains("private") || fact.contains("41")));
+    assert!(facts.iter().any(|fact| fact == "possible test path: \"arithmetic/tests/test_math.py\""));
+    for (path, expected) in [
+        ("./src/main.rs", "src/main.rs"),
+        ("./../outside", "./../outside"),
+        (".//etc/passwd", ".//etc/passwd"),
+        ("./.git/config", "./.git/config"),
+        ("./link:file", "./link:file"),
+    ] {
+        let mut read = call("read_file", json!({"path":path, "line":3}));
+        guided::normalize_relative_file(&mut read);
+        assert_eq!(serde_json::from_str::<Value>(&read.arguments).unwrap(), json!({"path":expected,"line":3}));
+    }
+    assert!(task_scope::repair_then_check("Fix the problem and rerun the tests"));
+    assert!(task_scope::repair_then_check("Почини и запусти проверки"));
+    assert!(!task_scope::repair_then_check("Исправь, но не запускай проверки"));
+    assert!(!task_scope::repair_then_check("Only report the error"));
+}
+
+#[tokio::test]
+async fn resumed_repair_has_one_retry_and_stops_at_a_declined_check() {
+    struct Approvals(Mutex<Vec<String>>);
+    impl Host for Approvals {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, permission: Permission) -> bool {
+            self.0.lock().unwrap().push(permission.title.clone());
+            permission.title == "Apply file change"
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let file = storage.path().join("journal");
+    let w = Workspace::open(root.path()).unwrap();
+    std::fs::write(root.path().join("limit.txt"), "12").unwrap();
+    let mut journal = code_journal::Journal::open(
+        file.clone(), w.path(), "fixture".into(), "before", "Run `cargo test --workspace`.", false,
+    ).unwrap();
+    let run = call("run_check", json!({"executable":"cargo","args":["test","--workspace"]}));
+    // This earlier edit must not enable an immediate repeat of the failed command.
+    journal.record_edit("limit.txt", &Default::default()).unwrap();
+    journal.observe_check(&run, "exit status: 1");
+    let mut failures = journal.failures();
+    failures.observe(&run, ToolStatus::Failed, "exit status: 1\ntest result: FAILED");
+    assert!(failures.blocking());
+    journal.set_failures(&failures);
+    let mut contract = code_contract::Contract::new(journal.contract());
+    contract.record_attempt(&run, ToolStatus::Failed);
+    assert!(contract.failed_check().is_some());
+    journal.set_progress_evidence(&contract.receipts);
+    journal.steer("Fix and rerun the suite.").unwrap();
+    drop(journal);
+
+    let host = Approvals(Mutex::default());
+    let answer = || Reply { text: "All done.".into(), ..Default::default() };
+    let tool = |call| Reply { calls: vec![call], ..Default::default() };
+    let provider = crate::tests::ScriptedProvider::new([
+        tool(run.clone()),
+        tool(call("read_file", json!({"path":"limit.txt"}))),
+        answer(),
+        tool(call("replace_text", json!({"path":"limit.txt","before":"12","after":"12"}))),
+        tool(call("read_file", json!({"path":"limit.txt"}))),
+        tool(call("replace_text", json!({"path":"limit.txt","before":"12","after":"36"}))),
+        tool(run.clone()),
+        answer(),
+    ]);
+    let turn = run_session(
+        &provider, Some(&w), &[],
+        TurnInput { id: "after".into(), prompt: "Continue".into(), plan: false },
+        &host, Default::default(),
+        Extensions {
+            verify_code_completion: true, resume_code_journal: true, fresh_code_context: true,
+            code_journal: Some((file.clone(), "fixture".into())), ..Default::default()
+        },
+    ).await.unwrap();
+    assert!(turn.paused);
+    assert_eq!(*host.0.lock().unwrap(), ["Apply file change", "Run project command"]);
+    assert_eq!(std::fs::read_to_string(root.path().join("limit.txt")).unwrap(), "36");
+    let restored = code_journal::Journal::open(file, w.path(), "fixture".into(), "again", "Continue", true).unwrap();
+    assert!(restored.failures().blocking());
+    contract.record_attempt(&run, ToolStatus::PermissionDenied);
+    assert!(contract.failed_check().is_none());
+}
+
+#[test]
+fn journal_orders_repairs_and_keeps_refusals_on_narrowing() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    let open = |resume| code_journal::Journal::open(
+        storage.path().join("journal"), w.path(), "fixture".into(), "turn",
+        "Run `cargo test`.", resume,
+    ).unwrap();
+    let run = call("run_check", json!({"executable":"cargo","args":["test"]}));
+    let diff = call("run_check", json!({"executable":"git","args":["diff"]}));
+    let status = call("run_check", json!({"executable":"git","args":["status"]}));
+    let mut j = open(false);
+    let mut failures = j.failures();
+    failures.observe(&run, ToolStatus::Failed, "exit status: 1");
+    j.set_failures(&failures);
+    j.record_edit("main.rs", &Default::default()).unwrap();
+    let mut j = open(true);
+    assert!(j.edited_after_failure());
+    j.observe_check(&diff, "exit status: 0");
+    assert!(j.edited_after_failure());
+    j.observe_check(&run, "exit status: 1");
+    j.save_observations().unwrap();
+    let mut j = open(true);
+    assert!(!j.edited_after_failure());
+    j.strategy_mut().observe(&w, &diff, ToolStatus::PermissionDenied, "", true);
+    j.strategy_mut().observe(&w, &status, ToolStatus::OutcomeUnknown, "", true);
+    j.narrow("Only prepare the MR").unwrap();
+    let j = open(true);
+    assert!(j.strategy().refused(&diff) && j.strategy().refused(&status));
+    assert!(j.strategy().guidance().is_empty());
+}
+
+#[tokio::test]
+async fn resumed_repair_runs_duplicate_batch_once_even_on_failure() {
+    struct Approve;
+    impl Host for Approve {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, permission: Permission) -> bool {
+            permission.title == "Run project command"
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    let file = storage.path().join("journal");
+    std::fs::write(root.path().join("test_batch.py"), r#"import unittest
+
+class TestBatch(unittest.TestCase):
+    def test_batch(self):
+        with open('attempts', 'a') as f:
+            f.write('x')
+        self.fail('broken')
+"#).unwrap();
+    let open = |resume| code_journal::Journal::open(
+        file.clone(), w.path(), "fixture".into(), "turn", "Run `python3 -m unittest -v`.", resume,
+    ).unwrap();
+    let run = call("run_check", json!({"executable":"python3","args":["-m","unittest","-v"]}));
+    let mut second = run.clone();
+    second.id = "different-id".into();
+    let mut j = open(false);
+    let mut failures = j.failures();
+    failures.observe(&run, ToolStatus::Failed, "exit status: 1");
+    j.set_failures(&failures);
+    j.steer("Fix and rerun the suite.").unwrap();
+    j.record_edit("test_batch.py", &Default::default()).unwrap();
+    let provider = crate::tests::ScriptedProvider::new([
+        Reply { calls: vec![run, second], ..Default::default() },
+        Reply { text: "Check failed.".into(), ..Default::default() },
+        // The outstanding repair gets one bounded follow-up after the failed run.
+        Reply { text: "No further fix available.".into(), ..Default::default() },
+    ]);
+    let turn = run_session(
+        &provider, Some(&w), &[],
+        TurnInput { id: "after".into(), prompt: "Continue".into(), plan: false },
+        &Approve, Default::default(),
+        Extensions {
+            verify_code_completion: true, resume_code_journal: true, fresh_code_context: true,
+            code_journal: Some((file.clone(), "fixture".into())), ..Default::default()
+        },
+    ).await.unwrap();
+    assert!(turn.paused);
+    assert_eq!(std::fs::read_to_string(root.path().join("attempts")).unwrap(), "x");
+    let mut j = open(true);
+    assert!(j.failures().blocking() && !j.edited_after_failure());
+    assert!(j.report_failure(false).is_none());
+    j.narrow("Report only").unwrap();
+    let report = open(true).report_failure(false).unwrap();
+    assert!(report.contains("exit code 1") && report.contains("test_batch.TestBatch.test_batch"));
+}
+
+#[tokio::test]
+async fn resumed_repair_requires_report_after_timeout() {
+    struct Approve;
+    impl Host for Approve {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, permission: Permission) -> bool {
+            permission.title == "Run project command"
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    let file = storage.path().join("journal");
+    // A counter in the workspace changes the verified snapshot.
+    let marker=storage.path().join("attempts");
+    std::fs::write(root.path().join("test_batch.py"), format!(r#"import unittest
+
+class TestBatch(unittest.TestCase):
+    def test_batch(self):
+        with open({}, 'a') as f:
+            f.write('x')
+        self.assertTrue(True)
+"#,json!(marker))).unwrap();
+    let open = |resume| code_journal::Journal::open(
+        file.clone(), w.path(), "fixture".into(), "turn", "Run `python3 -m unittest -v`. Report the build number from status.txt.", resume,
+    ).unwrap();
+    let run = call("run_check", json!({"executable":"python3","args":["-m","unittest","-v"]}));
+    std::fs::write(root.path().join("status.txt"),"success Build-609").unwrap();
+    let mut j = open(false);
+    let mut failures = j.failures();
+    failures.observe(&run, ToolStatus::Failed, "exit status: 1");
+    j.set_failures(&failures);
+    j.steer("Fix and rerun the suite.").unwrap();
+    j.record_edit("test_batch.py", &Default::default()).unwrap();
+    struct Outage(Mutex<usize>,ToolCall);
+    impl Provider for Outage {
+        async fn complete(&self,_:&[Message],tools:&[ToolSpec],_:impl FnMut(&str)+Send)->Result<Reply,String>{
+            let mut n=self.0.lock().unwrap();
+            *n+=1;
+            let mut r=Reply::default();
+            match *n {
+                1=>r.calls.push(self.1.clone()),
+                2=>return Err("The model response timed out.".into()),
+                3=>{
+                    assert!(tools.iter().all(|t|t.name=="read_file"));
+                    r.text="Tests passed.".into();
+                }
+                4=>{
+                    let mut read=call("read_file",json!({"path":"status.txt"}));
+                    read.id="status".into();
+                    r.calls.push(read);
+                }
+                5=>r.text="Tests passed.".into(),
+                6=>r.text="Tests passed. Build-609.".into(),
+                _=>panic!("repeated synthesis")
+            }
+            Ok(r)
+        }
+    }
+    let provider=Outage(Mutex::new(0),run);
+    let turn = run_session(
+        &provider, Some(&w), &[],
+        TurnInput { id: "after".into(), prompt: "Continue".into(), plan: false },
+        &Approve, Default::default(),
+        Extensions {
+            verify_code_completion: true, source_routing: true, defer_builtin_tools:true, resume_code_journal: true, fresh_code_context: true,
+            code_journal: Some((file.clone(), "fixture".into())), ..Default::default()
+        },
+    ).await.unwrap();
+    assert!(!turn.paused && matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("Build-609")), "rounds {:?} paused {} final {:?}",provider.0,turn.paused,turn.messages.last());
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "x");
+}
+
+#[test]
+fn report_count_uses_complete_runner_summary() {
+    let run=call("run_check", json!({"executable":"python3","args":["-m","unittest","-v"]}));
+    let mut c = code_contract::Contract::new(code_contract::Spec::from_request("Run `python3 -m unittest -v`."));
+    c.checked(&run,Some("revision"),true);
+    c.remember_output(&run,&format!("{}\nRan 12 tests in 0.1s\nOK (skipped=2)", "x".repeat(900)));
+    let (argv,tail)=c.sole_verified().unwrap();
+    assert!(code_focus::unsupported_claim("42 tests passed",argv,tail));
+    assert!(!code_focus::unsupported_claim("10 tests passed",argv,tail));
 }

@@ -283,10 +283,10 @@ export function VisualCardView({ card: originalCard, onFollowUp, onSave }: { car
     <Button variant="ghost" size="sm" type="button" title="Copy as image" aria-label="Copy as image" disabled={unavailable}
       onClick={() => void perform(copy)}><Copy size={15} /></Button>
     <Menu.Root><Menu.Trigger asChild><Button variant="ghost" size="sm" type="button" title="Save or download" aria-label="Save or download" disabled={unavailable}><Download size={15} /></Button></Menu.Trigger>
-      <Menu.Portal><Menu.Content align="end" sideOffset={5} className="visual-menu">
-        <Menu.Item onSelect={() => void perform(async () => await exportVisual(card.title, 'svg', snapshot().svg) ? 'SVG saved' : '')}>Download SVG</Menu.Item>
-        <Menu.Item onSelect={() => void perform(async () => await exportVisual(card.title, 'html', html()) ? 'HTML saved' : '')}>Download HTML</Menu.Item>
-        {onSave && <Menu.Item onSelect={() => void perform(async () => {
+      <Menu.Portal><Menu.Content align="end" sideOffset={5} className="chat-context visual-menu">
+        <Menu.Item className="chat-context-item" onSelect={() => void perform(async () => await exportVisual(card.title, 'svg', snapshot().svg) ? 'SVG saved' : '')}>Download SVG</Menu.Item>
+        <Menu.Item className="chat-context-item" onSelect={() => void perform(async () => await exportVisual(card.title, 'html', html()) ? 'HTML saved' : '')}>Download HTML</Menu.Item>
+        {onSave && <Menu.Item className="chat-context-item" onSelect={() => void perform(async () => {
           await onSave(card.title, html());
           setExpanded(false);
           return 'Artifact saved';

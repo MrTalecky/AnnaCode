@@ -67,9 +67,12 @@ import { applyChatMemory } from './desktop';
 import { chatActivityAt, completedReplies, folderName, greetings, id, modelConnection, newChat, ready, restoreChats, selectComposerModel, sessionWait, storeChats, type Chat, type Entry, type LiveChat, type Mode, type ModeAttention, type QueuedMessage, type SessionWait, type UserEntry, type View } from './sessions';
 import '@fontsource-variable/geist';
 import './components/arc/foundation.css';
+import './components/workspace-kit/type.css';
+import './components/workspace-kit/menu.css';
 import './style.css';
 import './components/chat-surfaces.css';
 import './components/chat-sidebar.css';
+import './components/workspace-kit/collection.css';
 
 function ProjectDate({ at }: { at?: number }) {
   if (!at) return null;
@@ -632,6 +635,16 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       return;
     }
     if (!shortcutsAvailable) return;
+    if (!searchOpen && !event.shiftKey && (key === 'f' || event.code === 'KeyF')
+      && !document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) {
+      const field = document.querySelector<HTMLInputElement>('.collection-search input');
+      if (field) {
+        event.preventDefault();
+        field.focus();
+        field.select();
+        return;
+      }
+    }
     if (!searchOpen && !incognito && view === 'session' && chat.mode === 'code' && chat.folder
       && !document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) {
       if (event.shiftKey && key === 'd') {

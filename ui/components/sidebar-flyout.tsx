@@ -1,25 +1,23 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ChevronRight, Library, Plus, GalleryVerticalEnd } from 'lucide-react';
+import { ChevronRight, Plus, GalleryVerticalEnd } from 'lucide-react';
 import type { OutputChoice } from '../desktop';
 import { createStarters } from './artifact-starters';
 
 // Inset from the rail edge (10px) plus the gap between the rail and the menu.
 export const besideRail = { side: 'right', align: 'start', collisionPadding: 8, sideOffset: 16 } as const;
 
-export function SidebarFlyout({ label, current, children, focusComposer }: {
+function CreateFlyout({ children, focusComposer }: {
   focusComposer?: () => boolean;
-  label: 'Create' | 'Your library'; current?: boolean; children: ReactNode;
+  children: ReactNode;
 }) {
-  const create = label === 'Create';
-  const Icon = create ? Plus : Library;
   return <Menu.Root>
-    <Menu.Trigger className="nav-item" aria-current={current ? 'page' : undefined}>
-      <Icon size={16} aria-hidden="true"/><span>{label}</span>
-      {create && <ChevronRight size={14} aria-hidden="true"/>}
+    <Menu.Trigger className="nav-item">
+      <Plus size={16} aria-hidden="true"/><span>Create</span>
+      <ChevronRight size={14} aria-hidden="true"/>
     </Menu.Trigger>
     <Menu.Portal>
-      <Menu.Content {...besideRail} align={create ? 'start' : 'end'} alignOffset={create ? -6 : 0}
+      <Menu.Content {...besideRail} alignOffset={-6}
         onCloseAutoFocus={event => {
           if (!focusComposer?.()) return;
           event.preventDefault();
@@ -27,7 +25,7 @@ export function SidebarFlyout({ label, current, children, focusComposer }: {
           input?.focus({ preventScroll: true });
           if (input) input.setSelectionRange(input.value.length, input.value.length);
         }}
-        data-create={create || undefined} className="chat-context sidebar-menu rail-flyout rail-destinations" aria-label={label}>
+        data-create className="chat-context sidebar-menu rail-flyout rail-destinations" aria-label="Create">
         {children}
       </Menu.Content>
     </Menu.Portal>
@@ -75,7 +73,7 @@ function CreateChoices({ onStartArtifact, onNewProject, chatOnly }: CreateProps)
 
 export function CreateMenu({ onStartArtifact, onNewProject, chatOnly }: CreateProps) {
   const starting = useRef(false);
-  return <SidebarFlyout label="Create" focusComposer={() => {
+  return <CreateFlyout focusComposer={() => {
     const selected = starting.current;
     starting.current = false;
     return selected;
@@ -84,7 +82,7 @@ export function CreateMenu({ onStartArtifact, onNewProject, chatOnly }: CreatePr
       starting.current = true;
       onStartArtifact(output, draft);
     }}/>
-  </SidebarFlyout>;
+  </CreateFlyout>;
 }
 
 // Use the actual menu item so disabled states and confirmation dialogs still apply.

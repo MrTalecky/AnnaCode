@@ -141,6 +141,7 @@ function focusStop(stop: HTMLElement | undefined) {
   if (!stop) return;
   const target = stop.dataset.stop === "group" ? stop.querySelector<HTMLElement>('[aria-checked="true"]') ?? stop.querySelector<HTMLElement>("button") : stop;
   target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "nearest" });
 }
 
 export function UserMenu({ user, status: statusProp, defaultStatus = "available", onStatusChange, theme: themeProp, defaultTheme = "system", onThemeChange, showTheme = true, items = [], onSignOut, signOutKeys, align = "end", showName = false, open: openProp, defaultOpen = false, onOpenChange, portal = true, ref, className }: UserMenuProps) {
@@ -222,9 +223,10 @@ export function UserMenu({ user, status: statusProp, defaultStatus = "available"
         top = (root?.top ?? 0) + panel.offsetTop;
       } else {
         const wanted = align === "start" ? rect.left : align === "center" ? rect.left + rect.width / 2 - width / 2 : rect.right - width;
-        left = Math.min(Math.max(12, wanted), window.innerWidth - width - 12);
-        const below = rect.bottom + 8;
-        top = below + height > window.innerHeight - 12 && rect.top - 8 - height > 12 ? rect.top - 8 - height : below;
+        const gutter = 6;
+        left = Math.max(gutter, Math.min(wanted, window.innerWidth - width - gutter));
+        const below = rect.bottom + gutter;
+        top = below + height <= window.innerHeight - gutter ? below : Math.max(gutter, rect.top - gutter - height);
         panel.style.left = `${left}px`;
         panel.style.top = `${top}px`;
       }

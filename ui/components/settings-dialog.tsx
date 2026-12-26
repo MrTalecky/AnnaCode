@@ -255,7 +255,7 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
   let content: ReactNode;
   switch (selected?.id) {
     case 'profile':
-      content = <div className="settings-fields">
+      content = <div className="settings-fields profile-fields">
         <Input label="Display name" maxLength={80} placeholder="Local workspace" value={preferences.profileName}
           onChange={event => onPreferences({ profileName: event.currentTarget.value })} />
         <Input label="What should the assistant call you?" maxLength={80} value={preferences.preferredName}

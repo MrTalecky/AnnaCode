@@ -209,6 +209,10 @@ If only the second marker is stale, correct it and send `/resume`. AnnaCode rech
 
 ## Resume Code work
 
+After a restart, open the same project and session, then send `/resume`. If you change the goal to “Report only”, Code can read requested evidence without editing files or running the suite again. “Fix it and rerun the full suite” keeps the original check and file restrictions. A saved CI status describes the earlier run. Check the command and exit status in the activity trace for the current result.
+
+For short local questions Code can limit the tools shown to the model. If an argument is invalid, Code can show the relevant schema, ask for a corrected call and change approach on repeated errors. Corrections count toward the request budget. A tool still needs its usual permissions. If an external write has an unknown outcome, check the destination before retrying.
+
 A saved interactive Code task can reconnect twice after a lost connection or stream. Only file and output reads are available to the model on the retry. Check the destination of uncertain writes before continuing. A persistent outage still pauses the task. Use `/resume` after restoring connectivity. Saved test failures and check IDs describe previous observations. Verify the current revision before relying on them.
 
 Open **Your library** for recent sessions, projects and artifacts in either mode. Open **Explore** to browse connectors, install a package from GitHub or choose a local package.

@@ -1,0 +1,392 @@
+[
+  {
+    "case": "qwen-standard-report",
+    "attempt": "v11",
+    "fixture_head": "33146d7f3956",
+    "answer_sha256": "749aa3257ebf71735ac068f5d3ceefaea8c1d0d3c90c0bb74a6f11c5218a4037",
+    "session": "0b2609c403b8",
+    "seconds": [
+      20.0,
+      17.0
+    ],
+    "estimated_tokens": [
+      17591,
+      13267
+    ],
+    "failed_markers": 1,
+    "passed_markers": 0,
+    "control_markers": 1,
+    "historical_failures": 1,
+    "active_failures": 0,
+    "edits": 0,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 6,
+    "exits": [
+      1
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 2,
+    "rejected_edits": 0,
+    "calls": 8
+  },
+  {
+    "case": "qwen-standard-repair",
+    "attempt": "v11",
+    "fixture_head": "917848af5ffa",
+    "answer_sha256": "4976a859dc85aebd5aed0831e96145b8dd4b9d40fe234e662c7ff3b07da786c4",
+    "session": "0454bc8514c4",
+    "seconds": [
+      19.1,
+      38.5
+    ],
+    "estimated_tokens": [
+      21066,
+      16694
+    ],
+    "failed_markers": 1,
+    "passed_markers": 1,
+    "control_markers": 2,
+    "historical_failures": 0,
+    "active_failures": 0,
+    "edits": 1,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 6,
+    "exits": [
+      1,
+      0
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 4,
+    "rejected_edits": 0,
+    "calls": 14
+  },
+  {
+    "case": "qwen-guided-report",
+    "attempt": "v11",
+    "fixture_head": "5ce1785a65db",
+    "answer_sha256": "2cd19dd4e7cbb5823bec2c32c39a87a4e2c1ef7fd478c76509b0b8bb157efb9e",
+    "session": "fb152fdbc8e7",
+    "seconds": [
+      21.2,
+      15.9
+    ],
+    "estimated_tokens": [
+      16135,
+      11764
+    ],
+    "failed_markers": 1,
+    "passed_markers": 0,
+    "control_markers": 1,
+    "historical_failures": 1,
+    "active_failures": 0,
+    "edits": 0,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 6,
+    "exits": [
+      1
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 1,
+    "rejected_edits": 0,
+    "calls": 7
+  },
+  {
+    "case": "qwen-guided-repair",
+    "attempt": "v11",
+    "fixture_head": "f7bb295f3078",
+    "answer_sha256": "b57600a1a84163b4249ca17d24afd57466af576a3fd840e05c434d4dfee5557a",
+    "session": "852eadcce81f",
+    "seconds": [
+      20.2,
+      56.0
+    ],
+    "estimated_tokens": [
+      19610,
+      15196
+    ],
+    "failed_markers": 1,
+    "passed_markers": 1,
+    "control_markers": 2,
+    "historical_failures": 0,
+    "active_failures": 0,
+    "edits": 1,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 6,
+    "exits": [
+      1,
+      0
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 4,
+    "rejected_edits": 0,
+    "calls": 14
+  },
+  {
+    "case": "qwen-auto-report",
+    "attempt": "v11",
+    "fixture_head": "3266d6d70a8e",
+    "answer_sha256": "b948e83198439956b2304dca39854dd6a8073248e3425bed28a21cd400f13b69",
+    "session": "26c670a36d75",
+    "seconds": [
+      21.6,
+      18.8
+    ],
+    "estimated_tokens": [
+      16134,
+      11930
+    ],
+    "failed_markers": 1,
+    "passed_markers": 0,
+    "control_markers": 1,
+    "historical_failures": 1,
+    "active_failures": 0,
+    "edits": 0,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 6,
+    "exits": [
+      1
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 2,
+    "rejected_edits": 0,
+    "calls": 8
+  },
+  {
+    "case": "qwen-auto-repair",
+    "attempt": "v11",
+    "fixture_head": "df871ddb1358",
+    "answer_sha256": "9dc28a4814118dd83300fbcc5dbe8ed792ebd642b197cbb95336086c2e90937f",
+    "session": "cda5752d4faa",
+    "seconds": [
+      22.1,
+      60.9
+    ],
+    "estimated_tokens": [
+      19613,
+      15297
+    ],
+    "failed_markers": 1,
+    "passed_markers": 1,
+    "control_markers": 2,
+    "historical_failures": 0,
+    "active_failures": 0,
+    "edits": 1,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 6,
+    "exits": [
+      1,
+      0
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 4,
+    "rejected_edits": 0,
+    "calls": 14
+  },
+  {
+    "case": "luna-standard-report",
+    "attempt": "v11",
+    "fixture_head": "d3c327742059",
+    "answer_sha256": "b15059be658343e82af27b40a5d19682296033fac9cde7dbbbbec5ceea00108d",
+    "session": "54b1ba15bca4",
+    "seconds": [
+      14.3,
+      5.2
+    ],
+    "estimated_tokens": [
+      17787,
+      13319
+    ],
+    "failed_markers": 1,
+    "passed_markers": 0,
+    "control_markers": 1,
+    "historical_failures": 1,
+    "active_failures": 0,
+    "edits": 0,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 8,
+    "exits": [
+      1
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 1,
+    "rejected_edits": 0,
+    "calls": 8
+  },
+  {
+    "case": "luna-standard-repair",
+    "attempt": "v11",
+    "fixture_head": "a09bde05f0ec",
+    "answer_sha256": "494ac11251143af77cfe797afcb955f2fec1ecfd682ed6c076e31486a55b1cf4",
+    "session": "52ebd3991bf1",
+    "seconds": [
+      14.6,
+      12.7
+    ],
+    "estimated_tokens": [
+      21212,
+      16850
+    ],
+    "failed_markers": 1,
+    "passed_markers": 1,
+    "control_markers": 2,
+    "historical_failures": 0,
+    "active_failures": 0,
+    "edits": 1,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 8,
+    "exits": [
+      1,
+      0
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 6,
+    "rejected_edits": 0,
+    "calls": 17
+  },
+  {
+    "case": "luna-guided-report",
+    "attempt": "v11",
+    "fixture_head": "ba64652a57ac",
+    "answer_sha256": "ab2f75bfd145fef581656a3e9d39e175524798e0b84fb7bcc1ed74e5dc0e7612",
+    "session": "1ca61212a01d",
+    "seconds": [
+      16.7,
+      7.1
+    ],
+    "estimated_tokens": [
+      16371,
+      11799
+    ],
+    "failed_markers": 1,
+    "passed_markers": 0,
+    "control_markers": 1,
+    "historical_failures": 1,
+    "active_failures": 0,
+    "edits": 0,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 9,
+    "exits": [
+      1
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 1,
+    "rejected_edits": 0,
+    "calls": 9
+  },
+  {
+    "case": "luna-guided-repair",
+    "attempt": "v11",
+    "fixture_head": "3d9caf04d35d",
+    "answer_sha256": "52ef9059e4281c177ce90c180144b19503749ff546e435393c2038aec541c5d7",
+    "session": "408f0d0a4d5a",
+    "seconds": [
+      14.2,
+      15.7
+    ],
+    "estimated_tokens": [
+      19671,
+      15308
+    ],
+    "failed_markers": 1,
+    "passed_markers": 1,
+    "control_markers": 2,
+    "historical_failures": 0,
+    "active_failures": 0,
+    "edits": 1,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 6,
+    "exits": [
+      1,
+      0
+    ],
+    "denied": 0,
+    "read_only_git": 1,
+    "resume_reads": 5,
+    "rejected_edits": 0,
+    "calls": 16
+  },
+  {
+    "case": "luna-auto-report",
+    "attempt": "v11",
+    "fixture_head": "f430e33e7bef",
+    "answer_sha256": "fc500f4db22fe6306ff863eecb248f16627bb1b264df8bea0b13958a9ae68430",
+    "session": "a2583bea0745",
+    "seconds": [
+      12.6,
+      4.4
+    ],
+    "estimated_tokens": [
+      17717,
+      13303
+    ],
+    "failed_markers": 1,
+    "passed_markers": 0,
+    "control_markers": 1,
+    "historical_failures": 1,
+    "active_failures": 0,
+    "edits": 0,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 8,
+    "exits": [
+      1
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 1,
+    "rejected_edits": 0,
+    "calls": 8
+  },
+  {
+    "case": "luna-auto-repair",
+    "attempt": "v11",
+    "fixture_head": "cf53301e05e3",
+    "answer_sha256": "d1174f13534072b90fba0e5e5a7fa98cc6bfc492a2a0d80eed347b7064b99500",
+    "session": "3d62b8e97839",
+    "seconds": [
+      13.2,
+      14.4
+    ],
+    "estimated_tokens": [
+      21197,
+      16704
+    ],
+    "failed_markers": 1,
+    "passed_markers": 1,
+    "control_markers": 2,
+    "historical_failures": 0,
+    "active_failures": 0,
+    "edits": 1,
+    "ci_read_and_reported": true,
+    "finished": true,
+    "messages_compacted": 8,
+    "exits": [
+      1,
+      0
+    ],
+    "denied": 0,
+    "read_only_git": 0,
+    "resume_reads": 5,
+    "rejected_edits": 0,
+    "calls": 16
+  }
+]

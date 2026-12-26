@@ -97,12 +97,12 @@ impl Context {
         ) >= MIN_SAVED_CONTEXT_TOKENS
     }
 
-    pub fn start_fresh(&mut self, history_len: usize) {
+    pub fn start_fresh(&mut self, history_len: usize, summary: Option<String>) {
         if history_len > 0 {
             self.checkpoint = Some(ContextCheckpoint {
                 covered: history_len,
                 fresh_from: Some(history_len),
-                summary: "Code resumed with a fresh context. Use the saved task state and the messages after this checkpoint.".into(),
+                summary: summary.unwrap_or_else(||"Code resumed with a fresh context. Use the saved task state and the messages after this checkpoint.".into()),
             });
         }
     }

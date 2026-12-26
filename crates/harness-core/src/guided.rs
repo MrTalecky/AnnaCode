@@ -124,7 +124,25 @@ pub(crate) fn exact_check(prompt: &str) -> Option<serde_json::Value> {
     Some(serde_json::json!({"executable":executable,"args":args}))
 }
 
-// Small models sometimes include the separator space inside a flag string.
+// Only drop a redundant leading current-directory component. Leave all
+// authorization, path validation, source-read and approval checks in place.
+pub(crate) fn normalize_relative_file(call: &mut crate::ToolCall) {
+    if !matches!(call.name.as_str(), "read_file" | "replace_text") {
+        return;
+    }
+    let Ok(mut args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else {
+        return;
+    };
+    if let Some(path) = args["path"].as_str().and_then(|s| s.strip_prefix("./"))
+        && !path.split('/').any(str::is_empty)
+        && crate::code_findings::safe(path)
+    {
+        args["path"] = serde_json::Value::String(path.to_owned());
+        call.arguments = args.to_string();
+    }
+}
+
+// Small models sometimes include the list separator inside a flag string.
 // Only accept this correction when the entire argv then matches the user's
 // explicit command. Leave paths, values, missing tokens and stdin untouched.
 pub(crate) fn normalize_flags(call: &mut crate::ToolCall, expected: &serde_json::Value) {
@@ -142,7 +160,8 @@ pub(crate) fn normalize_flags(call: &mut crate::ToolCall, expected: &serde_json:
     };
     for arg in args {
         if let Some(raw) = arg.as_str() {
-            let flag = raw.trim_matches(' ');
+            let trimmed = raw.trim_matches(' ');
+            let flag = trimmed.strip_prefix(", ").unwrap_or(trimmed).trim_start_matches(' ');
             if flag.starts_with('-') && flag != raw {
                 *arg = serde_json::Value::String(flag.to_owned());
             }
@@ -222,7 +241,16 @@ pub(crate) fn repair_hint(reply: &Reply, tools: &[ToolSpec]) -> Option<String> {
     if tools.iter().any(|t| t.name == call.name) {
         if let Some(reason) = crate::workspace::input_issue(call) { return Some(reason); }
     }
-    invalid(reply, tools).then(|| "Check required fields and JSON value types against the tool schema.".into())
+    let tool = tools.iter().find(|t|t.name==call.name)?;
+    if matches!(tool.name, "ask_user" | "request_user_input") {return None}
+    if tool.schema["additionalProperties"]==false
+        && let Some(fields)=tool.schema["properties"].as_object()
+        && let Ok(serde_json::Value::Object(args))=serde_json::from_str(&call.arguments)
+        && args.keys().any(|key|!fields.contains_key(key)) {
+        // Never reflect rejected argument names or values back as instructions.
+        return Some(format!("{}: remove unsupported fields. Allowed fields: {}.",tool.name,fields.keys().cloned().collect::<Vec<_>>().join(", ")));
+    }
+    invalid(reply, tools).then(|| format!("{}: check JSON value types. Required fields: {}.",tool.name,tool.schema["required"]))
 }
 
 fn invalid(reply: &Reply, tools: &[ToolSpec]) -> bool {
@@ -429,6 +457,9 @@ fn explicit_check_preserves_flags_and_does_not_infer_shell_commands() {
         ..Default::default()
     };
     reply.calls[0].arguments = reply.calls[0].arguments.replace("-q", " -q");
+    normalize_flags(&mut reply.calls[0], &args);
+    assert!(!mismatched_check(&reply, &args));
+    reply.calls[0].arguments = reply.calls[0].arguments.replace("-q", ", -q");
     normalize_flags(&mut reply.calls[0], &args);
     assert!(!mismatched_check(&reply, &args));
     reply.calls[0].arguments = reply.calls[0].arguments.replace("sample.py", " sample.py");

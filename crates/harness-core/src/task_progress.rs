@@ -63,6 +63,8 @@ pub(crate) fn detach_marker(saved: &mut Option<String>) {
     let Some(step) = steps.last() else { return };
     if step["status"] != "blocked" || !matches!(
         (step["title"].as_str(), step["evidence"].as_str()),
+        (Some("Неподтверждённая проверка"), Some("Нет подтверждения полного прогона. Успех отдельного теста не подтверждает весь набор.")) |
+        (Some("Unresolved verification"), Some("The full check is unconfirmed. A narrower passing test does not verify the suite.")) |
         (Some("Неуспешная проверка"), Some("Проверка завершилась ошибкой. Успех отдельного теста не подтверждает весь набор.")) |
         (Some("Unresolved verification"), Some("A check failed. A narrower passing test does not verify the suite."))
     ) { return; }
@@ -98,11 +100,11 @@ pub(crate) fn record_checked(arguments:&str, failed:bool) -> Result<String,Strin
         // A runtime blocker is separate from the model's task names. Preserve
         // unrelated work, but never let a renamed step turn the whole plan green.
         let ru=progress.goal.chars().chain(progress.steps.iter().flat_map(|s|s.title.chars())).any(|c|matches!(c,'А'..='я'));
-        let title=if ru {"Неуспешная проверка"} else {"Unresolved verification"};
-        progress.steps.retain(|step| !matches!(step.title.as_str(),"Неуспешная проверка"|"Unresolved verification"));
+        let title=if ru {"Неподтверждённая проверка"} else {"Unresolved verification"};
+        progress.steps.retain(|step| !matches!(step.title.as_str(),"Неуспешная проверка"|"Неподтверждённая проверка"|"Unresolved verification"));
         progress.steps.push(Step {
             title:title.into(),status:Status::Blocked,
-            evidence:Some(if ru {"Проверка завершилась ошибкой. Успех отдельного теста не подтверждает весь набор."} else {"A check failed. A narrower passing test does not verify the suite."}.into())
+            evidence:Some(if ru {"Нет подтверждения полного прогона. Успех отдельного теста не подтверждает весь набор."} else {"The full check is unconfirmed. A narrower passing test does not verify the suite."}.into())
         });
     }
     let next = progress.steps.iter().position(|step| step.status != Status::ReportedDone);

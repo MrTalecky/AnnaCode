@@ -214,6 +214,8 @@ try {
             if (window.fixtureExportError) throw Error('Fixture save failed');
             return window.fixtureExportSaved ?? false;
           }
+          if(command==='preview_artifact' && window.sampleNotes?.[args.path])
+            return {kind:'text',format:'markdown',content:window.sampleNotes[args.path]};
           if(command==='preview_artifact' && args.path==='release-notes.md') {
             return {kind:'text',format:'markdown',content:'# Release checklist\n\nVerify the project before publishing.'};
           }
@@ -1130,6 +1132,23 @@ try {
           await workspace.locator('.plugin-summary').filter({hasText:'OpenAI Docs'}).click();
           await workspace.getByRole('switch',{name:'Allow tool search_openai_docs'}).waitFor();
           await capture('mcp');
+          await page.evaluate(() => {
+            window.sampleNotes = {
+              'Sprint review.md': '# Sprint review\n\n## What shipped\n\n– Faster search across projects\n– Keyboard shortcuts for tabs\n– A smaller installer',
+              'Field notes.md': '# Morning at the studio\n\nLight falls from the high windows across the workbench. By nine the room is full of voices.',
+              'Interview guide.md': '# Talking with users\n\n1. How did you get started?\n2. What slowed you down?\n3. What did you try next?',
+              'Release plan.md': '# Release plan\n\n## Monday\nReview the first build with the team.\n\n## Tuesday\nInvite the pilot group.',
+              'Design principles.md': '# Design principles\n\n**Clarity**\nShow the next action.\n\n**Consistency**\nUse familiar controls.',
+              'Research brief.md': '# Research brief\n\nHow do people return to work after an interruption? Compare six interviews with the activity logs.',
+            };
+            window.fixtureArtifacts = {files:Object.keys(window.sampleNotes).map(path => ({
+              path,project:'/sample/studio',catalog:{origin:'project',base_project:'/sample/studio',modified_at:Date.now()}
+            })),errors:[]};
+          });
+          await openLibrary(page,'Artifacts');
+          await workspace.locator('.artifact-thumbnail-paper').first().waitFor();
+          await workspace.getByRole('heading',{name:'Your library',exact:true}).waitFor();
+          await capture('library');
           continue;
         }
         await snap('plugins');
@@ -3830,8 +3849,6 @@ try {
       await page.getByRole('group',{name:'Workspace mode'}).getByRole('button',{name:'Chat mode',exact:true}).click();
       await openLibrary(page,'Projects');
       const main=page.getByRole('main');
-      await main.getByRole('heading',{name:'Projects',exact:true}).waitFor();
-      await main.getByRole('button',{name:'Search projects'}).click();
       await main.getByRole('searchbox',{name:'Filter projects by name or path'}).fill('missing-project');
       await main.getByText('No matching projects').waitFor();
 
@@ -3851,15 +3868,17 @@ try {
       assert.equal(await main.getByText('/tmp/missing-project',{exact:false}).isVisible(),false);
       await main.getByText('Show details').click();
       await main.getByText('/tmp/missing-project: No such file or directory',{exact:true}).waitFor();
+      await main.getByRole('button',{name:'Filter artifacts'}).click();
+      await page.getByRole('menuitem',{name:/Sort by/}).hover();
+      const sortOption=page.getByRole('menuitemradio',{name:'Name',exact:true});
+      await sortOption.waitFor();
+      const box=await sortOption.boundingBox();
+      // Traverse the submenu's pointer grace area instead of teleporting across it.
+      await page.mouse.move(box.x+box.width/2,box.y+box.height/2,{steps:12});
+      await sortOption.click();
       for (const type of ['Images','Any']) {
-        await main.getByRole('button',{name:'Filter artifacts'}).click();
-        await page.getByRole('menuitem',{name:/Type/}).hover();
-        const option=page.getByRole('menuitemradio',{name:type,exact:true});
-        await option.waitFor();
-        const box=await option.boundingBox();
-        // Traverse the submenu's pointer grace area instead of teleporting across it.
-        await page.mouse.move(box.x+box.width/2,box.y+box.height/2,{steps:12});
-        await option.click();
+        await main.getByRole('button',{name:/^Type: /}).click();
+        await page.getByRole('menuitemradio',{name:type,exact:true}).click();
         if(type==='Images') await main.getByText('No matching artifacts').waitFor();
       }
       await main.getByRole('button',{name:'Show as list'}).click();

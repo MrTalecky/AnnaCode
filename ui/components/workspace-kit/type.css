@@ -1,0 +1,19 @@
+/* Compact uses a 14px root. Keep the ratios as the user's size changes.
+   Portals mount on body, so tokens must live above the workbench. */
+:root {
+  --ui-label: calc(13rem / 14);
+  --ui-note: calc(12rem / 14);
+  --ui-caption: calc(11rem / 14);
+  --ui-heading: 1rem;
+  --ui-prose: 1rem;
+  --ui-leading: 1.39;
+  --ui-title: calc(24rem / 14);
+  --ui-medium: 500;
+  --ui-icon: 16px;
+  --ui-stroke: 1.7;
+  --ui-row: max(29px, 2rem);
+  --ui-field: max(26px, 1.85rem);
+  --ui-menu-font: 400 var(--ui-label)/1.35 var(--font-body);
+  --ui-menu-radius: 14px;
+  --ui-menu-shadow: 0 2px 6px rgb(0 0 0 / .07), 0 9px 26px rgb(0 0 0 / .1);
+}

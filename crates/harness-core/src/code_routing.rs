@@ -36,10 +36,24 @@ pub(super) struct Reads {
     completed: std::collections::BTreeMap<String, [u64; 7]>,
 }
 
-// Limit model calls to the named file and require current evidence. Never schedule a read here.
+// Never derive a required file read from a negative instruction. Allow only
+// the common no-edit / no-execution suffixes before checking for negation.
+pub(super) fn restricts_read(prompt: &str) -> bool {
+    static REFUSAL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(?:without|never|not|no|avoid|except|skip|don['’]t|cannot|can['’]t|не|нет|нельзя|без|кроме|исключая|избегай)\b").unwrap()
+    });
+    let text = prompt.trim().trim_end_matches('.').to_lowercase();
+    let question = [
+        "do not edit or run commands", "do not execute commands or change files",
+        "do not edit", "no edits", "без изменений", "не меняй файлы", "не запускай команды",
+    ].iter().find_map(|phrase| text.strip_suffix(phrase)).unwrap_or(&text);
+    REFUSAL.is_match(question)
+}
+
+// A current, single-file question can supply a literal path to workspace dispatch.
 // Multi-step work, other sources, and follow-up actions keep normal routing.
 pub(super) fn simple_file_question(prompt: &str) -> Option<&str> {
-    if prompt.len() > 560 {
+    if prompt.len() > 560 || restricts_read(prompt) {
         return None;
     }
     static QUESTION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -51,7 +65,21 @@ pub(super) fn simple_file_question(prompt: &str) -> Option<&str> {
             r"(?: +(?:do not edit|no edits|без изменений|не меняй файлы)\.?)?$"
         )).unwrap()
     });
-    let c = QUESTION.captures(prompt.trim())?;
+    // A one-file lookup may name the file after the requested field. Keep
+    // compound, operational and ambiguous requests on the ordinary Code route.
+    static FIELD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)^(?:what is (?:the (?:value of|field) )?[\p{L}_][\p{L}\d_-]*",
+            r"|which [\p{L}_][\p{L}\d_-]* is",
+            r"|(?:какое значение|какой параметр|какое поле) [\p{L}_][\p{L}\d_-]*)",
+            r" +(?:in|from|в|из) +(?:(?:the )?file |файле |файла )?(\S+?)",
+            r"(?: in (?:this|the) project| в проекте)?\?",
+            r"(?: +(?:(?:return|give|answer) (?:only|just) (?:the )?value|(?:верни|ответь|покажи) только значение)\.?)?",
+            r"(?: +(?:do not edit|no edits|без изменений|не меняй файлы)\.?)?$"
+        )).unwrap()
+    });
+    let text = prompt.trim();
+    let c = QUESTION.captures(text).or_else(|| FIELD.captures(text))?;
     let path = literal(c.get(1)?.as_str())?;
     let lower = prompt.to_lowercase();
     (![
@@ -105,6 +133,10 @@ pub(super) fn plain_literal(path: &str, task: &str, text: &str, answer: &str) ->
 
 #[test]
 fn explicit_plain_value_preserves_data_and_respects_output_scope() {
+    assert_eq!(simple_file_question("Which marker is in lib/example.py?"),Some("lib/example.py"));
+    assert_eq!(simple_file_question("Какое значение VERSION в файле build.toml?"),Some("build.toml"));
+    assert_eq!(simple_file_question("What is DIFFERENT in a.txt and b.txt?"),None);
+    assert_eq!(simple_file_question("What is VERSION in app.py? Then run tests."),None);
     let prompt="Read main.py. What is the value of NAME? Return just the value. Do not edit.";
     let plain = |text,answer| plain_literal("main.py",prompt,text,answer);
     assert_eq!(plain("NAME = 'Blue Sky'", "'Blue Sky'").as_deref(),Some("Blue Sky"));
@@ -116,7 +148,45 @@ fn explicit_plain_value_preserves_data_and_respects_output_scope() {
     assert_eq!(plain_literal("main.py","Return the literal with quotes","NAME = 'Blue'","'Blue'"),None);
 }
 
-fn literal(word: &str) -> Option<&str> {
+// Evidence requirement only. Never dispatch a call from saved prose.
+// Only a standalone evidence-only correction can inherit a final report clause.
+// A restriction on reading anywhere in the old task wins. This selects a
+// schema for a model request, never dispatches a read from history.
+pub(super) fn previous_report_source(prompt:&str)->Option<&str> {
+    if prompt.len()>1600 || prompt.contains(['\n',';']) { return None }
+    let (prior,last)=prompt.rsplit_once(". ")?;
+    let restricted=prior.split(". ").flat_map(|sentence|sentence.split(',')).any(|part|{
+        let clause=part.trim().to_lowercase();
+        !matches!(clause.as_str(),"пока ничего не меняй"|"ничего не меняй"|"не меняй файлы"|"do not edit files"|"do not edit"|"no edits")
+            && restricts_read(&clause)
+    });
+    if restricted
+        || prior.split_whitespace().any(|w|literal(w.trim_matches([',','.','?'])).is_some()) {
+        return None;
+    }
+    report_source(last)
+}
+
+pub(super) fn report_source(prompt: &str) -> Option<&str> {
+    if restricts_read(prompt) {
+        return None;
+    }
+    static REPORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)^(?:report|summarize|extract|покажи|сообщи|укажи|выведи|составь отч[её]т) ",
+            r"[^.!?;\n]{0,300}?(?:from|using|из|по) (?:the |файла |файлу )?(\S+?)",
+            r"(?:[.!?]?(?:\s+(?:do not|no edits|без изменений|не запускай|не меняй)[^.!?;\n]*[.]?)?)$"
+        )).unwrap()
+    });
+    static READ_REPORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(?:read|прочти|прочитай) (\S+?) (?:and (?:report|summarize)|и (?:сообщи|укажи|покажи)) [^.!?;\n]+[.]?(?:\s+(?:do not|не запускай|не меняй)[^.!?;\n]*[.]?)?$").unwrap()
+    });
+    let task=prompt.trim();
+    let source=REPORT.captures(task).or_else(|| READ_REPORT.captures(task))?;
+    literal(source.get(1)?.as_str())
+}
+
+pub(super) fn literal(word: &str) -> Option<&str> {
     let quoted = word.strip_prefix('`').and_then(|p| p.strip_suffix('`'));
     let path = quoted.unwrap_or(word);
     (path.len() <= 256

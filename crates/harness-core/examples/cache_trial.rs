@@ -11,11 +11,24 @@ use std::{
 
 #[derive(Default)]
 struct Fixture {
+    events: Mutex<Vec<(String, String, String)>>,
     reads: AtomicUsize,
     results: Mutex<Vec<String>>,
 }
 impl Host for Fixture {
     fn emit(&self, event: Event) {
+        if let Event::ToolFinished {
+            name,
+            status,
+            result,
+            ..
+        } = &event
+        {
+            self.events
+                .lock()
+                .unwrap()
+                .push((name.clone(), format!("{status:?}"), result.clone()));
+        }
         if let Event::ToolFinished {
             name,
             status: ToolStatus::Succeeded,
@@ -122,7 +135,8 @@ impl<P: Provider> Provider for Meter<P> {
         t: &[ToolSpec],
         f: impl FnMut(ProviderDelta<'_>) + Send,
     ) -> Result<Reply, String> {
-        let control = self.calls.load(SeqCst) == 0
+        let control = std::env::var_os("ANNACODE_EVAL_FRESH").is_none()
+            && self.calls.load(SeqCst) == 0
             && std::env::var_os("ANNACODE_EVAL_SKIP_REPEATS").is_none();
         let r = self.measure(h, t, "code", f).await?;
         if control {
@@ -144,8 +158,13 @@ async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), St
         calls: AtomicUsize::new(0),
         previous: Default::default(),
     };
+    if std::env::var_os("ANNACODE_EVAL_FRESH").is_some() {
+        return fresh(&p).await;
+    }
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let w = Workspace::open(dir.path())?;
+    let saved = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let journal = std::env::var_os("ANNACODE_EVAL_JOURNAL").is_some();
     let cases = [
         ("west", "CEDAR-321"),
         ("east", "BIRCH-754"),
@@ -164,12 +183,19 @@ async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), St
         let host = Fixture::default();
         let task = TurnInput {
             id: format!("trial-{i}"),
-            prompt: format!(
-                "Read {name}.py in this project. What is the value of ACTIVE in that file? Return just the value. Do not edit."
-            ),
+            prompt: if journal {
+                format!(
+                    "What is the value of ACTIVE in {name}.py in this project? Return just the value. Do not edit."
+                )
+            } else {
+                format!(
+                    "Read {name}.py in this project. What is the value of ACTIVE in that file? Return just the value. Do not edit."
+                )
+            },
             plan: false,
         };
         let ext = Extensions {
+            code_journal: journal.then(|| (saved.path().join("journal"), "cache-trial".into())),
             verify_code_completion: true,
             defer_builtin_tools: true,
             source_routing: true,
@@ -181,7 +207,8 @@ async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), St
         let result =
             run_session(&p, Some(&w), &history, task, &host, Default::default(), ext).await?;
         let reads = host.reads.load(SeqCst);
-        let pass = reads == 1 && host.results.lock().unwrap()[0].contains(expected)
+        let pass = reads == 1
+            && host.results.lock().unwrap()[0].contains(expected)
             && !result.paused
             && matches!(result.messages.last(),Some(Message::Assistant(r)) if r.text.trim() == expected);
         println!(
@@ -203,9 +230,18 @@ async fn main() -> Result<(), String> {
     match model.as_str() {
         "qwen" => {
             run(
-                OpenAiProvider::new("http://127.0.0.1:11439/v1", "qwen3:4b-instruct")?
-                    .with_stream_usage()
-                    .with_policy(policy)?,
+                OpenAiProvider::new(
+                    &format!(
+                        "http://127.0.0.1:{}/v1",
+                        std::env::var("ANNACODE_EVAL_QWEN_PORT")
+                            .ok()
+                            .and_then(|s| s.parse::<u16>().ok())
+                            .unwrap_or(11439)
+                    ),
+                    "qwen3:4b-instruct",
+                )?
+                .with_stream_usage()
+                .with_policy(policy)?,
                 model,
                 mode,
             )
@@ -238,4 +274,35 @@ async fn main() -> Result<(), String> {
         }
         _ => Err("unknown evaluation profile".into()),
     }
+}
+
+// One independent project and journal per question. No injected model turns.
+async fn fresh<P: Provider>(p: &Meter<P>) -> Result<(), String> {
+    for (i,(prompt,expected)) in [
+        ("What is the value of REGION in config.py? Return only the value.", "larch-619"),
+        ("Compare the release labels in mobile.txt and server.txt. Return only the newer ISO date.", "2025-11-17"),
+        ("Which depot handles shipment FS82 in this project? Return only its depot code.", "COVE-826"),
+    ].into_iter().enumerate(){
+        let dir=tempfile::tempdir().map_err(|e|e.to_string())?;
+        let saved=tempfile::tempdir().map_err(|e|e.to_string())?;
+        for (path,text) in [("config.py","REGION = 'larch-619'"),("mobile.txt","Release 2025-11-17"),("server.txt","Release 2025-10-28"),("shipments.csv","shipment,depot\nFS81,WOLF-402\nFS82,COVE-826\n")] {
+            std::fs::write(dir.path().join(path),text).unwrap();
+        }
+        let w=Workspace::open(dir.path())?;
+        let host=Fixture::default();
+        p.calls.store(0,SeqCst);
+        p.trial.store(i+1,SeqCst);
+        p.previous.lock().unwrap().clear();
+        let now=Instant::now();
+        let turn=run_session(p,Some(&w),&[],TurnInput{id:format!("fresh-{i}"),prompt:prompt.into(),plan:false},&host,Default::default(),Extensions{
+            code_journal:Some((saved.path().join("journal"),"fresh".into())),
+            verify_code_completion:true,defer_builtin_tools:true,source_routing:true,web_search_disabled:true,history_reference_off:true,context_window:Some(32768),..Default::default()
+        }).await;
+        let events=host.events.lock().unwrap();
+        let evidence=|needle:&str| events.iter().any(|(name,status,text)| matches!(name.as_str(),"read_file"|"search_files")&&status=="Succeeded"&&text.contains(needle));
+        let correct=turn.as_ref().is_ok_and(|t|!t.paused&&matches!(t.messages.last(),Some(Message::Assistant(r)) if r.text.trim()==expected));
+        let pass=evidence(expected)&&(i!=1||evidence("2025-10-28"))&&correct;
+        println!("{}",json!({"model":p.model,"mode":p.mode,"turn":i+1,"pass":pass,"correct":correct,"proof":evidence(expected),"identical_reads":events.iter().enumerate().filter(|(i,e)|e.0=="read_file"&&events[..*i].contains(e)).count(),"elapsed_ms":now.elapsed().as_millis(),"events":events.iter().map(|(n,s,_)|[n,s]).collect::<Vec<_>>(),"error":turn.is_err()}));
+    }
+    Ok(())
 }

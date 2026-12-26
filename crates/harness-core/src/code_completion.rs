@@ -365,7 +365,7 @@ impl Gate {
 pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
     let Some(kind) = verification_command(call) else { return false; };
     let output = crate::workspace::reused_result(output).unwrap_or(output);
-    if !output.starts_with("exit status: 0\n") { return false; }
+    if !output.starts_with("exit status: 0\n") || crate::recovery_checks::failure(output).is_some() { return false; }
     if kind == CheckKind::Unittest {
         return unittest_passed(output);
     }

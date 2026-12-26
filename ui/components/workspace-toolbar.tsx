@@ -128,14 +128,12 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
         aria-controls="workspace-sidebar" aria-expanded={!sidebarHidden} onClick={onSidebar}>
         <PanelLeft size={16} aria-hidden="true" />
       </Button>
-      {!chatRail && historyButtons}
+      {historyButtons}
       {sidebarHidden && <Button className="toolbar-icon" size="sm" variant="ghost" type="button" aria-label="Search" title="Open workspace search (⌘/Ctrl+K)"
         onClick={event => onSearch(event.currentTarget)}><Search size={16} aria-hidden="true" /></Button>}
-      {chatRail && <span className="chat-brand">AnnaCode</span>}
       <AnimatedChoices className="workspace-modes" label="Workspace mode" value={chat.mode} onChange={onMode} choices={modes} />
     </div>
     <div className="toolbar-page">
-      {chatRail && <div className="chat-history-buttons">{historyButtons}</div>}
       {chatVisible ? <>
         <div className="toolbar-session-label" data-code-title={chat.mode === 'code' && !chat.design || undefined}>
           {chat.mode === 'code' && !chat.design && <Laptop size={16} aria-hidden="true" />}

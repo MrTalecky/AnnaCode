@@ -735,6 +735,9 @@ impl Check {
             "run_check requires executable and args (a JSON array of strings). Only timeout_seconds and stdin are optional. Never drop a required cwd. Request a workspace switch if needed."
         })?;
         validate_argv(&check.executable, &check.args)?;
+        if let Some(reason) = crate::recovery_checks::hint(&check) {
+            return Err(reason.to_owned());
+        }
         if let Some(data)=&check.stdin { guard_redis(data)?; }
         if !(1..=3600).contains(&check.timeout_seconds.unwrap_or(60)) {
             return Err("Use a command timeout from 1 to 3600 seconds.".into());
@@ -994,6 +997,24 @@ impl SourceReads {
         let args: Read = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
         // Keep the child restricted to regular workspace files (no linked folders).
         self.read(workspace.file(&args.path)?, &args.path, &args, ReadMode::Child)
+    }
+
+    pub(super) fn has_file_read(&self,w:&Workspace) -> bool {
+        self.files.iter().any(|e|matches!(self.state(w,&e.relative),"read"|"empty"|"partial"))
+    }
+
+    pub(super) fn observed_sources<'a>(&'a self, w:&'a Workspace)-> impl Iterator<Item=&'a str> {
+        self.files.iter().filter(move |e| self.completed_version(w,&e.relative).is_some()).map(|e|e.text.as_str())
+    }
+
+    pub(super) fn completed_text<'a>(&'a self,w:&Workspace,path:&str)->Option<&'a str>{
+        self.completed_version(w,path)?;
+        Some(&self.files.iter().find(|e|e.relative==path)?.text)
+    }
+
+    pub(super) fn contains_literal(&self, path:&str, value:&str)->bool {
+        self.files.iter().find(|e|e.relative==path).is_some_and(|e|
+            e.text.split(|c:char|!c.is_alphanumeric() && !"-_".contains(c)).any(|token|token==value))
     }
 
     pub(super) fn short_value(&self, path: &str) -> Option<&str> {
@@ -1598,6 +1619,14 @@ impl CheckResults {
         self.passed.remove(&check);
         if !output.success {
             return Err(summary.into());
+        }
+        if crate::recovery_checks::observation(call, "", None).is_some() {
+            if let Some(reason) = crate::recovery_checks::failure(&output.text) {
+                return Err(format!("{summary}\nVerification failed ({reason}), despite outer exit 0.").into());
+            }
+            if crate::recovery_checks::masked(&check) {
+                return Err(format!("{summary}\nUnverified wrapper. Use direct argv, e.g. docker exec -w DIR CONTAINER PROGRAM ARGS. Preserve the runner exit status; page output separately.").into());
+            }
         }
         if let (Some(before), Some(runner)) = (before, runner)
             && check_snapshot(&workspace.root, &executable, &runner).await == Some(before)

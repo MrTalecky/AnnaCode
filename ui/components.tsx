@@ -1,4 +1,4 @@
-import { besideRail, CreateMenu, railActionKey, SidebarFlyout } from './components/sidebar-flyout';
+import { besideRail, CreateMenu, railActionKey } from './components/sidebar-flyout';
 import { SquarePen, GalleryVerticalEnd } from 'lucide-react';
 import type { OutputChoice } from './desktop';
 import { replyPrompt } from './message-replies';
@@ -13,7 +13,7 @@ import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, KeyRound, Keyboard, ListChecks, MessageCircle, Workflow, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, Key, Keyboard, Library, ListChecks, MessageCircle, Workflow, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
 import { Badge } from './components/arc/badge/badge';
 import { Button } from './components/arc/button/button';
 import { Alert } from './components/arc/alert/alert';
@@ -34,12 +34,6 @@ import type { AgentDecision, Permission } from './desktop';
 import { historyAuthor, type HistoryAnchor, type HistorySource } from './chat-history';
 import { localWorkspacePortrait } from './workspace-portrait';
 
-const chatNavigation = [
-  { view: 'projects', label: 'Projects', icon: FolderClosed },
-  { view: 'artifacts', label: 'Artifacts', icon: PanelsTopLeft },
-  { view: 'plugins', label: 'Plugins', icon: Plug2 },
-  { view: 'design', label: 'Design', icon: Palette },
-] as const;
 const codeDestinations = [
   { view: 'customize', label: 'Customize', icon: Settings2 },
   { view: 'scheduled', label: 'Scheduled', icon: CalendarClock },
@@ -365,8 +359,6 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
           title="Open workspace search (⌘/Ctrl+K)" onClick={event => onSearch(event.currentTarget)}>
           <Search size={16} aria-hidden="true" /><span>Search</span><kbd aria-hidden="true">{shortcut}K</kbd>
         </button>;
-  const library = [{ view: 'recents', label: 'Recents', icon: CalendarClock } as const,
-    ...chatNavigation.filter(item => item.view !== 'plugins')];
   const more = recentOpen && !term && recent.length > recentLimit && (showAll || visible.length < recent.length) &&
     <button type="button" className="chat-view-all" onClick={() => setExpandedLists(lists => ({ ...lists, [current.mode]: !showAll }))}>
       {code ? (showAll ? 'Show recent' : `View all ${recent.length}`) : (showAll ? 'Show less' : 'Show more')}
@@ -538,11 +530,10 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
     </nav>
 
       <nav className="sidebar-nav chat-shortcuts" aria-label="Chat shortcuts">
-        <SidebarFlyout label="Your library" current={library.some(item => item.view === view)}>
-          {library.map(({ view: destination, label, icon: Icon }) =>
-            <DropdownMenu.Item key={destination} className="chat-context-item" aria-current={view === destination ? 'page' : undefined}
-              onSelect={() => onNavigate(destination)}><Icon size={16} aria-hidden="true"/>{label}</DropdownMenu.Item>)}
-        </SidebarFlyout>
+        <button className="nav-item" type="button" onClick={() => onNavigate('recents')}
+          aria-current={view === 'recents' || view === 'projects' || view === 'artifacts' ? 'page' : undefined}>
+          <Library size={16} aria-hidden="true"/><span>Your library</span>
+        </button>
         <button className="nav-item" type="button" aria-current={view === 'plugins' ? 'page' : undefined} onClick={() => onNavigate('plugins')}>
           <Plug2 size={16} aria-hidden="true"/><span>Explore</span>
         </button>
@@ -555,7 +546,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
           ...(updateNotice ? [{ label: updateNotice, icon: <Download size={15} aria-hidden="true"/>, onSelect: onUpdates }] : []),
           { label: 'Settings', icon: <Settings size={16} aria-hidden="true" />, keys: ['⌘', ','], onSelect: onSettings },
           { label: 'Keyboard shortcuts', icon: <Keyboard size={16} aria-hidden="true" />, keys: ['⌘', '/'], onSelect: onKeyboardShortcuts },
-          { label: 'Models & API keys', icon: <KeyRound size={16} aria-hidden="true" />, onSelect: onModelSettings },
+          { label: 'Models & API keys', icon: <Key size={16} aria-hidden="true" />, onSelect: onModelSettings },
         ]} />
     </footer>
   </aside>;

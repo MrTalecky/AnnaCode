@@ -1,20 +1,21 @@
 import { InlineName } from './inline-name';
 import { ProjectActions, type ProjectAction } from './project-actions';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ArrowDownUp, Check, FolderOpen, FolderPlus, Pin, Search, MessagesSquare, Files, GitBranch } from 'lucide-react';
+import { ArrowDownUp, Check, FolderOpen, FolderPlus, Pin, MessagesSquare, Files, GitBranch } from 'lucide-react';
 import { useState } from 'react';
 import { revealProject } from '../desktop';
 import { folderName, type ModelSelection } from '../sessions';
 import { Button } from './arc/button/button';
 import { EmptyState } from './arc/empty-state/empty-state';
-import { Input } from './arc/input/input';
+import { CollectionHeader, type Collection } from './workspace-kit/collection';
 
 export type ProjectActivity = Record<string, { rootChatId?: string; threadModel?: ModelSelection; openedAt?: number; pinned?: boolean; name?: string; archived?: boolean; removed?: boolean }>;
 const dateLabel = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const sortChoices = { recent: 'Recently opened', name: 'Name (A–Z)' } as const;
 type Sort = keyof typeof sortChoices;
 
-export function ProjectCatalog({ mode, projects, activity, busy, onOpen, onNew, onPick, onPin, onAction, onRename }: {
+export function ProjectCatalog({ onNavigate, mode, projects, activity, busy, onOpen, onNew, onPick, onPin, onAction, onRename }: {
+  onNavigate: (view: Collection) => void;
   mode: 'chat' | 'code';
   projects: string[];
   activity: ProjectActivity;
@@ -29,7 +30,6 @@ export function ProjectCatalog({ mode, projects, activity, busy, onOpen, onNew, 
   const [renameFolder, setRenameFolder] = useState<string>();
   const [archived,setArchived] = useState(false);
   const [sort, setSort] = useState<Sort>('recent');
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const term = query.trim().toLocaleLowerCase();
@@ -40,33 +40,23 @@ export function ProjectCatalog({ mode, projects, activity, busy, onOpen, onNew, 
   });
 
   return <>
-    <div className="catalog-heading">
-      <h1>Projects</h1>
-      <div className="catalog-controls">
-        <Button type="button" size="sm" variant="ghost" className="catalog-icon" aria-label="Search projects" title="Search projects"
-          aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setQuery(''); }}><Search size={16} aria-hidden="true" /></Button>
-        {(archived || projects.some(folder=>activity[folder]?.archived)) && <Button size="sm" variant={archived?'secondary':'ghost'} aria-pressed={archived} onClick={()=>setArchived(!archived)}>{archived?'Show active':'Show archived'}</Button>}
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon"
-            aria-label="Sort projects" title={`Sort projects · ${sortChoices[sort]}`}><ArrowDownUp size={16} aria-hidden="true" /></Button></DropdownMenu.Trigger>
-          <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" sideOffset={5} align="end">
-            <DropdownMenu.RadioGroup value={sort} onValueChange={value => setSort(value as Sort)}>
-              {(Object.keys(sortChoices) as Sort[]).map(value => <DropdownMenu.RadioItem key={value} value={value} className="chat-context-item catalog-choice">
-                {sortChoices[value]}<DropdownMenu.ItemIndicator><Check size={14} aria-hidden="true" /></DropdownMenu.ItemIndicator>
-              </DropdownMenu.RadioItem>)}
-            </DropdownMenu.RadioGroup>
-          </DropdownMenu.Content></DropdownMenu.Portal>
-        </DropdownMenu.Root>
-        <Button type="button" size="sm" variant="secondary" onClick={onPick} disabled={busy}>Open folder…</Button>
-        <Button type="button" size="sm" onClick={onNew} disabled={busy}><FolderPlus size={15} aria-hidden="true" />New project</Button>
-      </div>
-    </div>
+    <CollectionHeader view="projects" onNavigate={onNavigate} query={query} onSearch={setQuery}>
+      {(archived || projects.some(folder=>activity[folder]?.archived)) && <Button size="sm" variant={archived?'secondary':'ghost'} aria-pressed={archived} onClick={()=>setArchived(!archived)}>{archived?'Show active':'Show archived'}</Button>}
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="catalog-icon"
+          aria-label="Sort projects" title={`Sort projects · ${sortChoices[sort]}`}><ArrowDownUp size={16} aria-hidden="true" /></Button></DropdownMenu.Trigger>
+        <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" sideOffset={5} align="end">
+          <DropdownMenu.RadioGroup value={sort} onValueChange={value => setSort(value as Sort)}>
+            {(Object.keys(sortChoices) as Sort[]).map(value => <DropdownMenu.RadioItem key={value} value={value} className="chat-context-item catalog-choice">
+              {sortChoices[value]}<DropdownMenu.ItemIndicator><Check size={14} aria-hidden="true" /></DropdownMenu.ItemIndicator>
+            </DropdownMenu.RadioItem>)}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content></DropdownMenu.Portal>
+      </DropdownMenu.Root>
+      <Button type="button" size="sm" variant="secondary" onClick={onPick} disabled={busy}>Open folder…</Button>
+      <Button type="button" size="sm" onClick={onNew} disabled={busy}><FolderPlus size={15} aria-hidden="true" />New project</Button>
+    </CollectionHeader>
     {error && <p className="activity-error" role="alert">{error}</p>}
-    {searchOpen && <div className="catalog-search project-search">
-      <Search size={16} aria-hidden="true" />
-      <Input type="search" autoFocus label="Filter projects by name or path" placeholder="Filter by project name or path…" value={query}
-        onChange={event => setQuery(event.currentTarget.value)} />
-    </div>}
     {matches.length ? <ul className="catalog project-list">
       {matches.map(folder => {
         const name = activity[folder]?.name || folderName(folder);

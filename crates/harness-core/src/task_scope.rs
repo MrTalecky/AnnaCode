@@ -3,6 +3,16 @@
 use crate::{ToolCall, ToolStatus, workspace::Check};
 use serde::{Deserialize, Serialize};
 
+// Only a focus hint. Never grants permission, and does not infer a fix
+// request from a failed tool or from model-authored progress.
+pub(super) fn repair_then_check(prompt: &str) -> bool {
+    let lower = prompt.trim_start().to_lowercase();
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+    matches!(words.first(), Some(&("исправь" | "почини" | "fix" | "repair")))
+        && words.iter().any(|w| matches!(*w, "повтори" | "запусти" | "перезапусти" | "прогони" | "rerun" | "retest" | "run"))
+        && !words.iter().any(|w| matches!(*w, "не" | "без" | "not" | "without" | "never"))
+}
+
 pub(super) fn mr_only(prompt: &str) -> bool {
     let s = prompt.to_lowercase();
     let normalized = s
@@ -179,6 +189,16 @@ impl Failures {
     pub fn blocking(&self) -> bool {
         !self.active.is_empty()
     }
+    pub fn active_key(&self, key:&str)->bool { self.active.contains(key) }
+    pub fn migrate_key(&mut self,old:&str,current:&str) {
+        if old!=current && self.active.remove(old) {
+            self.active.insert(current.to_owned());
+        }
+    }
+    pub fn historical_key(&self, key: &str) -> bool {
+        self.previous.contains(key)
+    }
+
     pub fn historical(&self) -> bool {
         !self.previous.is_empty()
     }
@@ -190,48 +210,29 @@ impl Failures {
         let Ok(c) = serde_json::from_str::<Check>(&call.arguments) else {
             return;
         };
-        let wrapper = matches!(
-            c.executable.as_str(),
-            "docker" | "podman" | "sh" | "bash" | "zsh" | "env"
-        );
-        let runner = |a: &str, b: Option<&str>| {
-            matches!(
-                (a, b),
-                ("go" | "npm" | "cargo" | "pnpm" | "yarn", Some("test"))
-                    | ("go", Some("vet"))
-                    | ("pytest", _)
-            )
-        };
-        let nested = wrapper
-            && (c
-                .args
-                .iter()
-                .enumerate()
-                .any(|(i, w)| runner(w, c.args.get(i + 1).map(String::as_str)))
-                || c.args.iter().any(|arg| {
-                    arg.split(['&', ';', '|', '\n']).any(|segment| {
-                        let mut words = segment.split_whitespace().skip_while(|w| w.contains('='));
-                        runner(words.next().unwrap_or_default(), words.next())
-                    })
-                }));
-        if !crate::code_completion::is_verification_command(call) && !nested {
-            return;
-        }
-        let key = c.receipt_hash();
-        if result.lines().any(|l| {
-            l.starts_with("--- FAIL:")
-                || l.starts_with("FAIL\t")
-                || l.starts_with("test result: FAILED")
-        }) || (result
-            .trim_start_matches("Tool error: ")
-            .starts_with("exit status:")
-            && !result.starts_with("exit status: 0\n"))
-        {
-            self.previous.remove(&key);
-            self.active.insert(key);
-        } else if status == ToolStatus::Succeeded && result.starts_with("exit status: 0\n") {
+        let direct = crate::code_completion::is_verification_command(call);
+        let observation = crate::recovery_checks::observation(call,"",None);
+        if !direct && observation.is_none() { return; }
+        let key = crate::recovery_checks::verification_key(&c);
+        let output = result.trim_start_matches("Tool error: ");
+        if !output.starts_with("exit status:") { return; }
+        // Unverified is a blocker too. A successful filter or an empty test
+        // selection cannot retire the outstanding suite, even without a plan.
+        let verified = status == ToolStatus::Succeeded && output.starts_with("exit status: 0\n")
+            && !crate::recovery_checks::masked(&c)
+            && crate::recovery_checks::failure(output).is_none()
+            && if direct {
+                crate::code_completion::successful_verification(call,output)
+            } else if observation.is_some_and(|o|o.runner=="go test") {
+                crate::go_evidence::passed(output,&Default::default())
+            } else {
+                !output.contains("no tests ran") && !output.contains("running 0 tests")
+            };
+        self.previous.remove(&key);
+        if verified {
             self.active.remove(&key);
-            self.previous.remove(&key);
+        } else {
+            self.active.insert(key);
         }
     }
     // Recover diagnostic facts even from v1 journals that only stored digests.
@@ -256,7 +257,7 @@ impl Failures {
                 let Ok(c) = serde_json::from_str::<Check>(&call.arguments) else {
                     continue;
                 };
-                let key = c.receipt_hash();
+                let key = crate::recovery_checks::verification_key(&c);
                 if !self.active.contains(&key) && !self.previous.contains(&key) || !seen.insert(key)
                 {
                     continue;
@@ -278,7 +279,8 @@ impl Failures {
                         "linux/arm64" | "linux/amd64" | "darwin/arm64" | "darwin/amd64"
                     )
                 });
-                let fact = (crate::code_completion::environment(call), platform, reason);
+                let observation = crate::recovery_checks::observation(call, result, None);
+                let fact = (crate::code_completion::environment(call), platform, reason, observation);
                 if !facts.contains(&fact) {
                     facts.push(fact);
                 }
@@ -294,7 +296,7 @@ impl Failures {
             return String::new();
         }
         format!(
-            "\nHistorical failed commands (environment, observed platform, symptom; latest first): {}. Not current proof or a to-do list. Distinguish build problems from failed assertions. Do not retry an unchanged failing environment. Investigate only the missing requirement.",
+            "\nHistorical failed commands (environment, observed platform, symptom, command details; latest first): {}. Not current proof or a to-do list. Distinguish build problems from failed assertions. Do not retry an unchanged failing environment. Investigate only the missing requirement.",
             serde_json::json!(facts)
         )
     }

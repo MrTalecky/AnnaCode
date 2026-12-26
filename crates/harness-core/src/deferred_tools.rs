@@ -119,6 +119,25 @@ impl DeferredTools {
         })
     }
 
+    // Schema discovery has no project side effects. Detect a redundant
+    // request before dispatch, including reordered names and fresh IDs.
+    pub(crate) fn correction(&self, call:&ToolCall) -> Option<(&'static str, String)> {
+        if call.name != LOAD { return None; }
+        let Ok(request)=serde_json::from_str::<LoadRequest>(&call.arguments) else {
+            return Some((LOAD, "load_tools accepts only names, an array of one to four catalog names. Omit all other fields.".into()));
+        };
+        if !(1..=4).contains(&request.names.len()) {
+            return Some((LOAD, "Supply one to four deferred tool names.".into()));
+        }
+        let mut ready=None;
+        for name in request.names {
+            let (&tool,_) = self.catalog.get_key_value(name.as_str())?;
+            if !self.loaded.contains(tool) {return None}
+            ready.get_or_insert(tool);
+        }
+        ready.map(|name|(name,format!("{name} is already callable. Use its schema directly or finish with existing evidence. Do not request it again.")))
+    }
+
     pub(crate) fn load(
         &mut self,
         call: &ToolCall,

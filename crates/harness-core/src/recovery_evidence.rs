@@ -10,6 +10,7 @@ pub(super) fn observe(facts: &mut VecDeque<String>, result: &str) {
         }
         facts.push_back(fact);
     };
+    let mut unittest_method = None;
     for line in result.lines().take(500) {
         let line = line.trim();
         if let Some(name) = line
@@ -22,6 +23,38 @@ pub(super) fn observe(facts: &mut VecDeque<String>, result: &str) {
                 .all(|c| c.is_ascii_alphanumeric() || b"_/-".contains(&c))
         {
             remember(format!("failed test {name}"));
+        }
+        // Python unittest prints "FAIL: method (module.Class.method)".
+        if let Some(case) = line.strip_prefix("FAIL: ").or_else(|| line.strip_prefix("ERROR: "))
+            && let Some((method, qualified)) = case.split_once(" (")
+            && let Some(name) = qualified.strip_suffix(')')
+            && method.starts_with("test")
+            && name.rsplit_once('.').is_some_and(|(_, last)| last == method)
+            && name.len() <= 150
+            && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.".contains(&c))
+        {
+            remember(format!("failed test {name}"));
+            unittest_method = Some(method);
+            // A unittest id is module.class.method. This is a relative
+            // candidate for inspection, not proof that the file exists.
+            if let Some(module) = name.rsplitn(3, '.').nth(2) {
+                let candidate = format!("{}.py", module.replace('.', "/"));
+                if crate::code_findings::safe(&candidate) {
+                    remember(format!("possible test path: {candidate:?}"));
+                }
+            }
+        }
+        // Keep only the line number in the matching test frame. Tracebacks
+        // may include absolute paths, private values and unrelated frames.
+        if let Some(method) = unittest_method
+            && line.starts_with("File \"")
+            && let Some((_, suffix)) = line.rsplit_once("\", line ")
+            && let Some((number, function)) = suffix.split_once(", in ")
+            && function == method
+            && let Ok(n @ 1..=1_000_000) = number.parse::<u32>()
+        {
+            remember(format!("test frame {method} line {n}"));
+            unittest_method = None;
         }
         if line.starts_with("panic: test timed out after ") {
             remember("test timeout, cause unconfirmed".into());
@@ -53,7 +86,7 @@ fn collect(v: &Value, depth: usize, left: &mut usize, remember: &mut impl FnMut(
         }
         return;
     }
-    if let Some(id) = v["id"].as_u64()
+    if let Some(id) = v["id"].as_u64().or_else(||v["id"].as_str()?.parse::<u64>().ok())
         && let Some(
             status @ ("failed" | "success" | "running" | "pending" | "canceled" | "skipped"),
         ) = v["status"].as_str()
