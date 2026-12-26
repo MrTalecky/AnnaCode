@@ -1,8 +1,8 @@
 # AnnaCode documentation
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.43**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.44**. Screenshots use sample projects. Select any screenshot to open the full-size image.
 
-New in this preview · [Follow a Code session](https://annacode.dev/docs/code/#follow-a-code-session) and [narrow a task in progress](https://annacode.dev/docs/code/#narrow-a-task-in-progress).
+New in this preview · [Continue an interrupted check](https://annacode.dev/docs/code/#resume-code-work) or [narrow the task to a report](https://annacode.dev/docs/code/#narrow-a-task-in-progress). Open **Your library** directly from the sidebar to switch between Recents, Projects and Artifacts.
 
 More guides · [Reply to a passage](https://annacode.dev/docs/chat/#reply-to-a-passage), [follow live checks](https://annacode.dev/docs/code/#follow-a-check) and [watch a design take shape](https://annacode.dev/docs/design/).
 
