@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 
 export const scenarios = [
+  { group: 'Code', id: 'recovery', label: 'Recovery', icon: ScrollText, alt: 'Code session showing a failed refund check, a revised request and a full local test run', caption: 'Review the first failure and the new result alongside the change.' },
   { group: 'Code', id: 'code', label: 'Git diff', icon: GitCompare, alt: 'Split Git diff for a map tile cache with a table of test results', caption: 'Compare the patch with the test results before you accept a change.' },
   { group: 'Code', id: 'tree', label: 'Files', icon: FolderTree, alt: 'Project tree with cache.ts open in the source viewer', caption: 'Follow a file from the project tree into its source without leaving the conversation.' },
   { group: 'Code', id: 'panels', label: 'Panels', icon: PanelRight, alt: 'Files above a Git diff in the right sidebar, with projects on the left', caption: 'Keep the project tree and the working diff open in the same sidebar.' },

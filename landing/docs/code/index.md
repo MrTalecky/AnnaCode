@@ -126,7 +126,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.44/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.45/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
@@ -140,9 +140,19 @@ On `/resume`, Code checks the working copy, commit, report and binary again befo
 
 ## Recover after a connection loss
 
-In a saved interactive Code task, AnnaCode can reconnect to the model up to twice after a connection failure or a dropped stream. The retry can use the completed results and read files or saved output. It cannot run commands. If a write has an unknown outcome, check the destination before continuing. Use `/resume` after a persistent failure.
+In preview 0.1.45, Qwen 4B sometimes stopped before making an edit after a connection loss and a change of task. If the run pauses, check the last completed action before resuming. [Recovery test results](https://github.com/MrTalecky/AnnaCode/blob/v0.1.45/test/session-recovery/autonomy.md)
 
-Code can carry forward check IDs, revisions, outcomes and failing test names from supported output. Treat them as historical observations. Check the current revision before relying on them. To narrow an active task, try “Only prepare the merge request. Do not build or push.”
+When a saved interactive Code task times out before the first model event, AnnaCode can wait and retry within the available request or time budget. Without an explicit budget, retries are limited. After a dropped stream the recovery step can read files and saved results. It cannot run commands. You can stop the wait. If work pauses, reopen the same project and session and send `/resume`.
+
+To review a failure without changing the project, ask for a report only. To change the code, specify which files may change and ask for the full suite. Check the command and its result in the activity trace. A saved CI identifier describes an earlier observation. Check the current revision in CI before relying on it.
+
+[![Example of a revised task, a full test run and one changed file](https://annacode.dev/images/extensions/anna-recovery-light-preview.webp)](https://annacode.dev/images/extensions/anna-recovery-light-retina.png)
+
+## Verify an interrupted save
+
+If a connector loses the reply to a file write, the destination may already contain the change. Ask Code to check the interrupted save. Review the exact destination and approve the connector read if appropriate. A local file with the same name cannot establish what was saved remotely. If you decline access or the read cannot confirm the result, the write stays on hold.
+
+For a connector with conditional writes, a changed revision and matching submitted fields are required for automatic verification. Review the stored content before releasing the hold. [Connector setup and manual checks](https://github.com/MrTalecky/AnnaCode/blob/v0.1.45/docs/desktop-guide.md#conditional-writes)
 
 ## Find saved work
 

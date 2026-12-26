@@ -11,10 +11,12 @@ Ask in chat for a document, an interactive HTML app, a chart, a diagram or a das
 | Interactive HTML app | Build a studio timer with start, pause and reset controls. |
 | Chart | Compare weekly rides on routes A and B. Label the axes and include the units. |
 
-Use the visual's own controls to select nodes, filter rows or inspect points. For a data task, include the source file and specify the desired units and grouping.
+Select a node to highlight connections and read the step details. Use **Fit diagram** to reset the zoom. On a chart, select **Data** to check the numbers behind each point. For a data task, include the source file and specify the desired units and grouping.
 
 
-[![Flow diagram with node connections](/images/v0110/anna-diagram-dark-preview.webp)](/images/v0110/anna-diagram-dark-retina.png)
+[![Flow diagram with node connections](/images/extensions/anna-diagram-dark-preview.webp)](/images/extensions/anna-diagram-dark-retina.png)
+
+[![Weekend trip counts for two routes](/images/extensions/anna-chart-light-preview.webp)](/images/extensions/anna-chart-light-retina.png)
 
 [![Interactive studio timer](/images/v0110/anna-apps-light-preview.webp)](/images/v0110/anna-apps-light-retina.png)
 

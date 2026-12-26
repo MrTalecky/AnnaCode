@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.44/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.45/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -248,7 +248,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.44/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.45/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
@@ -262,9 +262,19 @@ On `/resume`, Code checks the working copy, commit, report and binary again befo
 
 ## Recover after a connection loss
 
-In a saved interactive Code task, AnnaCode can reconnect to the model up to twice after a connection failure or a dropped stream. The retry can use the completed results and read files or saved output. It cannot run commands. If a write has an unknown outcome, check the destination before continuing. Use `/resume` after a persistent failure.
+In preview 0.1.45, Qwen 4B sometimes stopped before making an edit after a connection loss and a change of task. If the run pauses, check the last completed action before resuming. [Recovery test results](https://github.com/MrTalecky/AnnaCode/blob/v0.1.45/test/session-recovery/autonomy.md)
 
-Code can carry forward check IDs, revisions, outcomes and failing test names from supported output. Treat them as historical observations. Check the current revision before relying on them. To narrow an active task, try “Only prepare the merge request. Do not build or push.”
+When a saved interactive Code task times out before the first model event, AnnaCode can wait and retry within the available request or time budget. Without an explicit budget, retries are limited. After a dropped stream the recovery step can read files and saved results. It cannot run commands. You can stop the wait. If work pauses, reopen the same project and session and send `/resume`.
+
+To review a failure without changing the project, ask for a report only. To change the code, specify which files may change and ask for the full suite. Check the command and its result in the activity trace. A saved CI identifier describes an earlier observation. Check the current revision in CI before relying on it.
+
+[![Example of a revised task, a full test run and one changed file](https://annacode.dev/images/extensions/anna-recovery-light-preview.webp)](https://annacode.dev/images/extensions/anna-recovery-light-retina.png)
+
+## Verify an interrupted save
+
+If a connector loses the reply to a file write, the destination may already contain the change. Ask Code to check the interrupted save. Review the exact destination and approve the connector read if appropriate. A local file with the same name cannot establish what was saved remotely. If you decline access or the read cannot confirm the result, the write stays on hold.
+
+For a connector with conditional writes, a changed revision and matching submitted fields are required for automatic verification. Review the stored content before releasing the hold. [Connector setup and manual checks](https://github.com/MrTalecky/AnnaCode/blob/v0.1.45/docs/desktop-guide.md#conditional-writes)
 
 ## Find saved work
 
@@ -361,7 +371,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.44/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.45/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -377,9 +387,9 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.44**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.45**. Screenshots use sample projects. The recovery, library, plugins, skills, MCP and four visualization views in the gallery show 0.1.45. Other views include earlier previews. Select any screenshot to open the full-size image.
 
-New in this preview · [Continue an interrupted check](https://annacode.dev/docs/code/#resume-code-work) or [narrow the task to a report](https://annacode.dev/docs/code/#narrow-a-task-in-progress). Open **Your library** directly from the sidebar to switch between Recents, Projects and Artifacts.
+New in this preview · [Recover after a connection loss](https://annacode.dev/docs/code/#recover-after-a-connection-loss), [check a save before retrying](https://annacode.dev/docs/code/#verify-an-interrupted-save) and [compare the two recovery requests](https://annacode.dev/docs/code/#resume-code-work).
 
 More guides · [Reply to a passage](https://annacode.dev/docs/chat/#reply-to-a-passage), [follow live checks](https://annacode.dev/docs/code/#follow-a-check) and [watch a design take shape](https://annacode.dev/docs/design/).
 
@@ -718,10 +728,12 @@ Ask in chat for a document, an interactive HTML app, a chart, a diagram or a das
 | Interactive HTML app | Build a studio timer with start, pause and reset controls. |
 | Chart | Compare weekly rides on routes A and B. Label the axes and include the units. |
 
-Use the visual's own controls to select nodes, filter rows or inspect points. For a data task, include the source file and specify the desired units and grouping.
+Select a node to highlight connections and read the step details. Use **Fit diagram** to reset the zoom. On a chart, select **Data** to check the numbers behind each point. For a data task, include the source file and specify the desired units and grouping.
 
 
-[![Flow diagram with node connections](https://annacode.dev/images/v0110/anna-diagram-dark-preview.webp)](https://annacode.dev/images/v0110/anna-diagram-dark-retina.png)
+[![Flow diagram with node connections](https://annacode.dev/images/extensions/anna-diagram-dark-preview.webp)](https://annacode.dev/images/extensions/anna-diagram-dark-retina.png)
+
+[![Weekend trip counts for two routes](https://annacode.dev/images/extensions/anna-chart-light-preview.webp)](https://annacode.dev/images/extensions/anna-chart-light-retina.png)
 
 [![Interactive studio timer](https://annacode.dev/images/v0110/anna-apps-light-preview.webp)](https://annacode.dev/images/v0110/anna-apps-light-retina.png)
 

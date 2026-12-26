@@ -17,6 +17,14 @@ for (const engine of [chromium, webkit]) {
     const decode = element => element.evaluate(img => img.decode());
     await page.goto(url, { waitUntil: 'networkidle' });
 
+    await decode(shot);
+    assert.ok((await shot.getAttribute('src')).includes('/extensions/anna-recovery-light-'));
+    const matchesSlide = async (target, index) => {
+      const expected = '-' + scenarios[index].id + '-light-';
+      await target.locator('img.shot[src*="' + expected + '"]').waitFor();
+      await decode(target.locator('.shot'));
+    };
+
     for (const width of [1440, 390, 320, 580, 761, 1024]) {
       await page.setViewportSize({ width, height: 890 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -57,7 +65,7 @@ for (const engine of [chromium, webkit]) {
       assert(await page.locator('.viewport').evaluate(node => node.scrollLeft) > before);
       await button('Fit screenshot').click();
       await button('Next screenshot').click();
-      assert.match(await viewer.locator('.shot').getAttribute('src'), /code-light/);
+      await matchesSlide(viewer, 0);
       await page.keyboard.press('Escape');
       await viewer.waitFor({ state: 'detached' });
       console.log(engine.name(), width, 'gallery, themes and viewer passed');
@@ -68,14 +76,14 @@ for (const engine of [chromium, webkit]) {
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 - 80, box.y + box.height / 2, { steps: 4 });
     await page.mouse.up();
-    assert.match(await shot.getAttribute('src'), /tree-light/);
+    await matchesSlide(page.locator('.screen'), 1);
     assert.equal(await viewer.count(), 0);
     await button('Take a tour').click();
     await button('Pause tour').waitFor();
-    await viewer.locator('img.shot[src*="tree-light"]').waitFor();
+    await matchesSlide(viewer, 1);
     await page.keyboard.press('ArrowRight');
     await button('Play tour').waitFor();
-    assert.match(await viewer.locator('.shot').getAttribute('src'), /panels-light/);
+    await matchesSlide(viewer, 2);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement.matches('.tour'));
     await page.emulateMedia({ reducedMotion: 'reduce' });

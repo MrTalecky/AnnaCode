@@ -61,7 +61,7 @@ function Highlight({ scheme, story: [name, title, copy, ids], inspect }) {
 }
 
 export function Landing() {
-  const [current, setCurrent] = useState(scenarios.findIndex(scene => scene.id === 'canvas'));
+  const [current, setCurrent] = useState(scenarios.findIndex(scene => scene.id === 'recovery'));
   const [scheme, setScheme] = useState('Anna');
   const [dark, setDark] = useState(false);
   const [mode, setMode] = useState(null);

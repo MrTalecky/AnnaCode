@@ -2,9 +2,9 @@
 title: AnnaCode documentation
 ---
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.44**. Screenshots use sample projects. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.45**. Screenshots use sample projects. The recovery, library, plugins, skills, MCP and four visualization views in the gallery show 0.1.45. Other views include earlier previews. Select any screenshot to open the full-size image.
 
-New in this preview · [Continue an interrupted check](/docs/code/#resume-code-work) or [narrow the task to a report](/docs/code/#narrow-a-task-in-progress). Open **Your library** directly from the sidebar to switch between Recents, Projects and Artifacts.
+New in this preview · [Recover after a connection loss](/docs/code/#recover-after-a-connection-loss), [check a save before retrying](/docs/code/#verify-an-interrupted-save) and [compare the two recovery requests](/docs/code/#resume-code-work).
 
 More guides · [Reply to a passage](/docs/chat/#reply-to-a-passage), [follow live checks](/docs/code/#follow-a-check) and [watch a design take shape](/docs/design/).
 

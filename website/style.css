@@ -238,7 +238,7 @@ details[open] summary svg { transform: rotate(180deg); }
   .scene-nav span { text-shadow: 0 0 10px white; font-size: .76rem; }
   .scene-nav img { border-radius: .4rem; }
   .scene-info { font-size: .8rem; }
-  .all-shots { font-size: .78rem; }
+  .all-shots { font-size: .78rem; flex-wrap: wrap; justify-content: center; gap: .25rem .5rem; }
   .landscape { height: calc(32rem + 42vw); mask-image: linear-gradient(black 68%, transparent 98%); }
   .footer { flex-direction: column; align-items: start; }
   .footer > div { column-gap: .8rem; }
