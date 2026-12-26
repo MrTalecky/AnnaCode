@@ -63,15 +63,27 @@ python3 test/memory-restart/prepare.py "$root/app"
 ln -s "$PWD/node_modules" "$root/app/node_modules"
 python3 "$testdir/prepare.py" "$root/app"
 (cd "$root/app" && node_modules/.bin/vite build && CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p annacode)
-for model in qwen luna; do
-  for mode in standard guided auto; do
-    for goal in report repair; do
-      TRIAL_KEYCHAIN=1 python3 "$testdir/run.py" "$root/app" "$root" trial "$model" "$mode" "$goal"
+failed=0
+for group in restart live; do
+  for model in qwen luna; do
+    for mode in standard guided auto; do
+      for goal in report repair; do
+        rc=0
+        (
+          unset TRIAL_LIVE
+          if [ "$group" = live ]; then export TRIAL_LIVE=1; fi
+          TRIAL_KEYCHAIN=1 python3 "$testdir/run.py" "$root/app" "$root" "$group" "$model" "$mode" "$goal"
+        ) || rc=$?
+        printf '%s %s %s %s %s\n' "$group" "$model" "$mode" "$goal" "$rc" >> "$root/results.log"
+        if [ "$rc" != 0 ]; then failed=1; fi
+      done
     done
   done
+  python3 -B "$testdir/check.py" "$root/$group" || failed=1
 done
-python3 -B "$testdir/test_check.py" "$root/trial"
-python3 -B "$testdir/check.py" "$root/trial"
+python3 -B "$testdir/test_check.py" "$root/restart" "$root/live" || failed=1
+cat "$root/results.log"
+test "$failed" = 0
 ```
 
 Запускайте последовательно внутри одного профиля. Для параллельной проверки моделей нужны отдельные копии с разными идентификаторами приложений. Каждый повтор получает новое имя каталога прогона.

@@ -37,7 +37,12 @@ export function DiagramView({ layout, selected, select, dark, vertical, toggleDi
     const target = viewport.current;
     if (!target) return;
     const adjust = () => {
-      if (target.clientWidth > 0) setFit(Math.min(1.12, Math.max(1, target.clientWidth - 1) / layout.width));
+      const width = target.clientWidth;
+      if (!width) return;
+      // Fit short vertical flows without shrinking large graphs into illegible thumbnails.
+      const ceiling = parseFloat(getComputedStyle(target).maxHeight);
+      const verticalFit = Number.isFinite(ceiling) ? Math.max(.88, (ceiling - 1) / layout.height) : 1.12;
+      setFit(Math.min(1.12, verticalFit, Math.max(1, width - 1) / layout.width));
     };
     adjust();
     let frame = 0;
@@ -50,7 +55,7 @@ export function DiagramView({ layout, selected, select, dark, vertical, toggleDi
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [layout.width]);
+  }, [layout.width, layout.height]);
 
   useLayoutEffect(() => {
     const id = keyboardNode.current;

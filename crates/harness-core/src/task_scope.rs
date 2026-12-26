@@ -5,12 +5,93 @@ use serde::{Deserialize, Serialize};
 
 // Only a focus hint. Never grants permission, and does not infer a fix
 // request from a failed tool or from model-authored progress.
+fn repair_clause(prompt: &str) -> &str {
+    // An independent prohibition on edits is not a negation of the run.
+    // Keep exclusions on test selection in the clause.
+    static EDIT_LIMIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)[.!;,]\s*(?:не (?:меняй|изменяй|трогай|редактируй) тесты|(?:do not|don't) (?:change|edit|modify|touch) (?:the )?tests)[.!]?$").unwrap()
+    });
+    let text = prompt.trim();
+    EDIT_LIMIT.find(text).map_or(text, |limit| &text[..limit.start()])
+}
+
+// A trailing ban on reading a file changes the contract, but does not
+// narrow test selection. Keep the original text for read/argv inheritance.
+fn verification_clause(prompt: &str) -> &str {
+    static READ_LIMIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)[.!;,\s]+(?:without reading|do not read|don't read|не читай|не читая|без чтения)\s+",
+            r"(?:\x60[^:\x60\r\n]+\x60|[\p{L}\d_./-]+)[.!]?$"
+        )).unwrap()
+    });
+    let text = repair_clause(prompt);
+    READ_LIMIT.find(text).map_or(text, |limit| &text[..limit.start()])
+}
+
 pub(super) fn repair_then_check(prompt: &str) -> bool {
-    let lower = prompt.trim_start().to_lowercase();
+    let lower = verification_clause(prompt).to_lowercase();
     let words: Vec<_> = lower.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
-    matches!(words.first(), Some(&("исправь" | "почини" | "fix" | "repair")))
+    matches!(words.iter().copied().skip_while(|w| matches!(*w, "please" | "пожалуйста")).next().as_ref(), Some(&("исправь" | "почини" | "fix" | "repair")))
         && words.iter().any(|w| matches!(*w, "повтори" | "запусти" | "перезапусти" | "прогони" | "rerun" | "retest" | "run"))
         && !words.iter().any(|w| matches!(*w, "не" | "без" | "not" | "without" | "never"))
+}
+
+// A changed command, path, subset or negation must start a new contract.
+// This only preserves a requirement. Dispatch still checks approvals.
+pub(super) fn same_check(prompt: &str, unfiltered: bool) -> bool {
+    static SAME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)^(?:(?:исправь|почини)(?: ошибку| это)?[,]? и (?:повтори|запусти|перезапусти|прогони) ",
+            r"(?:(?:весь|полный) набор(?: тестов)?|все тесты|ту же проверку|ту же команду)|",
+            r"(?:fix|repair)(?: it| the failure| the problem)?[,]? and (?:rerun|run) ",
+            r"(?:(?:the )?(?:(?:full|entire|same) )?(?:test )?suite|all (?:the )?tests|the same (?:check|command)))[.!]?$"
+        )).unwrap()
+    });
+    let lower = prompt.trim().to_lowercase();
+    SAME.is_match(&lower) && (unfiltered || lower.contains("ту же ") || lower.contains("same "))
+}
+
+// This is only evidence inheritance. A different target, a new command or
+// a withdrawal must not restore an old read or cause an automatic rerun.
+pub(super) fn continues_verification(prompt: &str) -> bool {
+    static POLITE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(?:please|пожалуйста)[,\s]+|[,\s]+(?:please|пожалуйста)[.!]?$").unwrap()
+    });
+    let text = POLITE.replace_all(repair_clause(prompt), "");
+    same_check(&text, true)
+}
+
+pub(super) fn requires_whole_suite(prompt: &str) -> bool {
+    // Recognizing the requested coverage does not authorize reusing argv.
+    // Extra wording can invalidate that reuse while still requiring all tests.
+    static FULL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)\b(?:повтори|запусти|перезапусти|прогони|rerun|run|retest)\b",
+            r"(?:[,\s]+(?:пожалуйста|please))?[,\s]+",
+            r"(?:все\s+тесты|(?:весь|полный)\s+набор(?:\s+тестов)?|",
+            r"all\s+(?:the\s+)?tests|(?:the\s+)?(?:full|entire)\s+(?:test\s+)?suite)\b",
+            r"(?:[,\s]+(?:пожалуйста|please))?[\s.!]*$"
+        )).unwrap()
+    });
+    (same_check(prompt, true) && !same_check(prompt, false))
+        || (repair_then_check(prompt) && FULL.is_match(verification_clause(prompt)))
+}
+
+#[test]
+fn same_suite_does_not_include_changed_scope() {
+    assert!(!same_check("Исправь и повтори все тесты", false));
+    assert!(same_check("Fix and rerun the same command", false));
+    assert!(same_check("Fix it and rerun the entire test suite.", true));
+    assert!(same_check("Почини ошибку и прогони все тесты", true));
+    assert!(!same_check("Fix and rerun only the network tests", true));
+    assert!(!same_check("Исправь и повтори весь набор без интеграций", true));
+    assert!(!same_check("Fix and rerun all tests. Skip slow ones.", true));
+    for scoped in ["Исправь и запусти все тесты модуля", "Fix and run all tests except slow ones",
+                   "Fix and run all tests without integration tests",
+                   "Fix and run all tests except slow ones without reading data.txt",
+                   "Исправь, но не запускай все тесты", "Fix and run the same command"] {
+        assert!(!requires_whole_suite(scoped));
+    }
 }
 
 pub(super) fn mr_only(prompt: &str) -> bool {
@@ -160,7 +241,11 @@ type Digests = std::collections::BTreeSet<String>;
 #[serde(untagged)]
 enum StoredFailures {
     Legacy(Digests),
-    Scoped { active: Digests, previous: Digests },
+    Scoped {
+        active: Digests, previous: Digests,
+        #[serde(default)]
+        failed_nodes: std::collections::BTreeMap<String, Digests>,
+    },
 }
 
 #[derive(Default, Serialize, Deserialize, Clone)]
@@ -168,6 +253,8 @@ enum StoredFailures {
 pub(super) struct Failures {
     active: Digests,
     previous: Digests,
+    #[serde(skip_serializing_if="std::collections::BTreeMap::is_empty")]
+    failed_nodes: std::collections::BTreeMap<String, Digests>,
 }
 
 impl From<StoredFailures> for Failures {
@@ -176,8 +263,9 @@ impl From<StoredFailures> for Failures {
             StoredFailures::Legacy(active) => Self {
                 active,
                 previous: Digests::new(),
+                failed_nodes: Default::default(),
             },
-            StoredFailures::Scoped { active, previous } => Self { active, previous },
+            StoredFailures::Scoped { active, previous, failed_nodes } => Self { active, previous, failed_nodes },
         }
     }
 }
@@ -185,6 +273,7 @@ impl From<StoredFailures> for Failures {
 impl Failures {
     pub fn new_scope(&mut self) {
         self.previous.append(&mut self.active);
+        self.failed_nodes.clear();
     }
     pub fn blocking(&self) -> bool {
         !self.active.is_empty()
@@ -195,6 +284,47 @@ impl Failures {
             self.active.insert(current.to_owned());
         }
     }
+    fn node_digest(node: &str) -> String {
+        use sha2::{Sha256, Digest};
+        format!("{:x}", Sha256::digest(node.as_bytes()))
+    }
+
+    // A changed argv is not generally equivalent. Retire a targeted pytest
+    // failure only when the full run contains a passing node for the same
+    // file or exact test. An aggregate summary alone is insufficient.
+    pub fn reconcile_subset(&mut self, original: &str, call: &ToolCall, status: ToolStatus, output: &str) {
+        use crate::code_contract::{Spec, Contract};
+        if !self.blocking() || status != ToolStatus::Succeeded || call.name != "run_check"
+            || !crate::code_completion::successful_verification(call,output)
+            || output.to_lowercase().contains("skipped") || output.contains("deselected") { return; }
+        let Some(args) = Contract::new(Spec::from_request(original)).simple_check() else { return };
+        let Ok(prior) = serde_json::from_value::<Check>(args) else { return };
+        let Ok(now) = serde_json::from_str::<Check>(&call.arguments) else { return };
+        if prior.executable != now.executable || now.stdin.is_some() { return; }
+        let old: Vec<_> = prior.args.iter().map(String::as_str).collect();
+        let target = match (prior.executable.as_str(), old.as_slice()) {
+            ("pytest", [path]) => *path,
+            ("python"|"python3", ["-m","pytest",path]) if now.args.starts_with(&prior.args[..2]) => *path,
+            _ => return,
+        };
+        if !target.split("::").next().is_some_and(|p|p.ends_with(".py")) { return; }
+        let key = crate::recovery_checks::verification_key(&prior);
+        let passed: Digests = output.lines().filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let node = fields.next()?;
+            (fields.next()? == "PASSED" && (node == target || node.strip_prefix(target).is_some_and(|s|s.starts_with("::"))))
+                .then(|| Self::node_digest(node))
+        }).collect();
+        let covered = match self.failed_nodes.get(&key) {
+            Some(missing) => !missing.is_empty() && missing.is_subset(&passed),
+            None => target.contains("::") && passed.contains(&Self::node_digest(target)),
+        };
+        if covered {
+            self.active.remove(&key);
+            self.failed_nodes.remove(&key);
+        }
+    }
+
     pub fn historical_key(&self, key: &str) -> bool {
         self.previous.contains(key)
     }
@@ -231,7 +361,40 @@ impl Failures {
         self.previous.remove(&key);
         if verified {
             self.active.remove(&key);
+            self.failed_nodes.remove(&key);
         } else {
+            // Persist only digests of failed pytest nodes, never raw IDs or parameters.
+            if c.executable == "pytest" || c.args.get(1).is_some_and(|arg|arg=="pytest") {
+                let mut failed = Digests::new();
+                let mut errors = Digests::new();
+                for line in output.lines() {
+                    let mut parts = line.split_whitespace();
+                    let Some((first, second)) = parts.next().zip(parts.next()) else { continue };
+                    let (node, set) = match (first, second) {
+                        ("FAILED", id) | (id, "FAILED") => (id, &mut failed),
+                        ("ERROR", id) | (id, "ERROR") => (id, &mut errors),
+                        _ => continue,
+                    };
+                    if node.contains(".py::") { set.insert(Self::node_digest(node)); }
+                    if failed.len() + errors.len() > 128 { break; }
+                }
+                // A fixture error may refer to another test in the same file.
+                // Only reconcile a complete summary, including setup/teardown.
+                let summary = output.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("");
+                let words: Vec<_> = summary.split_whitespace().collect();
+                let count = |labels: &[&str]| words.windows(2)
+                    .find(|pair| labels.contains(&pair[1].trim_end_matches(',')))
+                    .map_or(Some(0), |pair| pair[0].parse::<usize>().ok());
+                if failed.len() + errors.len() <= 128
+                    && count(&["failed"]) == Some(failed.len())
+                    && count(&["error", "errors"]) == Some(errors.len())
+                {
+                    failed.extend(errors);
+                } else {
+                    failed.clear();
+                }
+                self.failed_nodes.insert(key.clone(), failed);
+            }
             self.active.insert(key);
         }
     }

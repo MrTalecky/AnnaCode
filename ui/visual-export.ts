@@ -1,6 +1,8 @@
 import { chartData, diagramGraph, type DiagramCard, type ChartCard, type NumericAxis, type VisualCard } from './chat-cards';
 
-const columns = ['#6445cc', '#08788b', '#a65322', '#875286', '#367347', '#5e6686'];
+// Standalone SVGs cannot resolve CSS variables from the chat.
+const lightSeries = ['#315f9d', '#08788b', '#ac5522', '#875286', '#367347', '#646982'];
+const darkSeries = ['#91baf0', '#5fc3d1', '#ed9c69', '#e79cdd', '#87cc9e', '#adb5d9'];
 const dashes = ['', '6 3', '2 3', '9 3 2 3', '12 4', '3 2 3 6'];
 const number = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 2 });
 
@@ -34,7 +36,7 @@ function wrap(text: string, width: number) {
 export type Snapshot = { width: number; height: number; svg: string };
 
 function svg(title: string, width: number, height: number, body: string, dark = false, transparent = false): Snapshot {
-  return { width, height, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><title>${escape(title)}</title>${transparent ? '' : `<rect width="100%" height="100%" rx="12" fill="${dark ? '#1d1d21' : '#fff'}"/>`}<g fill="${dark ? '#dedce6' : '#24233a'}" font-family="system-ui, sans-serif">${body}</g></svg>` };
+  return { width, height, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><title>${escape(title)}</title>${transparent ? '' : `<rect width="100%" height="100%" rx="12" fill="${dark ? '#1d1d21' : '#fff'}"/>`}<g fill="${dark ? '#eef2f6' : '#1c2736'}" font-family="system-ui, sans-serif" style="font-variant-numeric:tabular-nums">${body}</g></svg>` };
 }
 
 function numericScale(axis: NumericAxis | undefined, lower: number, upper: number, dataLow: number, dataHigh: number) {
@@ -100,7 +102,7 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
   const y = (n: number) => bottom - (bottom - top) * ysScale.position(n);
   const line = (x1: number, y1: number, x2: number, y2: number, stroke: string) =>
     `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}"/>`;
-  const axisText = dark ? '#b7b3c7' : '#66647b';
+  const axisText = dark ? '#bac4d0' : '#596575';
   const content: string[] = [];
   if (withTitle) {
     wrap(card.title, width - 36).slice(0, 2).forEach((text, i) => content.push(label(text, 18, 30 + i * 19, 17, 'font-weight="700"')));
@@ -108,7 +110,7 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
     if (card.x_label) content.push(label(card.x_label, (left + right) / 2, bottom + 45, 11, 'text-anchor="middle"'));
   }
   for (const tick of ticks) {
-    content.push(line(left, y(tick), right, y(tick), dark ? '#45434e' : '#e2e1ec'), label(formatAxis(tick), left - 7, y(tick) + 4, 11, `text-anchor="end" fill="${axisText}"`));
+    content.push(line(left, y(tick), right, y(tick), dark ? '#3d444e' : '#e3e8ee'), label(formatAxis(tick), left - 7, y(tick) + 4, 11, `text-anchor="end" fill="${axisText}"`));
   }
   const numericLabels = card.x_axis ? xsScale.ticks : xMin === xMax ? [xMin] : [xMin, xMax];
   const categories = labels ?? numericLabels.map(formatAxis);
@@ -128,7 +130,7 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
     if (candles.length) {
       const close = y(candles[selected].close);
       content.push(`<path d="M${at},${top}V${bottom} M${left},${close}H${right}" fill="none" stroke="${axisText}" stroke-opacity=".55" stroke-dasharray="3 4"/>`);
-    } else content.push(`<rect x="${at - slot / 2}" y="${top - 4}" width="${slot}" height="${bottom - top + 8}" fill="${dark ? '#383049' : '#ebe5ff'}" opacity=".8"/>`);
+    } else content.push(`<rect x="${at - slot / 2}" y="${top - 4}" width="${slot}" height="${bottom - top + 8}" fill="${dark ? '#2b394b' : '#e4eef9'}" opacity=".8"/>`);
   }
   for (const [index, candle] of candles.entries()) {
     const ink = candle.close >= candle.open ? (dark ? '#68d7b1' : '#167a5b') : (dark ? '#ff899c' : '#b83251');
@@ -138,19 +140,19 @@ export function plot(card: ChartCard, width: number, enabled: number[], selected
     content.push(`<rect x="${center - bar / 2}" y="${Math.min(y(candle.open), y(candle.close))}" width="${bar}" height="${Math.max(1.5, Math.abs(y(candle.open) - y(candle.close)))}" rx="2" fill="${candle.close < candle.open ? ink : 'none'}" stroke="${ink}" stroke-width="1.5"/>`);
   }
   for (const [{ index, points }, order] of series.map((item, index) => [item, index] as const)) {
-    const color = columns[index];
+    const color = (dark ? darkSeries : lightSeries)[index];
     if (card.style === 'line') {
       const pairs = points.map(point => `${x(point.x)},${y(point.y)}`).join(' ');
-      content.push(`<polyline points="${pairs}" fill="none" stroke="${color}" stroke-width="2.4" stroke-dasharray="${dashes[index]}"/>`);
+      content.push(`<polyline points="${pairs}" fill="none" stroke="${color}" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${dashes[index]}"/>`);
     }
     for (const [pointIndex, point] of points.entries()) {
       if (card.style === 'bar') {
         const bar = slot * 0.76 / series.length;
         const baseline = y(Math.max(ysScale.low, Math.min(ysScale.high, 0)));
-        content.push(`<rect x="${x(point.x) + bar * (order - series.length / 2)}" y="${Math.min(y(point.y), baseline)}" width="${Math.max(1, bar - 1)}" height="${Math.abs(y(point.y) - baseline)}" rx="1" fill="${color}"/>`);
+        content.push(`<rect x="${x(point.x) + bar * (order - series.length / 2)}" y="${Math.min(y(point.y), baseline)}" width="${Math.max(1, bar - 1)}" height="${Math.abs(y(point.y) - baseline)}" rx="${Math.min(4, bar / 5)}" fill="${color}"/>`);
       } else {
         const radius = selected === pointIndex ? 5 : card.style === 'line' ? 2.8 : 4;
-        content.push(`<circle cx="${x(point.x)}" cy="${y(point.y)}" r="${radius}" fill="${color}" stroke="#fff" stroke-width=".7"/>`);
+        content.push(`<circle cx="${x(point.x)}" cy="${y(point.y)}" r="${radius}" fill="${color}" stroke="${dark ? '#1d1d21' : '#fff'}" stroke-width="1.2"/>`);
       }
     }
     if (withTitle) {
@@ -192,7 +194,7 @@ export function visualSnapshot(card: Exclude<VisualCard, DiagramCard>, active: n
       });
       const height = Math.max(...row.map(item => item.height));
       for (const { x, content, selected } of row) {
-        elements.push(`<rect x="${x}" y="${top}" width="${cell}" height="${height}" rx="9" stroke="${selected ? '#6445cc' : '#e2e1ec'}" fill="${selected ? '#f5f2ff' : '#fff'}"/>`, content);
+        elements.push(`<rect x="${x}" y="${top}" width="${cell}" height="${height}" rx="9" stroke="${selected ? lightSeries[0] : '#e3e8ee'}" fill="${selected ? '#eef4fc' : '#fff'}"/>`, content);
       }
       top += height + gap;
     }

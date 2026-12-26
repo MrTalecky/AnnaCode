@@ -15,7 +15,7 @@ pub(crate) fn client() -> Result<Client, String> {
         .map_err(|error| error.to_string())
 }
 
-const FIRST: &str =
+pub(crate) const FIRST: &str =
     "Timed out waiting for the first model event. Check the provider or increase First response.";
 const IDLE: &str = "Model stream stalled after starting. Check saved progress before resuming.";
 
@@ -59,6 +59,12 @@ pub(crate) fn retry_delay(index: usize, stream_lost: bool, remaining: Option<Dur
         (60u64 << index.saturating_sub(fast.len()).min(3)).min(300)
     });
     Duration::from_secs(seconds).min(remaining.unwrap_or(Duration::MAX))
+}
+
+// Only failures before any model event can use the longer timeout policy.
+// An idle stream or a stalled generation may have produced partial work.
+pub(crate) fn before_first_event(error: &str) -> bool {
+    error.starts_with(FIRST) || error.starts_with("The model provider timed out before responding.")
 }
 
 pub(crate) fn timed_out(error: &str) -> bool {

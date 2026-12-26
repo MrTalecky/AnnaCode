@@ -4,11 +4,13 @@ AnnaCode is a **free, open-source macOS app for a Claude Code-style workflow** w
 
 [Download for Mac](https://annacode.dev/download/) · [Model setup](https://annacode.dev/docs/local-models/) · [Parallel sessions](https://annacode.dev/docs/parallel-sessions/) · [Build from source](#from-source)
 
-![AnnaCode code review with a Git diff and test results](docs/images/0.1.10/anna-code-light.webp)
+![A Code session with a failed test, a revised task and a successful rerun on sample data](docs/images/0.1.45/anna-recovery-light.webp)
+
+Preview 0.1.45 loads long conversations in smaller batches. [See the recovery tests and remaining limits](test/session-recovery/autonomy.md). Qwen 4B paused on two repair tasks after a simulated connection loss.
 
 [Reply to selected passages](docs/desktop-guide.md#reply-to-a-passage) in Chat and Code. Add several comments to one draft, or open live output while a check runs.
 
-[Check a dependency before editing](docs/desktop-guide.md#check-a-dependency-before-editing) · **[Preview 0.1.44](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.44)** · [Recover parallel tasks](docs/desktop-guide.md#recover-parallel-tasks) · [Resume Code work](docs/desktop-guide.md#resume-code-work) · [Check library documentation with Context7](docs/desktop-guide.md#check-library-documentation) · [Follow agent activity in Chat, Code and Design](docs/desktop-guide.md#agent-activity) · [Verify a fix against an older commit](docs/desktop-guide.md#verify-a-fix-against-an-older-commit). [Check what AnnaCode remembers](docs/desktop-guide.md#how-annacode-chooses-a-saved-answer) and [recover a failed parallel task](docs/desktop-guide.md#when-one-agent-fails). [Keep verified findings when a source is unavailable](docs/desktop-guide.md#partial-web-results). [Keep explicit checks and file scope across Code resumes](docs/desktop-guide.md#code-task-contracts). Follow model retries and token activity in Code. Interrupted work can resume with the latest verified pytest result. AnnaCode rechecks the command, project files and Python runner before reusing it. If a model omits the path in a read request, Code can recover a single file named explicitly in your instruction. Guided mode helps small models move from reading to editing and verification. Review project memory suggestions before saving. Pin shared facts to a Git commit and recheck outdated evidence before reuse. [Share selected facts across repositories](memory-service/README.md) with an optional private service. Recover interrupted Code work and inspect optional local counts under Settings → Privacy. Open the context ring for session usage, review agent progress and answer questions in chat. Menus stay in English. Resume interrupted Code checks, compare decisions across two chats and keep one-time edits out of saved preferences. [Tune tool guidance and response timeouts](docs/desktop-guide.md#small-or-slow-models) for small or slow models. Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
+[Check a dependency before editing](docs/desktop-guide.md#check-a-dependency-before-editing) · **[Preview 0.1.45](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.45)** · [Recover parallel tasks](docs/desktop-guide.md#recover-parallel-tasks) · [Resume Code work](docs/desktop-guide.md#resume-code-work) · [Check library documentation with Context7](docs/desktop-guide.md#check-library-documentation) · [Follow agent activity in Chat, Code and Design](docs/desktop-guide.md#agent-activity) · [Verify a fix against an older commit](docs/desktop-guide.md#verify-a-fix-against-an-older-commit). [Check what AnnaCode remembers](docs/desktop-guide.md#how-annacode-chooses-a-saved-answer) and [recover a failed parallel task](docs/desktop-guide.md#when-one-agent-fails). [Keep verified findings when a source is unavailable](docs/desktop-guide.md#partial-web-results). [Keep explicit checks and file scope across Code resumes](docs/desktop-guide.md#code-task-contracts). Follow model retries and token activity in Code. Interrupted work can resume with the latest verified pytest result. AnnaCode rechecks the command, project files and Python runner before reusing it. If a model omits the path in a read request, Code can recover a single file named explicitly in your instruction. Guided mode helps small models move from reading to editing and verification. Review project memory suggestions before saving. Pin shared facts to a Git commit and recheck outdated evidence before reuse. [Share selected facts across repositories](memory-service/README.md) with an optional private service. Recover interrupted Code work and inspect optional local counts under Settings → Privacy. Open the context ring for session usage, review agent progress and answer questions in chat. Menus stay in English. Resume interrupted Code checks, compare decisions across two chats and keep one-time edits out of saved preferences. [Tune tool guidance and response timeouts](docs/desktop-guide.md#small-or-slow-models) for small or slow models. Work in separate Git branches, move a second session into a split and follow the focused session’s tools. Long tasks and subagents can continue without fixed turn counts. Set `/budget` to control requests or time.
 
 **[Agents](https://annacode.dev/docs/parallel-sessions/)** · Start independent tasks with `/parallel`, follow progress above the composer and inspect each report. Choose a row size in **Settings → Appearance**.
 
@@ -20,11 +22,21 @@ During a turn, the activity line names the skill or MCP server in use. Expand th
 
 [Browse connectors and skill templates](https://annacode.dev/docs/plugins/). Open Settings → Plugins to manage installed items. Running Code sessions now appear first in Recents, including project sessions.
 
-![AnnaCode plugin directory with sample connections](docs/images/0.1.32/plugins.webp)
+![AnnaCode plugin directory with sample connections](docs/images/0.1.45/anna-plugins-light.webp)
 
 ## See AnnaCode in action
 
-[Explore the gallery](https://annacode.dev/#workspace) · [Download all 138 PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.16/AnnaCode-0.1.16-screenshots.zip)
+[Explore the gallery](https://annacode.dev/#workspace) · [Download 54 PNGs for 0.1.45](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.45/AnnaCode-0.1.45-screenshots.zip)
+
+The new set shows nine views in Anna, Paper and Slate, each in light and dark mode. Captures use the production interface in WebKit with sample data and a test host. The recovery example illustrates the interface. For measured outcomes, see the [test report](test/session-recovery/autonomy.md).
+
+| Tile cache | Weekly trips | District dashboard |
+| --- | --- | --- |
+| ![Selected node and connections](docs/images/0.1.45/anna-diagram-light.webp) | ![Two routes over twelve weeks](docs/images/0.1.45/anna-chart-dark.webp) | ![Trips by week and district](docs/images/0.1.45/anna-dashboard-light.webp) |
+
+### Historical gallery
+
+[Download all 138 historical PNGs](https://github.com/MrTalecky/AnnaCode/releases/download/v0.1.16/AnnaCode-0.1.16-screenshots.zip)
 
 Compare 23 views of AnnaCode across three color schemes in light and dark mode. Agents shows 0.1.16, and the other views show 0.1.10. Each screenshot is 2880 × 1800 and uses sample projects and data. The app preview uses a test host for the interactive timer.
 
@@ -102,7 +114,7 @@ Compare 23 views of AnnaCode across three color schemes in light and dark mode. 
 
 ## Install on macOS
 
-The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.44) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
+The [macOS preview](https://github.com/MrTalecky/AnnaCode/releases/tag/v0.1.45) is available as a DMG for Apple Silicon. See the [installation guide](https://annacode.dev/download/) for the checksum, first-launch instructions, and model setup.
 
 ### From source
 

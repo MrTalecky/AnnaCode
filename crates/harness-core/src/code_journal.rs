@@ -485,6 +485,19 @@ impl Journal {
         if crate::task_scope::mr_only(self.request()) || crate::task_scope::evidence_only(self.request()) {
             self.snapshot.findings.detail(prompt);
         } else {
+            // Do not resurrect a targeted command as a full suite after restart.
+            if crate::task_scope::repair_then_check(prompt) {
+                // Milestones belong to the previous goal. Keep command receipts
+                // and edit boundaries, but never block repair on its old plan.
+                self.snapshot.progress = None;
+                let prior = crate::code_contract::Contract::new(self.contract());
+                if !crate::task_scope::same_check(prompt, prior.unfiltered_suite()) {
+                    let mut replacement = crate::code_contract::Spec::from_request(prompt);
+                    replacement.retain_scope(&prior.spec, prompt);
+                    self.snapshot.contract = Some(replacement);
+                    self.snapshot.progress_evidence = Default::default();
+                }
+            }
             self.snapshot.steering = Some(prompt.to_owned());
         }
         self.save_observations()

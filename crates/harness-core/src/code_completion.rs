@@ -75,7 +75,9 @@ impl Gate {
         self.require_probe = !excluded && (named_probe || ["повтори ту же пробу","повтори пробу","повтори прогон","rerun the probe","repeat the probe","reproduce the failure","сквозной прогон","end-to-end probe"].iter().any(|w|prompt.contains(w))
             || (prompt.contains("тот же") && prompt.contains("прогон")));
         self.explicit_run = !excluded && (self.require_probe || ["run tests","run the tests","run go test","run cargo test","run pytest","run npm test","run python","прогони","запусти тест","запусти go test","запусти pytest","выполни тест"].iter().any(|w|prompt.contains(w)));
-        self.require_tests |= self.require_probe || self.explicit_run && (prompt.contains("test") || prompt.contains("тест"));
+        self.contract.require_full_suite = !excluded && crate::task_scope::requires_whole_suite(original);
+        self.explicit_run |= self.contract.require_full_suite;
+        self.require_tests |= self.contract.require_full_suite || self.require_probe || self.explicit_run && (prompt.contains("test") || prompt.contains("тест"));
         self.require_container = self.require_tests && ["in docker","inside docker","inside the container","in the container","в контейнере","в docker","в докере"].iter().any(|w| prompt.contains(w));
         self.require_revision = !excluded && ["нужна новая ревизия","пришли новый sha","дай новый sha","create a new commit","return a new sha","provide a new sha"].iter().any(|w|prompt.contains(w));
         self.reference = self.require_revision.then(|| crate::probe_evidence::reference(&prompt)).flatten();
@@ -252,6 +254,7 @@ impl Gate {
         }
         self.receipt = before.filter(|fingerprint| {
             status == ToolStatus::Succeeded && successful_verification(call, output)
+                && !(self.contract.require_full_suite && partial_suite(output))
                 && (self.go_tests.is_empty() || (self.contract.spec.has_go_check() && verification_command(call) != Some(CheckKind::GoTest)) || crate::go_evidence::passed(output, &self.go_tests))
                 && workspace.completion_fingerprint(self.paths.iter().map(String::as_str)) == Some(*fingerprint)
         });
@@ -360,6 +363,20 @@ impl Gate {
             (_, false) => "Changes were saved. There is no confirmed successful check for the current version of the edited files.",
         }
     }
+}
+
+pub(super) fn partial_suite(output: &str) -> bool {
+    static FILTERED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b[1-9][0-9]*\s+(?:deselected|filtered out)\b").unwrap()
+    });
+    FILTERED.is_match(output)
+}
+
+#[test]
+fn detect_runner_filters_even_with_successful_exit() {
+    assert!(partial_suite("exit status: 0\n1 passed, 1 deselected in 0.1s"));
+    assert!(partial_suite("test result: ok. 1 passed; 12 filtered out"));
+    assert!(!partial_suite("test result: ok. 12 passed; 0 filtered out"));
 }
 
 pub(crate) fn successful_verification(call: &ToolCall, output: &str) -> bool {
@@ -475,6 +492,15 @@ fn verification_command(call: &ToolCall) -> Option<CheckKind> {
     } else {
         (check.executable.as_str(), args.as_slice())
     };
+    // A package manager can print its own version/help or skip the
+    // requested script even when "test" precedes the option.
+    if matches!(program, "npm" | "pnpm" | "yarn") && argv.iter().any(|arg|
+        matches!(*arg, "-v" | "-V" | "-vv" | "-h" | "--version" | "--versions" | "--help"
+            | "--dry-run" | "--ignore-scripts" | "--if-present" | "--list" | "--listTests" | "--no-run")
+        || arg.starts_with("--version=") || arg.starts_with("--dry-run="))
+    {
+        return None;
+    }
     let module = match (program, argv) {
         (program, ["-m", module, ..]) => Some((program, *module)),
         _ => None,
@@ -500,7 +526,9 @@ fn verification_command(call: &ToolCall) -> Option<CheckKind> {
             }
             return Some(CheckKind::GoTest);
         }
-        ("cargo" | "swift" | "make" | "npm" | "pnpm" | "yarn", ["test", rest @ ..])
+        // make -v prints the version, -q only queries freshness.
+        ("make", ["test"]) => return Some(CheckKind::Test),
+        ("cargo" | "swift" | "npm" | "pnpm" | "yarn", ["test", rest @ ..])
             if !rest.contains(&"--no-run") && !rest.contains(&"--list") => return Some(CheckKind::Test),
         ("npm" | "pnpm" | "yarn", ["run", "test", ..]) => return Some(CheckKind::Test),
         _ => {}
@@ -509,7 +537,7 @@ fn verification_command(call: &ToolCall) -> Option<CheckKind> {
         ("cargo", ["check" | "clippy" | "build", ..])
         | ("go" | "swift", ["build", ..])
         | ("npm" | "pnpm" | "yarn", ["run", "build" | "lint" | "typecheck", ..])
-        | ("make", ["check", ..])
+        | ("make", ["check"])
     ).then_some(CheckKind::Project)
 }
 
@@ -517,6 +545,44 @@ fn verification_command(call: &ToolCall) -> Option<CheckKind> {
 mod tests {
     use super::*;
     use std::{path::Path, process::Command};
+
+    #[test]
+    fn make_query_and_version_are_not_test_runs() {
+        let mut gate = Gate::default();
+        gate.require_checks("Fix and rerun all tests");
+        for (args, ran) in [(&["test"][..], true), (&["test", "-v"], false), (&["test", "-q"], false)] {
+            let check = ToolCall {
+                name: "run_check".into(), id: "make".into(),
+                arguments: serde_json::json!({"executable":"make","args":args}).to_string(),
+            };
+            assert_eq!(gate.contract.accepts(&check), ran, "{args:?}");
+            let output = if ran { "exit status: 0\n3 passed" } else { "exit status: 0\nGNU Make 4.4" };
+            assert_eq!(successful_verification(&check, output), ran, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn package_manager_banners_do_not_verify_a_suite() {
+        let mut gate = Gate::default();
+        gate.require_checks("Fix and rerun all tests");
+        for program in ["npm", "pnpm", "yarn"] {
+            for target in [vec!["test"], vec!["run", "test"]] {
+                for option in [None, Some("-v"), Some("--version"), Some("--help"), Some("--dry-run")] {
+                    let mut args = target.clone();
+                    args.extend(option);
+                    let check = ToolCall {
+                        name: "run_check".into(), id: "manager".into(),
+                        arguments: serde_json::json!({"executable":program,"args":args}).to_string(),
+                    };
+                    assert_eq!(gate.contract.accepts(&check), option.is_none());
+                    let output = if option.is_none() { "exit status: 0
+3 passed" } else { "exit status: 0
+10.9.4" };
+                    assert_eq!(successful_verification(&check, output), option.is_none());
+                }
+            }
+        }
+    }
 
     #[test]
     fn regression_requires_tests_on_current_files() {

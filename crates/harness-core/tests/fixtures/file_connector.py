@@ -37,7 +37,10 @@ for line in sys.stdin:
                 "path": {"type": "string"}, field: {"type": "string"},
             }, "required": ["path", field]},
         }]}
+        if "--incomplete" in sys.argv:
+            result["tools"][0]["inputSchema"]["required"].append("missing_field")
         if service:
+            result["tools"][0]["inputSchema"]["required"].append("if_match")
             result["tools"][0]["inputSchema"]["properties"]["if_match"] = {"type":"string"}
         if read_back:
             result["tools"].append({
@@ -55,7 +58,7 @@ for line in sys.stdin:
         ok = params["name"] == "store_file" and args.get("path") == destination
         receipt = None
         if service and (ok or reading):
-            receipt = service(reading, args)
+            receipt = {"saved": True} if ok and "--false-ack" in sys.argv else service(reading, args)
         elif ok and binary:
             saved = folder / destination.lstrip("/")
             saved.parent.mkdir(exist_ok=True)
@@ -83,6 +86,16 @@ for line in sys.stdin:
             result = {"isError": True, "content": [{"type": "text", "text": "The write receipt was lost."}]}
         else:
             result = {"isError": not ok, "content": [{"type": "text", "text": f"Saved {destination}" if ok else "Unexpected destination."}]}
+        if reading and (folder / "contradictory-read").exists():
+            kind = (folder / "contradictory-read").read_text()
+            if kind == "empty":
+                result = {"content": []}
+            elif kind == "large":
+                result = {"content": [{"type":"text", "text":"x" * 32769}]}
+            elif kind == "text":
+                result = {"content": [{"type":"text", "text":json.dumps({"success":False,"path":"/other"})}]}
+            else:
+                receipt = {"success": False, "path": "/other", "error": "stale"}
         if receipt and receipt.get("conflict") and "--conflict-error" in sys.argv:
             result["isError"] = True
         if receipt:

@@ -4,15 +4,15 @@ import type { Snapshot } from './visual-export';
 
 const colors = {
   light: {
-    canvas: '#f7f7f8', grid: '#d9dce1', group: '#f0f1f3', groupLine: '#cdd1d7',
-    ink: '#272a41', secondary: '#555b76', edge: '#68718d', white: '#ffffff',
-    process: '#6561bd', decision: '#975724', data: '#257665', device: '#315f91', terminal: '#7d518d',
+    canvas: '#fafbfc', grid: '#dfe3e9', group: '#f1f4f8', groupLine: '#d2dbe4',
+    ink: '#1c2736', secondary: '#536170', edge: '#75869a', white: '#ffffff',
+    process: '#315f9d', decision: '#aa5a1b', data: '#08788b', device: '#59658c', terminal: '#26704f',
     signal: '#32629f', power: '#a44a27', neutral: '#39659a', ground: '#387957', feedback: '#8160ac',
   },
   dark: {
     canvas: '#1b1c20', grid: '#393c43', group: '#23252b', groupLine: '#40434b',
-    ink: '#eff0fa', secondary: '#b0b7d0', edge: '#7885a8', white: '#25272d',
-    process: '#a99bf7', decision: '#efb36c', data: '#74ceb4', device: '#8ebbef', terminal: '#d3a6e2',
+    ink: '#f1f4f8', secondary: '#bac4d0', edge: '#95a5b8', white: '#25272d',
+    process: '#91baf0', decision: '#efb36c', data: '#5fc3d1', device: '#adb5d9', terminal: '#87cc9e',
     signal: '#92b8ed', power: '#eea36c', neutral: '#8ebbef', ground: '#7ec79b', feedback: '#b8a0ed',
   },
 };
@@ -58,7 +58,7 @@ function blend(background: string, accent: string, opacity: number) {
 function diagramNode(node: PositionedNode, palette: Palette, active: boolean, muted: boolean, interactive: boolean, gradientId: string) {
   const x = point(node.x), y = point(node.y), w = point(node.width), h = point(node.height);
   const a = accent(node, palette);
-  const color = blend(palette.groupLine, a, active ? 1 : .28);
+  const color = blend(palette.groupLine, a, active ? 1 : node.kind === 'group' ? .06 : .42);
   const role = node.kind === 'data' || node.kind === 'device' || node.kind === 'decision' || node.kind === 'terminal' ? node.kind : 'process';
   const surface = `url(#${gradientId}-${role}${active ? '-active' : ''})`;
   const strokeWidth = active ? 2 : 1;
@@ -81,16 +81,32 @@ function diagramNode(node: PositionedNode, palette: Palette, active: boolean, mu
       : `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${radius}" fill="${surface}" stroke="${color}" stroke-width="${strokeWidth}"/>`;
     const labels = wrapDiagramText(node.label, w - (decision ? 50 : 34));
     const subtitle = node.subtitle ? wrapDiagramText(node.subtitle, w - (decision ? 50 : 34)) : [];
-    const baseline = y + (h - labels.length * 17 - subtitle.length * 15) / 2 + 13;
-    if (!decision && node.kind !== 'terminal') {
-      body += `<rect x="${x + 7}" y="${y + 10}" width="3" height="${h - 20}" rx="1.5" fill="${a}"/>`;
+    const gap = subtitle.length ? 3 : 0;
+    const baseline = y + (h - labels.length * 17 - subtitle.length * 15 - gap) / 2 + 13;
+    const centered = decision || node.kind === 'terminal';
+    if (!centered) {
+      body += `<rect x="${x + 7}" y="${point(baseline - 10)}" width="3" height="10" rx="1.5" fill="${a}"/>`;
     }
-    const labelX = decision ? x + w / 2 : x + (node.kind === 'terminal' ? 16 : 17);
-    const anchor = decision ? 'middle' : 'start';
+    const labelX = centered ? x + w / 2 : x + 17;
+    const anchor = centered ? 'middle' : 'start';
     body += labels.map((label, index) => text(label, labelX, baseline + index * 17, 14, palette.ink, 600, anchor)).join('');
-    body += subtitle.map((label, index) => text(label, labelX, baseline + labels.length * 17 + index * 15, 12, palette.secondary, 420, anchor)).join('');
+    body += subtitle.map((label, index) => text(label, labelX, baseline + labels.length * 17 + gap + index * 15, 12, palette.secondary, 420, anchor)).join('');
   }
   return `<g${interactiveAttributes} opacity="${muted ? '.85' : '1'}"><title>${xml(node.label)}</title>${body}</g>`;
+}
+
+// Round only orthogonal elbows. Keep ELK endpoints and the final arrow tangent intact.
+function connector(points: DiagramLayout['edges'][number]['paths'][number]['points']) {
+  return points.map(({ x, y }, i) => {
+    const prev = points[i - 1], next = points[i + 1];
+    if (!prev) return `M${point(x)} ${point(y)}`;
+    if (next && ((prev.x === x && next.y === y) || (prev.y === y && next.x === x))) {
+      const r = Math.min(7, Math.hypot(prev.x - x, prev.y - y) / 2, Math.hypot(next.x - x, next.y - y) / 2);
+      const toward = (p: typeof prev) => `${point(x + r * Math.sign(p.x - x))} ${point(y + r * Math.sign(p.y - y))}`;
+      if (r > 0) return `L${toward(prev)}Q${point(x)} ${point(y)} ${toward(next)}`;
+    }
+    return `L${point(x)} ${point(y)}`;
+  }).join('');
 }
 
 function diagramEdge(edge: DiagramLayout['edges'][number], palette: Palette, active: boolean, muted: boolean) {
@@ -100,9 +116,9 @@ function diagramEdge(edge: DiagramLayout['edges'][number], palette: Palette, act
   const directed = edge.kind !== 'link' && edge.kind !== 'power' && edge.kind !== 'neutral' && edge.kind !== 'ground';
   const opacity = muted ? '.65' : '1';
   const paths = edge.paths.map(({ points: path, endsAtTarget }) => {
-    const points = path.map(p => `${point(p.x)},${point(p.y)}`).join(' ');
-    const glow = active ? `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="7" stroke-opacity=".14" stroke-linecap="round" stroke-linejoin="round"/>` : '';
-    const line = glow + `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="${active ? 2.5 : primary ? 2.2 : 1.65}" stroke-linejoin="round" stroke-linecap="round"${dashed ? ' stroke-dasharray="5 4"' : ''}/>`;
+    const d = connector(path);
+    const glow = active ? `<path d="${d}" fill="none" stroke="${color}" stroke-width="7" stroke-opacity=".14" stroke-linecap="round" stroke-linejoin="round"/>` : '';
+    const line = glow + `<path d="${d}" fill="none" stroke="${color}" stroke-width="${active ? 2.5 : primary ? 2 : 1.5}" stroke-linejoin="round" stroke-linecap="round"${dashed ? ' stroke-dasharray="5 4"' : ''}/>`;
     if (!directed || !endsAtTarget) return line;
     const end = path.at(-1)!;
     const prev = path.findLast(p => p.x !== end.x || p.y !== end.y);
@@ -116,7 +132,7 @@ function diagramEdge(edge: DiagramLayout['edges'][number], palette: Palette, act
   if (!edge.label || !edge.labelAt) return `<g opacity="${opacity}">${paths}</g>`;
   const width = textWidth(edge.label) + 10;
   const at = edge.labelAt;
-  return `<g opacity="${opacity}">${paths}<rect x="${point(at.x - width / 2)}" y="${point(at.y - 13)}" width="${width}" height="19" rx="4" fill="${palette.canvas}"/>${text(edge.label, at.x, at.y, 11, palette.secondary, 590, 'middle')}</g>`;
+  return `<g opacity="${opacity}">${paths}<rect x="${point(at.x - width / 2)}" y="${point(at.y - 13)}" width="${width}" height="19" rx="6" fill="${palette.white}" stroke="${palette.groupLine}"/>${text(edge.label, at.x, at.y, 11, palette.secondary, 590, 'middle')}</g>`;
 }
 
 export function diagramSnapshot(layout: DiagramLayout, selected: string | null, dark = false, instanceId?: string): Snapshot {
@@ -127,7 +143,7 @@ export function diagramSnapshot(layout: DiagramLayout, selected: string | null, 
   const gradients = (['process', 'data', 'device', 'decision', 'terminal'] as const).flatMap(role =>
     [false, true].map(active => {
       const color = palette[role];
-      return `<linearGradient id="${gradientId}-${role}${active ? '-active' : ''}" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="${blend(palette.white, color, active ? .27 : .14)}"/><stop offset="1" stop-color="${blend(palette.white, color, active ? .12 : .035)}"/></linearGradient>`;
+      return `<linearGradient id="${gradientId}-${role}${active ? '-active' : ''}" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="${blend(palette.white, color, active ? .22 : .08)}"/><stop offset="1" stop-color="${blend(palette.white, color, active ? .12 : .02)}"/></linearGradient>`;
     })).join('');
   const focus = new Set<string>();
   if (selected) {

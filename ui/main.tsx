@@ -111,6 +111,12 @@ function readSidebarPreference() {
   try { return localStorage.getItem(sidebarKey) === 'true'; } catch { return false; }
 }
 
+type ReadingPosition = { top: number; first?: string };
+
+function readingPosition(element: HTMLElement): ReadingPosition {
+  return { top: element.scrollTop, first: element.querySelector<HTMLElement>('[data-history-start]')?.dataset.historyStart };
+}
+
 function isAboveLatest(element: HTMLElement) {
   return element.scrollHeight - element.scrollTop - element.clientHeight > 64;
 }
@@ -125,7 +131,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const [privateError, setPrivateError] = useState('');
   const privateId = useRef<string | null>(null);
   const openingPrivate = useRef(false);
-  const privateReturnPosition = useRef<number | undefined>(undefined);
+  const privateReturnPosition = useRef<ReadingPosition | undefined>(undefined);
   const [active, setActive] = useState(initial.active);
   const updates = useAppUpdates();
   const [live, setLive] = useState<Record<string, LiveChat>>({});
@@ -282,8 +288,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
   const splitFollowLatest = useRef(true);
   const lastSplitSession = useRef<string | undefined>(undefined);
   const followLatest = useRef(true);
-  const scrollPositions = useRef(new Map<string, number>());
-  const restorePosition = useRef<number | undefined>(undefined);
+  const scrollPositions = useRef(new Map<string, ReadingPosition>());
+  const restorePosition = useRef<ReadingPosition | undefined>(undefined);
   const lastActive = useRef<Partial<Record<Mode, string>>>({});
   const incognito = privateChat !== null;
   const primaryChat = privateChat ?? chats.find(item => item.id === active) ?? chats[0];
@@ -526,7 +532,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       }
       setMessageJump(undefined);
     } else if (restorePosition.current !== undefined) {
-      element.scrollTop = restorePosition.current;
+      element.scrollTop = restorePosition.current.top;
       restorePosition.current = undefined;
     } else if (followLatest.current) {
       element.scrollTop = element.scrollHeight;
@@ -556,7 +562,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
       lastSplitSession.current = splitId;
       const previous = scrollPositions.current.get(splitId);
       splitFollowLatest.current = previous === undefined;
-      if (previous !== undefined) element.scrollTop = previous;
+      if (previous !== undefined) element.scrollTop = previous.top;
     }
     if (messageJump?.chatId === splitId) {
       const selector = '[data-message-id="' + CSS.escape(messageJump.messageId) + '"]';
@@ -758,7 +764,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     openingPrivate.current = true;
     try {
       await openIncognito(next.id);
-      privateReturnPosition.current = !followLatest.current ? transcript.current?.scrollTop : undefined;
+      privateReturnPosition.current = !followLatest.current && transcript.current ? readingPosition(transcript.current) : undefined;
       restorePosition.current = undefined;
       followLatest.current = true;
       privateId.current = next.id;
@@ -843,7 +849,16 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     activatePane(keep);
     setFocusedPane(undefined);
     setParkedDock(null);
-    if (keep.id !== primaryChat.id) setActive(keep.id);
+    if (keep.id !== primaryChat.id) {
+      // The surviving pane remounts in the primary slot. Carry its history boundary with its offset.
+      const current = transcript.current;
+      if (current && !followLatest.current) scrollPositions.current.set(primaryChat.id, readingPosition(current));
+      else scrollPositions.current.delete(primaryChat.id);
+      const next = splitTranscript.current;
+      restorePosition.current = next && isAboveLatest(next) ? readingPosition(next) : undefined;
+      followLatest.current = restorePosition.current === undefined;
+      setActive(keep.id);
+    }
     focusSessionInput(keep.id);
   }
 
@@ -854,7 +869,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
     const chat = primaryChat;
     if (view === 'session' && transcript.current) {
       if (followLatest.current) scrollPositions.current.delete(chat.id);
-      else scrollPositions.current.set(chat.id, transcript.current.scrollTop);
+      else scrollPositions.current.set(chat.id, readingPosition(transcript.current));
     }
     restorePosition.current = location.view === 'session' ? scrollPositions.current.get(location.chatId) : undefined;
     followLatest.current = restorePosition.current === undefined;
@@ -2424,7 +2439,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
             } else {
               splitFollowLatest.current = !above;
               setShowSplitLatest(above);
-              if (above) scrollPositions.current.set(chat.id, event.currentTarget.scrollTop);
+              if (above) scrollPositions.current.set(chat.id, readingPosition(event.currentTarget));
               else scrollPositions.current.delete(chat.id);
             }
           }}>
@@ -2437,7 +2452,9 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                         updateChat(chat.id, current => current.prompt.trim() || current.replies?.length || current.attachments?.length ? {} : { prompt });
                         focusSessionInput(chat.id);
                       } : undefined}
-                  revealAll={messageJump?.chatId === chat.id} deferHistory={!messageJump && (primary ? followLatest.current : !scrollPositions.current.has(chat.id))} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
+                  revealAll={messageJump?.chatId === chat.id}
+                  historyStart={(primary ? restorePosition.current : scrollPositions.current.get(chat.id))?.first}
+                  deferHistory={!messageJump && (primary ? followLatest.current : !scrollPositions.current.has(chat.id))} live={state} insights={!incognito && workspacePreferences.sessionInsights !== false} code={chat.mode === "code"} entries={transcriptDesign.entries}
                   onSwitchWorkspace={chat.mode === 'code' && !incognito && !chat.archived && !state.running && !picking && !question
                     ? async (folder, draft) => {
                       if (folder === (chat.worktree ?? chat.folder)) return;

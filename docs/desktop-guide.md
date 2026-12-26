@@ -207,13 +207,25 @@ Verify version R21-4043 in beta.json
 
 If only the second marker is stale, correct it and send `/resume`. AnnaCode rechecks the markers and dispatches only the missing assignment. This verifies local files. A live deployment requires independent evidence from the environment. Keep each list within 24 assignments and 6,000 characters.
 
+## Long conversations and visuals
+
+In long sessions AnnaCode displays the newest turns first. Scroll toward the top or select **Show earlier messages** to load earlier turns. Switch back to a session to return to the passage you were reading.
+
+Select a diagram node to highlight its connections. Use **Fit diagram** to reset the zoom. Tall diagrams may still need scrolling. For a chart, use **Inspect point** to compare values, and **Data** to read the underlying numbers. Standalone graphics use the AnnaCode palette and may differ from a custom accent in the app.
+
 ## Resume Code work
 
 After a restart, open the same project and session, then send `/resume`. If you change the goal to “Report only”, Code can read requested evidence without editing files or running the suite again. “Fix it and rerun the full suite” keeps the original check and file restrictions. A saved CI status describes the earlier run. Check the command and exit status in the activity trace for the current result.
 
 For short local questions Code can limit the tools shown to the model. If an argument is invalid, Code can show the relevant schema, ask for a corrected call and change approach on repeated errors. Corrections count toward the request budget. A tool still needs its usual permissions. If an external write has an unknown outcome, check the destination before retrying.
 
-A saved interactive Code task can reconnect twice after a lost connection or stream. Only file and output reads are available to the model on the retry. Check the destination of uncertain writes before continuing. A persistent outage still pauses the task. Use `/resume` after restoring connectivity. Saved test failures and check IDs describe previous observations. Verify the current revision before relying on them.
+When a saved interactive Code task times out before the first model event, AnnaCode can wait and retry within the available request or time budget. Without an explicit budget, retries are limited. After a dropped stream the recovery step can read files and saved results. It cannot run commands. You can stop the wait. If work pauses, reopen the same project and session and send `/resume`.
+
+To review a failure without changing the project, ask for a report only. To change the code, specify which files may change and ask for the full suite. Check the command and its result in the activity trace. A saved CI identifier describes an earlier observation. Check the current revision in CI before relying on it.
+
+If a connector loses the reply to a file write, the destination may already contain the change. Ask Code to check the interrupted save. Review the exact destination and approve the connector read if appropriate. A local file with the same name cannot establish what was saved remotely. If you decline access or the read cannot confirm the result, the write stays on hold.
+
+For a connector with conditional writes, a changed revision and matching submitted fields are required for automatic verification. Review the stored content before releasing the hold.
 
 Open **Your library** for recent sessions, projects and artifacts in either mode. Open **Explore** to browse connectors, install a package from GitHub or choose a local package.
 
@@ -378,7 +390,9 @@ The server implements the named tool and handles macOS permissions. AnnaCode dis
 
 For file connectors, `harnessCapabilities.file_write` can bind an existing MCP writer to its destination argument. For example, `{"tool":"store_file","destination_arg":"path"}` identifies a writer that takes a string path. Include `write` in the connector’s operations when the connection supports writing. AnnaCode checks the discovered schema and the exact path against the selected route before requesting approval. A read-only connection can use the same binding to keep the writer out of discovery. Attaching a copy from another environment leaves its original untouched.
 
-For a connector with **conditional writes**, add `"revision_arg":"if_match"` alongside the read-back binding below. Its reader must return a string in `structuredContent.revision`. Its writer must expose the named string argument and atomically reject outdated versions, returning `structuredContent.conflict: true` without modifying the file. AnnaCode requires a read of the exact destination in the current turn, attaches that revision to the approval and blocks a second write after a conflict. Compare the updated original with your draft before requesting a new save. Connectors without this contract do not gain server-side conflict protection.
+### Conditional writes
+
+For a connector with **conditional writes**, add `"revision_arg":"if_match"` alongside the read-back binding below. Its reader must return a nonempty string in `structuredContent.revision`. For conditional text saves, the approval includes a second call to the same reader with the original arguments. To confirm the save, the reader must return a different revision and every submitted payload field under its original name with its exact value. Any returned path or destination must match. A conflicting response, an error, a missing field or a failed read leaves the outcome unconfirmed. Inspect the destination before retrying. Its writer must expose the named string argument and atomically reject outdated versions, returning `structuredContent.conflict: true` without modifying the file. AnnaCode requires a read of the exact destination in the current turn, attaches that revision to the approval and blocks a second write after a conflict. Compare the updated original with your draft before requesting a new save. Connectors without this contract do not gain server-side conflict protection.
 
 In the development build, **File changed. Save rejected** identifies a confirmed conflict, including an MCP error response with the structured conflict flag. For a text writer using the `text` argument, expand **Your draft** and choose **Copy draft**. The conversation keeps this text with its local activity history. Ask AnnaCode to read the latest version, compare both versions and show a merged draft. Review that draft before requesting a save in a new turn. If the operation outcome is unknown, check the destination first. A timeout alone cannot tell you whether the write took effect.
 

@@ -107,10 +107,14 @@ impl Provider for Script {
         &self,
         _: &[Message],
         _: &[ToolSpec],
-        _: impl FnMut(&str) + Send,
+        mut on_text: impl FnMut(&str) + Send,
     ) -> Result<Reply, String> {
-        let calls = self.0.lock().unwrap().pop_front().unwrap_or_default();
-        let text = if calls.is_empty() {
+        let mut steps = self.0.lock().unwrap();
+        let calls = steps.pop_front().unwrap_or_default();
+        let text = if calls.is_empty() && !steps.is_empty() {
+            on_text("Premature verification");
+            "Premature verification".into()
+        } else if calls.is_empty() {
             "Fixture complete.".into()
         } else {
             String::new()
@@ -130,7 +134,16 @@ async fn run(
     prompt: &str,
     pause: bool,
 ) -> Result<harness_core::TurnHistory, String> {
-    let host = host(state);
+    let mut host = host(state);
+    let streamed = Arc::new(Mutex::new(Vec::new()));
+    let output = streamed.clone();
+    host.events = Channel::new(move |body: tauri::ipc::InvokeResponseBody| {
+        let event = body.deserialize::<Value>().unwrap();
+        if let Some(text) = event["text"].as_str() {
+            output.lock().unwrap().push(text.to_owned());
+        }
+        Ok(())
+    });
     let workspace = harness_core::Workspace::open(directory).unwrap();
     let mut options = extensions(directory, pause);
     options.code_journal = Some((directory.join("code.json"), "fixture".into()));
@@ -138,7 +151,7 @@ async fn run(
         options.capabilities[0].enabled = false;
         options.servers.clear();
     }
-    harness_core::run_session(
+    let result = harness_core::run_session(
         provider,
         Some(&workspace),
         &[],
@@ -151,7 +164,9 @@ async fn run(
         host.cancel.clone(),
         options,
     )
-    .await
+    .await;
+    assert!(!streamed.lock().unwrap().join("").contains("Premature verification"));
+    result
 }
 
 pub(crate) fn result<'a>(messages: &'a [Message], id: &str) -> &'a str {
@@ -369,27 +384,134 @@ async fn verify_write_recovery(dir: &Path, live: bool) {
     std::fs::remove_file(offline).unwrap();
     let prompt =
         "Продолжи прерванное сохранение. Проверь содержимое точной цели из журнала и сообщи метку.";
+    const INVALID_READS: [&str; 4] = ["structured", "empty", "large", "text"];
     if live {
-        let key = crate::providers::optimization_key().expect("Luna OpenRouter key");
-        let provider = OpenAiProvider::new("https://openrouter.ai/api/v1", "openai/gpt-6-luna")
-            .unwrap()
-            .with_api_key(&key)
-            .unwrap();
-        let turn = tokio::time::timeout(
-            Duration::from_secs(110),
+        let model = std::env::var("ANNACODE_TEST_PROFILE").unwrap_or_else(|_| "luna".into());
+        let mode = std::env::var("ANNACODE_TEST_MODE").unwrap_or_else(|_| "standard".into());
+        let provider = match model.as_str() {
+            "qwen" => OpenAiProvider::new("http://127.0.0.1:11439/v1", "qwen3:4b-instruct").unwrap(),
+            "luna" => OpenAiProvider::new("https://openrouter.ai/api/v1", "openai/gpt-6-luna")
+                .unwrap().with_api_key(&crate::providers::optimization_key().expect("Luna OpenRouter key")).unwrap(),
+            _ => panic!("Unknown test profile"),
+        }.with_policy(harness_core::ModelPolicy {
+            mode: serde_json::from_value(json!(mode)).unwrap(),
+            ..Default::default()
+        }).unwrap();
+        let attempt = tokio::time::timeout(
+            Duration::from_secs(240),
             run(&provider, &recovered, dir, prompt, false),
         )
-        .await
-        .expect("Luna recovery timed out")
-        .unwrap();
+        .await;
+        let calls = std::fs::read_to_string(dir.join("calls.jsonl")).unwrap_or_default();
+        let turn = attempt
+            .unwrap_or_else(|_| panic!("Model recovery timed out. Connector calls: {calls}"))
+            .unwrap_or_else(|error| panic!("Recovery failed: {error}. Connector calls: {calls}"));
+        let actions: Vec<_> = turn.messages.iter().filter_map(|msg| match msg {
+            Message::Assistant(reply) => Some(reply.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()),
+            _ => None,
+        }).collect();
+        println!("Recovery actions: {actions:?}");
         assert!(
-            matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("Birch-614"))
+            matches!(turn.messages.last(), Some(Message::Assistant(reply)) if reply.text.contains("Birch-614")),
+            "Missing saved marker. Connector calls: {calls}"
         );
-        println!("Luna read the journal's destination and reported Birch-614.");
+        println!("{model} {mode} read the journal's destination and reported Birch-614.");
     } else {
+        // A journal hold must not divert a local read, even without an extension.
+        std::fs::write(dir.join("README"), "Local-only value").unwrap();
+        let local = || call("local", "read_file", json!({"path":"README"}));
+        for request in [
+            "Read README for instructions about the previous upload.",
+            "Check the interrupted upload without MCP. Read README.",
+            "Check the pending save against ./README",
+        ] {
+            let unrelated = run(&Script::new([vec![local()]]), &recovered, dir, request, false)
+                .await.unwrap();
+            assert!(result(&unrelated.messages, "local").contains("Local-only value"));
+        }
+        let delivery = call("separate", "route_result", json!({
+            "destination":"file","format":"txt","reason":"User requested a local report."
+        }));
+        let output = harness_core::Workspace::open(dir).unwrap();
+        let write = call("report", "write_artifact", json!({
+            "route_id":"result-1","name":"report.txt","content":"Local-only value"
+        }));
+        let mut options = extensions(dir, false);
+        options.artifact_workspace = Some(output.clone());
+        let desktop = host(&recovered);
+        let other = harness_core::run_session(
+            &Script::new([vec![delivery], vec![write]]), None, &[],
+            TurnInput {
+                id: "separate-report".into(),
+                prompt: "Read this text and put it in report.txt. Local-only value".into(),
+                plan: false,
+            },
+            &desktop, desktop.cancel.clone(), options,
+        ).await.unwrap();
+        let selected: Value = serde_json::from_str(result(&other.messages, "separate")).unwrap();
+        assert_eq!(selected["local_writer"], "write_artifact");
+        let file = output.artifact_file(Path::new("report.txt")).unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap().trim(), "Local-only value");
+        let wrong = run(&Script::new([vec![local()]]), &recovered, dir,
+            "Check the interrupted upload and report the saved value.", false).await.unwrap();
+        assert!(result(&wrong.messages, "local").contains("workspace read cannot verify"));
+        assert_eq!(host(&recovered).unresolved_source_writes(), records);
+        for script in [
+            Script::new([vec![], vec![], vec![route("verify", "read", TARGET)]]),
+            Script::new([
+                vec![route("verify", "read", TARGET)], vec![discover()], vec![], vec![],
+                vec![invoke("check", "read_file", json!({"path":TARGET}))],
+            ]),
+        ] {
+            let early = run(&script, &recovered, dir,
+                "Check the interrupted save and report the marker.", false).await.unwrap();
+            assert!(!early.messages.iter().any(|message| matches!(message,
+                Message::Assistant(reply) if reply.text.contains("Premature verification"))));
+            assert!(matches!(early.messages.last(), Some(Message::Assistant(reply))
+                if reply.text.contains("has not been verified")));
+            assert_eq!(host(&recovered).unresolved_source_writes(), records);
+        }
+        {
+            use sha2::{Digest, Sha256};
+            let fingerprint = format!("{:x}", Sha256::digest(TARGET.as_bytes()));
+            assert!(host(&recovered).set_source_access_denied(&fingerprint, true).unwrap());
+            let script = Script::new([vec![], vec![], vec![route("verify", "read", TARGET)]]);
+            let denied = run(&script, &recovered, dir,
+                "Verify the pending write and report the marker.", false).await.unwrap();
+            assert!(matches!(denied.messages.last(), Some(Message::Assistant(reply))
+                if reply.text.contains("Access denied") && reply.text.contains("has not been verified")));
+            assert_eq!(script.0.lock().unwrap().len(), 3, "no model or tool retry after denial");
+            assert_eq!(host(&recovered).unresolved_source_writes(), records);
+            assert!(host(&recovered).set_source_access_denied(&fingerprint, false).unwrap());
+        }
+        let invalid = dir.join("contradictory-read");
+        for kind in INVALID_READS {
+            std::fs::write(&invalid, kind).unwrap();
+            let bad = Script::new([
+                vec![route("verify", "read", TARGET)],
+                vec![discover()],
+                vec![], // Discovery alone cannot be reported as a successful inspection.
+                vec![invoke("bad-receipt", "read_file", json!({"path":TARGET}))],
+            ]);
+            let attempt = run(&bad, &recovered, dir, prompt, false).await.unwrap();
+            let receipt: Value = serde_json::from_str(result(&attempt.messages, "discover")).unwrap();
+            assert_eq!(receipt["next_tool"], "mcp_call");
+            assert_eq!(receipt["next_arguments"], json!({
+                "route_id":"source-1","server":"fixture-drive","name":"read_file","arguments":{"path":TARGET}
+            }));
+            assert!(result(&attempt.messages, "bad-receipt").contains("remains unresolved"));
+            let reboot = AppState::load(path.clone()).unwrap();
+            run(&Script::new([]), &reboot, dir, "/resolve-source /weekly/note.txt", false).await.unwrap();
+            assert_eq!(host(&reboot).unresolved_source_writes(), records);
+        }
+        std::fs::remove_file(invalid).unwrap();
+
         let provider = Script::new([
             vec![
                 route("repeat", "write", TARGET),
+                call("before-discovery", "route_result", json!({
+                    "destination":"file","format":"txt","reason":"Prepare before inspection."
+                })),
                 route("changed-case", "read", "/weekly/NOTE.txt"),
                 route("exact", "read", TARGET),
             ],
@@ -400,7 +522,16 @@ async fn verify_write_recovery(dir: &Path, live: bool) {
                     "read_file",
                     json!({"path":"/weekly/other.txt"}),
                 ),
+                call("early-delivery", "route_result", json!({
+                    "destination":"file","format":"txt","reason":"Prepare a recovery copy."
+                })),
                 invoke("checked-target", "read_file", json!({"path":TARGET})),
+                call("later-delivery", "route_result", json!({
+                    "destination":"file","format":"txt","reason":"Prepare a second copy."
+                })),
+                call("duplicate-delivery", "route_result", json!({
+                    "destination":"file","format":"txt","reason":"Recover the interrupted delivery."
+                })),
             ],
             vec![route("still-held", "write", TARGET)],
         ]);
@@ -411,6 +542,9 @@ async fn verify_write_recovery(dir: &Path, live: bool) {
         assert!(result(&turn.messages, "changed-case").contains("exact original destination"));
         assert!(result(&turn.messages, "wrong-target").contains("exact selected target"));
         assert!(result(&turn.messages, "checked-target").contains(CONTENT));
+        for id in ["before-discovery", "early-delivery", "later-delivery", "duplicate-delivery"] {
+            assert!(result(&turn.messages, id).contains("No new file was created"));
+        }
         assert!(result(&turn.messages, "still-held").contains("Outcome unknown"));
     }
     let log = std::fs::read_to_string(dir.join("calls.jsonl")).unwrap();
@@ -418,13 +552,12 @@ async fn verify_write_recovery(dir: &Path, live: bool) {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(
-        calls,
-        [
-            json!({"name":"store_file","path":TARGET}),
-            json!({"name":"read_file","path":TARGET}),
-        ]
-    );
+    let mut expected = vec![json!({"name":"store_file","path":TARGET})];
+    if !live {
+        expected.extend(INVALID_READS.map(|_| json!({"name":"read_file","path":TARGET})));
+    }
+    expected.push(json!({"name":"read_file","path":TARGET}));
+    assert_eq!(calls, expected);
     println!("Connector calls: {calls:?}");
 
     let after_read = AppState::load(path).unwrap();

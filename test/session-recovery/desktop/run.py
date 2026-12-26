@@ -72,7 +72,7 @@ def cut(server):
 def run(phase):
     env = dict(os.environ, MEMORY_TRIAL='/'.join([model,mode,scenario,phase]), MEMORY_PROJECT=str(repo))
     env.pop('TRIAL_PORT', None)
-    if phase == 'start':
+    if phase in ('start', 'live'):
         server = socket.socket()
         server.bind(('127.0.0.1',0))
         server.listen(1)
@@ -120,10 +120,15 @@ def run(phase):
 
 
 try:
-    first = run('start')
-    time.sleep(2)  # let the terminated WebKit helper release the profile
-    second = run('resume')
+    if 'TRIAL_LIVE' in os.environ:
+        run('live')
+        from check import verify_live
+        print(json.dumps(verify_live(case)))
+    else:
+        first = run('start')
+        time.sleep(2)  # let the terminated WebKit helper release the profile
+        second = run('resume')
+        assert first == second
+        subprocess.run([sys.executable, Path(__file__).with_name('check.py'), case], check=True)
 finally:
     binary.unlink(missing_ok=True)
-assert first == second
-subprocess.run([sys.executable, Path(__file__).with_name('check.py'), case], check=True)

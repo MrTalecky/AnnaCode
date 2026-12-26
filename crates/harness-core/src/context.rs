@@ -622,6 +622,31 @@ async fn summarize_chunk(
     Ok(excerpt(text, summary_budget * 3))
 }
 
+// Summaries need the exact content and multiplicity, not thousands of
+// copies for the model to echo. Never fold near-matches or tool receipts.
+fn archived_draft(text: &str, budget: usize) -> String {
+    if text.len() > budget {
+        let bytes = text.as_bytes();
+        for n in 1..=(budget / 4).min(bytes.len() / 4) {
+            if bytes.len() % n == 0 && text.is_char_boundary(n)
+                && bytes[n..] == bytes[..bytes.len() - n]
+            {
+                return format!("[exact repetition, {} copies of {:?}]", bytes.len() / n, &text[..n]);
+            }
+        }
+    }
+    excerpt(text, budget)
+}
+
+#[test]
+fn fold_only_exact_archived_drafts() {
+    let repeated = "Проверка. ".repeat(512);
+    assert!(archived_draft(&repeated, 512).contains("512 copies of"));
+    let changed = format!("{repeated}failed");
+    assert_eq!(archived_draft(&changed, 512), excerpt(&changed, 512));
+    assert_eq!(archived_draft("ok", 512), "ok");
+}
+
 fn record(message: &Message, budget: usize) -> String {
     let line = match message {
         Message::System(text) => format!("Earlier instructions: {}", excerpt(text, budget / 2)),
@@ -646,7 +671,7 @@ fn record(message: &Message, budget: usize) -> String {
             )
         }
         Message::Assistant(reply) => {
-            let mut line = format!("Assistant: {}", excerpt(&reply.text, budget / 2));
+            let mut line = format!("Assistant: {}", archived_draft(&reply.text, budget / 2));
             let per_call = (budget / 2) / reply.calls.len().max(1);
             for call in &reply.calls {
                 line.push_str(&format!(

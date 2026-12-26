@@ -5,12 +5,32 @@ import shutil
 import sys
 
 app = Path(sys.argv[1]).resolve()
-if not json.loads((app/'src-tauri/tauri.conf.json').read_text())['identifier'].startswith('com.mrtalecky.memorytrial'):
+config = app/'src-tauri/tauri.conf.json'
+settings = json.loads(config.read_text())
+if not settings['identifier'].startswith('com.mrtalecky.memorytrial'):
     raise SystemExit('Run test/memory-restart/prepare.py first')
+settings['app']['windows'][0].update(visible=False, focus=False)
+config.write_text(json.dumps(settings))
 shutil.copy(Path(__file__).with_name('trial.js'), app/'ui/trial.js')
 src = Path('crates/harness-core/src')
 for source in src.glob('*.rs'):
     shutil.copy(source, app/source)
+
+
+# A real WebView is required, but the disposable runner must not take
+# focus or add a new Dock icon on every restart. Keep preparation idempotent.
+entry = app/'src-tauri/src/main.rs'
+setup = '.setup(|app| {'
+background = '''
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                app.set_dock_visibility(false);
+            }'''
+source = entry.read_text()
+assert source.count(setup) == 1
+if background not in source:
+    entry.write_text(source.replace(setup, setup + background))
 
 
 def insert(name, anchor, code):
@@ -24,6 +44,12 @@ def insert(name, anchor, code):
 # request body or provider headers to the fault server.
 insert('openai.rs', '        let (mut response, first) = transport::send(builder, self.policy).await?;', r'''
         static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        static TIMEOUTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if crate::context::AFTER_HANDOFF.load(std::sync::atomic::Ordering::SeqCst)
+            && TIMEOUTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 {
+            eprintln!("TRIAL timeout");
+            return Err("Timed out waiting for the first model event. Check the provider or increase First response.".into());
+        }
         let builder = if let Ok(port) = std::env::var("TRIAL_PORT")
             && std::path::Path::new(&std::env::var("MEMORY_PROJECT").unwrap()).join("../failed.run").exists()
             && !CUT.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -44,15 +70,21 @@ insert('context.rs', '        if before <= trigger ||', '''
         let force = std::env::var_os("TRIAL_PORT").is_some()
             && std::path::Path::new(&std::env::var("MEMORY_PROJECT").unwrap()).join("../failed.run").exists()
             && matches!(history.last(), Some(Message::User(_)));
+        let force = force && !AFTER_HANDOFF.load(std::sync::atomic::Ordering::SeqCst);
         if force { trigger = 0; }
 ''')
 insert('context.rs', '        let advance = choose_prefix', '        let target = if force { 0 } else { target };')
 insert('context.rs', '        Ok(Some(next))', '''
-        if force {
+        if force && std::env::var_os("TRIAL_LIVE").is_some() {
+            AFTER_HANDOFF.store(true, std::sync::atomic::Ordering::SeqCst);
+        } else if force {
             eprintln!("TRIAL barrier");
             tokio::time::sleep(std::time::Duration::from_secs(90)).await;
         }
 ''')
+
+with (app/src/'context.rs').open('a') as source:
+    source.write("\npub(crate) static AFTER_HANDOFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n")
 
 # Optional noninteractive evaluation. Pipe an already authorized evaluation
 # credential directly to the isolated client. No keys in tool environments.

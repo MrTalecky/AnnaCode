@@ -180,15 +180,139 @@ impl Extensions {
     }
 }
 
+struct FileVersion {
+    revision: String,
+    target: String,
+    route: (String, Option<String>),
+    read: String,
+    arguments: Map<String, Value>,
+}
+
+impl FileVersion {
+    fn valid(data: &Value, target: &str) -> bool {
+        data["conflict"] != true && data["success"] != false && data["ok"] != false
+            && data["saved"] != false && (data["error"].is_null() || data["error"] == false)
+            && ["destination", "path"].iter().all(|field|
+                data.get(*field).is_none_or(|value|value.as_str() == Some(target)))
+    }
+
+    // A verification read must yield inspectable evidence. Some servers
+    // return a JSON envelope in text, optionally alongside structuredContent.
+    fn inspectable(result: &CallToolResult, target: &str) -> bool {
+        if result.is_error == Some(true) || bounded_json(result).is_err() {
+            return false;
+        }
+        let mut visible = false;
+        let mut inspect = |data: &Value| {
+            if !Self::valid(data, target) { return false; }
+            visible |= match data {
+                Value::Object(map) => map.iter().any(|(key, value)| {
+                    !matches!(key.as_str(), "ok" | "success" | "saved" | "path" | "destination" | "error" | "conflict")
+                        && !value.is_null()
+                }),
+                Value::Array(values) => !values.is_empty(),
+                Value::String(text) => !text.trim().is_empty(),
+                _ => false,
+            };
+            true
+        };
+        if let Some(data) = &result.structured_content && !inspect(data) {
+            return false;
+        }
+        for block in &result.content {
+            let Some(text) = block.as_text().map(|t| t.text.trim()).filter(|s| !s.is_empty()) else { continue };
+            // Only object envelopes carry status/path metadata. Plain file
+            // contents such as "42" or "false" must remain inspectable.
+            let data = serde_json::from_str::<Value>(text).ok().filter(Value::is_object)
+                .unwrap_or_else(|| Value::String(text.to_owned()));
+            if !inspect(&data) { return false; }
+        }
+        visible
+    }
+
+    fn confirms(&self, result: &CallToolResult, expected: &Map<String, Value>) -> bool {
+        !expected.is_empty() && Self::inspectable(result, &self.target)
+            && result.structured_content.as_ref().is_some_and(|data|
+                Self::valid(data, &self.target)
+                && data["revision"].as_str().is_some_and(|s| !s.is_empty() && s != self.revision
+                    && s.len() <= 512 && !s.chars().any(char::is_control))
+                && expected.iter().all(|(k,v)| data.get(k) == Some(v)))
+    }
+}
+
+#[test]
+fn scalar_text_files_are_inspectable() {
+    for text in ["42", "false", "0"] {
+        let reply: CallToolResult = serde_json::from_value(json!({"content":[{"type":"text","text":text}]})).unwrap();
+        assert!(FileVersion::inspectable(&reply, "/counter"));
+    }
+}
+
+#[test]
+fn negative_or_misdirected_receipts_never_supply_a_revision() {
+    for value in [
+        serde_json::json!({"success":false,"error":"stale","revision":"2","text":"draft"}),
+        serde_json::json!({"ok":false,"revision":"2","text":"draft"}),
+        serde_json::json!({"destination":"/other","revision":"2","text":"draft"}),
+        serde_json::json!({"path":"/other","revision":"2","text":"draft"}),
+    ] {
+        assert!(!FileVersion::valid(&value, "/file"));
+    }
+}
+
+struct DiscoveredTool {
+    batch: usize,
+    required: Vec<(String, Value)>,
+}
+
+fn accepts_input(kind: &Value, value: &Value) -> bool {
+    if let Some(kinds) = kind.as_array() {
+        return kinds.iter().any(|k| accepts_input(k, value));
+    }
+    match kind.as_str() {
+        Some("string") => value.is_string(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
+        Some("boolean") => value.is_boolean(),
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("null") => value.is_null(),
+        _ => kind.is_null(), // No declared type.
+    }
+}
+
+// Only accept file writers whose required inputs can actually be supplied
+// through the permission-filtered object schema.
+fn usable_writer(schema: &Map<String, Value>) -> bool {
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else { return false };
+    if schema.get("type").is_some_and(|ty| ty != "object") { return false; }
+    let Some(required) = schema.get("required") else { return true };
+    let mut seen = HashSet::new();
+    required.as_array().is_some_and(|fields| fields.iter().all(|field|
+        field.as_str().is_some_and(|key| !key.trim().is_empty() && seen.insert(key)
+            && props.get(key).is_some_and(|v| v.is_object() || v == true))))
+}
+
+#[test]
+fn required_writer_fields_must_be_exposed_and_unique() {
+    let mut schema = json!({"type":"object","properties":{"name":{"type":"string"}}});
+    for fields in [json!(["absent"]), json!(["name","name"]), json!("name"), json!([null]), json!(null)] {
+        schema["required"] = fields;
+        assert!(!usable_writer(schema.as_object().unwrap()));
+    }
+    schema["required"] = json!(["name"]);
+    assert!(usable_writer(schema.as_object().unwrap()));
+}
+
 #[derive(Default)]
 pub(crate) struct ExtensionRuntime {
     clients: HashMap<String, RunningService<RoleClient, ()>>,
-    file_revisions: HashMap<(String, String), String>,
+    file_revisions: HashMap<(String, String), FileVersion>,
     file_conflicts: HashSet<(String, String)>,
     uncertain_calls: HashSet<(String, String)>,
     batch: usize,
     prepared: HashSet<((String, Option<String>), String)>,
-    discovered_tools: HashMap<(String, Option<String>), HashMap<String, usize>>,
+    discovered_tools: HashMap<(String, Option<String>), HashMap<String, DiscoveredTool>>,
 }
 
 #[derive(Deserialize)]
@@ -265,7 +389,10 @@ impl ExtensionRuntime {
         };
         let profile = surface_scope.and_then(|_| self.clients.get(&input.server)?.peer_info())
             .and_then(|info| info.instructions.clone()).filter(|text| !text.trim().is_empty());
+        let mut incompatible_writer = false;
         if let Some(SurfaceScope::FileConnector { binding, operation, verification, .. }) = surface_scope {
+            let had_writer = *operation == Operation::Write && !verification
+                && result.tools.iter().any(|tool| tool.name == binding.tool);
             result.tools.retain(|tool| {
                 if *verification {
                     return binding.read_back.as_ref().is_some_and(|read| {
@@ -275,6 +402,8 @@ impl ExtensionRuntime {
                     });
                 }
                 tool.name != binding.tool || (*operation == Operation::Write
+                    && usable_writer(&tool.input_schema)
+                    && binding.base64_arg.as_ref() != Some(&binding.destination_arg)
                     && binding.revision_arg.as_ref().is_none_or(|arg| {
                         binding.read_back.is_some() && !arg.is_empty() && arg != &binding.destination_arg
                             && Some(arg) != binding.base64_arg.as_ref()
@@ -285,6 +414,7 @@ impl ExtensionRuntime {
                     && tool.input_schema.get("properties").and_then(|p| p.get(&binding.destination_arg))
                         .is_some_and(|schema| schema["type"] == "string"))
             });
+            incompatible_writer = had_writer && !result.tools.iter().any(|tool| tool.name == binding.tool);
         }
         if let Some(SurfaceScope::Native { operation, tools }) = surface_scope {
             result.tools.retain(|tool| tools.get(tool.name.as_ref()) == Some(operation));
@@ -304,27 +434,26 @@ impl ExtensionRuntime {
             result.tools.retain(|tool| !disabled.contains(tool.name.as_ref()));
         }
         let mut receipt = serde_json::to_value(&result).map_err(|error| error.to_string())?;
-        if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. }) = surface_scope {
-            if result.tools.iter().any(|tool| tool.name == binding.tool) {
-                receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
-            }
-            if let Some(field) = &binding.revision_arg {
-                receipt["file_write"]["revision_arg"] = json!(field);
-                receipt["file_write"]["requirement"] = json!("First read the exact destination on a separate read route. The runtime binds the observed revision. On conflict, preserve the draft and ask the user to reconcile.");
-            }
-            if let Some(arg) = &binding.base64_arg
-                && let Some(tool) = receipt["tools"].as_array_mut().and_then(|tools|
-                    tools.iter_mut().find(|tool| tool["name"] == binding.tool))
-            {
-                crate::binary_transfer::expose_reference(&mut tool["inputSchema"], arg);
-                receipt["file_write"]["attachments"] = crate::binary_transfer::catalog(messages);
-            }
-        }
-        if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
-            && let Some(read) = &binding.read_back
-            && result.tools.iter().any(|tool| tool.name == read.tool)
+        if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, .. }) = surface_scope
+            && let Some(arg) = &binding.base64_arg
+            && let Some(tool) = receipt["tools"].as_array_mut().and_then(|tools|
+                tools.iter_mut().find(|tool| tool["name"] == binding.tool))
         {
-            receipt["read_back"] = json!({"tool":read.tool,"target_arg":read.target_arg,"target":target});
+            crate::binary_transfer::expose_reference(&mut tool["inputSchema"], arg);
+        }
+        if incompatible_writer {
+            // A configured alternative is not authority to redirect a user's data.
+            let alternative = extensions.capabilities.iter().any(|cap|
+                cap.enabled && cap.id != input.server && cap.profile.operations.contains(&Operation::Write)
+                && cap.profile.file_write.as_ref().is_some_and(|writer|
+                    writer.read_back.is_some() && writer.revision_arg.is_some()
+                    && !extensions.disabled_tools.get(&cap.id).is_some_and(|d| d.contains(&writer.tool)))
+                && extensions.servers.iter().any(|s| s.id == cap.id));
+            receipt["writer_blocked"] = json!(if alternative {
+                "Incompatible writer schema. No write dispatched. Consult catalog_capabilities for configured alternatives. Confirm the same destination and user authorization, inspect permissions and revision, then verify the result by reading it back. Never redirect a write automatically."
+            } else {
+                "Incompatible writer schema. No write dispatched. No other configured versioned file writer was found. Preserve the draft and report the blocker."
+            });
         }
         if let Some(instructions) = profile {
             receipt["adapter_instructions"] = Value::String(instructions);
@@ -342,14 +471,68 @@ impl ExtensionRuntime {
             offset = 0;
             receipt["catalog_restarted"] = json!(true);
         }
+        if let Some(SurfaceScope::FileConnector { binding, operation: Operation::Write, target, .. }) = surface_scope
+            && receipt["tools"].as_array().is_some_and(|tools|tools.iter().any(|t|t["name"]==binding.tool))
+        {
+            receipt["file_write"] = json!({"tool":binding.tool, "destination_arg":binding.destination_arg, "destination":target});
+            if let Some(field) = &binding.revision_arg {
+                receipt["file_write"]["revision_arg"] = json!(field);
+                receipt["file_write"]["requirement"] = json!("First read the exact destination on a separate read route. The runtime binds the observed revision. On conflict, preserve the draft and ask the user to reconcile.");
+            }
+            if binding.base64_arg.is_some() {
+                receipt["file_write"]["attachments"] = crate::binary_transfer::catalog(messages);
+            }
+        }
+        if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
+            && let Some(read) = &binding.read_back
+            && receipt["tools"].as_array().is_some_and(|tools|tools.iter().any(|t|t["name"]==read.tool))
+        {
+            receipt["read_back"] = json!({"tool":read.tool,"target_arg":read.target_arg,"target":target});
+        }
         page_discovery(&mut receipt, remote, offset)?;
-        let names: Vec<String> = receipt["tools"].as_array().into_iter().flatten()
-            .filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect();
+        // Announce bindings only for tools visible on this exact page. Store
+        // the transformed requirements (attachment_id, never raw base64).
+        let mut page = HashMap::new();
+        for tool in receipt["tools"].as_array().into_iter().flatten() {
+            let Some(name) = tool["name"].as_str() else { continue };
+            let mut required = Vec::new();
+            if matches!(surface_scope, Some(SurfaceScope::FileConnector { binding, .. }) if name == binding.tool) {
+                required = tool["inputSchema"]["required"].as_array().into_iter().flatten()
+                    .filter_map(Value::as_str)
+                    .map(|field| (field.to_owned(), tool["inputSchema"]["properties"][field]["type"].clone())).collect();
+            }
+            page.insert(name.to_owned(), DiscoveredTool { batch: self.batch, required });
+        }
+        for key in ["file_write", "read_back"] {
+            if receipt[key]["tool"].as_str().is_some_and(|name| !page.contains_key(name)) {
+                receipt.as_object_mut().unwrap().remove(key);
+            }
+        }
+        // Only suggest a complete call for a visible, single-argument
+        // read-back schema. The caller still selects it and requests access.
+        if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
+            && let Some(reader) = &binding.read_back
+            && let Some(route) = &input.route_id
+            && receipt["read_back"]["tool"] == reader.tool
+            && receipt["tools"].as_array().is_some_and(|tools| tools.iter().any(|tool|
+                tool["name"] == reader.tool && tool["inputSchema"]["required"] == json!([reader.target_arg])))
+        {
+            receipt["next_tool"] = json!(MCP_CALL);
+            receipt["next_arguments"] = json!({
+                "server":input.server, "route_id":route, "name":reader.tool,
+                "arguments":{(reader.target_arg.clone()):target}
+            });
+            if bounded_json(&receipt).is_err() {
+                let object = receipt.as_object_mut().unwrap();
+                object.remove("next_tool");
+                object.remove("next_arguments");
+            }
+        }
         let receipt = bounded_json(&receipt)?;
         let route = surface_scope.and(input.route_id);
         let discovered = self.discovered_tools.entry((input.server, route)).or_default();
-        for name in names {
-            discovered.entry(name).or_insert(self.batch);
+        for (name, entry) in page {
+            discovered.entry(name).or_insert(entry);
         }
         Ok(receipt)
     }
@@ -399,6 +582,13 @@ impl ExtensionRuntime {
                 {
                     return Err("No write was dispatched. The file writer requires a write route for the user's exact destination. If the route target was descriptive or differed from the requested path, select a corrected route, discover the tool again, then use the same destination in the writer arguments.".into());
                 }
+                // An invalid native operation cannot be prepared on this route.
+                // Do not discard an already verified schema to discover it.
+                if let Some(SurfaceScope::Native { operation, tools }) = surface_scope
+                    && tools.get(&input.name) != Some(operation)
+                {
+                    return Err("The requested tool is not enabled for this native operation.".into());
+                }
                 let browser_target = browser_scope
                     .map(|scope| bind_browser_call(scope, &mut input))
                     .transpose()?;
@@ -421,7 +611,7 @@ impl ExtensionRuntime {
                         .discovered_tools
                         .get(&discovery_key)
                         .and_then(|tools| tools.get(&key.1))
-                        .is_some_and(|batch| surface_scope.is_none() || *batch < self.batch)
+                        .is_some_and(|batch| surface_scope.is_none() || batch.batch < self.batch)
                 {
                     // Prepare metadata only, never dispatch an undiscovered action.
                     // Enforce the same route, permissions and later-batch boundary.
@@ -442,8 +632,17 @@ impl ExtensionRuntime {
                     }
                     return Err("Read the mcp_tools result for this route before calling the tool in a later response.".into());
                 }
+                if let Some(SurfaceScope::FileConnector { binding, .. }) = surface_scope
+                    && key.1 == binding.tool
+                    && let Some(tool) = self.discovered_tools.get(&discovery_key).and_then(|tools| tools.get(&key.1))
+                    && tool.required.iter().any(|(field, kind)| Some(field) != binding.revision_arg.as_ref()
+                        && input.arguments.get(field).is_none_or(|value| !accepts_input(kind, value)))
+                {
+                    return Err("No write dispatched. Supply all required fields with the types in the discovered writer schema. The runtime binds any configured revision.".into());
+                }
                 let mut version_read = None;
                 let mut version_write = None;
+                let mut verify_version = None;
                 if let Some(SurfaceScope::FileConnector { binding, operation, target, .. }) = surface_scope
                     && let Some(field) = &binding.revision_arg
                 {
@@ -452,19 +651,33 @@ impl ExtensionRuntime {
                         if self.file_conflicts.contains(&resource) {
                             return Err("Remote version conflict. Preserve the draft and ask the user to reconcile the newer file before another turn.".into());
                         }
-                        let Some(revision) = self.file_revisions.remove(&resource) else {
+                        let Some(version) = self.file_revisions.remove(&resource) else {
                             return Err("No write dispatched. Read this exact destination through its read route first to obtain the current revision.".into());
                         };
-                        if input.arguments.get(field).is_some_and(|v| v.as_str() != Some(&revision)) {
+                        if input.arguments.get(field).is_some_and(|v| v.as_str() != Some(&version.revision)) {
                             return Err("Stale revision. No write dispatched. Re-read the destination and reconcile changes.".into());
                         }
-                        input.arguments.insert(field.clone(), Value::String(revision));
+                        input.arguments.insert(field.clone(), Value::String(version.revision.clone()));
+                        if binding.base64_arg.is_none() {
+                            if !self.discovered_tools.get(&version.route).is_some_and(|tools|tools.contains_key(&version.read))
+                                || extensions.disabled_tools.get(&key.0).is_some_and(|d| d.contains(&version.read))
+                            {
+                                return Err("No write dispatched. Recheck the read route for this destination.".into());
+                            }
+                            let mut expected = input.arguments.clone();
+                            expected.remove(field);
+                            expected.remove(&binding.destination_arg);
+                            if expected.is_empty() {
+                                return Err("No write dispatched. No file fields to verify.".into());
+                            }
+                            verify_version = Some((version, expected));
+                        }
                         version_write = Some(resource);
                     } else if *operation == Operation::Read && binding.read_back.as_ref().is_some_and(|read|
                         key.1 == read.tool && input.arguments.get(&read.target_arg).and_then(Value::as_str) == Some(*target))
                     {
                         self.file_revisions.remove(&resource);
-                        version_read = Some(resource);
+                        version_read = Some((resource, input.arguments.clone()));
                     }
                 }
                 let mut transfer = match surface_scope {
@@ -495,6 +708,10 @@ impl ExtensionRuntime {
                         0,
                         &format!("Browser route · {:?} · {origin}\n\n", scope.operation),
                     );
+                }
+                if let Some((version, _)) = &verify_version {
+                    details.push_str(&format!("\nThen verify the new revision and submitted fields with {} {}",
+                        version.read, json!(version.arguments)));
                 }
                 if let Some(transfer) = &transfer {
                     details.push_str(&format!("\nSnapshot: {} ({} bytes), SHA-256 {}", transfer.name, transfer.size, transfer.hash));
@@ -565,17 +782,28 @@ impl ExtensionRuntime {
                 .await;
                 let conflict = outcome.as_ref().is_ok_and(|r| r.structured_content.as_ref()
                     .is_some_and(|data| data["conflict"] == true));
-                if let Some(resource) = version_read && let Ok(result) = &outcome
+                let observed = if !conflict && let Some((resource, arguments)) = version_read && let Ok(result) = &outcome
+                    && FileVersion::inspectable(result, &resource.1)
                     && let Some(revision) = result.structured_content.as_ref()
+                        .filter(|data| FileVersion::valid(data, &resource.1))
                         .and_then(|data| data["revision"].as_str())
                         .filter(|s| !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control))
                 {
-                    self.file_revisions.insert(resource, revision.to_owned());
-                }
+                    let target = resource.1.clone();
+                    Some((resource, FileVersion { target,
+                        revision: revision.to_owned(), route: discovery_key, read: key.1.clone(), arguments,
+                    }))
+                } else { None };
                 let receipt = outcome.as_ref().ok().filter(|_| reports_write || issue.is_some())
                     .and_then(|result| external_action_link(result))
                     .filter(|url| url.is_some() || !matches!(surface_scope, Some(SurfaceScope::Native { .. })));
                 let outcome = match (browser_target.as_ref(), outcome) {
+                    (_, Ok(ref result)) if matches!(surface_scope,
+                        Some(SurfaceScope::FileConnector { target, verification: true, .. })
+                        if !FileVersion::inspectable(result, target)) => {
+                        Err(ToolFailure::new(ToolStatus::Failed,
+                            "The read-back did not confirm the requested destination. The write remains unresolved."))
+                    }
                     (_, Ok(_)) if conflict && version_write.is_some() => {
                         let resource = version_write.unwrap();
                         let destination = serde_json::to_string(&resource.1).expect("serializable path");
@@ -600,12 +828,34 @@ impl ExtensionRuntime {
                     {
                         Err(ToolFailure::new(ToolStatus::OutcomeUnknown, error.detail))
                     }
+                    (_, Ok(result)) if verify_version.is_some() => {
+                        // Only the exact previously approved read, included in this
+                        // approval. Never replay a write to resolve ambiguity.
+                        let (version, expected) = verify_version.unwrap();
+                        let params = CallToolRequestParams::new(version.read.clone())
+                            .with_arguments(version.arguments.clone());
+                        if result.is_error != Some(true)
+                            && result.structured_content.as_ref().is_none_or(|data|FileVersion::valid(data,&version.target))
+                            && !cancel.is_cancelled() && !extensions.revision.is_cancelled()
+                            && let Ok(read) = call_remote(Duration::from_secs(60),
+                                client.call_tool(params), false, cancel, &extensions.revision).await
+                            && version.confirms(&read, &expected)
+                        {
+                            Ok(serialize_tool_success(&result))
+                        } else {
+                            Err(ToolFailure::new(ToolStatus::OutcomeUnknown,
+                                "The write was acknowledged but the new revision and submitted fields could not be verified. Inspect the destination before retrying."))
+                        }
+                    }
                     (_, Ok(result)) => match &transfer {
                         Some(transfer) => transfer.verify(result.structured_content.as_ref()),
                         None => Ok(serialize_tool_success(&result)),
                     },
                     (_, Err(error)) => Err(error),
                 };
+                if outcome.is_ok() && let Some((resource, version)) = observed {
+                    self.file_revisions.insert(resource, version);
+                }
                 if outcome.is_ok()
                     && let Some(url) = receipt
                 {
@@ -1127,6 +1377,21 @@ fn bounded_json(value: &impl serde::Serialize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_budget_includes_binding_and_attachment_metadata() {
+        let mut receipt = json!({"file_write":{"tool":"write","attachments":"a".repeat(1400)},
+            "tools":[{"name":"read","description":"r".repeat(15900)},
+                     {"name":"write","description":"w".repeat(15900)}]});
+        let mut next = receipt.clone();
+        page_discovery(&mut receipt, None, 0).unwrap();
+        assert_eq!(receipt["tools"].as_array().unwrap().len(), 1);
+        assert!(receipt["nextCursor"].is_string());
+        assert!(bounded_json(&receipt).is_ok());
+        page_discovery(&mut next, None, 1).unwrap();
+        assert_eq!(next["tools"][0]["name"], "write");
+        assert!(bounded_json(&next).is_ok());
+    }
 
     #[test]
     fn youtrack_oversize_keeps_bounded_fields_only() {

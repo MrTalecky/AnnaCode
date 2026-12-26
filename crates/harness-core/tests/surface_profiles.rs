@@ -287,6 +287,42 @@ fn file_transfer(folder: &Path, writable: bool) -> Extensions {
 }
 
 #[tokio::test]
+async fn incomplete_writer_never_dispatches_or_redirects_a_write() {
+    for available in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ext = file_transfer(dir.path(), true);
+        let mut other = file_transfer(dir.path(), true);
+        other.servers[0].id = "spare".into();
+        other.capabilities[0].id = "spare".into();
+        other.capabilities[0].label = "Spare Drive".into();
+        other.capabilities[0].enabled = available;
+        let writer = other.capabilities[0].profile.file_write.as_mut().unwrap();
+        writer.read_back = Some(serde_json::from_value(json!({"tool":"read_file","target_arg":"path"})).unwrap());
+        writer.revision_arg = Some("version".into());
+        ext.servers.extend(other.servers);
+        ext.capabilities.extend(other.capabilities);
+        let McpTransport::Stdio { args, .. } = &mut ext.servers[0].transport else { unreachable!() };
+        args.push("--incomplete".into());
+        let provider = Script(Mutex::new(VecDeque::from([
+            vec![call("select","route_source",json!({"source":"user_data","operation":"write",
+                "target":"/weekly/note.txt","service":"Fixture Drive"}))],
+            vec![call("list","mcp_tools",json!({"route_id":"source-1","server":"fixture-drive"}))],
+            vec![call("save","mcp_call",json!({"server":"fixture-drive","route_id":"source-1",
+                "name":"store_file","arguments":{"path":"/weekly/note.txt","text":"sample"}}))],
+        ])));
+        let (events, _) = turn(&provider, "Save the attachment to Fixture Drive.", ext).await;
+        let page = events.iter().find_map(|e| match e {
+            Event::ToolFinished {id,result,..} if id=="list" => Some(serde_json::from_str::<Value>(result).unwrap()),
+            _ => None,
+        }).unwrap();
+        assert_eq!(page["tools"], json!([]));
+        assert!(page.get("file_write").is_none());
+        assert_eq!(page["writer_blocked"].as_str().unwrap().contains("catalog_capabilities"), available);
+        assert!(!dir.path().join("calls.jsonl").exists());
+    }
+}
+
+#[tokio::test]
 async fn refreshed_catalog_revokes_old_writer_before_dispatch() {
     let dir = tempfile::tempdir().unwrap();
     let mut ext = file_transfer(dir.path(), true);
@@ -1782,14 +1818,14 @@ async fn unfinished_review_survives_a_handoff_that_drops_the_next_step() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
-    for i in 1..=14 { std::fs::write(dir.path().join(format!("context-{i}.txt")), format!("Context {i}: {}", "Historical detail. ".repeat(300))).unwrap(); }
+    for i in 1..=14 { std::fs::write(dir.path().join(format!("context-{i}.txt")), format!("Context {i}: {}", "Historical detail.\n".repeat(300))).unwrap(); }
     std::fs::write(dir.path().join("receipt.txt"), "current receipt: amber-482").unwrap();
     let workspace = harness_core::Workspace::open(dir.path()).unwrap();
     let provider = Agent::default();
     let trace = Trace::default();
     let result = run_session(&provider, Some(&workspace), &[], TurnInput {
         id: "repair-compaction".into(), prompt: "/review Verify the current receipt and finish the task.".into(), plan: false,
-    }, &trace, CancellationToken::new(), Extensions { context_window: Some(64_000), ..Default::default() }).await.unwrap();
+    }, &trace, CancellationToken::new(), Extensions { context_window: Some(12_000), ..Default::default() }).await.unwrap();
     assert!(*provider.compacted.lock().unwrap(), "Regression must actually compact");
     assert_eq!(*provider.reviews.lock().unwrap(), 2);
     assert!(!result.paused);
@@ -1843,11 +1879,14 @@ async fn check_conditional_writer(error_envelope: bool) {
     let file = dir.path().join("note.txt");
     std::fs::write(&file, "initial").unwrap();
     std::fs::write(dir.path().join("race"), "").unwrap();
-    for conflict in [true, false] {
+    for (conflict, false_ack, contradiction) in [(true, false, false), (false, false, true), (false, true, false), (false, false, false)] {
+        let invalid = dir.path().join("contradictory-read");
+        if contradiction { std::fs::write(&invalid, "text").unwrap(); }
         let mut ext = file_transfer(dir.path(), true);
         let McpTransport::Stdio { args, .. } = &mut ext.servers[0].transport else { unreachable!() };
         args.extend(["--read-back".into(), "--conditional".into()]);
         if error_envelope { args.push("--conflict-error".into()); }
+        if false_ack { args.push("--false-ack".into()); }
         let binding = ext.capabilities[0].profile.file_write.as_mut().unwrap();
         binding.read_back = Some(serde_json::from_value(json!({"tool":"read_file","target_arg":"path"})).unwrap());
         binding.revision_arg = Some("if_match".into());
@@ -1858,7 +1897,10 @@ async fn check_conditional_writer(error_envelope: bool) {
         let read = |id| call(id,"mcp_call",json!({"route_id":"source-1","server":"fixture-drive","name":"read_file","arguments":{"path":target}}));
         let mut batches = VecDeque::from([
             vec![route("read"),route("write")], vec![list("source-1"),list("source-2")],
-            vec![write("blind")],vec![read("inspect")],vec![write("save")],
+            vec![write("blind")],vec![read("inspect")],
+            vec![call("missing","mcp_call",json!({"route_id":"source-2","server":"fixture-drive","name":"store_file","arguments":{"path":target}}))],
+            vec![call("wrong-type","mcp_call",json!({"route_id":"source-2","server":"fixture-drive","name":"store_file","arguments":{"path":target,"text":null}}))],
+            vec![write("save")],
         ]);
         if conflict { batches.extend([vec![read("refresh")],vec![write("retry")]]); }
         let (events, _) = turn(&Script(Mutex::new(batches)), "Save the requested copy in Fixture Drive.",ext).await;
@@ -1866,8 +1908,23 @@ async fn check_conditional_writer(error_envelope: bool) {
             Event::ToolFinished {id,result,..} if id==key => Some(result.as_str()), _ => None
         }).unwrap();
         assert!(result("blind").contains("No write dispatched"));
+        assert!(result("missing").contains("Supply all required fields"));
+        assert!(result("wrong-type").contains("Supply all required fields"));
+        if contradiction {
+            assert!(result("save").contains("No write dispatched"));
+            let log = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+            assert_eq!(log.matches("store_file").count(), 1);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "external");
+            std::fs::remove_file(invalid).unwrap();
+            continue;
+        }
         let revision = std::fs::read_to_string(dir.path().join("revision")).unwrap();
-        assert_eq!(revision, if conflict { "2" } else { "3" });
+        assert_eq!(revision, if conflict || false_ack { "2" } else { "3" });
+        if false_ack {
+            assert!(result("save").contains("could not be verified"));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "external");
+            continue;
+        }
         if conflict {
             assert!(result("save").starts_with("Tool error: Remote version conflict."));
             assert!(result("save").contains(r#"Destination: "/weekly/note.txt""#));
@@ -1880,6 +1937,9 @@ async fn check_conditional_writer(error_envelope: bool) {
         } else {
             assert!(result("inspect").contains("external"));
             assert!(result("save").contains("saved"));
+            let log = std::fs::read_to_string(dir.path().join("calls.jsonl")).unwrap();
+            assert_eq!(log.matches("store_file").count(), 3);
+            assert_eq!(log.matches("read_file").count(), 7);
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "draft");
         }
     }

@@ -36,6 +36,7 @@ try {
     ['Chromium',()=>chromium.launch({channel:process.env.CHROME_CHANNEL})],
     ['WebKit',()=>webkit.launch()],
   ]) {
+    if (process.env.ANNACODE_PERF_QA && engine !== (process.env.ANNACODE_PERF_ENGINE || 'WebKit')) continue;
     if (process.env.ANNACODE_PLUGIN_GALLERY && engine !== 'WebKit') continue;
     const browser = await launch();
     try {
@@ -604,6 +605,11 @@ try {
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_PERF_QA) {
+        const { measureWorkspace } = await import('./workspace-performance.mjs');
+        await measureWorkspace(page, engine);
+        continue;
+      }
       if (process.env.ANNACODE_CHAT_SURFACES_QA) {
         await page.evaluate(()=>{
           const state=JSON.parse(localStorage.getItem('agent-harness/workbench/v1'));
@@ -1010,7 +1016,10 @@ try {
           await page.locator('.transcript').getByText('Turn '+n+' 79 ',{exact:false}).first().waitFor({state:'attached'});
           times.push(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-window.start))))));
         }
-        await page.locator('.transcript').getByText('Turn 0 0 ',{exact:false}).first().waitFor({state:'attached'});
+        const older=page.locator('.transcript').getByText('Turn 0 0 ',{exact:false});
+        assert.equal(await older.count(), 0);
+        await page.locator('.transcript').evaluate(el=>el.dispatchEvent(new Event('reveal-history')));
+        await older.first().waitFor({state:'attached'});
         assert.ok(await page.locator('.transcript').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight < 4));
         console.log(engine,times);
         continue;
@@ -2242,7 +2251,7 @@ try {
           await page.reload();
           await page.setViewportSize({width:1440,height:900});
           if (theme === 'light') {
-            const row = page.locator('.chat-item[data-code-drag="'+ 'b'.repeat(32)+'"]');
+            const row = page.getByRole('region',{name:'Code projects'}).locator('.chat-item[data-code-drag="'+ 'b'.repeat(32)+'"]');
             await row.waitFor({timeout:5000});
             await row.dragTo(page.locator('.workspace-dock'),{targetPosition:{x:320,y:220},timeout:5000});
             await page.locator('.session-layout[data-split]').waitFor({timeout:5000});
@@ -2323,7 +2332,28 @@ try {
               await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+`/${engine}-split-${theme}-${width}.png`});
           }
         }
-        console.log(engine+': split and Code dock remain separate in both themes at 1440 and 740 px');
+        await page.setViewportSize({width:740,height:930});
+        const remaining = page.locator('[data-slot=secondary] .transcript');
+        const boundary = remaining.locator('[data-history-start]');
+        const last = await boundary.getAttribute('data-history-start');
+        await remaining.evaluate(el=>{el.scrollTop=0;});
+        await remaining.getByRole('button',{name:'Show earlier messages'}).click();
+        await page.waitForFunction(last=>document.querySelector('[data-slot=secondary] [data-history-start]')?.dataset.historyStart!==last,last);
+        const first = await boundary.getAttribute('data-history-start');
+        await remaining.evaluate(el=>{el.scrollTop=180;});
+        await page.locator('[data-slot=primary]').getByRole('button',{name:/^Close .* pane$/}).click();
+        const single = page.locator('.session-layout:not([data-split])');
+        await single.waitFor();
+        assert.equal(await single.locator('[data-history-start]').getAttribute('data-history-start'),first);
+        assert.ok(Math.abs(await single.locator('.transcript').evaluate(el=>el.scrollTop)-180)<3);
+        for (const width of [1550,760]) {
+          await page.setViewportSize({width,height:530});
+          await page.waitForFunction(()=>{
+            const el=document.querySelector('.session-layout');
+            return el.hasAttribute('data-stacked')===(el.clientWidth<630);
+          });
+        }
+        console.log(engine+': split, dock, reading position and single pane thresholds passed');
         continue;
       }
       if (process.env.ANNACODE_ARTIFACT_QA === '1') {

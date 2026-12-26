@@ -1179,7 +1179,7 @@ fn generation_false_success_and_argv_are_not_receipts() {
 
 #[tokio::test(start_paused = true)]
 async fn generation_slow_reconnect_beyond_fast_retries_recovers_with_shared_budget() {
-    struct Offline(Mutex<usize>);
+    struct Offline(Mutex<usize>, bool);
     impl Provider for Offline {
         async fn complete(
             &self,
@@ -1194,6 +1194,9 @@ async fn generation_slow_reconnect_beyond_fast_retries_recovers_with_shared_budg
                     t.name,
                     "read_file" | "read_saved_file" | "read_check_output"
                 )));
+            }
+            if self.1 && *count <= 6 {
+                return Err(transport::FIRST.into());
             }
             if *count == 5 {
                 return Err("Provider returned 503 Service Unavailable.".into());
@@ -1218,10 +1221,10 @@ async fn generation_slow_reconnect_beyond_fast_retries_recovers_with_shared_budg
     assert_eq!(transport::retry_delay(900, false, None).as_secs(), 300);
     let remaining = std::time::Duration::from_secs(3);
     assert_eq!(transport::retry_delay(9, true, Some(remaining)), remaining);
-    for (budget, attempts) in [(8, 7), (5, 5)] {
+    for (budget, attempts, timeouts) in [(8, 7, false), (5, 5, false), (8, 7, true), (5, 5, true)] {
         let dir = tempfile::tempdir().unwrap();
         let w = Workspace::open(dir.path()).unwrap();
-        let offline = Offline(Mutex::new(0));
+        let offline = Offline(Mutex::new(0), timeouts);
         let turn = run_session(
             &offline,
             Some(&w),
@@ -1856,7 +1859,146 @@ fn pending_check_rejects_invented_progress_and_preserves_exact_arguments() {
 }
 
 #[tokio::test]
-async fn resumed_repair_has_one_retry_and_stops_at_a_declined_check() {
+async fn restart_keeps_an_original_full_suite_requirement_without_steering() {
+    struct Approve;
+    impl Host for Approve {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool { p.title == "Run project command" }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    for (name, value) in [("selected", "True"), ("outside", "False")] {
+        std::fs::write(dir.path().join(format!("test_{name}.py")), format!(
+            "import unittest\nclass TestCase(unittest.TestCase):\n    def test_check(self):\n        self.assertTrue({value})\n"
+        )).unwrap();
+    }
+    let file = cache.path().join("journal");
+    let mut journal = code_journal::Journal::open(file.clone(), w.path(), "fixture".into(), "turn",
+        "Fix and rerun all tests", false).unwrap();
+    journal.record_edit("test_selected.py", &Default::default()).unwrap();
+    drop(journal);
+    let provider = crate::tests::ScriptedProvider::new([
+        Reply { calls:vec![call("run_check", json!({"executable":"python3","args":["-m","unittest","test_selected"]}))], ..Default::default() },
+        Reply { text:"All tests passed.".into(), ..Default::default() },
+        Reply { text:"No further verification.".into(), ..Default::default() },
+    ]);
+    let result = run_session(&provider, Some(&w), &[],
+        TurnInput { id:"new".into(), prompt:"Continue".into(), plan:false }, &Approve, Default::default(),
+        Extensions { verify_code_completion:true, resume_code_journal:true, fresh_code_context:true,
+            code_journal:Some((file,"fixture".into())), ..Default::default() }).await.unwrap();
+    assert!(result.paused);
+    assert!(result.messages.iter().any(|m| matches!(m, Message::Tool {result,..} if result.contains("Ran 1 test"))));
+}
+
+#[tokio::test]
+async fn expanded_suite_keeps_an_independent_read_after_restart() {
+    for goal in ["Please fix and rerun all tests", "Исправь и повтори полный набор тестов",
+                 "Fix and run all the tests"] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let start = "Read `status.txt`\nRun `pytest tests/test_unit.py`.";
+        let open = |resume| code_journal::Journal::open(cache.path().join("journal"), workspace.path(),
+            "fixture".into(), "turn", start, resume).unwrap();
+        let mut pending = open(false);
+        pending.steer(goal).unwrap();
+        drop(pending);
+        let saved = open(true);
+        let mut gate = code_completion::Gate::default();
+        gate.require_checks(goal);
+        gate.contract.spec = saved.contract();
+        let full = call("run_check", json!({"executable":"pytest","args":["-v"]}));
+        let before = gate.before_check(&workspace, &full).unwrap();
+        gate.checked(&workspace, &full, Some(before), ToolStatus::Succeeded, "exit status: 0\n2 passed in 0.1s");
+        assert!(gate.confirmed(&workspace));
+        assert!(gate.contract.missing(), "suite receipt cannot stand in for status.txt");
+        gate.contract.observe_read("File: unrelated.txt\n1 | ok");
+        assert!(gate.contract.missing());
+        gate.contract.observe_read("File: status.txt\n1 | ok");
+        assert!(!gate.contract.missing());
+    }
+}
+
+#[tokio::test]
+async fn expanded_request_must_not_accept_the_original_subset_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path()).unwrap();
+    let open = |resume| code_journal::Journal::open(cache.path().join("journal"), workspace.path(),
+        "fixture".into(), "turn", "Edit only score.py\nRun `pytest tests/test_unit.py`.", resume).unwrap();
+    for goal in ["Исправь и запусти все тесты", "Исправь и повтори все тесты, пожалуйста",
+                 "Please fix and rerun all tests", "Исправь и повтори все тесты. Не меняй тесты.",
+                 "Fix the parser and run the entire suite, please."] {
+        let mut current = code_completion::Gate::default();
+        current.require_checks(goal);
+        let subset = call("run_check", json!({"executable":"pytest","args":["tests/test_unit.py"]}));
+        assert!(!current.contract.accepts(&subset), "{goal}");
+        let mut pending = open(false);
+        pending.steer(goal).unwrap();
+        drop(pending);
+        let saved = open(true);
+        assert!(task_scope::requires_whole_suite(saved.steering().unwrap()));
+        current.require_checks(saved.steering().unwrap());
+        current.contract.spec = saved.contract();
+        assert!(current.contract.spec.outside(&call("replace_text", json!({"path":"tests/test_unit.py"}))), "{goal}");
+        assert!(!current.contract.accepts(&subset), "{goal}");
+        assert!(current.contract.accepts(&call("run_check",json!({"executable":"pytest","args":[]}))));
+        let whole = call("run_check",json!({"executable":"pytest","args":["-v"]}));
+        let before = current.before_check(&workspace, &whole).unwrap();
+        current.checked(&workspace, &whole, Some(before), ToolStatus::Succeeded,
+            "exit status: 0\n1 passed, 1 deselected in 0.1s");
+        assert!(!current.confirmed(&workspace));
+        current.checked(&workspace, &whole, Some(before), ToolStatus::Succeeded, "exit status: 0\n2 passed in 0.1s");
+        assert!(current.confirmed(&workspace));
+    }
+    let mut journal = open(false);
+    let mut scoped = journal.contract();
+    assert!(scoped.exact() && scoped.scoped());
+    scoped.baseline = Some("original".into());
+    journal.store_contract(&scoped).unwrap();
+    journal.save(Some("previous plan"), &Default::default()).unwrap();
+    journal.steer("Fix and rerun all tests").unwrap();
+    drop(journal);
+    let restored = open(true);
+    assert!(restored.progress().is_none());
+    let mut gate = code_completion::Gate::default();
+    gate.require_checks(restored.steering().unwrap());
+    gate.contract.spec = restored.contract();
+    assert_eq!(gate.contract.spec.baseline.as_deref(), Some("original"));
+    assert!(gate.contract.spec.outside(&call("replace_text", json!({"path":"tests/test_unit.py"}))));
+    assert!(gate.requires_evidence());
+    assert!(!gate.contract.accepts(&call("run_check", json!({"executable":"pytest","args":["tests/test_unit.py"]}))));
+    let mut failures = task_scope::Failures::default();
+    let subset = call("run_check", json!({"executable":"pytest","args":["tests/test_unit.py"]}));
+    failures.observe(&subset, ToolStatus::Failed, "exit status: 1\nFAILED tests/test_unit.py::test_one - mismatch\n1 failed");
+    let mut failures: task_scope::Failures = serde_json::from_value(serde_json::to_value(failures).unwrap()).unwrap();
+    let full = call("run_check", json!({"executable":"pytest","args":["-v"]}));
+    assert!(gate.contract.accepts(&full));
+    for evidence in ["exit status: 0\ntests/test_unit.py::test_two PASSED\n1 passed", "exit status: 0\n1 passed", "exit status: 0\ntests/other.py::test_two PASSED\n1 passed",
+                     "exit status: 1\ntests/test_unit.py::test_one PASSED\ntests/other.py::test_two FAILED\n1 failed, 1 passed"] {
+        failures.reconcile_subset(restored.request(), &full, ToolStatus::Succeeded, evidence);
+        assert!(failures.blocking());
+    }
+    failures.reconcile_subset(restored.request(), &full, ToolStatus::Succeeded,
+        "exit status: 0\ntests/test_unit.py::test_one PASSED\ntests/other.py::test_two PASSED\n2 passed");
+    assert!(!failures.blocking());
+
+    let partial = "exit status: 0\ntests/test_unit.py::test_one PASSED\n1 passed";
+    for error_line in ["ERROR tests/test_unit.py::test_two - fixture", ""] {
+        failures.observe(&subset, ToolStatus::Failed, &format!(
+            "exit status: 1\nFAILED tests/test_unit.py::test_one - mismatch\n{error_line}\n1 failed, 1 error"));
+        failures = serde_json::from_value(serde_json::to_value(&failures).unwrap()).unwrap();
+        failures.reconcile_subset(restored.request(), &full, ToolStatus::Succeeded, partial);
+        assert!(failures.blocking());
+        failures.reconcile_subset(restored.request(), &full, ToolStatus::Succeeded,
+            "exit status: 0\ntests/test_unit.py::test_one PASSED\ntests/test_unit.py::test_two PASSED\n2 passed");
+        assert_eq!(failures.blocking(), error_line.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn resumed_repair_refocuses_on_new_evidence_and_stops_at_a_declined_check() {
     struct Approvals(Mutex<Vec<String>>);
     impl Host for Approvals {
         fn emit(&self, _: Event) {}
@@ -1892,13 +2034,19 @@ async fn resumed_repair_has_one_retry_and_stops_at_a_declined_check() {
     let host = Approvals(Mutex::default());
     let answer = || Reply { text: "All done.".into(), ..Default::default() };
     let tool = |call| Reply { calls: vec![call], ..Default::default() };
+    std::fs::write(root.path().join("criteria.txt"), "Check the limit").unwrap();
     let provider = crate::tests::ScriptedProvider::new([
         tool(run.clone()),
+        answer(), // No implementation evidence yet.
+        tool(call("read_file", json!({"path":"criteria.txt", "line":0}))),
+        tool(call("read_file", json!({"path":"criteria.txt"}))),
+        answer(), // Focus on the repair even if the implementation is not read yet.
+        tool(call("replace_text", json!({"path":"limit.txt","before":"1","after":"36"}))),
         tool(call("read_file", json!({"path":"limit.txt"}))),
-        answer(),
         tool(call("replace_text", json!({"path":"limit.txt","before":"12","after":"12"}))),
         tool(call("read_file", json!({"path":"limit.txt"}))),
         tool(call("replace_text", json!({"path":"limit.txt","before":"12","after":"36"}))),
+        answer(), // A premature final must not hide the requested check.
         tool(run.clone()),
         answer(),
     ]);
@@ -1912,6 +2060,9 @@ async fn resumed_repair_has_one_retry_and_stops_at_a_declined_check() {
         },
     ).await.unwrap();
     assert!(turn.paused);
+    assert!(provider.requests.lock().unwrap()[6].1.contains(&"read_file"));
+    assert!(turn.messages.iter().all(|message| !matches!(message, Message::Assistant(r)
+        if r.calls.iter().any(|c| c.arguments.contains("\"line\":0")))));
     assert_eq!(*host.0.lock().unwrap(), ["Apply file change", "Run project command"]);
     assert_eq!(std::fs::read_to_string(root.path().join("limit.txt")).unwrap(), "36");
     let restored = code_journal::Journal::open(file, w.path(), "fixture".into(), "again", "Continue", true).unwrap();
@@ -2010,6 +2161,27 @@ class TestBatch(unittest.TestCase):
     j.narrow("Report only").unwrap();
     let report = open(true).report_failure(false).unwrap();
     assert!(report.contains("exit code 1") && report.contains("test_batch.TestBatch.test_batch"));
+    // A later inspection can replace last_command without resolving the failure.
+    j.command(&call("run_check", json!({"executable":"git","args":["status","--short"]})), None, "exit status: 0");
+    j.save_observations().unwrap();
+    let reloaded = open(true);
+    assert!(reloaded.report_failure(false).is_none() && reloaded.failures().historical());
+    let provider = crate::tests::ScriptedProvider::new([
+        Reply { text: "All local tests passed.".into(), ..Default::default() },
+        Reply { text: "Local tests failed in test_batch.".into(), ..Default::default() },
+    ]);
+    let turn = run_session(
+        &provider, Some(&w), &[],
+        TurnInput { id: "final-report".into(), prompt: "Continue".into(), plan: false },
+        &Approve, Default::default(),
+        Extensions {
+            verify_code_completion: true, resume_code_journal: true, fresh_code_context: true,
+            code_journal: Some((file.clone(), "fixture".into())), ..Default::default()
+        },
+    ).await.unwrap();
+    assert!(!turn.paused && matches!(turn.messages.last(), Some(Message::Assistant(reply))
+        if reply.text.contains("Local tests failed") && !reply.text.contains("tests passed")));
+    assert_eq!(std::fs::read_to_string(root.path().join("attempts")).unwrap(), "x");
 }
 
 #[tokio::test]

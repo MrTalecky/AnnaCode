@@ -30,20 +30,22 @@ export function Chart({ card, selection, select }: {
   const labels = candles.length ? candles.map(candle => candle.label) : card.labels;
   const pointCount = labels?.length ?? Math.max(...enabled.map(index => card.series[index].values.length));
   const selected = Math.min(active, pointCount - 1);
-  useLayoutEffect(() => {
-    const node = panel.current;
-    if (!node) return;
-    const measure = () => setWidth(Math.max(280, Math.round(node.getBoundingClientRect().width)));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
   const customAxes = card.x_axis || card.y_axis;
   const arcBars = !customAxes && card.style === 'bar' && card.series.length === 1 && card.labels?.length === card.series[0].values.length &&
       pointCount > 0 && pointCount <= 48 && card.series[0].values.every(value => Number.isSafeInteger(value) && value >= 0);
   const arcLines = !customAxes && card.style === 'line' && labels && labels.length >= 2 &&
     card.series.every(series => series.values.length === labels.length);
+  // The responsive chart components measure themselves. Only SVG plots need a pixel width.
+  const measurePlot = candles.length > 0 || !!customAxes || (!arcLines && card.style === 'line');
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node || !measurePlot) return;
+    const measure = (value: number) => setWidth(Math.max(280, Math.round(value)));
+    measure(node.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [measurePlot]);
   if (candles.length) {
     const index = Math.max(0, selected);
     const candle = candles[index];

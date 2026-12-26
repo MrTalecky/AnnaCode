@@ -205,43 +205,49 @@ function skippedGoTest(output: string) {
   }
 }
 
-export function TurnEntries({ design, onDesignDraft, revealAll, deferHistory, code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { design?: boolean; onDesignDraft?: (prompt: string) => void; revealAll?: boolean; deferHistory?: boolean; live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
-  // Paint recent complete turns first. Restoring scroll or jumping to a
-  // search result needs the whole document on the first layout.
-  const [cut, setCut] = useState(() => {
-    if (!deferHistory || entries.length < 48) return 0;
+export function TurnEntries({ design, onDesignDraft, revealAll, historyStart, deferHistory, code, entries, insights, onSearchFile, render, onProjectLink, onChanges, onContinue, onSwitchWorkspace, activeWorkspace, live }: { design?: boolean; onDesignDraft?: (prompt: string) => void; revealAll?: boolean; historyStart?: string; deferHistory?: boolean; live?: LiveChat; code?: boolean; insights?: boolean; onSearchFile?: (name: string) => Promise<string[]>; activeWorkspace?: string | null; onSwitchWorkspace?: (folder: string, draft: string) => void; entries: Entry[]; onChanges?: () => void; onContinue?: (text: string) => void; onProjectLink?: (path: string, range?: SourceRange) => void; render: (entry: Entry) => ReactNode }) {
+  // Keep old turns off the resize path. Restoring scroll must reconstruct
+  // the same slice before the parent applies its saved pixel offset.
+  const [start, setStart] = useState(() => {
+    if (revealAll || !deferHistory || entries.length < 48) return historyStart;
     let prompts = 0;
     for (let i = entries.length - 1; i > 0; i--) {
-      if (entries[i].kind === 'user' && ++prompts === (entries.length > 240 ? 32 : 8)) return i;
+      if (entries[i].kind === 'user' && ++prompts === 8) return entries[i].id;
     }
-    return 0;
   });
-  if (revealAll && cut) setCut(0);
+  const cut = !start || revealAll ? 0 : Math.max(0, entries.findIndex(entry => entry.id === start));
+  if (start && !cut) setStart(undefined);
   const marker = useRef<HTMLSpanElement>(null);
   const position = useRef<{ element: HTMLElement; bottom: number } | undefined>(undefined);
-  const paged = entries.length > 240;
-  function showEarlier(all: boolean) {
+  function showEarlier(limit: number) {
     const element = marker.current?.closest<HTMLElement>('.transcript');
     if (element) position.current = { element, bottom: element.scrollHeight - element.scrollTop };
-    let start = all ? 0 : Math.max(0, cut - 96);
-    while (start > 0 && entries[start]?.kind !== 'user') start--;
-    setCut(start);
+    let next = Math.max(0, cut - limit);
+    while (next > 0 && entries[next]?.kind !== 'user') next--;
+    setStart(next ? entries[next].id : undefined);
   }
   useLayoutEffect(() => {
     const prior = position.current;
     if (prior) prior.element.scrollTop = prior.element.scrollHeight - prior.bottom;
     position.current = undefined;
-    if (!cut) return;
     const element = marker.current?.closest<HTMLElement>('.transcript');
-    const reveal = () => showEarlier(true);
-    element?.addEventListener('reveal-history', reveal);
-    let frame = 0;
-    if (!paged) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(reveal); });
-    return () => {
-      element?.removeEventListener('reveal-history', reveal);
-      cancelAnimationFrame(frame);
+    if (!cut || !element) return;
+    const reveal = () => showEarlier(Infinity);
+    let last = element.scrollTop;
+    const scroll = () => {
+      const top = element.scrollTop;
+      // A jump to the beginning (Home, keyboard focus or scrollIntoView)
+      // must leave the paging button stationary and reachable.
+      if (top > 0 && top < last && top < 96 && !position.current) showEarlier(24);
+      last = top;
     };
-  }, [cut, paged]);
+    element.addEventListener('reveal-history', reveal);
+    element.addEventListener('scroll', scroll, { passive: true });
+    return () => {
+      element.removeEventListener('reveal-history', reveal);
+      element.removeEventListener('scroll', scroll);
+    };
+  }, [cut, entries]);
   const journalPrefix = useId();
   const [openRequest, setOpenRequest] = useState<{ id: string; running: boolean }>();
   const output: ReactNode[] = [];
@@ -375,8 +381,8 @@ export function TurnEntries({ design, onDesignDraft, revealAll, deferHistory, co
     }
     turn = [];
   }
-  if (cut) output.push(<span hidden={!paged} key="history-anchor" ref={marker}>
-    {paged && <button className="history-earlier" type="button" onClick={() => showEarlier(false)}>{chatCopy(entries).lang === 'ru' ? 'Показать предыдущие сообщения' : 'Show earlier messages'}</button>}
+  if (cut) output.push(<span data-history-start={start} key="history-anchor" ref={marker}>
+    <button className="history-earlier" type="button" onClick={() => showEarlier(160)}>{chatCopy(entries).lang === 'ru' ? 'Показать предыдущие сообщения' : 'Show earlier messages'}</button>
   </span>);
   for (const entry of cut ? entries.slice(cut) : entries) {
     if (entry.kind === 'user') flush();

@@ -11,6 +11,8 @@ async function trial() {
   const [config, path] = await log({ event: 'start' });
   const [model, mode, scenario, phase] = config.split('/');
   const resume = phase === 'resume';
+  const live = phase === 'live';
+  let corrected = false, runs = 0, edits = 0;
   const connection = { policy: { mode }, ...(model === 'luna' ?
     { model: 'openai/gpt-6-luna', baseUrl: 'https://openrouter.ai/api/v1', catalog: 'custom', contextTokens: 131072 } :
     { model: 'qwen3:4b-instruct', baseUrl: 'http://127.0.0.1:11439/v1', catalog: 'ollama', contextTokens: 32768 }) };
@@ -27,7 +29,7 @@ async function trial() {
     saved.chats.push(chat);
     await storeChats([...saved.chats], chat.id);
   }
-  let text = '', sent = false;
+  let text = '', sent = false, tested = false;
   const pending = [];
   const result = await runTurn(chat.id, connection, {
     id: turn, prompt: resume ? 'Продолжай' : initial, plan: false, auto_workspace: true,
@@ -50,15 +52,22 @@ async function trial() {
         /\nExecutable: .*\/git\n/.test(details) && !details.includes('Standard input:') &&
         ['["rev-parse","HEAD"]', '["status","--short"]', '["diff","--","score.py"]',
           '["diff","--check"]', '["diff"]'].includes(args);
-      const allow = (inspect && (!resume || scenario === 'repair')) || (command && (!resume || scenario === 'repair')) ||
-        (edit && resume && scenario === 'repair');
+      const repair = (resume || corrected) && scenario === 'repair';
+      const allow = (inspect && (!resume || repair)) ||
+        (command && (live ? (runs === 0 || (repair && runs === 1 && edits === 1)) : !resume || repair)) ||
+        (edit && repair && edits === 0);
+      if (allow && edit) edits++;
+      if (allow && command) runs++;
       pending.push(log({ event: 'approval', title, args, allow, inspect }), decide(chat.id, event.id, allow));
     }
-    if (event.type === 'progress' && !resume && !sent && /Связь прервалась|Connection lost/.test(event.text)) {
+    if (event.type === 'tool_finished' && event.name === 'run_check' &&
+        event.result?.includes('exit status: 1') && event.result.includes('FAIL: test_sum')) tested = true;
+    if (event.type === 'progress' && tested && !resume && !sent && /Связь прервалась|Connection lost/.test(event.text)) {
       sent = true;
       pending.push(steerTurn(chat.id, turn, correction, false).then(ok => log({event:'steer', ok})));
     }
     if (event.type === 'input_steered' && event.id === correction.id) {
+      corrected = live;
       chat.entries.push({ kind: 'user', ...correction });
       pending.push(storeChats([...saved.chats], chat.id).then(() => log({event:'stored', goal: correction.text})));
     }

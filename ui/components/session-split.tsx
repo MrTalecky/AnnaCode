@@ -72,15 +72,22 @@ export function SessionLayout({ primary, secondary, onClose, dropRevision, activ
   const pointer = useRef<{ x: number; y: number; moved: boolean } | undefined>(undefined);
   useLayoutEffect(() => {
     const node = box.current;
+    // Single Code panes use the same threshold for the compact composer.
     if (!node) return;
-    const measure = () => setStacked(node.clientWidth < 630);
-    measure();
-    const observer = new ResizeObserver(measure);
+    let narrow = node.clientWidth < 630;
+    setStacked(narrow);
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.contentRect.width < 630;
+      if (next === narrow) return;
+      narrow = next;
+      setStacked(next);
+    });
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
 
   function apply(next: typeof layout) {
+    if (next.ratio === layout.ratio && next.swapped === layout.swapped) return;
     setLayout(next);
     try { localStorage.setItem(layoutKey, JSON.stringify(next)); } catch { /* Keep layout in memory. */ }
   }

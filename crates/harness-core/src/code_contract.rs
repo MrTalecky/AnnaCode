@@ -46,6 +46,22 @@ impl Spec {
         serde_json::json!({"criteria":self.criteria,"scenarios":self.scenarios,"required_checks":self.commands.len()})
     }
 
+    pub fn retain_scope(&mut self, prior: &Self, prompt: &str) {
+        if !prior.reads.is_empty() && self.reads.is_empty()
+            && crate::task_scope::continues_verification(prompt)
+        {
+            // Keep the obligation, not the old contents or filtered command.
+            self.reads.clone_from(&prior.reads);
+            if self.goal.is_empty() {
+                self.goal = prompt.chars().take(360).collect();
+            }
+        }
+        if self.files.is_empty() && prior.scoped() {
+            self.files.clone_from(&prior.files);
+            self.baseline.clone_from(&prior.baseline);
+        }
+    }
+
     pub fn from_request(prompt: &str) -> Self {
         let mut spec = Self::default();
         let lower_prompt = prompt.to_lowercase();
@@ -481,6 +497,7 @@ impl Contract {
 #[derive(Default)]
 pub(crate) struct Contract {
     pub spec: Spec,
+    pub require_full_suite: bool,
     version: Option<String>,
     passed: BTreeSet<usize>,
     excerpts: std::collections::BTreeMap<usize, String>,
@@ -498,6 +515,11 @@ impl Contract {
         }
     }
     pub fn accepts(&self, call: &ToolCall) -> bool {
+        if self.require_full_suite {
+            let Ok(check) = serde_json::from_str::<Check>(&call.arguments) else { return false };
+            let argv = std::iter::once(check.executable).chain(check.args).collect::<Vec<_>>();
+            if !Self::is_full_suite(&argv) { return false; }
+        }
         !self.spec.exact() || self.spec.index(call).is_some()
     }
     pub fn checked(&mut self, call: &ToolCall, version: Option<&str>, passed: bool) {
@@ -544,6 +566,30 @@ impl Contract {
             return None;
         }
         Some(serde_json::json!({"executable":cmd.first()?,"args":&cmd[1..]}))
+    }
+
+    // Only unfiltered discovery commands can satisfy a request for the
+    // entire suite. Never promote a path, test selector or package filter.
+    pub fn unfiltered_suite(&self) -> bool {
+        let [cmd] = self.spec.commands.as_slice() else { return false };
+        Self::is_full_suite(cmd)
+    }
+
+    fn is_full_suite(cmd: &[String]) -> bool {
+        let args: Vec<_> = cmd.iter().map(String::as_str).collect();
+        let flags = match args.as_slice() {
+            ["go", "test", flags @ .., "./..."] => {
+                return flags.iter().all(|arg| matches!(*arg, "-race" | "-v"));
+            }
+            ["cargo", "test", "--workspace"] | ["make", "test"]
+            | ["npm" | "pnpm" | "yarn", "test"] | ["npm" | "pnpm" | "yarn", "run", "test"] => return true,
+            ["python" | "python3", "-m", "unittest", "discover", rest @ ..]
+            | ["python" | "python3", "-m", "unittest" | "pytest", rest @ ..]
+            | ["pytest", rest @ ..] | ["cargo" | "swift", "test", rest @ ..] => rest,
+            _ => return false,
+        };
+        flags.iter().all(|arg| matches!(*arg, "-v" | "-vv" | "-q" | "--verbose" | "--quiet")
+            || (args[0] == "cargo" && matches!(*arg, "--locked" | "--workspace" | "--all-features")))
     }
 
     pub fn failed_check(&self) -> Option<serde_json::Value> {
@@ -780,6 +826,64 @@ mod tests {
         assert!(!restored.refresh_reads(&w));
         assert!(restored.missing());
         assert!(!restored.audit_packet().to_string().contains("value = 42"));
+    }
+
+    #[test]
+    fn a_single_target_cannot_satisfy_an_expanded_suite() {
+        for command in ["pytest tests/test_unit.py", "python3 -m unittest tests.subset", "cargo test one"] {
+            let c = Contract::new(Spec::from_request(&format!("Run exactly `{command}`")));
+            assert!(c.spec.exact());
+            assert!(!c.unfiltered_suite());
+        }
+        for command in ["go test -race -run TestOne ./...", "go test -race ./pkg"] {
+            assert!(!Contract::is_full_suite(&command.split_whitespace().map(str::to_string).collect::<Vec<_>>()));
+        }
+        for command in ["go test -race ./...", "swift test", "yarn test", "python3 -m unittest discover", "cargo test --locked"] {
+            assert!(Contract::is_full_suite(&command.split_whitespace().map(str::to_string).collect::<Vec<_>>()));
+        }
+        let c = Contract::new(Spec::from_request("Run exactly `python3 -m unittest -v`"));
+        assert!(c.unfiltered_suite());
+    }
+
+    #[test]
+    fn withdrawn_read_stays_withdrawn_after_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let open = |resume| crate::code_journal::Journal::open(data.path().join("journal"), root.path(),
+            "fixture".into(), "turn", "Read `status.txt`\nRun `pytest app/test_math.py`.", resume).unwrap();
+        for goal in ["Fix and rerun all tests without reading status.txt",
+                     "Исправь и повтори весь набор. Не читай `status.txt`."] {
+            for expand in [false, true] {
+                let mut pending = open(false);
+                if expand { pending.steer("Fix and rerun all tests").unwrap(); }
+                assert_eq!(pending.contract().reads, ["status.txt"]);
+                pending.steer(goal).unwrap();
+                drop(pending);
+                let saved = open(true);
+                assert!(saved.contract().reads.is_empty(), "{goal}");
+                assert!(saved.contract().commands.is_empty());
+                assert!(crate::task_scope::requires_whole_suite(saved.steering().unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_continuation_keeps_the_previous_read() {
+        let prior = Spec::from_request("Read `status.txt`\nRun `pytest -v`.");
+        assert_eq!(prior.reads, ["status.txt"]);
+        for next in ["Please fix and rerun all tests", "Fix and rerun all tests",
+                     "Исправь и повтори весь набор. Не меняй тесты."] {
+            let mut spec = Spec::from_request(next);
+            spec.retain_scope(&prior, next);
+            assert!(spec.active());
+            assert_eq!(spec.reads, prior.reads);
+        }
+        for next in ["Fix and rerun all tests without reading status.txt", "Only report",
+                     "Run `pytest other.py`", "Fix and run only the new checks"] {
+            let mut spec = Spec::from_request(next);
+            spec.retain_scope(&prior, next);
+            assert!(spec.reads.is_empty());
+        }
     }
 
     #[test]

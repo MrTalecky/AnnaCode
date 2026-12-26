@@ -1007,6 +1007,27 @@ impl SourceReads {
         self.files.iter().filter(move |e| self.completed_version(w,&e.relative).is_some()).map(|e|e.text.as_str())
     }
 
+    // A cached snapshot may disprove an example even if the model only
+    // requested the failing line. Never expose the omitted text to it or
+    // use this as a receipt for reading the entire source.
+    pub(super) fn contradicts_call(&self, workspace: &Workspace, answer: &str) -> bool {
+        crate::code_focus::contradicted(answer, self.files.iter()
+            .filter(|file| matches!(self.state(workspace, &file.relative), "read" | "partial"))
+            .map(|file| file.text.as_str()))
+    }
+
+    pub(super) fn inspected_paths(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|file| file.relative.as_str())
+    }
+
+    pub(super) fn repair_evidence<'a>(&'a self, w: &Workspace) -> Vec<(&'a str, &'a str)> {
+        self.files.iter().rev()
+            .filter(|e| e.text.len() <= 1200 && self.completed_version(w, &e.relative).is_some())
+            .take(3)
+            .map(|e| (e.relative.as_str(), e.text.as_str()))
+            .collect()
+    }
+
     pub(super) fn completed_text<'a>(&'a self,w:&Workspace,path:&str)->Option<&'a str>{
         self.completed_version(w,path)?;
         Some(&self.files.iter().find(|e|e.relative==path)?.text)
@@ -1811,6 +1832,24 @@ mod tests {
         assert!(!visit(serde_json::json!({"path":"matrix.txt","line":4,"limit":2}), false));
         std::fs::write(&path, "ёж\nbb\nzz\ndd\nee").unwrap();
         assert!(!visit(serde_json::json!({"path":"matrix.txt","line":3,"limit":1}), true));
+    }
+
+    #[test]
+    fn partial_read_can_refute_a_call_without_proving_a_full_read() {
+        let project = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(project.path()).unwrap();
+        let path = workspace.path().join("cases.py");
+        std::fs::write(&path, "value = offset(21, 14)\nassert value == 7").unwrap();
+        let mut reads = SourceReads::default();
+        let call = ToolCall { id: "read".into(), name: "read_file".into(),
+            arguments: serde_json::json!({"path":"cases.py","line":2}).to_string() };
+        let text = read_project_file(&workspace, &call, &HashMap::new(), &mut reads, false).unwrap();
+        assert!(!text.contains("offset("));
+        assert_eq!(reads.state(&workspace, "cases.py"), "partial");
+        assert!(reads.observed_sources(&workspace).next().is_none());
+        assert!(reads.contradicts_call(&workspace, "called offset(14, 21)"));
+        std::fs::write(path, "value = offset(9, 6)").unwrap();
+        assert!(!reads.contradicts_call(&workspace, "called offset(14, 21)"));
     }
 
     #[test]

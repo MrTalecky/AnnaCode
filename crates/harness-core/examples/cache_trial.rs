@@ -52,6 +52,7 @@ struct Meter<P> {
     mode: String,
     trial: AtomicUsize,
     calls: AtomicUsize,
+    dropped: AtomicUsize,
     previous: Mutex<Vec<u8>>,
 }
 impl<P: Provider> Meter<P> {
@@ -65,6 +66,14 @@ impl<P: Provider> Meter<P> {
         let round = self.calls.fetch_add(1, SeqCst);
         if round >= 12 {
             return Err("trial budget".into());
+        }
+        // A fault, never a model answer. Do not send a request while offline.
+        if std::env::var_os("ANNACODE_EVAL_OUTAGE").is_some()
+            && self.dropped.load(SeqCst) < if std::env::var_os("ANNACODE_EVAL_SLOW").is_some() { 5 } else { 3 }
+        {
+            self.dropped.fetch_add(1, SeqCst);
+            println!("{}", json!({"fault":"first_event_timeout","turn":self.trial.load(SeqCst),"round":round}));
+            return Err("Timed out waiting for the first model event. Check the provider or increase First response.".into());
         }
         // Portable diagnostic proxy for prefix stability, not a provider token count.
         let tools = t
@@ -98,7 +107,10 @@ impl<P: Provider> Meter<P> {
                 }
                 emit(d)
             })
-            .await?;
+            .await.inspect_err(|_| {
+                println!("{}", json!({"model":self.model,"mode":self.mode,"turn":self.trial.load(SeqCst),
+                    "kind":kind,"round":round,"failed":true,"ms":now.elapsed().as_millis()}));
+            })?;
         let u = &reply.usage;
         println!(
             "{}",
@@ -156,6 +168,7 @@ async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), St
         mode,
         trial: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
+        dropped: AtomicUsize::new(0),
         previous: Default::default(),
     };
     if std::env::var_os("ANNACODE_EVAL_FRESH").is_some() {
@@ -285,22 +298,38 @@ async fn fresh<P: Provider>(p: &Meter<P>) -> Result<(), String> {
     ].into_iter().enumerate(){
         let dir=tempfile::tempdir().map_err(|e|e.to_string())?;
         let saved=tempfile::tempdir().map_err(|e|e.to_string())?;
+        if i > 0 && std::env::var_os("ANNACODE_EVAL_SLOW").is_some() { break; }
         for (path,text) in [("config.py","REGION = 'larch-619'"),("mobile.txt","Release 2025-11-17"),("server.txt","Release 2025-10-28"),("shipments.csv","shipment,depot\nFS81,WOLF-402\nFS82,COVE-826\n")] {
             std::fs::write(dir.path().join(path),text).unwrap();
+        }
+        if std::env::var_os("ANNACODE_EVAL_TREE").is_some() {
+            for group in 0..30 {
+                let folder = dir.path().join(format!("module-{group}"));
+                std::fs::create_dir(&folder).unwrap();
+                for n in 0..50 {
+                    std::fs::write(folder.join(format!("record-{n}.txt")),format!("ref={group}-{n}")).unwrap();
+                }
+            }
         }
         let w=Workspace::open(dir.path())?;
         let host=Fixture::default();
         p.calls.store(0,SeqCst);
+        p.dropped.store(0,SeqCst);
         p.trial.store(i+1,SeqCst);
         p.previous.lock().unwrap().clear();
         let now=Instant::now();
-        let turn=run_session(p,Some(&w),&[],TurnInput{id:format!("fresh-{i}"),prompt:prompt.into(),plan:false},&host,Default::default(),Extensions{
+        let turn=run_session(p,Some(&w),&[],TurnInput{id:format!("fresh-{i}"),prompt:if std::env::var_os("ANNACODE_EVAL_OUTAGE").is_some(){format!("/budget 12\n{prompt}")}else{prompt.into()},plan:false},&host,Default::default(),Extensions{
             code_journal:Some((saved.path().join("journal"),"fresh".into())),
             verify_code_completion:true,defer_builtin_tools:true,source_routing:true,web_search_disabled:true,history_reference_off:true,context_window:Some(32768),..Default::default()
         }).await;
         let events=host.events.lock().unwrap();
         let evidence=|needle:&str| events.iter().any(|(name,status,text)| matches!(name.as_str(),"read_file"|"search_files")&&status=="Succeeded"&&text.contains(needle));
         let correct=turn.as_ref().is_ok_and(|t|!t.paused&&matches!(t.messages.last(),Some(Message::Assistant(r)) if r.text.trim()==expected));
+        if !correct && std::env::var_os("ANNACODE_EVAL_DIAGNOSTICS").is_some() {
+            if let Ok(t) = &turn && let Some(Message::Assistant(r)) = t.messages.last() {
+                eprintln!("{}", json!({"turn":i+1, "paused":t.paused,"answer":r.text.chars().take(240).collect::<String>()}));
+            }
+        }
         let pass=evidence(expected)&&(i!=1||evidence("2025-10-28"))&&correct;
         println!("{}",json!({"model":p.model,"mode":p.mode,"turn":i+1,"pass":pass,"correct":correct,"proof":evidence(expected),"identical_reads":events.iter().enumerate().filter(|(i,e)|e.0=="read_file"&&events[..*i].contains(e)).count(),"elapsed_ms":now.elapsed().as_millis(),"events":events.iter().map(|(n,s,_)|[n,s]).collect::<Vec<_>>(),"error":turn.is_err()}));
     }
