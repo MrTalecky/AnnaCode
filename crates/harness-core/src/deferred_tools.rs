@@ -61,6 +61,15 @@ struct LoadRequest {
     names: Vec<String>,
 }
 
+const BLOCKED_CHECK: &str = "Schema available. The project check is blocked. Do not retry or probe the environment. Use run_check only for a separate outstanding user request. Otherwise report the existing evidence.";
+
+pub(crate) fn hidden_call_hint(name: &str, blocked_inspection: bool) -> String {
+    if name == "run_check" && blocked_inspection {
+        return format!("No action ran. {BLOCKED_CHECK}");
+    }
+    "This tool’s schema was not available in the request that made this call. It is now loaded automatically. No action ran. Call it directly with valid arguments next, without load_tools.".into()
+}
+
 impl DeferredTools {
     pub(crate) fn configure(enabled: bool, tools: &mut Vec<ToolSpec>, system: &mut String, compact: bool) -> Self {
         let mut catalog = BTreeMap::new();
@@ -143,6 +152,7 @@ impl DeferredTools {
         call: &ToolCall,
         tools: &mut Vec<ToolSpec>,
         prompt: &str,
+        blocked_inspection: bool,
     ) -> Result<String, ToolFailure> {
         let request: LoadRequest = serde_json::from_str(&call.arguments)
             .map_err(|_| "Supply the names of up to four deferred built-in tools.")?;
@@ -153,7 +163,8 @@ impl DeferredTools {
             self.catalog.get_key_value(name.as_str()).map(|(&name, _)| name)
                 .ok_or_else(|| ToolFailure::new(ToolStatus::Unavailable, "A requested tool is not in this turn’s deferred catalog. Use an exact name from the available list."))
         }).collect::<Result<Vec<_>, _>>()?;
-        Ok(self.activate(names, tools, prompt))
+        let after_blocker = blocked_inspection && names.contains(&"run_check");
+        Ok(self.activate(names, tools, prompt, after_blocker))
     }
 
     pub(crate) fn automatic(
@@ -177,7 +188,7 @@ impl DeferredTools {
             name: LOAD.into(),
             input: json!({"names":[name],"reason":reason}).to_string(),
         });
-        let result = self.activate([name], tools, prompt);
+        let result = self.activate([name], tools, prompt, false);
         host.emit(Event::ToolFinished {
             id,
             name: LOAD.into(),
@@ -191,6 +202,7 @@ impl DeferredTools {
         names: impl IntoIterator<Item = &'static str>,
         tools: &mut Vec<ToolSpec>,
         prompt: &str,
+        after_blocker: bool,
     ) -> String {
         let mut loaded = Vec::new();
         let mut already_loaded = Vec::new();
@@ -203,6 +215,50 @@ impl DeferredTools {
                 loaded.push(json!({"name":name,"profile":visual_guidance::guide(name, &lower).map(|guide| guide.name)}));
             }
         }
-        json!({"loaded":loaded,"already_loaded":already_loaded,"next":"All requested schemas are ready. Call the tool directly. Do not reload it."}).to_string()
+        let next = if after_blocker {
+            BLOCKED_CHECK
+        } else {
+            "All requested schemas are ready. Call the tool directly. Do not reload it."
+        };
+        json!({"loaded":loaded,"already_loaded":already_loaded,"next":next}).to_string()
     }
+}
+
+impl DeferredTools {
+    pub(crate) fn put_back(&mut self, name: &str, tools: &mut Vec<ToolSpec>) {
+        if self.loaded.remove(name) {
+            tools.retain(|tool| tool.name != name);
+        }
+    }
+}
+
+#[test]
+fn blocked_check_can_be_reloaded_without_resetting_reads_or_static_tools() {
+    let spec = |name| ToolSpec { name, description: "", schema: json!({}) };
+    for enabled in [true, false] {
+        let mut tools = vec![spec("run_check"), spec("read_file")];
+        let mut catalog = DeferredTools::configure(enabled, &mut tools, &mut String::new(), false);
+        if enabled {
+            catalog.activate(["run_check"], &mut tools, "", false);
+        }
+        catalog.put_back("run_check", &mut tools);
+        assert_eq!(tools.iter().filter(|t| t.name == "read_file").count(), 1);
+        assert_eq!(catalog.hidden().contains("run_check"), enabled);
+        if enabled {
+            let call = ToolCall { id: "load".into(), name: LOAD.into(), arguments: json!({"names":["run_check"]}).to_string() };
+            let result = catalog.load(&call, &mut tools, "", true).unwrap();
+            assert!(result.contains("separate outstanding user request"));
+            assert!(!result.contains("Call the tool directly"));
+        }
+        assert_eq!(tools.iter().filter(|t| t.name == "run_check").count(), 1);
+    }
+}
+
+#[test]
+fn direct_hidden_check_does_not_prompt_retry_after_blocker() {
+    let hint = hidden_call_hint("run_check", true);
+    assert!(hint.contains("No action ran") && hint.contains(BLOCKED_CHECK));
+    assert!(!hint.contains("Call it directly"));
+    assert!(hidden_call_hint("run_check", false).contains("Call it directly"));
+    assert!(hidden_call_hint("read_file", true).contains("Call it directly"));
 }

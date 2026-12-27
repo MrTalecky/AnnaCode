@@ -10,7 +10,19 @@ pub(super) struct Observation {
     pub environment: String,
     pub runner: String,
     pub targets: Vec<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub cause: Option<crate::recovery_blocker::Cause>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub machine_option: Option<u16>,
     pub symptoms: VecDeque<String>,
+}
+
+impl Observation {
+    // Omit opaque ledger keys and workspace fingerprints from model context.
+    pub fn context(&self)->serde_json::Value {
+        serde_json::json!({"environment":self.environment,"runner":self.runner,"targets":self.targets,
+            "head":self.head,"symptoms":self.symptoms,"diagnostic":self.cause,"machine_option":self.machine_option.map(|bits|format!("-m{bits}"))})
+    }
 }
 
 fn safe_target(word: &str) -> bool {
@@ -174,6 +186,7 @@ pub fn observation(call: &ToolCall, result: &str, head: Option<String>) -> Optio
         "docker" | "podman" | "env" | "sh" | "zsh" | "bash"
     );
     if !wrapper
+        && !result.starts_with("Command not found on PATH: ")
         && !crate::code_completion::is_verification_command(call)
         && !(c.executable == "go" && c.args.first().is_some_and(|s| s == "vet"))
     {
@@ -200,6 +213,8 @@ pub fn observation(call: &ToolCall, result: &str, head: Option<String>) -> Optio
         environment: crate::code_completion::environment(call).into(),
         runner,
         targets,
+        machine_option:crate::recovery_blocker::machine_option(result),
+        cause:crate::recovery_blocker::Cause::classify(result),
         symptoms,
     })
 }

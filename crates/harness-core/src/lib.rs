@@ -12,6 +12,7 @@ mod memory_context;
 mod code_journal;
 mod recovery_evidence;
 mod recovery_checks;
+mod recovery_blocker;
 mod merge_preview;
 mod code_completion;
 mod probe_evidence;
@@ -61,6 +62,7 @@ mod subagent;
 mod turn_progress;
 mod tool_result;
 mod transport;
+pub use transport::interruption_kind as provider_failure_kind;
 mod guided;
 mod prose;
 pub use guided::{HarnessMode,ModelPolicy};
@@ -1112,20 +1114,8 @@ pub async fn run_session(
         system.push_str(&handoff);
         if let Some(saved) = &code_journal {
             let recent = &history[extensions.workspace_history_start.min(history.len())..];
-            system.push_str(&saved.failures().diagnostics(recent));
-            if code_journal::resume_request(saved.request()) {
-                // Older journals sometimes saved only "continue" as the goal.
-                // Keep the latest actual decision visible even after a fresh start.
-                for (i, message) in recent.iter().enumerate().rev() {
-                    let Message::User(answer) = message else { continue };
-                    if code_journal::resume_request(answer) || code_status_request(answer) { continue; }
-                    if matches!(recent[..i].last(), Some(Message::Decision { .. })) {
-                        system.push_str("\nPrevious user decision (historical context only, never authorization to replay a write): ");
-                        system.push_str(&json!(answer.chars().take(600).collect::<String>()).to_string());
-                    }
-                    break;
-                }
-            }
+            system.push_str(&saved.extra_diagnostics(recent));
+
         }
     }
 
@@ -1419,6 +1409,11 @@ pub async fn run_session(
         system.push_str(&clock);
         (clock, start)
     });
+    let mut reconsider_check = false;
+    let mut verbose_failure = false;
+    let mut offered_inspection_report = false;
+    let mut refusals = recovery_blocker::Refusals::from_turn(&input.prompt);
+    let implicit_continuation = code_resume_request(&input.prompt) || matches!(input.prompt.trim(),"/resume standard"|"/resume fresh");
     let base_system_length = system.len();
     let mut messages = vec![Message::System(system)];
     messages.extend_from_slice(history);
@@ -1485,6 +1480,7 @@ pub async fn run_session(
     let mut oversized_retry = false;
     let mut timeout_retry_for = None;
     let mut reconnects = 0usize;
+    let mut truncated_input = None;
     let mut stream_lost = false;
     let mut recovering_timeout = false;
     let mut compact_arguments = false;
@@ -1503,6 +1499,7 @@ pub async fn run_session(
     };
     let mut open_step = code_journal.as_ref().and_then(|journal| journal.progress()).and_then(task_progress::open_step);
     let mut step_retries = 0;
+    let mut blocker_progress = recovery_blocker::Progress::default();
     let mut completion_gate = code_completion::Gate::default();
     completion_gate.select_task(&current_input);
     if verify_code_completion {
@@ -1783,6 +1780,15 @@ pub async fn run_session(
                 text.push_str(if russian { "\nНезавершённый шаг — " } else { "\nUnfinished step — " });
                 text.push_str(&code_journal.as_ref().map_or_else(||step.title.clone(),|j|j.describe_step(&step.title)));
             }
+            if let Some(journal)=&code_journal {
+                text=journal.blocker_notice(text,russian);
+                if verify_code_completion && failures.blocking() && !mr_only && !evidence_only
+                    && current_input == input.id && journal.environment_blocked()
+                    && journal.steering().is_none() && let Some(w)=workspace
+                {
+                    recovery_blocker::preserve_build(&mut text,journal,&source_reads,w,russian);
+                }
+            }
             if let Some(outcome) = pending_review {
                 text.push_str("\n\n");
                 text.push_str(&outcome.text);
@@ -1889,6 +1895,9 @@ pub async fn run_session(
                 } else { None };
             }
             open_step = None;
+            offered_inspection_report = false;
+            refusals = recovery_blocker::Refusals::from_turn(latest_user_message(&messages).0);
+            blocker_progress = Default::default();
             step_retries = 0;
             last_unsuccessful_tool = None;
             failed_calls.clear();
@@ -1914,7 +1923,26 @@ pub async fn run_session(
             && Message::pending_decision(history).is_none() && output_choice.is_none()
             && matches!(messages.get(history.len()+1), Some(Message::User(prompt))
                 if prompt == latest_user && context::asks_review_status(prompt));
-        let step_tool = local_route.then_some(open_step.as_ref()).flatten().and_then(code_routing::step_tool);
+        // History alone should not preload commands for an unchanged blocked
+        // inspection. Explicit remaining checks and manual loading still work.
+        let just_blocked = std::mem::take(&mut reconsider_check);
+        let verbose_only = std::mem::take(&mut verbose_failure);
+        let defer_past_check = local_route && current_input == input.id
+            && (just_blocked || (implicit_continuation && work_requests == 0))
+            && !completion_gate.has_edits() && (!refusals.pending() || verbose_only)
+            && !completion_gate.contract.outstanding_evidence() && failures.blocking()
+            && if let (Some(j), Some(w)) = (&code_journal, workspace) {
+                (just_blocked || j.resumed()) && j.environment_blocked() && j.steering().is_none()
+                    && !j.edited_after_failure() && recovery_blocker::inspection_task(j.request())
+                    && w.review_snapshot(&cancel).await.is_some_and(|s|j.unchanged_failed_check(&s.version))
+            } else { false };
+        // Change the next schema set only after the whole batch. A deliberate
+        // reload on a later round stays active, even with the same blocker.
+        if defer_past_check {
+            deferred.put_back("run_check", &mut tools);
+        }
+        let step_tool = (local_route && !evidence_only).then_some(open_step.as_ref()).flatten().and_then(code_routing::step_tool)
+            .filter(|t| !defer_past_check || *t != "run_check");
         if let Some(tool) = step_tool {
             deferred.automatic(tool, "open Code milestone", &mut tools, latest_user, host);
         }
@@ -1958,10 +1986,10 @@ pub async fn run_session(
         if repair_first && work_requests == 0 {
             deferred.automatic("replace_text","requested repair before verification",&mut tools,latest_user,host);
         }
-        if (adaptive || exact_local) && verify_code_completion && work_requests == 0 && completion_gate.requires_evidence() {
+        if !defer_past_check && !evidence_only && (adaptive || exact_local) && verify_code_completion && work_requests == 0 && completion_gate.requires_evidence() {
             deferred.automatic("run_check","requested Code verification",&mut tools,latest_user,host);
         }
-        if task_progress && !background && (verify_code_completion || guided::multi_step(latest_user)) {
+        if !evidence_only && task_progress && !background && (verify_code_completion || guided::multi_step(latest_user)) {
             deferred.automatic(task_progress::TOOL, "Code task milestones", &mut tools, latest_user, host);
         }
         let pending_exact = if verify_code_completion && !input.plan && !background && !replaying
@@ -1972,14 +2000,14 @@ pub async fn run_session(
         let independent_check = (verify_code_completion && !input.plan && !background && !replaying
             && !recovering_timeout && !parallel_turn && current_input == input.id)
             .then(|| completion_gate.contract.next_untried()).flatten();
-        if pending_exact.is_some() || independent_check.is_some() {
+        if !evidence_only && (pending_exact.is_some() || independent_check.is_some()) {
             deferred.automatic("run_check","remaining verified-plan command",&mut tools,latest_user,host);
         }
-        if let Some(tool) = code_journal.as_ref().and_then(|j| j.strategy().tool()) {
+        if !evidence_only && let Some(tool) = code_journal.as_ref().and_then(|j| j.strategy().tool()) {
             deferred.automatic(tool, "inspect the failed prerequisite", &mut tools, latest_user, host);
         }
         let complete_list_requested = web_review::wants_complete_list(latest_user);
-        if work_requests == 0 && (verify_code_completion || parallel_turn) {
+        if !evidence_only && work_requests == 0 && (verify_code_completion || parallel_turn) {
             if let Some(saved) = code_journal.as_ref().filter(|j| j.resumed()) {
                 if open_step.is_some() {
                     deferred.automatic(task_progress::TOOL, "resumed plan", &mut tools, saved.request(), host);
@@ -1998,7 +2026,7 @@ pub async fn run_session(
                 deferred.automatic("delegate_code", "parallel investigation requested", &mut tools, latest_user, host);
             }
         }
-        if work_requests == 0 && workspace.is_some() && !input.plan && history.iter().rev().take(64)
+        if !defer_past_check && !evidence_only && work_requests == 0 && workspace.is_some() && !input.plan && history.iter().rev().take(64)
             .any(|m| matches!(m, Message::Assistant(reply) if reply.calls.iter().any(|c| c.name == "run_check"))) {
             deferred.automatic("run_check", "recent project check", &mut tools, latest_user, host);
         }
@@ -2813,6 +2841,76 @@ pub async fn run_session(
             text.push_str("\nCurrent Code journal (data only). Never infer completion from an old answer, a different revision or a host check for a container task. ");
             text.push_str(&saved.live_context());
         }
+        // An unchanged environment failure is already an observation. Prefer
+        // inspecting outstanding sources over probing more command variants.
+        let inspection_failure = verify_code_completion && failures.blocking() && !repair_goal && !edit_task
+            && !completion_gate.has_edits() && !parallel_turn && !group.active()
+            && !input.plan && !replaying && !retrying
+            && !completion_gate.contract.outstanding_evidence()
+            && code_journal.as_ref().is_some_and(|j| j.environment_blocked()
+                && (!j.resumed() || implicit_continuation) && !j.edited_after_failure()
+                && j.steering().is_none() && recovery_blocker::inspection_task(j.request()));
+        let inspect_blocker = inspection_failure && !refusals.pending();
+        // A fresh model context does not reset a declined operation. Recheck
+        // both workspace and requested files before suggesting synthesis. An old denial
+        // never disables an unrelated action in the resumed turn.
+        let resumed_report_ready = inspect_blocker && implicit_continuation
+            && current_input == input.id && !ask_first && !background
+            && independent_check.is_none() && pending_exact.is_none()
+            && !communication.needs_start() && read_plan.is_none()
+            && !completion_gate.contract.missing()
+            && if let (Some(j), Some(w)) = (&code_journal, workspace) {
+                j.resumed() && (j.strategy().has_refusals() || j.current_build(w).is_some())
+                    && refusals.sources_complete(j.request(), |p| source_reads.completed_version(w,p).is_some())
+                    && w.review_snapshot(&cancel).await.is_some_and(|s|j.unchanged_failed_check(&s.version))
+            } else { false };
+        // Once the requested command itself has failed and the named
+        // evidence is complete, synthesize before optional diagnostics.
+        let inspection_ready = inspection_failure && local_route && current_input == input.id
+            && !ask_first && !mr_only && !evidence_only && !communication.needs_start()
+            && independent_check.is_none() && pending_exact.is_none() && read_plan.is_none()
+            && (refusals.executed_request() || verbose_only)
+            && if let (Some(j), Some(w)) = (&code_journal, workspace) {
+                !j.resumed() && refusals.sources_complete(j.request(), |p| source_reads.completed_version(w,p).is_some())
+                    && w.review_snapshot(&cancel).await.is_some_and(|s|j.unchanged_failed_check(&s.version))
+            } else { false };
+        let checked_inspection = inspection_ready && !verbose_only;
+        let blocked_discovery = inspect_blocker && independent_check.is_none() && pending_exact.is_none();
+        let report_obstacle = verify_code_completion
+            && code_journal.as_ref().is_some_and(|j| j.environment_blocked() && refusals.report_due(j.request(),
+                |path| workspace.is_some_and(|w| source_reads.completed_version(w, path).is_some())))
+            && !refusals.pending() && !completion_gate.contract.outstanding_evidence()
+            && !completion_gate.has_edits() && !repair_goal && !edit_task && !input.plan
+            && !parallel_turn && !group.active() && !replaying && !retrying
+            && read_plan.is_none() && !communication.needs_start();
+        let request_tools = if report_obstacle { &[][..] } else { request_tools };
+        // Give synthesis one round before offering another command. Do not
+        // change the authorized catalog or suppress outstanding checks.
+        let inspection_tools;
+        let focus_inspection = inspection_ready && !report_obstacle && !offered_inspection_report
+            && !recovering_timeout && !repairing_input && !request_tools.is_empty();
+        let defer_diagnostic = |name: &str| focus_inspection
+            && matches!(name, "run_check" | deferred_tools::LOAD | "check_project_commands");
+        let request_tools = if focus_inspection {
+            offered_inspection_report = true;
+            inspection_tools = request_tools.iter()
+                .filter(|t| !defer_diagnostic(t.name))
+                .cloned().collect::<Vec<_>>();
+            &inspection_tools[..]
+        } else { request_tools };
+        let after_denial;
+        let request_tools = if refusals.closed() {
+            after_denial = request_tools.iter().filter(|t| !refusals.withheld(t.name)
+                || (t.name == "run_check" && (independent_check.is_some() || refusals.pending())))
+                .cloned().collect::<Vec<_>>();
+            &after_denial[..]
+        } else { request_tools };
+        let after_checkpoint;
+        let request_tools = if request_tools.iter().any(|t|blocker_progress.withheld(t.name)) {
+            after_checkpoint = request_tools.iter().filter(|t| !blocker_progress.withheld(t.name))
+                .cloned().collect::<Vec<_>>();
+            &after_checkpoint[..]
+        } else { request_tools };
         let progress_available = request_tools.iter().any(|tool| tool.name == task_progress::TOOL);
         if step_retries > 0 && let Some(step) = &open_step {
             let request = request.get_or_insert_with(|| provider_messages.to_vec());
@@ -2829,7 +2927,7 @@ pub async fn run_session(
         let resumed_check = (step_retries > 0 || work_requests == 1) && open_step.is_some()
             && workspace.is_some_and(|w| completion_gate.needs_check(w))
             && code_journal.as_ref().is_some_and(|journal| journal.resumed());
-        if check_before_final || resumed_check {
+        if check_before_final || (resumed_check && !code_journal.as_ref().is_some_and(|j|j.environment_blocked())) {
             let request = request.get_or_insert_with(|| provider_messages.to_vec());
             if let Some(Message::System(text)) = request.first_mut() {
                 if completion_gate.probe.receipt.is_some() {
@@ -2870,7 +2968,11 @@ pub async fn run_session(
                 prompt.push_str(&proof.summary());
                 prompt.push_str("\nOriginal task: ");
             } else {
-                prompt.push_str("\nResume the original request in its language. Reuse revalidated results. For skipped or unavailable local checks, recheck the prerequisite or retry the authorized check once before reporting it still blocked. Respect denials and permissions. Never repeat an uncertain external write.");
+                if saved.environment_blocked() {
+                    prompt.push_str("\nResume in the user's language. Report completed evidence and identifiers separately from the local obstacle. Do not retry a rejected target unchanged. If a prerequisite cannot be checked, say what is missing.");
+                } else {
+                    prompt.push_str("\nResume the original request in its language. Reuse revalidated results. For skipped or unavailable local checks, recheck the prerequisite or retry the authorized check once before reporting it still blocked. Respect denials and permissions. Never repeat an uncertain external write.");
+                }
                 if progress_available && open_step.is_some() {
                     prompt.push_str(" Update record_task_progress with current evidence.");
                 }
@@ -3069,7 +3171,7 @@ pub async fn run_session(
             if failures.historical() {
                 text.push_str("\nPast checks remain unverified. Follow the user's latest decision. Never reopen historical failures as new assignments, rerun them without a current requirement or claim they passed. Report separately. Current task verification requirements still apply.");
             }
-            if failures.blocking() { text.push_str("\nA verification failed or is unconfirmed. Treat the suite as unresolved even after a narrower pass. Do not retry if outside the current scope. Report the failure separately."); }
+            if failures.blocking() { (if stable_code { &mut counters } else { &mut *text }).push_str("\nA verification failed or is unconfirmed. Treat the suite as unresolved even after a narrower pass. Do not retry if outside the current scope. Report the failure separately."); }
             if pivot.final_pivot() {
                 text.push_str("\nThe alternate inspection also stalled. Stop enumerating files and containers. Compare the saved observations with the outstanding goal. Use one targeted check of a different prerequisite (revision, architecture, tool availability or permissions), or give a precise partial result and missing evidence. Do not retry a write.");
             } else if pivot.active() {
@@ -3096,7 +3198,43 @@ pub async fn run_session(
             if status_repair {
                 text.push_str("\nNo synchronous verification is running. Use an authorized tool for the next action or report only observed results and blockers.");
             }
+            if local_question && !evidence_only && !mr_only && !repair_goal && !edit_task && current_input == input.id && !inspect_blocker && work_requests <= 1
+                && code_journal.as_ref().is_some_and(|j|recovery_blocker::inspection_task(j.request())) {
+                text.push_str("\nFor a read-only comparison, use read_file on the named sources and run the requested checks verbatim. Treat the supplied revision as the comparison target. Do not inventory the repository, probe the machine, or run extra commands unless required for the requested result. Send a requested command alone. Wait for its result before considering another command. If blocked, use file reads for missing evidence and run only outstanding independent checks the user requested.");
+            }
+            if inspect_blocker && implicit_continuation && current_input == input.id
+                && let (Some(j), Some(w)) = (&code_journal,workspace)
+                && j.current_build(w).is_some() {
+                text.push_str("\nA complete, unchanged file already establishes the requested build identifier. The runtime attaches it to the blocked report. Reuse this evidence without rereading. If the requested comparison is covered, return the partial report now without more tools.");
+            } else if inspect_blocker && implicit_continuation && current_input == input.id
+                && request_tools.iter().any(|t|t.name=="read_file")
+                && code_journal.as_ref().is_some_and(|j|j.resumed() && !refusals.sources_complete(j.request(),
+                    |p|workspace.is_some_and(|w|source_reads.completed_version(w,p).is_some()))) {
+                text.push_str("\nOn resume, use the original requested source for missing evidence before any command. The journal alone does not establish a file identifier. Reuse an existing complete result when current. Never read a restricted source.");
+            }
+            if refusals.pending() && local_question && current_input == input.id && !evidence_only && !mr_only
+                && request_tools.iter().any(|t|t.name=="run_check") {
+                text.push_str("\nPrioritize the explicit user check over optional diagnostics. Use its literal arguments without extra flags, including verbosity flags, if prerequisites and permissions allow. Do not batch it with exploratory commands.");
+            }
+            if report_obstacle {
+                text.push_str("\nGive the partial result now. Preserve verified identifiers, explain the observed obstacle separately, and state what remains unverified. Do not claim completion.");
+            } else if focus_inspection && verbose_only {
+                text.push_str("\nThe observed invocation included additional verbosity. Report the actual arguments, evidence and blocker. Do not claim the exact command ran or retry unchanged inputs.");
+            } else if checked_inspection {
+                text.push_str("\nThe requested check ran and hit an environment blocker. Named evidence is current. Give the partial comparison now, including identifiers and the diagnostic. Use another tool only for an outstanding user requirement, never for optional probes.");
+            } else if resumed_report_ready {
+                text.push_str("\nThe requested sources have been read and the failed check has unchanged inputs. Preserve the observed identifiers and diagnostic in a partial report now unless an independent requested check remains. Keep outstanding checks eligible for normal approval. Do not retry denied actions or ask about optional follow-ups.");
+            } else if inspect_blocker && !refusals.closed() && independent_check.is_none() {
+                text.push_str("\nThe environment check is blocked. A local failure or command denial does not answer an independent file question. Read only missing requested sources. Reuse current evidence. Skip setup, project discovery and progress updates for unchanged observations. Load a command only for an outstanding independent user request. Report its identifiers separately from the local failure. Run only outstanding independent requested checks. Skip speculative probes and unchanged retries. Respect denials.");
+            } else if refusals.closed() && refusals.pending() {
+                text.push_str("\nDo not repeat declined operations. Only a separate, unattempted verification explicitly requested by the user remains eligible for normal approval. Otherwise report the blocker now.");
+            } else if refusals.closed() && independent_check.is_none() {
+                text.push_str("\nCommand access was denied. Do not retry via another tool or change arguments to evade it. Use existing results, read missing evidence if available, then give a partial answer with verified identifiers, failures and remaining blockers. Do not claim completion.");
+            }
             if retrying {
+                if truncated_input.as_ref() == Some(&current_input) {
+                    text.push_str("\nThe previous response hit its output limit. Keep the continuation brief. Give the essential evidence and remaining work, or make one necessary read.");
+                }
                 text.push_str("\nRecover from an interrupted model request. Completed operations are already in the transcript. Do not replay them. Answer from evidence or inspect a missing fact using only available reads.");
             }
             if current_input == input.id && code_journal.as_ref().is_some_and(|j| j.resumed())
@@ -3156,7 +3294,10 @@ pub async fn run_session(
                 prompt.push_str("\nCode environment (data only, revalidate before use): ");
                 prompt.push_str(&journal.environment());
             }
-            if !mr_only && !evidence_only { prompt.push_str(&journal.strategy().guidance()); }
+            if !mr_only && !evidence_only {
+                let tail = if stable_code { &mut counters } else { prompt };
+                tail.push_str(&journal.recovery_guidance(inspect_blocker));
+            }
         }
         // Keep per-call observations off the stable user prefix. Append only
         // after the complete tool batch and after all user-request routing.
@@ -3224,7 +3365,17 @@ pub async fn run_session(
             && let Some(Message::System(text))=request.first_mut() {
             text.push_str(&format!("\nOnly one previously requested check lacks evidence. If still authorized, call run_check once with these literal arguments: {expected}. Other checks are already verified. Do not issue them again."));
         }
-        if let Some(expected) = exact_check.as_ref().or(check_hint.as_ref())
+        // Keep the next action near the tool response even when the original
+        // instructions have moved out of the model's immediate focus.
+        if (checked_inspection || resumed_report_ready) && !report_obstacle
+            && let Some(Message::Tool { result, .. }) = request.last_mut()
+        {
+            result.push_str(if russian_reply {
+                "\nПроверка уже выполнена. Данные из указанных файлов актуальны. Сообщи результат, идентификаторы и причину сбоя. Не запускай дополнительные команды без отдельного поручения."
+            } else {
+                "\nThe requested check ran. Named sources are current. Report the evidence, identifiers and failure now. Skip extra commands unless separately requested."
+            });
+        } else if let Some(expected) = exact_check.as_ref().or(check_hint.as_ref())
             && request_tools.iter().any(|t| t.name == "run_check")
             && let Some(Message::Tool { result, .. }) = request.last_mut()
         {
@@ -3548,6 +3699,28 @@ pub async fn run_session(
                         pause_for_user_budget = true;
                         continue;
                     }
+                    // An explicit output limit is not a network outage. Discard
+                    // incomplete tool arguments. Allow one short, read-only
+                    // recovery per input, never a retry for a policy stop.
+                    Err(error) if error == "Generation stopped: length." && !background
+                        && workspace.is_some() && code_journal.as_ref().is_some_and(|j|!j.probe_in_flight())
+                        && truncated_input.as_ref() != Some(&current_input) && !retrying
+                        && (partial.is_empty() || withhold_draft)
+                        && !cancel.is_cancelled() && recovery.is_none()
+                        && !provider.exhausted() && !provider.denied()
+                        && host.unresolved_source_writes().is_empty() => {
+                        if let Some(j) = &mut code_journal {
+                            j.findings_mut().interrupted(transport::interruption_kind(&error));
+                            j.save(None, &check_results)?;
+                        }
+                        truncated_input = Some(current_input.clone());
+                        timeout_retry_for = Some(current_input.clone());
+                        recovering_timeout = true;
+                        host.emit(Event::Progress {text: if russian_reply {
+                            "Достигнут лимит ответа. Запрашиваю краткое продолжение без повторного запуска команд."
+                        } else { "Output limit reached. Requesting a short continuation without replaying commands." }.into()});
+                        continue;
+                    }
                     Err(error) if !background && workspace.is_some()
                         && !code_journal.as_ref().is_some_and(|j|j.probe_in_flight())
                         && ((transport::timed_out(&error) && partial.is_empty()
@@ -3556,8 +3729,7 @@ pub async fn run_session(
                                     && (provider.remaining().is_some() || provider.time_remaining().is_some()
                                         || reconnects < 4))))
                             || (code_journal.as_ref().is_some_and(|j| !j.probe_in_flight())
-                                && transport::interrupted(&error)
-                                && matches!(transport::interruption_kind(&error), "connect_failed" | "stream_interrupted" | "gateway_unavailable")
+                                && transport::retry_send(&error, reconnects)
                                 && (partial.is_empty() || withhold_draft || current_results() > 0)))
                         && !cancel.is_cancelled()
                         && recovery.is_none() && !provider.exhausted() && !provider.denied()
@@ -3595,12 +3767,15 @@ pub async fn run_session(
                         }
                         continue;
                     }
-                    Err(error) if error == transport::UNFINISHED || transport::interrupted(&error) && !background
+                    Err(error) if error == "Generation stopped: length." && code_journal.is_some() && !background
+                        || error == transport::UNFINISHED || transport::interrupted(&error) && !background
                         && (retrying || current_results() > 0 || (workspace.is_some() && (code_journal.is_some() || transport::timed_out(&error)))) => {
                         let ru = russian_reply;
                         let reason = transport::interruption_kind(&error);
                         if let Some(journal) = &mut code_journal { journal.findings_mut().interrupted(reason); }
                         let mut text = match (ru, transport::timed_out(&error)) {
+                            (true,_) if error == "Generation stopped: length." => "Модель достигла лимита ответа.",
+                            (false,_) if error == "Generation stopped: length." => "The model reached its output limit.",
                             (true,_) if error == transport::UNFINISHED => "Модель слишком долго не завершала ответ или вызов инструмента. Запрос остановлен без повтора.",
                             (false,_) if error == transport::UNFINISHED => "The model did not finish an answer or tool call in time. Stopped without retrying.",
                             (true,true) => "Модель не завершила ответ вовремя.",
@@ -3622,6 +3797,13 @@ pub async fn run_session(
                                 else { " Paused. Review the completed steps before continuing." });
                         }
                         text.push_str(&format!("\n{} · {reason}", if ru {"Этап соединения"} else {"Transport stage"}));
+                        if verify_code_completion && failures.blocking() && !mr_only && !evidence_only
+                            && current_input == input.id && let (Some(j),Some(w))=(&code_journal,workspace)
+                            && j.environment_blocked() && j.steering().is_none()
+                        {
+                            text=j.blocker_notice(text,ru);
+                            recovery_blocker::preserve_build(&mut text,j,&source_reads,w,ru);
+                        }
                         let count = current_results();
                         if count > 0 {
                             text.push_str(if ru { "\nПолучено результатов инструментов — " } else { "\nTool results received — " });
@@ -3948,6 +4130,18 @@ pub async fn run_session(
                         _ => String::from("{}"),
                     };
                     reply = Reply { text, ..Reply::default() };
+                }
+                // Preserve signed provider blocks and mixed batches with side effects.
+                if !replay && local_route && !mr_only && !evidence_only && !edit_task && !repair_goal
+                    && current_input == input.id && refusals.pending() && reply.anthropic_blocks.is_empty()
+                    && reply.calls.iter().all(|c| matches!(c.name.as_str(), "run_check" | "read_file"))
+                    && code_journal.as_ref().is_some_and(|j| !j.resumed() && recovery_blocker::inspection_task(j.request()))
+                    && refusals.sequence_checks(&mut reply.calls, &completion_gate.contract.spec) > 0 {
+                    host.emit(Event::Progress { text: if russian_reply {
+                        "Сначала проверю результат запрошенной команды. Дополнительные команды пока не запускались."
+                    } else {
+                        "Checking the requested result first. Additional commands have not been run."
+                    }.into() });
                 }
                 if let Some(log) = recovery.as_ref().filter(|_| !replay) {
                     log.record(&reply)?;
@@ -4408,13 +4602,27 @@ pub async fn run_session(
                 }
             }
         }
+        // A runtime notice must not turn an empty provider turn into an
+        // apparently useful answer. Use the existing single text-only retry.
+        if verify_code_completion && failures.blocking() && reply.calls.is_empty()
+            && preview_prompt.is_none() && reply.text.trim().is_empty()
+            && !recovering_empty_reply && !provider.exhausted()
+            && code_journal.as_ref().is_some_and(|j|j.environment_blocked())
+        {
+            empty_reply_retry_for = Some(current_input.clone());
+            continue;
+        }
         let unfinished = open_step.as_ref().filter(|_| verify_code_completion && reply.calls.is_empty() && preview_prompt.is_none());
         if let Some(step) = unfinished {
             let display = task_progress::OpenStep {
                 title: code_journal.as_ref().map_or_else(||step.title.clone(),|j|j.describe_step(&step.title)),
                 blocker: step.blocker.clone(),
             };
-            if (step.blocker.is_none() || (resumed_check && work_requests == 1 && step_retries == 0))
+            // Do not request further actions on a text-only blocker report.
+            // Keep the plan open and surface both the failure and the evidence.
+            if !focus_inspection && !(request_tools.is_empty() && failures.blocking() && code_journal.as_ref().is_some_and(|j|j.environment_blocked()))
+                && (step.blocker.is_none() || (resumed_check && work_requests == 1 && step_retries == 0))
+                && !code_journal.as_ref().is_some_and(|j|j.environment_blocked() && step.blocker.is_some())
                 && step_retries < 2 && !provider.exhausted() {
                 step_retries += 1;
                 let (latest, _) = latest_user_message(&messages);
@@ -4423,7 +4631,10 @@ pub async fn run_session(
                 continue;
             }
             reply.anthropic_blocks.clear();
-            reply.text = display.notice(russian_reply);
+            let notice = display.notice(russian_reply);
+            reply.text = if failures.blocking() && let Some(j) = &code_journal {
+                recovery_blocker::blocked_text(&reply.text,j.blocker_notice(notice,russian_reply))
+            } else {notice};
         }
         let scope_issue = if completion_gate.contract.spec.scoped() && reply.calls.is_empty() && preview_prompt.is_none() {
             let after = match workspace { Some(w) => w.review_snapshot(&cancel).await, None => None };
@@ -4438,9 +4649,9 @@ pub async fn run_session(
                 Some(workspace) => completion_gate.needs_final_check(workspace, &cancel).await,
                 None => false,
             });
-        if let Some(issue) = scope_issue {
+        if let Some(ref issue) = scope_issue {
             reply.anthropic_blocks.clear();
-            reply.text = issue;
+            reply.text = issue.clone();
         } else if unresolved_check && unfinished.is_none() {
             if repair_first && !repair_attempted && !retried_after_read && !provider.exhausted()
                 && request_tools.iter().any(|t| t.name == "replace_text") {
@@ -4466,7 +4677,7 @@ pub async fn run_session(
             }
             let title = if russian_reply { "Неподтверждённая проверка" } else { "Unresolved verification" };
             reply.anthropic_blocks.clear();
-            reply.text = task_progress::OpenStep {
+            let notice = task_progress::OpenStep {
                 title: code_journal.as_ref().unwrap().describe_step(title),
                 blocker: Some(if russian_reply {
                     "Успешный повтор этой проверки не подтверждён."
@@ -4474,6 +4685,7 @@ pub async fn run_session(
                     "A successful rerun of this check is unconfirmed."
                 }.into()),
             }.notice(russian_reply);
+            reply.text = recovery_blocker::blocked_text(&reply.text,code_journal.as_ref().unwrap().blocker_notice(notice,russian_reply));
         } else if completion_pending && unfinished.is_none() {
             if !provider.exhausted() && completion_gate.request_retry() {
                 check_before_final = true;
@@ -4494,6 +4706,13 @@ pub async fn run_session(
                     reply.text.push_str(&format!("\n- `{command}`"));
                 }
             }
+        }
+        if unresolved_check && scope_issue.is_none()
+            && preview_prompt.is_none() && !mr_only && !evidence_only
+            && let (Some(j),Some(w))=(&code_journal,workspace)
+            && j.environment_blocked() && j.steering().is_none()
+        {
+            recovery_blocker::preserve_build(&mut reply.text,j,&source_reads,w,russian_reply);
         }
         let deployment_pending = deployment_required && reply.calls.is_empty() && !deployment.verified();
         if deployment_pending {
@@ -4789,6 +5008,13 @@ pub async fn run_session(
             if cancel.is_cancelled() {
                 return Err("Turn canceled.".into());
             }
+            if defer_diagnostic(&call.name) {
+                messages.push(Message::Tool {
+                    id: call.id,
+                    result: "Not run during inspection summary. Use the existing diagnostic. Continue only for an outstanding user request.".into(),
+                });
+                continue;
+            }
             // Reject unsolicited tool calls even if a provider ignores the empty schema list.
             if summarize_batch || key_retry.as_ref() == Some(&current_input) {
                 messages.push(Message::Tool { id: call.id, result: "This group has already run. Report its results without retrying.".into() });
@@ -4870,23 +5096,28 @@ pub async fn run_session(
                     call.arguments.clone()
                 },
             });
+            let requested_before_dispatch = refusals.requested(&call);
+            let mut command_ran = false;
             let result = if let Some(error) = &question_error {
                 if call.name == decision::ASK_USER {
                     Err(error.clone().into())
                 } else {
                     Err("Skipped while a user question is being prepared.".into())
                 }
+            } else if refusals.withheld(&call.name)
+                && !completion_gate.contract.independent_untried(&call) && !refusals.requested(&call) {
+                Err(ToolFailure::new(ToolStatus::PermissionDenied, "Command permission declined. Report available evidence and the remaining blocker without another attempt."))
             } else if !schema_sent {
                 let (latest, _) = latest_user_message(&messages);
                 deferred.automatic(&call.name, "tool requested before schema was visible", &mut tools, latest, host);
                 if call.name == "replace_text" {
                     Err("The replace_text schema was not visible. No action ran. Check the target file, then send only path, before and after for a single unique match. Do not send edits or route_id.".into())
                 } else {
-                    Err("This tool’s schema was not available in the request that made this call. It is now loaded automatically. No action ran. Call it directly with valid arguments next, without load_tools.".into())
+                    Err(deferred_tools::hidden_call_hint(&call.name, blocked_discovery).into())
                 }
             } else if is_discovery && tools.iter().any(|tool| tool.name == deferred_tools::LOAD) {
                 let (latest, _) = latest_user_message(&messages);
-                deferred.load(&call, &mut tools, latest)
+                deferred.load(&call, &mut tools, latest, blocked_discovery)
             } else if evidence_only && (task_scope::outside(&call) || matches!(call.name.as_str(),"run_check"|"mcp_call")) {
                 Err(format!("Skipped outside current scope. {}",task_scope::EVIDENCE_GUIDE).into())
             } else if mr_only && task_scope::outside(&call) {
@@ -4906,6 +5137,8 @@ pub async fn run_session(
                 serde_json::from_str::<Value>(&call.arguments).is_ok_and(|v|
                     ["text","reason","assumption","stop_before"].iter().any(|key|v[*key].as_str().is_some_and(|t|lang.drift(t))))) {
                 Err(format!("Message not delivered. {}",language.unwrap().instruction()).into())
+            } else if is_delivery && blocker_progress.withheld(&call.name) {
+                Err("Update already delivered. Give the final partial result as a normal reply or obtain new evidence.".into())
             } else if is_delivery && exact_local && call.name == communication::USER_MESSAGE
                 && completion_gate.contract.awaiting_first_result()
                 && communication::claims_check_result(&call) {
@@ -4958,6 +5191,8 @@ pub async fn run_session(
                         }
                     }
                 }
+            } else if call.name == task_progress::TOOL && task_progress && blocker_progress.withheld(&call.name) {
+                Err("Blocker already saved. Report the partial result or collect new evidence before another checkpoint.".into())
             } else if call.name == task_progress::TOOL && task_progress {
                 task_progress::record_checked(&call.arguments, failures.blocking()).map_err(ToolFailure::from).and_then(|progress| {
                     if completion_gate.positive_ack && completion_gate.probe.receipt.is_none() && task_progress::open_step(&progress).is_none() {
@@ -5509,8 +5744,19 @@ pub async fn run_session(
                 }
                 let reuse = context.compacted_this_turn() || code_journal.as_ref().is_some_and(code_journal::Journal::resumed);
                 let mut timing = workspace::CommandTiming::default();
+                // A new journal can only contain failures from this very turn.
+                // Resuming with a new explicit instruction still permits a retry.
+                let suppressed = code_journal.as_ref().filter(|j| attempt.is_none()
+                    && !repair_scope && current_input == input.id
+                    && (!j.resumed() || implicit_continuation))
+                    .and_then(|j|j.unchanged_obstacle(&call,version_before.as_deref()));
+                // Schema discovery and preflight errors are not an attempt.
+                // Consume only once the check reaches the permission/execution gate.
+                refusals.attempted(&call);
                 let result = if code_journal.as_ref().is_some_and(|j| j.strategy().refused(&call)) {
                     Err(ToolFailure::new(ToolStatus::PermissionDenied, "This command was denied or its result is uncertain. Do not replay it. Check state read-only or request a new decision."))
+                } else if let Some(reason)=suppressed.as_ref() {
+                    Err(ToolFailure::new(ToolStatus::Failed,reason.clone()))
                 } else {
                     check_results.run(workspace, &call, host, &cancel, &current_input, reuse, &mut timing, || {
                         if attempt.is_some() && let Some(journal) = &mut code_journal {
@@ -5534,6 +5780,7 @@ pub async fn run_session(
                 } else {
                     None
                 };
+                command_ran = timing.command_ms.is_some();
                 host.emit(Event::CheckTiming {
                     id: call.id.clone(), before_ms, approval_ms: timing.approval_ms, command_ms: timing.command_ms,
                     after_ms: version_before.is_some().then(|| snapshot_start.elapsed().as_millis() as u64),
@@ -5601,15 +5848,20 @@ The requested suite is incomplete. Check the test runner filters."))),
                     }
                 }
                 check_before_final = false;
-                if let Some(journal)=&mut code_journal {
+                if let Some(journal)=&mut code_journal && suppressed.is_none() {
+                    journal.refresh_head();
+                    failures = journal.failures();
                     journal.set_probe(&completion_gate.probe);
                     let (status,detail) = match &result {
                         Ok(output) => (ToolStatus::Succeeded,output.as_str()),
                         Err(failure) => (failure.status,failure.detail.as_str()),
                     };
                     journal.strategy_mut().observe(workspace,&call,status,detail,unchanged);
-                    if detail.starts_with("exit status:") {
+                    if detail.starts_with("exit status:") || recovery_blocker::missing_runner(status,detail) {
                         journal.observe_check(&call,detail);
+                        if status==ToolStatus::Failed && !detail.starts_with("exit status: 0\n"){
+                            journal.capture_failure_version(&call, version_after.clone().filter(|_|unchanged));
+                        }
                     }
                     let outcome=match &result {
                         Err(_) => code_journal::failure_outcome(status, detail),
@@ -5660,6 +5912,7 @@ The requested suite is incomplete. Check the test runner filters."))),
             }
             completion_gate.contract.record_attempt(&call,status);
             if call.name=="read_file" && status==ToolStatus::Succeeded {
+                refusals.inspected(&result);
                 completion_gate.contract.observe_read(&result);
             }
             let was_blocked = failures.blocking();
@@ -5675,6 +5928,10 @@ The requested suite is incomplete. Check the test runner filters."))),
                 }
                 journal.set_progress_evidence(&completion_gate.contract.receipts);
                 journal.findings_mut().observe(&call, status, &result);
+                if call.name == "read_file" && status == ToolStatus::Succeeded && verify_code_completion
+                    && current_input == input.id && !evidence_only && !mr_only && let Some(w) = workspace {
+                    journal.remember_build(&source_reads,w);
+                }
                 let saved = match call.name.as_str() {
                     "run_check" => journal.save(None, &check_results),
                     "mcp_call" | "search_files" | "list_files" => journal.save_observations(),
@@ -5722,6 +5979,15 @@ The requested suite is incomplete. Check the test runner filters."))),
                 reconnects = 0;
                 stream_lost = false;
             }
+            if let Some(journal) = &code_journal {
+                if call.name == "run_check" && command_ran && status == ToolStatus::Failed && journal.environment_blocked() {
+                    if requested_before_dispatch { refusals.note_execution(); }
+                    reconsider_check = true;
+                    verbose_failure = refusals.only_verbose_variant(&call);
+                }
+                refusals.observe(&call.name, status, journal.environment_blocked());
+            }
+            blocker_progress.observe(&call.name,status,command_ran,code_journal.as_ref().is_some_and(|j|j.environment_blocked()));
             pivot.observe(&call,status);
             progress.inspection(&call.name, status != ToolStatus::Succeeded);
             tool_calls = tool_calls.saturating_add(1);

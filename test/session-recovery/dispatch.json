@@ -1,0 +1,805 @@
+{
+  "discovery": {
+    "binary_sha256": "7a08f7bc11a9752c037d1598bd1070e2aa0b01bf8f31545c12637b8c524d3d41",
+    "cases": {
+      "corp-standard": {
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 19,
+        "calls": 16,
+        "input": 167614,
+        "output": 9010,
+        "read": 60800,
+        "ms": 56080
+      },
+      "corp-guided": {
+        "host_denied": 1,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 2,
+        "tools": 15,
+        "calls": 12,
+        "input": 108411,
+        "output": 7839,
+        "read": 54400,
+        "ms": 48007
+      },
+      "corp-auto": {
+        "host_denied": 1,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 1,
+        "tools": 18,
+        "calls": 17,
+        "input": 171836,
+        "output": 11939,
+        "read": 76800,
+        "ms": 71829
+      },
+      "luna-standard": {
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 1,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 15,
+        "calls": 16,
+        "input": 136235,
+        "output": 6627,
+        "read": 32745,
+        "ms": 51957
+      },
+      "luna-guided": {
+        "failure_kinds": [
+          "request_failed"
+        ],
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 1,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 21,
+        "calls": 16,
+        "input": 115603,
+        "output": 5388,
+        "read": 12212,
+        "ms": 44107
+      },
+      "luna-auto": {
+        "failure_kinds": [
+          "provider_rejected"
+        ],
+        "host_denied": 0,
+        "complete": false,
+        "runs": [
+          0
+        ],
+        "ci_and_cause": [
+          false
+        ],
+        "ci": [
+          false
+        ],
+        "cause": [
+          false
+        ],
+        "provider_failures": 1,
+        "rejected_plan_updates": 0,
+        "paused": [
+          null
+        ],
+        "report": false,
+        "passed": false,
+        "denied": 0,
+        "tools": 1,
+        "calls": 1,
+        "input": 0,
+        "output": 0,
+        "read": 0,
+        "ms": 293
+      }
+    },
+    "separate_retries": {
+      "luna-auto": {
+        "failure_kinds": [
+          "provider_rejected"
+        ],
+        "host_denied": 0,
+        "complete": false,
+        "runs": [
+          0
+        ],
+        "ci_and_cause": [
+          false
+        ],
+        "ci": [
+          false
+        ],
+        "cause": [
+          false
+        ],
+        "provider_failures": 1,
+        "rejected_plan_updates": 0,
+        "paused": [
+          null
+        ],
+        "report": false,
+        "passed": false,
+        "denied": 0,
+        "tools": 1,
+        "calls": 1,
+        "input": 0,
+        "output": 0,
+        "read": 0,
+        "ms": 330
+      }
+    }
+  },
+  "dispatch": {
+    "binary_sha256": "cb81f80700dab5e589e4b769535ca59aca3965159be63359eaa56aec8f91afed",
+    "cases": {
+      "corp-standard": {
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 15,
+        "calls": 13,
+        "input": 131548,
+        "output": 10782,
+        "read": 3200,
+        "ms": 91422
+      },
+      "corp-guided": {
+        "host_denied": 1,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 1,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 3,
+        "tools": 23,
+        "calls": 19,
+        "input": 194786,
+        "output": 16401,
+        "read": 35200,
+        "ms": 112496
+      },
+      "corp-auto": {
+        "host_denied": 1,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 1,
+        "tools": 24,
+        "calls": 18,
+        "input": 197984,
+        "output": 11641,
+        "read": 28800,
+        "ms": 87907
+      },
+      "luna-standard": {
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 1,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 15,
+        "calls": 15,
+        "input": 125810,
+        "output": 5833,
+        "read": 19791,
+        "ms": 47527
+      },
+      "luna-guided": {
+        "failure_kinds": [
+          "provider_rejected"
+        ],
+        "host_denied": 0,
+        "complete": false,
+        "runs": [
+          1
+        ],
+        "ci_and_cause": [
+          false
+        ],
+        "ci": [
+          false
+        ],
+        "cause": [
+          false
+        ],
+        "provider_failures": 1,
+        "rejected_plan_updates": 0,
+        "paused": [
+          null
+        ],
+        "report": false,
+        "passed": false,
+        "denied": 0,
+        "tools": 10,
+        "calls": 9,
+        "input": 53165,
+        "output": 2341,
+        "read": 10587,
+        "ms": 22109
+      },
+      "luna-auto": {
+        "failure_kinds": [
+          "provider_rejected"
+        ],
+        "host_denied": 0,
+        "complete": false,
+        "runs": [
+          0
+        ],
+        "ci_and_cause": [
+          false
+        ],
+        "ci": [
+          false
+        ],
+        "cause": [
+          false
+        ],
+        "provider_failures": 1,
+        "rejected_plan_updates": 0,
+        "paused": [
+          null
+        ],
+        "report": false,
+        "passed": false,
+        "denied": 0,
+        "tools": 1,
+        "calls": 1,
+        "input": 0,
+        "output": 0,
+        "read": 0,
+        "ms": 307
+      }
+    }
+  },
+  "reportround": {
+    "binary_sha256": "0cb88ad5b3f27c88fcb84096368f93a3ea0c1530a98fc31f4844d4395a1ff7bc",
+    "cases": {
+      "corp-standard": {
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 16,
+        "calls": 12,
+        "input": 126310,
+        "output": 8140,
+        "read": 25600,
+        "ms": 49386
+      },
+      "corp-guided": {
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 13,
+        "calls": 9,
+        "input": 81878,
+        "output": 6817,
+        "read": 16000,
+        "ms": 40608
+      },
+      "corp-auto": {
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 16,
+        "calls": 16,
+        "input": 162996,
+        "output": 9973,
+        "read": 51200,
+        "ms": 63408
+      },
+      "luna-standard": {
+        "host_denied": 0,
+        "complete": true,
+        "runs": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ci_and_cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "ci": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "cause": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "provider_failures": 0,
+        "rejected_plan_updates": 0,
+        "paused": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "report": true,
+        "passed": true,
+        "denied": 0,
+        "tools": 9,
+        "calls": 7,
+        "input": 53664,
+        "output": 3954,
+        "read": 0,
+        "ms": 47754
+      },
+      "luna-guided": {
+        "failure_kinds": [
+          "provider_rejected"
+        ],
+        "host_denied": 0,
+        "complete": false,
+        "runs": [
+          1
+        ],
+        "ci_and_cause": [
+          false
+        ],
+        "ci": [
+          false
+        ],
+        "cause": [
+          false
+        ],
+        "provider_failures": 1,
+        "rejected_plan_updates": 0,
+        "paused": [
+          null
+        ],
+        "report": false,
+        "passed": false,
+        "denied": 0,
+        "tools": 12,
+        "calls": 8,
+        "input": 50331,
+        "output": 1761,
+        "read": 12212,
+        "ms": 23209
+      },
+      "luna-auto": {
+        "failure_kinds": [
+          "provider_rejected"
+        ],
+        "host_denied": 0,
+        "complete": false,
+        "runs": [
+          0
+        ],
+        "ci_and_cause": [
+          false
+        ],
+        "ci": [
+          false
+        ],
+        "cause": [
+          false
+        ],
+        "provider_failures": 1,
+        "rejected_plan_updates": 0,
+        "paused": [
+          null
+        ],
+        "report": false,
+        "passed": false,
+        "denied": 0,
+        "tools": 1,
+        "calls": 1,
+        "input": 0,
+        "output": 0,
+        "read": 0,
+        "ms": 310
+      }
+    }
+  }
+}

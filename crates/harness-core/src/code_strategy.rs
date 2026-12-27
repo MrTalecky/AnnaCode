@@ -27,6 +27,7 @@ impl Strategy {
         self.environment.clear();
     }
 
+    pub fn has_refusals(&self) -> bool { !self.refused.is_empty() }
     pub fn refused(&self, call: &ToolCall) -> bool {
         serde_json::from_str::<Check>(&call.arguments)
             .is_ok_and(|c| self.refused.contains(&c.receipt_hash()))
@@ -80,6 +81,10 @@ impl Strategy {
     }
 
     pub fn guidance(&self) -> String {
+        self.guidance_for(false)
+    }
+
+    pub fn guidance_for(&self, inspection: bool) -> String {
         let Some(reason) = self.obstacle else {
             return String::new();
         };
@@ -92,6 +97,9 @@ impl Strategy {
             }
             Obstacle::WrongCheckout => {
                 "Discard this result. Check the selected checkout and bind mount. A container must mount the active root directly at its working directory. Never change a user-specified target silently."
+            }
+            Obstacle::MissingRunner | Obstacle::Failure if inspection => {
+                "Report the observed obstacle. Do not retry unchanged checks, install tools or substitute a runner. Finish independent requested work."
             }
             Obstacle::MissingRunner => {
                 "Inspect available executables with check_project_commands. Do not install or substitute an unrequested runner."

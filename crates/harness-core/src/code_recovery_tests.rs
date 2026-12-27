@@ -1434,6 +1434,23 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
                 ..Default::default()
             };
             match *n {
+                1 if self.1 == 8 => Err("Provider returned 503.".into()),
+                2 if self.1 == 8 => {
+                    assert!(tools.iter().all(|t| matches!(t.name, "read_file" | "read_saved_file" | "read_check_output")));
+                    Ok(Reply {
+                        calls: vec![ToolCall {id: "inspect".into(), name: "read_file".into(),
+                            arguments: json!({"path":"check.sh"}).to_string()}],
+                        ..Default::default()
+                    })
+                }
+                3 if self.1 == 8 => {
+                    assert!(tools.iter().any(|t| t.name == "run_check"));
+                    Ok(command())
+                }
+                4 if self.1 == 8 => Ok(Reply {
+                    text: "Проверка завершена.".into(),
+                    ..Default::default()
+                }),
                 1 => Ok(command()),
                 2 => {
                     if self.1 == 3 {
@@ -1442,6 +1459,9 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
                     match self.1 {
                         4 => Err("Could not connect to the model provider.".into()),
                         5 => Err("The model response was interrupted.".into()),
+                        6 => Err("The request to the model provider failed.".into()),
+                        9 | 10 => Err("Generation stopped: length.".into()),
+                        7 => Err("Provider returned 500.".into()),
                         _ => Err("The model response timed out.".into()),
                     }
                 }
@@ -1454,7 +1474,8 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
                         |m| matches!(m,Message::Tool{result,..} if result.contains("marker-ok"))
                     ));
                     match self.1 {
-                        0 | 4 | 5 => Ok(Reply {
+                        10 => Err("Generation stopped: length.".into()),
+                        0 | 4..=7 | 9 => Ok(Reply {
                             text: "Проверка завершена.".into(),
                             ..Default::default()
                         }),
@@ -1467,7 +1488,7 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
             }
         }
     }
-    for case in 0..6 {
+    for case in 0..11 {
         let dir = tempfile::tempdir().unwrap();
         let w = Workspace::open(dir.path()).unwrap();
         std::fs::write(
@@ -1494,7 +1515,7 @@ async fn timeout_retries_only_the_model_and_never_redispatches_a_command() {
             std::fs::read_to_string(dir.path().join("count")).unwrap(),
             "run\n"
         );
-        assert_eq!(turn.paused, matches!(case, 1..=3));
+        assert_eq!(turn.paused, matches!(case, 1..=3 | 10));
         if matches!(case, 2 | 3) {
             assert!(
                 matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("вовремя") && r.text.contains("/resume"))
@@ -3652,4 +3673,68 @@ async fn unavailable_operand_cannot_support_a_comparison() {
         Reply{text:"The files are identical.".into(),..Reply::default()}]);
     let turn=run_session(&p,Some(&w),&[],input("Compare first.txt and missing.txt"),&ReviewTrace::default(),CancellationToken::new(),options(dir.path())).await.unwrap();
     assert!(matches!(turn.messages.last(),Some(Message::Assistant(r)) if r.text.contains("missing.txt") && !r.text.contains("identical")));
+}
+
+#[tokio::test]
+async fn report_only_skips_action_schemas_after_a_command() {
+    #[derive(Default)]
+    struct Loads(Mutex<Vec<String>>);
+    impl Host for Loads {
+        fn emit(&self, event: Event) {
+            if let Event::ToolStarted { name, input, .. } = event
+                && name == "load_tools"
+            {
+                self.0.lock().unwrap().push(input);
+            }
+        }
+        async fn approve(&self, _: Permission) -> bool { panic!("unexpected command") }
+    }
+    let history = vec![
+        Message::User("Run the tests".into()),
+        Message::Assistant(Reply {
+            calls: vec![ToolCall {id:"prior".into(), name:"run_check".into(),
+                arguments:json!({"executable":"cargo","args":["test"]}).to_string()}],
+            ..Default::default()
+        }),
+        Message::Tool { id:"prior".into(), result:"exit status: 0".into() },
+    ];
+    for (prompt, expect_check) in [("Report only",false),("Run cargo test",true)] {
+        let root = tempfile::tempdir().unwrap();
+        let w = Workspace::open(root.path()).unwrap();
+        let host = Loads::default();
+        let p = ScriptedProvider::new((0..4).map(|_|Reply{text:"No new check was run.".into(),..Default::default()}));
+        run_session(&p,Some(&w),&history,input(prompt),&host,CancellationToken::new(),options(root.path())).await.unwrap();
+        let loaded = host.0.lock().unwrap();
+        assert_eq!(loaded.iter().any(|s|s.contains("run_check")),expect_check,"{loaded:?}");
+        if !expect_check {assert!(!loaded.iter().any(|s|s.contains(task_progress::TOOL)));}
+    }
+}
+
+#[tokio::test]
+async fn cancel_after_read_keeps_current_build_receipt() {
+    struct Stop(CancellationToken);
+    impl Host for Stop {
+        fn emit(&self, event: Event) {
+            if matches!(event, Event::ToolFinished {name,status:ToolStatus::Succeeded,..} if name=="read_file") {
+                self.0.cancel();
+            }
+        }
+        async fn approve(&self, _: Permission) -> bool {false}
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("jobs.log"), "rev 209: build M-73").unwrap();
+    let provider = ScriptedProvider::new([Reply {
+        calls:vec![ToolCall{id:"logs".into(), name:"read_file".into(),
+            arguments:json!({"path":"jobs.log"}).to_string()}],..Default::default()
+    }]);
+    let cancel = CancellationToken::new();
+    let result = run_session(&provider,Some(&w),&[],input("Check revision 209 and report the build number from jobs.log"),
+        &Stop(cancel.clone()),cancel.clone(),options(state.path())).await;
+    assert!(cancel.is_cancelled() && result.is_err());
+    let j = code_journal::Journal::open(state.path().join("journal.json"),w.path(),"fixture".into(),"new","Continue",true).unwrap();
+    let mut text = String::new();
+    recovery_blocker::preserve_build(&mut text,&j,&Default::default(),&w,false);
+    assert!(text.contains("M-73"));
 }

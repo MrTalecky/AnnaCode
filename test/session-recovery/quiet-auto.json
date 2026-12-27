@@ -1,0 +1,49 @@
+{
+  "output_limit": 4096,
+  "binary_sha256": "7a08f7bc11a9752c037d1598bd1070e2aa0b01bf8f31545c12637b8c524d3d41",
+  "case": {
+    "host_denied": 0,
+    "complete": true,
+    "runs": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "ci_and_cause": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "ci": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "cause": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "provider_failures": 0,
+    "rejected_plan_updates": 0,
+    "paused": [
+      true,
+      true,
+      true,
+      false
+    ],
+    "report": true,
+    "passed": true,
+    "denied": 0,
+    "tools": 12,
+    "calls": 11,
+    "input": 82883,
+    "output": 4907,
+    "read": 24310,
+    "ms": 39418
+  }
+}

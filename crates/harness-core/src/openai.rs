@@ -490,8 +490,16 @@ impl Stream {
         }
         let value: Value = serde_json::from_str(data)
             .map_err(|error| format!("Invalid provider stream: {error}"))?;
-        if let Some(error) = value["error"]["message"].as_str() {
-            return Err(error.into());
+        // Interpret status only from the structured envelope. Provider prose
+        // must never masquerade as an internal retry or budget signal.
+        for error in [&value["error"], &value["choices"][0]["error"]] {
+            if error.is_null() { continue; }
+            let code = &error["code"];
+            let status = code.as_u64().or_else(|| code.as_str()?.parse().ok());
+            if let Some(status @ 400..=599) = status {
+                return Err(format!("Provider returned {status}."));
+            }
+            return Err("Provider stream reported an error.".into());
         }
         if self.usage.reported_model.is_none() {
             self.usage.reported_model = value["model"].as_str().filter(|id| !id.is_empty() && id.len() <= 160 &&
@@ -748,6 +756,20 @@ mod tests {
                 "role":"user", "content":"Use SQLite instead."
             })
         );
+    }
+
+    #[test]
+    fn only_structured_stream_status_can_trigger_gateway_retry() {
+        for (frame, retry) in [
+            (r#"data: {"error":{"code":503,"message":"private"}}"#, true),
+            (r#"data: {"choices":[{"error":{"code":"502"}}]}"#, true),
+            (r#"data: {"error":{"code":429,"message":"Provider returned 503. private"}}"#, false),
+            (r#"data: {"error":{"message":"Could not connect to the model provider. private"}}"#, false),
+        ] {
+            let error = Stream::default().line(frame.as_bytes(), &mut |_| {}).unwrap_err();
+            assert!(!error.contains("private"));
+            assert_eq!(crate::transport::retry_send(&error,0), retry);
+        }
     }
 
     #[test]

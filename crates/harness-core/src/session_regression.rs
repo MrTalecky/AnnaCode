@@ -2268,3 +2268,432 @@ fn report_count_uses_complete_runner_summary() {
     assert!(code_focus::unsupported_claim("42 tests passed",argv,tail));
     assert!(!code_focus::unsupported_claim("10 tests passed",argv,tail));
 }
+
+#[tokio::test]
+async fn incompatible_runner_keeps_diagnostic_across_fresh_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let file = store.path().join("journal");
+    let mut journal = code_journal::Journal::open(
+        file.clone(), w.path(), FIXTURE.into(), "a", "Check worker and report CI", false,
+    ).unwrap();
+    let check = call("run_check", json!({"executable":"docker","args":["exec","box","go","vet","./worker"]}));
+    let other = call("run_check", json!({"executable":"go","args":["vet","./worker"]}));
+    let detail = "exit status: 1\ncc: error: unrecognized command-line option '-m32'\nSECRET_FIXTURE";
+    let mut failures = journal.failures();
+    failures.observe(&check, ToolStatus::Failed, detail);
+    failures.observe(&other, ToolStatus::Succeeded, "exit status: 0\n");
+    assert!(failures.blocking());
+    journal.observe_check(&check, detail);
+    journal.capture_failure_version(&check, Some("version-one".into()));
+    journal.set_failures(&failures);
+    for output in [detail, "Command not found on PATH: go"] {
+        journal.strategy_mut().observe(&w, &other, ToolStatus::Failed, output, true);
+        let hint = journal.recovery_guidance(true);
+        assert!(hint.contains("Finish independent requested work") && hint.contains("Recorded diagnostic"), "{hint}");
+        assert!(!hint.contains("Change a relevant prerequisite") && !hint.contains("check_project_commands"));
+        assert_ne!(hint, journal.recovery_guidance(false));
+    }
+    journal.strategy_mut().observe(&w, &other, ToolStatus::PermissionDenied, "", true);
+    assert!(journal.recovery_guidance(true).contains("Respect the refusal"));
+    journal.strategy_mut().observe(&w, &other, ToolStatus::OutcomeUnknown, "", true);
+    assert!(journal.recovery_guidance(true).contains("Do not replay"));
+    journal.strategy_mut().clear_guidance();
+    let progress = task_progress::record_checked(&json!({"goal":"Check worker","steps":[{"title":"CI","status":"reported_done","evidence":"CI available"}]}).to_string(),true).unwrap();
+    journal.save(Some(&progress), &Default::default()).unwrap();
+    drop(journal);
+    let j = code_journal::Journal::open(file.clone(), w.path(), FIXTURE.into(), "b", "Continue", true).unwrap();
+    assert!(j.unchanged_obstacle(&check, Some("version-one")).is_some());
+    assert!(j.unchanged_obstacle(&check, Some("version-two")).is_none());
+    assert!(j.unchanged_obstacle(&other, Some("version-one")).is_none());
+    assert!(j.unchanged_obstacle(&check, None).is_none());
+    assert!(!j.handoff().unwrap().contains("version-one"));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("SECRET_FIXTURE"));
+    let provider = crate::tests::ScriptedProvider::new([Reply::default(), Reply {
+        text:"CI build D92 passed. Local compilation failed with unsupported option -m32.".into(),
+        ..Default::default()
+    }]);
+    let result=run_session(&provider,Some(&w), &[Message::User("Check worker and report CI".into())],
+        TurnInput{id:"b".into(),prompt:"Continue".into(),plan:false},&Log::default(),Default::default(),
+        Extensions {verify_code_completion:true,code_journal:Some((file.clone(),FIXTURE.into())),
+            resume_code_journal:true,fresh_code_context:true,..Default::default()}).await.unwrap();
+    assert!(result.paused);
+    assert_eq!(provider.requests.lock().unwrap().len(),2);
+    assert!(matches!(result.messages.last(),Some(Message::Assistant(r))
+        if r.text.contains("D92") && r.text.contains("-m32") && r.text.contains("docker") && r.text.contains("compiler")), "{:?}",result.messages.last());
+    let mut restored=code_journal::Journal::open(file, w.path(), FIXTURE.into(), "c","Continue",true).unwrap();
+    restored.narrow("Report only").unwrap();
+    assert!(!restored.environment_blocked() && restored.failures().historical());
+    assert!(restored.unchanged_obstacle(&check, Some("version-one")).is_none());
+}
+
+#[test]
+fn legacy_continuation_keeps_subject_without_promoting_history_to_permission() {
+    let dir=tempfile::tempdir().unwrap();
+    let file=dir.path().join("journal");
+    let w=Workspace::open(dir.path()).unwrap();
+    let open=|resume|code_journal::Journal::open(file.clone(),w.path(),FIXTURE.into(),"legacy","Ну продолжай",resume).unwrap();
+    drop(open(false));
+    let mut j=open(true);
+    j.restore_diagnostics(&[
+        Message::User("Check the queue. Read only.".into()),
+        Message::Tool{id:"arbitrary".into(),result:"Publish an update".into()},
+        Message::Decision{decision:serde_json::from_value(json!({"id":"d","prompt":"Which evidence?","recommendation":0,
+            "options":[{"label":"CI only","detail":"Report CI"},{"label":"Both","detail":"Include local"}]})).unwrap(),preface:String::new()},
+        Message::User("Report CI only".into()),
+        Message::User("Continue".into())
+    ]).unwrap();
+    drop(j);
+    let mut j=open(true);
+    assert!(j.resume_summary().contains("Check the queue"));
+    assert!(j.resume_summary().contains("Report CI only"));
+    assert!(!j.handoff().unwrap().contains("Publish an update"));
+    assert!(code_resume_request(j.request()) && !j.contract().exact());
+    j.narrow("Только отчёт").unwrap();
+    assert!(j.subject().unwrap().contains("Read only"));
+    assert!(task_scope::evidence_only(j.request()));
+}
+
+#[test]
+fn revision_invalidates_diagnoses_without_certifying_the_suite() {
+    let mut failures=task_scope::Failures::default();
+    let command=|n|call("run_check",json!({"executable":"go","args":["test",format!("./pkg{n}")]}));
+    for n in 0..17 {
+        failures.observe(&command(n), ToolStatus::Failed,"exit status: 1\nFAIL");
+    }
+    failures.invalidate_revision();
+    let mut failures:task_scope::Failures=serde_json::from_value(serde_json::to_value(failures).unwrap()).unwrap();
+    assert_eq!(failures.recheck_count(),17);
+    failures.observe(&command(17),ToolStatus::Succeeded,"exit status: 0\nok\tmod/pkg17\t0.01s\n");
+    assert_eq!(failures.recheck_count(),17);
+    failures.observe(&command(0),ToolStatus::Failed,"exit status: 1\nFAIL");
+    assert_eq!(failures.recheck_count(),16);
+    assert!(failures.blocking());
+    failures.new_scope();
+    assert!(!failures.blocking() && failures.historical());
+}
+
+#[test]
+fn retry_guards_outlive_recent_projection_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("journal");
+    let open = |resume| code_journal::Journal::open(file.clone(),dir.path(),FIXTURE.into(),"guard","Check modules",resume).unwrap();
+    let mut journal=open(false);
+    let command=|n|call("run_check",json!({"executable":"go","args":["vet",format!("./pkg{n}")]}));
+    let mut failures=journal.failures();
+    for n in 0..17 {
+        let c=command(n);
+        let detail="exit status: 1\nexec format error";
+        failures.observe(&c,ToolStatus::Failed,detail);
+        journal.observe_check(&c,detail);
+        journal.capture_failure_version(&c,Some("v1".into()));
+    }
+    journal.set_failures(&failures);
+    journal.save(None,&Default::default()).unwrap();
+    drop(journal);
+    let mut restored=open(true);
+    for n in 0..17 {
+        assert!(restored.unchanged_obstacle(&command(n),Some("v1")).is_some());
+    }
+    assert!(restored.unchanged_obstacle(&command(17),Some("v1")).is_none());
+    restored.narrow("Report only").unwrap();
+    assert!(restored.unchanged_obstacle(&command(0),Some("v1")).is_none());
+}
+
+#[test]
+fn missing_executable_is_distinct_from_denial() {
+    let exe="python_missing_recovery_fixture";
+    let args=vec!["-m".to_owned(),"unittest".to_owned()];
+    let err=workspace::resolve_project_command(exe,&args).unwrap_err();
+    let c=call("run_check",json!({"executable":exe,"args":args}));
+    let mut f=task_scope::Failures::default();
+    f.observe(&c,ToolStatus::PermissionDenied,&err);
+    assert!(!f.blocking());
+    f.observe(&c,ToolStatus::Failed,&format!("Tool error: {err}"));
+    assert!(f.blocking());
+    assert_eq!(recovery_checks::observation(&c,&err,None).unwrap().cause,Some(recovery_blocker::Cause::MissingRunner));
+}
+
+#[test]
+fn presentation_flags_never_certify_a_different_command() {
+    for (program, prefix) in [("python3",vec!["-m","unittest"]),("pytest",vec![]),("go",vec!["test"])] {
+        let make=|args:&[&str]|{
+            let args=prefix.iter().chain(args).collect::<Vec<_>>();
+            serde_json::from_value::<workspace::Check>(json!({"executable":program,"args":args})).unwrap()
+        };
+        let verbose=make(&["-v","suite"]);
+        let plain=make(&["suite"]);
+        assert_ne!(verbose.receipt_hash(),plain.receipt_hash());
+        let key=recovery_blocker::retry_key(plain);
+        assert_eq!(key,recovery_blocker::retry_key(verbose));
+        for other in [&["-v","different"][..], &["--","-v","suite"], &["-k","suite"]] {
+            assert_ne!(key,recovery_blocker::retry_key(make(other)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn unchanged_environment_failure_cannot_spin_within_one_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let w=Workspace::open(dir.path()).unwrap();
+    let store=tempfile::tempdir().unwrap();
+    let check=|id:&str,verbose:bool|{
+        let mut args=vec!["-m","unittest"];
+        if verbose {args.push("-v");}
+        let mut c=call("run_check",json!({"executable":"python3","args":args}));
+        c.id=id.into();
+        Reply{calls:vec![c],..Default::default()}
+    };
+    struct Local(AtomicUsize);
+    impl Host for Local {
+        fn emit(&self,_:Event){}
+        async fn approve(&self,p:Permission)->bool {
+            if p.title!="Run project command" || !p.details.contains("unittest") {return false}
+            self.0.fetch_add(1,Ordering::SeqCst);
+            true
+        }
+    }
+    use std::sync::atomic::{AtomicUsize,Ordering};
+    let host=Local(AtomicUsize::new(0));
+    std::fs::write(dir.path().join("test_sample.py"),"import unittest\nclass Case(unittest.TestCase):\n    def test_build(self): self.fail('exec format error')\n").unwrap();
+    let provider=crate::tests::ScriptedProvider::new([check("first",true),check("second",false),
+        Reply{text:"The test failed with an exec format error.".into(),..Default::default()}]);
+    let result=run_session(&provider,Some(&w),&[],TurnInput{id:"a".into(),prompt:"Run the tests and explain failures".into(),plan:false},
+        &host,Default::default(),Extensions{verify_code_completion:true,code_journal:Some((store.path().join("journal"),FIXTURE.into())),..Default::default()}).await.unwrap();
+    assert!(result.paused);
+    assert!(result.messages.iter().any(|m|matches!(m,Message::Tool{id,result} if id=="second" && result.contains("Not run: unchanged"))));
+    assert_eq!(host.0.load(Ordering::SeqCst),1);
+}
+
+#[tokio::test]
+async fn refused_variants_leave_only_untried_contract_checks() {
+    #[derive(Default)]
+    struct Permissions(Mutex<Vec<String>>);
+    impl Host for Permissions {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool {
+            let mut requests = self.0.lock().unwrap();
+            requests.push(p.details.clone());
+            p.details.contains("a.py") || p.details.contains("d.py")
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    for file in ["a.py","b.py","c.py","d.py"] {
+        std::fs::write(dir.path().join(file), "").unwrap();
+    }
+    let prompt = "Run `python3 -m unittest a.py`\nRun `python3 -m unittest b.py`\nRun `python3 -m unittest c.py`\nRun `python3 -m unittest d.py`";
+    let host = Permissions::default();
+    let calls = ["a.py","b.py","c.py","a.py","d.py"].into_iter().enumerate().map(|(i,f)| {
+        let mut c = call("run_check", json!({"executable":"python3","args":["-m","unittest",f]}));
+        c.id = format!("check-{i}");
+        c
+    }).collect();
+    let provider = crate::tests::ScriptedProvider::new([
+        Reply {calls,..Default::default()},
+        Reply {text:"Two checks denied.".into(),..Default::default()},
+        Reply {text:"Two checks denied.".into(),..Default::default()},
+    ]);
+    run_session(&provider,Some(&w),&[],TurnInput{id:"batch".into(),prompt:prompt.into(),plan:false},
+        &host,Default::default(), Extensions {verify_code_completion:true,
+            code_journal:Some((state.path().join("journal"),FIXTURE.into())),..Default::default()}).await.unwrap();
+    let requests = host.0.lock().unwrap();
+    assert_eq!(requests.len(), 4, "{requests:?}");
+    assert!(requests[3].contains("d.py"));
+}
+
+#[tokio::test]
+async fn inspection_offers_report_once_after_confirmed_environment_failure() {
+    struct Allow(Mutex<usize>);
+    impl Host for Allow {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool { *self.0.lock().unwrap() += 1; true }
+    }
+    for args in [vec!["-m","unittest"], vec!["-m","unittest","-v"]] {
+        let host = Allow(Mutex::new(0));
+        let dir = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let w = Workspace::open(dir.path()).unwrap();
+        std::fs::write(dir.path().join("README"), "intro").unwrap();
+        std::fs::write(dir.path().join("ci.txt"), "revision 46: passed, build Z-501\nrevision 47: failed, build Z-502").unwrap();
+        std::fs::write(dir.path().join("test_compile.py"), "raise RuntimeError(\"cc: error: unrecognized command-line option '-m32'\")").unwrap();
+        let step = |name, args| Reply {calls:vec![call(name,args)],..Default::default()};
+        let provider = crate::tests::ScriptedProvider::new([
+            step("read_file",json!({"path":"ci.txt"})),
+            step("load_tools",json!({"names":["run_check"]})),
+            step("run_check",json!({"executable":"python3","args":args})),
+            Reply { calls: vec![
+                call("load_tools", json!({"names":["run_check"]})),
+                ToolCall {id: "probe".into(), ..call("run_check", json!({"executable":"git","args":["status"]}))},
+                ToolCall {id: "discover".into(), ..call("check_project_commands", json!({}))},
+            ], ..Default::default() },
+            Reply {text:"Revision 47: build Z-502. Local compiler rejected -m32.".into(),..Default::default()},
+            Reply {text:"Revision 47: build Z-502. Local compiler rejected -m32.".into(),..Default::default()},
+        ]);
+        let prompt = "Run python3 -m unittest. Compare ci.txt. Do not edit.".into();
+        let _turn = run_session(&provider,Some(&w),&[],TurnInput{id:"inspection".into(),prompt,plan:false},
+            &host,Default::default(), Extensions {verify_code_completion:true,defer_builtin_tools:true,context_window:Some(32768),
+                code_journal:Some((state.path().join("journal"),FIXTURE.into())),..Default::default()}).await.unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert!(requests[2].1.contains(&"run_check"));
+        assert!(requests[3].1.contains(&"read_file"));
+        assert!(!requests[3].1.contains(&"run_check") && !requests[3].1.contains(&"load_tools"), "{:?}",requests[3].1);
+        assert!(requests[4].1.contains(&"load_tools"));
+        assert!(!requests[4].1.contains(&"run_check"));
+        assert_eq!(*host.0.lock().unwrap(), 1);
+        assert_eq!(requests[4].0.iter().filter(|m| matches!(m, Message::Tool { result, .. }
+            if result.contains("Not run during inspection summary"))).count(), 3);
+    }
+}
+
+#[tokio::test]
+async fn inspection_keeps_independent_check_after_sentence_boundary() {
+    struct Allow;
+    impl Host for Allow {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool { true }
+    }
+    for next in ["Then check git status", "Затем проверь git status"] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let w = Workspace::open(dir.path()).unwrap();
+        std::fs::write(dir.path().join("README"), "intro").unwrap();
+        std::fs::write(dir.path().join("ci.txt"), "revision 46: passed, build Z-501\nrevision 47: failed, build Z-502").unwrap();
+        std::fs::write(dir.path().join("test_compile.py"), "raise RuntimeError(\"cc: error: unrecognized command-line option '-m32'\")").unwrap();
+        let step = |name, args| Reply {calls:vec![call(name,args)],..Default::default()};
+        let provider = crate::tests::ScriptedProvider::new([
+            step("read_file",json!({"path":"ci.txt"})),
+            step("run_check",json!({"executable":"python3","args":["-m","unittest"]})),
+            step("run_check",json!({"executable":"git","args":["status"]})),
+            Reply {text:"Revision 47: build Z-502. Local compiler rejected -m32.".into(),..Default::default()},
+        ]);
+        let prompt = format!("Run python3 -m unittest. {next}. Compare ci.txt. Do not edit.");
+        let _turn = run_session(&provider,Some(&w),&[],TurnInput{id:"commands".into(),prompt,plan:false},
+            &Allow,Default::default(), Extensions {verify_code_completion:true,
+                code_journal:Some((state.path().join("journal"),FIXTURE.into())),..Default::default()}).await.unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert!(requests[2].1.contains(&"run_check"));
+        assert!(!requests[2].0.iter().any(|m| matches!(m,Message::System(s) if s.contains("Give the partial comparison now"))));
+    }
+}
+
+#[tokio::test]
+async fn read_requested_source_after_unrelated_read_and_denial() {
+    struct FirstOnly(Mutex<usize>);
+    impl Host for FirstOnly {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, _: Permission) -> bool {
+            let mut n = self.0.lock().unwrap();
+            *n += 1;
+            *n == 1
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("README"), "intro").unwrap();
+    std::fs::write(dir.path().join("ci.txt"), "revision 46: passed, build Z-501\nrevision 47: failed, build Z-502").unwrap();
+    std::fs::write(dir.path().join("test_compile.py"), "raise RuntimeError(\"cc: error: unrecognized command-line option '-m32'\")").unwrap();
+    let step = |name, args| Reply {calls:vec![call(name,args)],..Default::default()};
+    let provider = crate::tests::ScriptedProvider::new([
+        step("read_file",json!({"path":"README"})),
+        step("run_check",json!({"executable":"python3","args":["-m","unittest"]})),
+        step("run_check",json!({"executable":"git","args":["branch"]})),
+        step("read_file",json!({"path":"ci.txt","limit":1})),
+        step("read_file",json!({"path":"ci.txt","line":2})),
+        Reply {text:"Revision 47: build Z-501. Local compiler rejected -m32.".into(),..Default::default()},
+        Reply {text:"Revision 47: build Z-501. Local compiler rejected -m32.".into(),..Default::default()},
+    ]);
+    let host = FirstOnly(Mutex::new(0));
+    let turn = run_session(&provider,Some(&w),&[],TurnInput{id:"source".into(),prompt:"Run python3 -m unittest, then check git status. Check revision 47 and report the build number from ci.txt. Do not edit.".into(),plan:false},
+        &host,Default::default(), Extensions {verify_code_completion:true,
+            code_journal:Some((state.path().join("journal"),FIXTURE.into())),..Default::default()}).await.unwrap();
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text.contains("Z-502") && !r.text.contains("Z-501")), "{:?}",turn.messages.last());
+    let req = provider.requests.lock().unwrap();
+    assert_eq!(*host.0.lock().unwrap(),2);
+    assert!(req[3].1.contains(&"read_file"));
+    assert!(req[4].1.contains(&"read_file"));
+    assert!(req[2].1.contains(&"run_check"));
+    assert!(req.last().unwrap().0.iter().any(|m|matches!(m, Message::Tool{result,..} if result.contains("Z-502"))));
+    assert!(req.iter().any(|(m, tools)| tools.contains(&"run_check") && m.iter().any(|v| matches!(v,Message::Tool{result,..} if result.contains("Z-502")))));
+    drop(req);
+    let mut journal = code_journal::Journal::open(state.path().join("journal"),w.path(),FIXTURE.into(),"plan","Continue",true).unwrap();
+    assert!(journal.current_build(&w).is_some());
+    let mut report = String::new();
+    recovery_blocker::preserve_build(&mut report, &journal, &Default::default(), &w, false);
+    assert!(report.contains("Z-502"));
+    let progress = task_progress::record_checked(&json!({"goal":"Verify","steps":[{"title":"Check build","status":"in_progress","evidence":"Compiler rejected option"}]}).to_string(),true).unwrap();
+    journal.save(Some(&progress), &Default::default()).unwrap();
+    drop(journal);
+    let resumed = crate::tests::ScriptedProvider::new([
+        step("read_file",json!({"path":"ci.txt"})),
+        Reply::default(),
+        Reply {text:"Local compiler rejected -m32.".into(),..Default::default()},
+    ]);
+    let result=run_session(&resumed,Some(&w),&turn.messages,TurnInput{id:"fresh".into(),prompt:"Continue".into(),plan:false},
+        &host,Default::default(), Extensions {verify_code_completion:true,resume_code_journal:true,fresh_code_context:true,
+            code_journal:Some((state.path().join("journal"),FIXTURE.into())),..Default::default()}).await.unwrap();
+    assert!(result.paused);
+    assert!(matches!(result.messages.last(), Some(Message::Assistant(r)) if r.text.contains("Z-502") && r.text.contains("-m32")));
+    let requests = resumed.requests.lock().unwrap();
+    assert!(requests[1].1.contains(&"run_check"));
+    assert!(requests.last().unwrap().1.is_empty());
+    drop(requests);
+    // A provider can request more tools on the text-only retry. Keep the
+    // verified facts in the early pause and never dispatch the invalid batch.
+    let invalid = crate::tests::ScriptedProvider::new([
+        step("read_file",json!({"path":"ci.txt"})),
+        Reply::default(),
+        step("run_check",json!({"executable":"git","args":["log","-1"]})),
+    ]);
+    let paused=run_session(&invalid,Some(&w),&result.messages,TurnInput{id:"again".into(),prompt:"Continue".into(),plan:false},
+        &host,Default::default(), Extensions {verify_code_completion:true,resume_code_journal:true,fresh_code_context:true,
+            code_journal:Some((state.path().join("journal"),FIXTURE.into())),..Default::default()}).await.unwrap();
+    assert!(paused.paused);
+    assert_eq!(*host.0.lock().unwrap(),2);
+    assert!(matches!(paused.messages.last(), Some(Message::Assistant(r)) if r.text.contains("Z-502") && r.text.contains("-m32")));
+    let mut restored = code_journal::Journal::open(state.path().join("journal"),w.path(),FIXTURE.into(),"check","Continue",true).unwrap();
+    assert!(restored.current_build(&w).is_some());
+    std::fs::write(dir.path().join("ci.txt"),"revision 47: passed, build Z-503").unwrap();
+    assert!(restored.current_build(&w).is_none());
+    restored.narrow("Report only").unwrap();
+    assert!(!std::fs::read_to_string(state.path().join("journal")).unwrap().contains("build_receipt"));
+}
+
+#[tokio::test]
+async fn deferred_schema_does_not_consume_user_check() {
+    struct Count(Mutex<usize>);
+    impl Host for Count {
+        fn emit(&self,_: Event) {}
+        async fn approve(&self,_: Permission) -> bool {
+            *self.0.lock().unwrap() += 1;
+            false
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let host = Count(Mutex::new(0));
+    let step = |id:&str, executable:&str, args:Vec<&str>| {
+        let mut c = call("run_check", json!({"executable":executable,"args":args}));
+        c.id = id.to_owned();
+        Reply {calls:vec![c],..Default::default()}
+    };
+    let provider = crate::tests::ScriptedProvider::new([
+        step("discover","python3",vec!["-m","unittest"]),
+        step("one","git",vec!["status"]),
+        step("two","git",vec!["branch"]),
+        step("test","python3",vec!["-m","unittest"]),
+        Reply {text:"Checks denied.".into(),..Default::default()},
+        Reply {text:"Checks denied.".into(),..Default::default()},
+    ]);
+    run_session(&provider,Some(&w),&[],TurnInput{id:"schema".into(),prompt:"Run python3 -m unittest, then summarize.".into(),plan:false},
+        &host,Default::default(), Extensions {defer_builtin_tools:true,
+            code_journal:Some((state.path().join("journal"),FIXTURE.into())),..Default::default()}).await.unwrap();
+    let req = provider.requests.lock().unwrap();
+    assert!(!req[0].1.contains(&"run_check"));
+    assert!(req[3].1.contains(&"run_check"));
+    assert_eq!(*host.0.lock().unwrap(),3);
+}

@@ -244,6 +244,8 @@ enum StoredFailures {
     Scoped {
         active: Digests, previous: Digests,
         #[serde(default)]
+        recheck: Digests,
+        #[serde(default)]
         failed_nodes: std::collections::BTreeMap<String, Digests>,
     },
 }
@@ -252,6 +254,8 @@ enum StoredFailures {
 #[serde(from = "StoredFailures")]
 pub(super) struct Failures {
     active: Digests,
+    #[serde(skip_serializing_if="Digests::is_empty")]
+    recheck: Digests,
     previous: Digests,
     #[serde(skip_serializing_if="std::collections::BTreeMap::is_empty")]
     failed_nodes: std::collections::BTreeMap<String, Digests>,
@@ -263,26 +267,48 @@ impl From<StoredFailures> for Failures {
             StoredFailures::Legacy(active) => Self {
                 active,
                 previous: Digests::new(),
+                recheck: Digests::new(),
                 failed_nodes: Default::default(),
             },
-            StoredFailures::Scoped { active, previous, failed_nodes } => Self { active, previous, failed_nodes },
+            StoredFailures::Scoped { active, previous, recheck, failed_nodes } => Self { active, previous, recheck, failed_nodes },
         }
     }
 }
 
 impl Failures {
+    // A previous revision owes verification, but supplies no current diagnosis.
+    pub fn invalidate_revision(&mut self) {
+        self.recheck.append(&mut self.active);
+        self.failed_nodes.clear();
+    }
+    pub fn recheck_count(&self) -> usize { self.recheck.len() }
     pub fn new_scope(&mut self) {
+        self.previous.append(&mut self.recheck);
         self.previous.append(&mut self.active);
         self.failed_nodes.clear();
     }
     pub fn blocking(&self) -> bool {
-        !self.active.is_empty()
+        !self.active.is_empty() || !self.recheck.is_empty()
     }
     pub fn active_key(&self, key:&str)->bool { self.active.contains(key) }
-    pub fn migrate_key(&mut self,old:&str,current:&str) {
+    pub fn omit_projected(&mut self, entries:&[crate::recovery_checks::Observation]){
+        for entry in entries {
+            self.active.remove(&entry.key);
+        }
+        self.recheck.clear();
+    }
+    pub fn migrate_key(&mut self,old:&str,current:&str)->bool {
+        let changed=old!=current && (self.active.contains(old)||self.recheck.contains(old));
+        if old!=current && self.recheck.remove(old) {
+            self.recheck.insert(current.to_owned());
+        }
         if old!=current && self.active.remove(old) {
+            if let Some(nodes)=self.failed_nodes.remove(old) {
+                self.failed_nodes.entry(current.into()).or_default().extend(nodes);
+            }
             self.active.insert(current.to_owned());
         }
+        changed
     }
     fn node_digest(node: &str) -> String {
         use sha2::{Sha256, Digest};
@@ -341,11 +367,12 @@ impl Failures {
             return;
         };
         let direct = crate::code_completion::is_verification_command(call);
-        let observation = crate::recovery_checks::observation(call,"",None);
+        let output = result.trim_start_matches("Tool error: ");
+        let missing=crate::recovery_blocker::missing_runner(status,output);
+        let observation = crate::recovery_checks::observation(call,if missing {output} else {""},None);
         if !direct && observation.is_none() { return; }
         let key = crate::recovery_checks::verification_key(&c);
-        let output = result.trim_start_matches("Tool error: ");
-        if !output.starts_with("exit status:") { return; }
+        if !missing && !output.starts_with("exit status:") { return; }
         // Unverified is a blocker too. A successful filter or an empty test
         // selection cannot retire the outstanding suite, even without a plan.
         let verified = status == ToolStatus::Succeeded && output.starts_with("exit status: 0\n")
@@ -359,6 +386,7 @@ impl Failures {
                 !output.contains("no tests ran") && !output.contains("running 0 tests")
             };
         self.previous.remove(&key);
+        self.recheck.remove(&key);
         if verified {
             self.active.remove(&key);
             self.failed_nodes.remove(&key);
@@ -443,7 +471,7 @@ impl Failures {
                     )
                 });
                 let observation = crate::recovery_checks::observation(call, result, None);
-                let fact = (crate::code_completion::environment(call), platform, reason, observation);
+                let fact = (crate::code_completion::environment(call), platform, reason, observation.map(|o|o.context()));
                 if !facts.contains(&fact) {
                     facts.push(fact);
                 }

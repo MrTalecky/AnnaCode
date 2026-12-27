@@ -78,13 +78,19 @@ pub(crate) fn timed_out(error: &str) -> bool {
 fn gateway_unavailable(error: &str) -> bool {
     ["Provider returned ", "Provider ", "Anthropic returned "].iter()
         .filter_map(|prefix|error.strip_prefix(prefix))
-        .any(|rest|matches!(rest.split([' ','.',':']).next(),Some("502"|"503"|"504")))
+        .any(|rest|matches!(rest.split([' ','.',':']).next(),Some("408"|"500"|"502"|"503"|"504")))
 }
 
-pub(crate) fn interruption_kind(error: &str) -> &'static str {
+pub fn interruption_kind(error: &str) -> &'static str {
     if error.starts_with(FIRST) { "first_event_timeout" }
     else if error.starts_with(IDLE) { "stream_idle" }
     else if error == UNFINISHED { "round_deadline" }
+    else if invalid_frame(error) { "incomplete_response" }
+    else if error.starts_with("Provider returned 4") || error.starts_with("Provider 4") {
+        if gateway_unavailable(error) { "gateway_unavailable" } else { "provider_rejected" }
+    }
+    else if error.starts_with("Generation stopped:") { "generation_stopped" }
+    else if error == "Provider stream reported an error." { "stream_error" }
     else if gateway_unavailable(error) { "gateway_unavailable" }
     else if error.starts_with("Could not connect") { "connect_failed" }
     else if error.starts_with("The model response was interrupted.") { "stream_interrupted" }
@@ -92,8 +98,12 @@ pub(crate) fn interruption_kind(error: &str) -> &'static str {
     else { "request_failed" }
 }
 
+fn invalid_frame(error: &str) -> bool {
+    error.starts_with("Invalid provider stream:") || error == "Provider returned incomplete tool calls."
+}
+
 pub(crate) fn interrupted(error: &str) -> bool {
-    gateway_unavailable(error) || [
+    invalid_frame(error) || gateway_unavailable(error) || [
         FIRST,
         IDLE,
         "The model response timed out.",
@@ -336,4 +346,29 @@ fn interruptions_have_bounded_diagnostics() {
     ] {
         assert_eq!(interruption_kind(error), kind);
     }
+}
+
+// A generic send failure is ambiguous. Permit one generation retry only,
+// never match provider body text, auth, quota or arbitrary validation errors.
+pub(crate) fn retry_send(error: &str, attempts: usize) -> bool {
+    if invalid_frame(error) || error.starts_with("The request to the model provider failed.") {
+        return attempts == 0;
+    }
+    interrupted(error) && matches!(interruption_kind(error),
+        "connect_failed" | "stream_interrupted" | "gateway_unavailable")
+}
+
+#[test]
+fn retry_only_transport_or_explicit_transient_status() {
+    for s in ["Provider returned 408.", "Provider 500: upstream", "Anthropic returned 503."] {
+        assert!(retry_send(s, 0));
+    }
+    for s in ["Provider 401: Provider 500", "Provider returned 429.", "Provider 400: quota", "trial budget", "Provider 5000."] {
+        assert!(!retry_send(s, 0));
+    }
+    assert!(retry_send("Provider returned incomplete tool calls.",0));
+    assert!(!retry_send("Invalid provider stream: truncated",1));
+    let ambiguous = "The request to the model provider failed.";
+    assert!(retry_send(ambiguous, 0));
+    assert!(!retry_send(ambiguous, 1));
 }

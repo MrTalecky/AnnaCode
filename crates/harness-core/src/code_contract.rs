@@ -480,6 +480,21 @@ impl Contract {
         lines.join("\n")
     }
 
+    pub fn outstanding_evidence(&self) -> bool {
+        self.spec.reads.len() != self.read_excerpts.len()
+            || self.spec.commands.iter().enumerate().any(|(i, argv)| {
+                !self.passed.contains(&i) && !self.receipts.blockers.contains_key(&argv.join(" "))
+            })
+    }
+
+    pub fn independent_untried(&self, call: &ToolCall) -> bool {
+        call.name == "run_check" && self.next_untried().is_some()
+            && self.spec.index(call).is_some_and(|i| {
+                !self.passed.contains(&i)
+                    && !self.receipts.blockers.contains_key(&self.spec.commands[i].join(" "))
+            })
+    }
+
     pub fn next_untried(&self) -> Option<serde_json::Value> {
         if !self.spec.needs_audit()
             || self.spec.reads.len() != self.read_excerpts.len()
@@ -815,6 +830,8 @@ mod tests {
         restored.receipts = serde_json::from_str(&stored).unwrap();
         assert!(restored.refresh_reads(&w));
         assert_eq!(restored.next_untried().unwrap()["args"][2], "b.py");
+        assert!(!restored.independent_untried(&check("a.py")));
+        assert!(restored.independent_untried(&check("b.py")));
         restored.checked(&check("b.py"), Some("rev"), true);
         assert!(restored.missing());
         assert!(restored.next_untried().is_none());

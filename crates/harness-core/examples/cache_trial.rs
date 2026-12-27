@@ -1,5 +1,7 @@
 //! Explicit, opt-in measurement on synthetic workspaces only. No raw prompts or keys in output.
 use harness_core::*;
+#[path = "trial/recovery.rs"]
+mod recovery;
 use serde_json::json;
 use std::{
     sync::{
@@ -107,9 +109,11 @@ impl<P: Provider> Meter<P> {
                 }
                 emit(d)
             })
-            .await.inspect_err(|_| {
+            .await.inspect_err(|error| {
                 println!("{}", json!({"model":self.model,"mode":self.mode,"turn":self.trial.load(SeqCst),
-                    "kind":kind,"round":round,"failed":true,"ms":now.elapsed().as_millis()}));
+                    "kind":kind,"round":round,"failed":true,"failure_kind":provider_failure_kind(error),
+                    "http_status":error.strip_prefix("Provider returned ").or_else(||error.strip_prefix("Provider "))
+                        .and_then(|s|s.split([' ','.',':']).next()).filter(|s|s.len()==3).and_then(|s|s.parse::<u16>().ok()).filter(|n|(400..600).contains(n)),"ms":now.elapsed().as_millis()}));
             })?;
         let u = &reply.usage;
         println!(
@@ -147,7 +151,7 @@ impl<P: Provider> Provider for Meter<P> {
         t: &[ToolSpec],
         f: impl FnMut(ProviderDelta<'_>) + Send,
     ) -> Result<Reply, String> {
-        let control = std::env::var_os("ANNACODE_EVAL_FRESH").is_none()
+        let control = std::env::var_os("ANNACODE_EVAL_RECOVERY").is_none() && std::env::var_os("ANNACODE_EVAL_FRESH").is_none()
             && self.calls.load(SeqCst) == 0
             && std::env::var_os("ANNACODE_EVAL_SKIP_REPEATS").is_none();
         let r = self.measure(h, t, "code", f).await?;
@@ -171,6 +175,7 @@ async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), St
         dropped: AtomicUsize::new(0),
         previous: Default::default(),
     };
+    if std::env::var_os("ANNACODE_EVAL_RECOVERY").is_some() { return recovery::replay(&p).await; }
     if std::env::var_os("ANNACODE_EVAL_FRESH").is_some() {
         return fresh(&p).await;
     }
@@ -240,6 +245,25 @@ async fn main() -> Result<(), String> {
         mode: serde_json::from_value(json!(mode)).unwrap(),
         ..Default::default()
     };
+    if std::env::var_os("ANNACODE_EVAL_RECOVERY").is_some() {
+        let endpoint=std::env::var("EVAL_ENDPOINT").map_err(|_|"missing endpoint")?;
+        let id=std::env::var("EVAL_MODEL").map_err(|_|"missing model")?;
+        let mut secret=String::new();
+        std::io::stdin().read_line(&mut secret).map_err(|_|"key unavailable")?;
+        if secret.trim().is_empty() || !endpoint.starts_with("https://") { return Err("missing key or insecure address".into()); }
+        let mut client=OpenAiProvider::new(&endpoint,&id)?.with_api_key(secret.trim())?.with_stream_usage().with_policy(policy)?;
+        // A provider can reserve its entire default response window up front.
+        // Opt in per series, using the same ceiling for every profile.
+        if let Ok(limit) = std::env::var("EVAL_MAX_OUTPUT_TOKENS") {
+            let max_tokens = limit.parse::<std::num::NonZeroU32>().map_err(|_| "invalid output limit")?;
+            client = client.with_generation(OpenAiGeneration {
+                max_tokens: Some(max_tokens.get()),
+                ..Default::default()
+            });
+        }
+        client.scope_code_cache("recovery-trial",&std::env::temp_dir(),false,false);
+        return run(client,model,mode).await;
+    }
     match model.as_str() {
         "qwen" => {
             run(
