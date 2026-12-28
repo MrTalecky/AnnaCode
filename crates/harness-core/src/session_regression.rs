@@ -2697,3 +2697,155 @@ async fn deferred_schema_does_not_consume_user_check() {
     assert!(req[3].1.contains(&"run_check"));
     assert_eq!(*host.0.lock().unwrap(),3);
 }
+
+#[tokio::test]
+async fn repeat_discovery_reuses_only_current_read_route() {
+    let ext = fixture();
+    let mut rt = extensions::ExtensionRuntime::default();
+    let log = Log::default();
+    let cancel = CancellationToken::new();
+    for (route, operation, count) in [
+        ("source-1", Operation::Read, 1),
+        ("source-1", Operation::Read, 1),
+        ("source-2", Operation::Read, 2),
+        ("source-2", Operation::Write, 3),
+        ("source-2", Operation::Read, 4),
+    ] {
+        rt.begin_batch();
+        let list = call("mcp_tools", json!({"server":FIXTURE,"route_id":route}));
+        let page = rt.execute(&ext, &[], &list, &log, &cancel, None, Some(operation), || {})
+            .await.unwrap();
+        assert!(page.contains(&format!("page-call-{count}")), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn connector_focus_defers_unsolicited_command_once() {
+    struct HostLog(Mutex<Vec<String>>);
+    impl Host for HostLog {
+        fn emit(&self, _: Event) {}
+        async fn approve(&self, p: Permission) -> bool {
+            self.0.lock().unwrap().push(p.title.clone());
+            p.title != "Run project command"
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    let mut ext = fixture();
+    ext.defer_builtin_tools = true;
+    ext.verify_code_completion = true;
+    ext.capabilities.push(Capability {
+        id: FIXTURE.into(),
+        label: FIXTURE.into(),
+        enabled: true,
+        profile: CapabilityProfile {
+            kind: CapabilityKind::Connector,
+            operations: vec![Operation::Read],
+            aliases: vec![],
+            file_write: None,
+            native_tools: Default::default(),
+            browser_tools: Default::default(),
+        },
+    });
+    let step = |id: &str, name: &str, args: Value| {
+        let mut c = call(name, args);
+        c.id = id.into();
+        Reply {
+            calls: vec![c],
+            ..Default::default()
+        }
+    };
+    let provider = crate::tests::ScriptedProvider::new([
+        step("a", "load_tools", json!({"names":["run_check"]})),
+        step("c", "catalog_capabilities", json!({})),
+        step(
+            "d",
+            "route_source",
+            json!({"source":"user_data","operation":"read","target":"jobs","service":FIXTURE}),
+        ),
+        step(
+            "e",
+            "mcp_tools",
+            json!({"server":FIXTURE,"route_id":"source-1"}),
+        ),
+        step(
+            "f",
+            "mcp_call",
+            json!({"server":FIXTURE,"route_id":"source-1","name":"list_jobs","arguments":{}}),
+        ),
+        step("g", "run_check", json!({"executable":"git","args":["log"]})),
+        step("h", "load_tools", json!({"names":["run_check"]})),
+        Reply {
+            text: "No jobs.".into(),
+            ..Default::default()
+        },
+        Reply {
+            text: "No jobs.".into(),
+            ..Default::default()
+        },
+        Reply {
+            text: "No jobs.".into(),
+            ..Default::default()
+        },
+        Reply {
+            text: "No jobs.".into(),
+            ..Default::default()
+        },
+        Reply {
+            text: "No jobs.".into(),
+            ..Default::default()
+        },
+    ]);
+    let host = HostLog(Mutex::default());
+    let t = run_session(
+        &provider,
+        Some(&w),
+        &[],
+        TurnInput {
+            id: "jobs".into(),
+            prompt: "List jobs in fixture.".into(),
+            plan: false,
+        },
+        &host,
+        Default::default(),
+        ext,
+    )
+    .await
+    .unwrap();
+    let req = provider.requests.lock().unwrap();
+    let results = t
+        .messages
+        .iter()
+        .filter_map(|m| {
+            if let Message::Tool { id, result } = m {
+                Some((id, result))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        results
+            .iter()
+            .any(|(id, r)| *id == "g" && r.starts_with("Not executed")),
+        "{results:?}"
+    );
+    let after = |id: &str| {
+        req.iter()
+            .find(|(messages, _)| matches!(messages.last(),Some(Message::Tool{id:k,..}) if k==id))
+            .unwrap()
+            .1
+            .contains(&"run_check")
+    };
+    assert!(!after("e"));
+    assert!(!after("f"));
+    assert!(after("h"));
+    assert!(
+        !host
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s == "Run project command")
+    );
+}

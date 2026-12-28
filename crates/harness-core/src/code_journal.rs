@@ -341,7 +341,8 @@ pub(crate) async fn status(
             " Verification pending."
         });
     }
-    let paused = !saved.finished || stale;
+    let paused = !saved.finished || stale || saved.probe_in_flight
+        || saved.progress.as_deref().and_then(crate::task_progress::open_step).is_some();
     if paused && !running && !saved.probe_in_flight {
         text.push_str(if russian {
             " Для продолжения введите /resume."

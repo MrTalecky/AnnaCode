@@ -315,7 +315,7 @@ mod tests {
 #[derive(Default)]
 pub(super) struct Refusals {
     denied: u8,
-    requested: std::collections::BTreeSet<String>,
+    requested: std::collections::BTreeMap<String, Option<serde_json::Value>>,
     sources: std::collections::BTreeSet<String>,
     checkpoint: bool,
     failed_here: bool,
@@ -340,7 +340,7 @@ impl Refusals {
                 continue;
             }
             for sentence in line
-                .split(". ")
+                .split_inclusive(". ")
                 .flat_map(|s| s.split([',', ';']))
                 .map(str::trim)
             {
@@ -364,12 +364,14 @@ impl Refusals {
                 let Some(rest) = sentence.get(prefix.len()..) else {
                     continue;
                 };
-                let raw = rest
-                    .split([',', ';'])
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .trim_end_matches('.');
+                let raw = rest.trim();
+                // Preserve path operands and recursive globs. A single
+                // trailing sentence stop is not part of a word.
+                let raw = if (raw.ends_with("..") && !raw.ends_with("....")) || raw.ends_with("/.") || raw.ends_with(" .") {
+                    raw
+                } else {
+                    raw.strip_suffix('.').unwrap_or(raw)
+                };
                 // Keep explicitly named inspection commands available for
                 // normal approval. Never infer arguments or dispatch from prose.
                 let inspection = || {
@@ -392,12 +394,29 @@ impl Refusals {
                     };
                     (!crate::task_scope::outside(&call)).then_some(value)
                 };
-                if let Some(args) =
-                    crate::guided::exact_check(&format!("run exactly {raw}")).or_else(inspection)
+                // Delimit the parsed command so the free-text parser does not
+                // strip path punctuation a second time.
+                let literal = if raw.contains('`') {
+                    crate::guided::exact_check(&format!("run exactly {raw}"))
+                } else {
+                    let command = raw.split_once(" via ").map_or(raw, |(cmd, _)| cmd);
+                    crate::guided::exact_check(&format!("run exactly `{command}`"))
+                };
+                if let Some(args) = literal.clone().or_else(inspection)
                     && let Ok(c) = serde_json::from_value::<crate::workspace::Check>(args)
                     && r.requested.len() < 8
                 {
-                    r.requested.insert(c.receipt_hash());
+                    // Unquoted free text after the command may be prose.
+                    // Expose only one plain operand plus flags or paths.
+                    let hint = literal.filter(|_| {
+                        if raw.starts_with('`') {
+                            return raw.ends_with('`') && raw.matches('`').count() == 2;
+                        }
+                        !raw.contains(" via ") && raw.split_whitespace().skip(1)
+                            .filter(|s| !s.starts_with('-') && !s.contains('/'))
+                            .count() <= 1
+                    });
+                    r.requested.insert(c.receipt_hash(), hint);
                 }
             }
         }
@@ -409,6 +428,14 @@ impl Refusals {
     pub fn executed_request(&self) -> bool {
         self.executed_request && !self.pending()
     }
+    // A hint, never a dispatch. Do not select among several pending checks
+    // or promote the permissive inspection fallback into an instruction.
+    pub fn literal_hint(&self) -> Option<&serde_json::Value> {
+        if self.requested.len() != 1 || self.denied != 0 {
+            return None;
+        }
+        self.requested.values().next()?.as_ref()
+    }
     pub fn pending(&self) -> bool {
         !self.requested.is_empty()
     }
@@ -417,14 +444,14 @@ impl Refusals {
             && (crate::code_completion::is_verification_command(call)
                 || !crate::task_scope::outside(call))
             && serde_json::from_str::<crate::workspace::Check>(&call.arguments)
-                .is_ok_and(|c| self.requested.contains(&c.receipt_hash()))
+                .is_ok_and(|c| self.requested.contains_key(&c.receipt_hash()))
     }
     // Scheduling only. An added verbosity flag is not an approval or a
     // receipt for the exact command, and cannot retire other user requests.
     pub fn only_verbose_variant(&self, call: &crate::ToolCall) -> bool {
         self.requested.len() == 1 && call.name == "run_check"
             && serde_json::from_str::<crate::workspace::Check>(&call.arguments).is_ok_and(|c|
-                !self.requested.contains(&c.receipt_hash()) && self.requested.contains(&retry_key(c)))
+                !self.requested.contains_key(&c.receipt_hash()) && self.requested.contains_key(&retry_key(c)))
     }
     // A proposed follow-up cannot depend on the result of a command in
     // the same reply. Plan only the explicit checks before dispatch.
@@ -596,6 +623,30 @@ fn inspection_sequences_speculation_but_preserves_requested_checks_and_reads() {
     assert_eq!(r.sequence_checks(&mut calls, &spec),1);
     assert_eq!(calls.iter().map(|c|c.id.as_str()).collect::<Vec<_>>(),["test","read","status","check"]);
     assert_eq!(Refusals::default().sequence_checks(&mut calls, &spec),0);
+}
+
+#[test]
+fn literal_hint_is_scoped_to_one_pending_check() {
+    let mut r = Refusals::from_turn("Read only. Run cargo test --lib, compare with report.md.");
+    let args = r.literal_hint().unwrap().clone();
+    assert_eq!(args, serde_json::json!({"executable":"cargo","args":["test","--lib"]}));
+    r.attempted(&crate::ToolCall { id:"x".into(), name:"run_check".into(), arguments:args.to_string() });
+    assert!(r.literal_hint().is_none());
+    let via = Refusals::from_turn("Run cargo test via terminal");
+    assert!(via.literal_hint().is_none());
+    assert!(via.requested(&crate::ToolCall {
+        id: "via".into(),
+        name: "run_check".into(),
+        arguments: serde_json::json!({"executable":"cargo","args":["test"]}).to_string(),
+    }));
+    for suffix in [", compare with report.md.", ". Compare with report.md.", ""] {
+        let prompt = format!("Read only. Run go test ./...{suffix}");
+        let r = Refusals::from_turn(&prompt);
+        assert_eq!(r.literal_hint().unwrap()["args"], serde_json::json!(["test", "./..."]));
+    }
+    for prompt in ["Run cargo test and compare with report.md", "Run cargo test, run go test ./...", "Run git status", "No tests. Run cargo test", "~~~\nrun npm test\n~~~"] {
+        assert!(Refusals::from_turn(prompt).literal_hint().is_none(), "{prompt}");
+    }
 }
 
 #[test]

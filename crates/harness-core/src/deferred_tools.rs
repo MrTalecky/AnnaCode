@@ -153,6 +153,7 @@ impl DeferredTools {
         tools: &mut Vec<ToolSpec>,
         prompt: &str,
         blocked_inspection: bool,
+        connector_focus: bool,
     ) -> Result<String, ToolFailure> {
         let request: LoadRequest = serde_json::from_str(&call.arguments)
             .map_err(|_| "Supply the names of up to four deferred built-in tools.")?;
@@ -161,10 +162,12 @@ impl DeferredTools {
         }
         let names = request.names.iter().map(|name| {
             self.catalog.get_key_value(name.as_str()).map(|(&name, _)| name)
+                .or_else(|| tools.iter().find(|t| t.name != LOAD && t.name == name).map(|t| t.name))
                 .ok_or_else(|| ToolFailure::new(ToolStatus::Unavailable, "A requested tool is not in this turn’s deferred catalog. Use an exact name from the available list."))
         }).collect::<Result<Vec<_>, _>>()?;
         let after_blocker = blocked_inspection && names.contains(&"run_check");
-        Ok(self.activate(names, tools, prompt, after_blocker))
+        let remote_check = connector_focus && names.contains(&"run_check");
+        Ok(self.activate(names, tools, prompt, after_blocker, remote_check))
     }
 
     pub(crate) fn automatic(
@@ -188,7 +191,7 @@ impl DeferredTools {
             name: LOAD.into(),
             input: json!({"names":[name],"reason":reason}).to_string(),
         });
-        let result = self.activate([name], tools, prompt, false);
+        let result = self.activate([name], tools, prompt, false, false);
         host.emit(Event::ToolFinished {
             id,
             name: LOAD.into(),
@@ -203,12 +206,13 @@ impl DeferredTools {
         tools: &mut Vec<ToolSpec>,
         prompt: &str,
         after_blocker: bool,
+        remote_check: bool,
     ) -> String {
         let mut loaded = Vec::new();
         let mut already_loaded = Vec::new();
         let lower = prompt.to_lowercase();
         for name in names {
-            if !self.loaded.insert(name) {
+            if !self.catalog.contains_key(name) || !self.loaded.insert(name) {
                 already_loaded.push(name);
             } else {
                 tools.push(self.catalog[name].clone());
@@ -217,6 +221,8 @@ impl DeferredTools {
         }
         let next = if after_blocker {
             BLOCKED_CHECK
+        } else if remote_check {
+            "Schema ready. Continue with the connector for remote evidence and changes. Only run a project command for a separate local requirement from the user. Local commands cannot establish remote state."
         } else {
             "All requested schemas are ready. Call the tool directly. Do not reload it."
         };
@@ -239,14 +245,14 @@ fn blocked_check_can_be_reloaded_without_resetting_reads_or_static_tools() {
         let mut tools = vec![spec("run_check"), spec("read_file")];
         let mut catalog = DeferredTools::configure(enabled, &mut tools, &mut String::new(), false);
         if enabled {
-            catalog.activate(["run_check"], &mut tools, "", false);
+            catalog.activate(["run_check"], &mut tools, "", false, false);
         }
         catalog.put_back("run_check", &mut tools);
         assert_eq!(tools.iter().filter(|t| t.name == "read_file").count(), 1);
         assert_eq!(catalog.hidden().contains("run_check"), enabled);
         if enabled {
             let call = ToolCall { id: "load".into(), name: LOAD.into(), arguments: json!({"names":["run_check"]}).to_string() };
-            let result = catalog.load(&call, &mut tools, "", true).unwrap();
+            let result = catalog.load(&call, &mut tools, "", true, false).unwrap();
             assert!(result.contains("separate outstanding user request"));
             assert!(!result.contains("Call the tool directly"));
         }
@@ -261,4 +267,33 @@ fn direct_hidden_check_does_not_prompt_retry_after_blocker() {
     assert!(!hint.contains("Call it directly"));
     assert!(hidden_call_hint("run_check", false).contains("Call it directly"));
     assert!(hidden_call_hint("read_file", true).contains("Call it directly"));
+}
+
+#[test]
+fn mixed_load_is_atomic_and_preserves_callable_tools() {
+    let mut tools = vec![crate::read_file_tool(), ToolSpec {
+        name: "show_chart", description: "chart", schema: json!({}),
+    }];
+    let mut state = DeferredTools::configure(true, &mut tools, &mut String::new(), false);
+    let load = |name| ToolCall {
+        id: "request".into(), name: LOAD.into(),
+        arguments: json!({"names":["show_chart",name]}).to_string(),
+    };
+    assert!(state.load(&load("unknown"), &mut tools, "", false, false).is_err());
+    assert_eq!(tools.len(), 2);
+    assert!(state.load(&load("read_file"), &mut tools, "", false, false).is_ok());
+    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.iter().filter(|t| t.name == "read_file").count(), 1);
+}
+
+#[test]
+fn remote_schema_does_not_instruct_local_execution() {
+    let mut tools = vec![ToolSpec {name:"run_check", description:"check", schema:json!({})}];
+    let mut state = DeferredTools::configure(true, &mut tools, &mut String::new(), false);
+    let load = ToolCall {id:"a".into(), name:LOAD.into(), arguments:json!({"names":["run_check"]}).to_string()};
+    for _ in 0..2 {
+        let response=state.load(&load, &mut tools, "", false, true).unwrap();
+        assert!(response.contains("separate local requirement"));
+    }
+    assert_eq!(tools.iter().filter(|t| t.name=="run_check").count(), 1);
 }

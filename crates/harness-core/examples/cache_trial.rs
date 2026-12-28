@@ -2,6 +2,8 @@
 use harness_core::*;
 #[path = "trial/recovery.rs"]
 mod recovery;
+#[path = "trial/endurance.rs"]
+mod endurance;
 use serde_json::json;
 use std::{
     sync::{
@@ -66,7 +68,9 @@ impl<P: Provider> Meter<P> {
         mut emit: impl FnMut(ProviderDelta<'_>) + Send,
     ) -> Result<Reply, String> {
         let round = self.calls.fetch_add(1, SeqCst);
-        if round >= 12 {
+        let endurance = std::env::var_os("ANNACODE_EVAL_ENDURANCE").is_some();
+        let kind = if endurance && matches!(h.first(), Some(Message::System(s)) if s.contains("You are a read-only Explorer")) { "explorer" } else { kind };
+        if round >= if endurance { 160 } else if std::env::var_os("ANNACODE_EVAL_CONNECTOR").is_some() { 36 } else { 12 } {
             return Err("trial budget".into());
         }
         // A fault, never a model answer. Do not send a request while offline.
@@ -95,6 +99,9 @@ impl<P: Provider> Meter<P> {
             n
         };
         let now = Instant::now();
+        if endurance {
+            println!("{}", json!({"start_ms":endurance::elapsed(),"turn":self.trial.load(SeqCst),"round":round,"kind":kind}));
+        }
         let mut first = None;
         let reply = self
             .inner
@@ -111,10 +118,14 @@ impl<P: Provider> Meter<P> {
             })
             .await.inspect_err(|error| {
                 println!("{}", json!({"model":self.model,"mode":self.mode,"turn":self.trial.load(SeqCst),
-                    "kind":kind,"round":round,"failed":true,"failure_kind":provider_failure_kind(error),
+                    "kind":kind,"round":round,"failed":true,"failure_kind":provider_failure_kind(error),"length_limit":error == "Generation stopped: length.",
                     "http_status":error.strip_prefix("Provider returned ").or_else(||error.strip_prefix("Provider "))
                         .and_then(|s|s.split([' ','.',':']).next()).filter(|s|s.len()==3).and_then(|s|s.parse::<u16>().ok()).filter(|n|(400..600).contains(n)),"ms":now.elapsed().as_millis()}));
             })?;
+        if endurance && t.is_empty() {
+            println!("{}", json!({"turn":self.trial.load(SeqCst),"round":round,
+                "visible_chars":reply.text.trim().chars().count(),"requested_tools":reply.calls.len()}));
+        }
         let u = &reply.usage;
         println!(
             "{}",
@@ -175,6 +186,7 @@ async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), St
         dropped: AtomicUsize::new(0),
         previous: Default::default(),
     };
+    if std::env::var_os("ANNACODE_EVAL_ENDURANCE").is_some() { return endurance::audit(&p).await; }
     if std::env::var_os("ANNACODE_EVAL_RECOVERY").is_some() { return recovery::replay(&p).await; }
     if std::env::var_os("ANNACODE_EVAL_FRESH").is_some() {
         return fresh(&p).await;

@@ -174,7 +174,7 @@ impl Extensions {
                     schema: json!({"type":"object","properties":{"route_id":{"type":"string"},"server":{"type":"string"},"name":{"type":"string"},"arguments":{"type":"object"}},"required":call_required,"additionalProperties":false}),
                 },
             ]);
-            system.push_str("\nUse mcp_tools to load the schema before calling an MCP tool. If using a source route, reuse its adapter_id as server and its route_id for discovery and execution. If approval was declined, wait for new user instructions. Whenever you report an external action in a progress update or final answer, make the affected item a clickable Markdown link. Use the exact permalink returned by the tool, including a comment's URL fragment. If the service did not return a permalink, use an authorized read to retrieve it when available. Otherwise say which link the service did not supply and refer to the activity log. Never invent a URL or claim an unconfirmed action succeeded.");
+            system.push_str("\nUse mcp_tools to load the schema before calling an MCP tool. Within one user turn reuse the selected route and discovered schemas for the same operation and target. Route IDs expire at the next user input. For missing evidence select a fresh route_source, then use its adapter_id as server and its route_id for discovery and execution. Do not rediscover or repeat completed actions just to report them. Verify uncertain changes by reading the destination. If approval was declined, wait for new user instructions. Whenever you report an external action in a progress update or final answer, make the affected item a clickable Markdown link. Use the exact permalink returned by the tool, including a comment's URL fragment. If the service did not return a permalink, use an authorized read to retrieve it when available. Otherwise say which link the service did not supply and refer to the activity log. Never invent a URL or claim an unconfirmed action succeeded.");
         }
         Ok(())
     }
@@ -304,8 +304,16 @@ fn required_writer_fields_must_be_exposed_and_unique() {
     assert!(usable_writer(schema.as_object().unwrap()));
 }
 
+struct DiscoveryPage {
+    server: String,
+    route: String,
+    at: std::time::Instant,
+    response: String,
+}
+
 #[derive(Default)]
 pub(crate) struct ExtensionRuntime {
+    last_page: Option<DiscoveryPage>,
     clients: HashMap<String, RunningService<RoleClient, ()>>,
     file_revisions: HashMap<(String, String), FileVersion>,
     file_conflicts: HashSet<(String, String)>,
@@ -556,8 +564,32 @@ impl ExtensionRuntime {
             _ => None,
         };
         match call.name.as_str() {
-            MCP_TOOLS => self.inventory(extensions,messages, parse(&call.arguments)?, host, cancel, surface_scope, &awaiting_approval, None).await,
+            MCP_TOOLS => {
+                // A short-lived duplicate discovery on the same live read route.
+                // Never share metadata across surfaces, pages, actions or turns.
+                let previous = self.last_page.take();
+                let input: ListRequest = parse(&call.arguments)?;
+                let key = input.route_id.clone().filter(|_| input.cursor.is_none()
+                    && surface_scope.is_none() && extensions.source_routing
+                    && matches!(operation, Some(Operation::Read | Operation::Search)));
+                if let (Some(route), Some(page)) = (&key, previous)
+                    && route == &page.route && page.server == input.server
+                    && page.at.elapsed() < Duration::from_secs(30)
+                {
+                    let result = page.response.clone();
+                    self.last_page = Some(page);
+                    return Ok(result);
+                }
+                let server = input.server.clone();
+                let response = self.inventory(extensions, messages, input, host, cancel,
+                    surface_scope, &awaiting_approval, None).await?;
+                self.last_page = key.map(|route| DiscoveryPage {
+                    route, server, at: std::time::Instant::now(), response: response.clone(),
+                });
+                Ok(response)
+            }
             MCP_CALL => {
+                self.last_page = None;
                 let mut input: CallRequest = parse(&call.arguments)?;
                 if let Some(SurfaceScope::FileConnector { binding, target, verification: true, .. }) = surface_scope
                     && !binding.read_back.as_ref().is_some_and(|read| {

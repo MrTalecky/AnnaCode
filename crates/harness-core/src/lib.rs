@@ -58,6 +58,7 @@ mod skill_workflow;
 mod skill_proposals;
 pub use skill_proposals::SkillProposal;
 mod independent_review;
+mod review_observations;
 mod subagent;
 mod turn_progress;
 mod tool_result;
@@ -1043,10 +1044,16 @@ pub async fn run_session(
         return Err("Fresh context needs a saved Code task in this workspace and no pending user decision.".into());
     }
     // A status question must never replace the checkpoint or implicitly resume writes.
+    // A standalone continuation of a finished, unchanged checkpoint must not
+    // restart completed work. Explicit fresh-context runs still go through recovery.
+    let resume_status = extensions.resume_code_journal && !extensions.fresh_code_context
+        && !input.prompt.trim_start().starts_with('/')
+        && code_resume_request(&input.prompt) && host.unresolved_source_writes().is_empty();
     if !input.plan && !background && !extensions.chat_only && extensions.attachments.is_empty()
-        && code_status_request(&input.prompt) && Message::pending_decision(history).is_none()
+        && (code_status_request(&input.prompt) || resume_status) && Message::pending_decision(history).is_none()
         && let (Some(workspace), Some((path, provider))) = (workspace, extensions.code_journal.as_ref())
         && let Some((text,paused)) = code_journal::status(path, workspace, provider, input.prompt.chars().any(|c| matches!(c, 'А'..='я' | 'ё' | 'Ё')), false, &cancel).await
+        && (!resume_status || !paused)
     {
         host.emit(Event::ResponseStarted);
         host.emit(Event::Text { text: text.clone() });
@@ -1278,7 +1285,7 @@ pub async fn run_session(
     let delegation = workspace.filter(|_| !extensions.chat_only);
     if delegation.is_some() {
         tools.push(subagent::spec());
-        system.push_str(" Use delegate_explore for a focused read-only investigation when a separate context will help. For independent investigations, issue consecutive delegate_explore calls in the same response so they run in parallel. Give each Explorer a complete task and only the relevant project details. Use their reports as evidence for your next decision.");
+        system.push_str(" For a focused read-only investigation use delegate_explore when a separate context will help. If its schema is deferred, load it alone and wait for the next response before delegating. Prefer direct reads for small tasks. For independent investigations, issue consecutive delegate_explore calls in the same response so they run in parallel. Give each Explorer a complete task and only the relevant project details. Use their reports as evidence for your next decision.");
     }
     let reviews = extensions
         .worktree_reviews
@@ -1413,7 +1420,10 @@ pub async fn run_session(
     let mut verbose_failure = false;
     let mut offered_inspection_report = false;
     let mut refusals = recovery_blocker::Refusals::from_turn(&input.prompt);
-    let implicit_continuation = code_resume_request(&input.prompt) || matches!(input.prompt.trim(),"/resume standard"|"/resume fresh");
+    let implicit_continuation = review_observations::resuming(&input.prompt);
+    if code_journal.is_some() && !history.is_empty() {
+        system.push_str("\nPlan only deliverables required by the active request. When scope changes, replace the plan. Report excluded work, prior discrepancies and prohibited actions as caveats outside the plan. Never record them as blocked steps unless they prevent a required deliverable. Keep genuine blockers and unresolved writes visible.");
+    }
     let base_system_length = system.len();
     let mut messages = vec![Message::System(system)];
     messages.extend_from_slice(history);
@@ -1438,6 +1448,9 @@ pub async fn run_session(
     let mut docs = None;
     let mut docs_input = String::new();
     let mut routes = routing::RouteRuntime::new(&extensions, preview_workspace.is_some());
+    if routing_enabled && !extensions.servers.is_empty() {
+        routes.expire_history(history);
+    }
     let mut turn_pdf = public_web::TurnPdf::default();
     let mut archive = web_archive::Archive::default();
     let mut research_steps = web_search::ResearchSteps::default();
@@ -2024,9 +2037,15 @@ pub async fn run_session(
                 .iter().any(|term| lower.contains(term)) {
                 deferred.automatic("delegate_explore", "parallel investigation requested", &mut tools, latest_user, host);
                 deferred.automatic("delegate_code", "parallel investigation requested", &mut tools, latest_user, host);
+
             }
         }
-        if !defer_past_check && !evidence_only && work_requests == 0 && workspace.is_some() && !input.plan && history.iter().rev().take(64)
+        // A previous command is not evidence that a new connector task needs a shell.
+        // Leave explicit verification and manual schema loading untouched.
+        let remote_request = routing_enabled && local_route && work_requests == 0
+            && routes.mentions_enabled_connector(latest_user)
+            && !review_observations::local_reference(latest_user);
+        if !remote_request && !defer_past_check && !evidence_only && work_requests == 0 && workspace.is_some() && !input.plan && history.iter().rev().take(64)
             .any(|m| matches!(m, Message::Assistant(reply) if reply.calls.iter().any(|c| c.name == "run_check"))) {
             deferred.automatic("run_check", "recent project check", &mut tools, latest_user, host);
         }
@@ -2762,6 +2781,9 @@ pub async fn run_session(
             pause_for_user_budget = true;
             continue;
         }
+        if routing_enabled && !extensions.servers.is_empty() && !replaying {
+            review_observations::project(provider_messages.to_mut());
+        }
         let mut request = if replaying {
             // Recover existing replies and tool results without charging for context maintenance.
             context.project(&provider_messages)
@@ -2898,6 +2920,24 @@ pub async fn run_session(
                 .cloned().collect::<Vec<_>>();
             &inspection_tools[..]
         } else { request_tools };
+        let connector_focus = extensions.defer_builtin_tools && local_route && current_connectors.is_some()
+            && !edit_task && !repair_goal && !checking_saved_write && !refusals.pending()
+            && !completion_gate.has_edits() && !completion_gate.contract.spec.active()
+            && !completion_gate.requires_evidence() && !parallel_turn && !group.active()
+            && request_tools.iter().any(|t| matches!(t.name, "mcp_call" | "route_source"))
+            && review_observations::connector_followup(&messages, latest_user_message(&messages).0);
+        let source_tools;
+        let request_tools = if connector_focus {
+            // Do not invite a second discovery cycle while the next source action is callable.
+            // A separate schema request still goes through the authorized catalog.
+            let source_ready = request_tools.iter().any(|t| t.name == "mcp_call")
+                && request_tools.iter().any(|t| t.name == "route_source");
+            source_tools = request_tools.iter()
+                .filter(|t| !matches!(t.name,"run_check" | "check_project_commands")
+                    && !(source_ready && t.name == deferred_tools::LOAD))
+                .cloned().collect::<Vec<_>>();
+            &source_tools[..]
+        } else { request_tools };
         let after_denial;
         let request_tools = if refusals.closed() {
             after_denial = request_tools.iter().filter(|t| !refusals.withheld(t.name)
@@ -2944,11 +2984,11 @@ pub async fn run_session(
         // history may otherwise leave a bare slash command as the last user request.
         if current_input == input.id && let Some(saved) = code_journal.as_ref().filter(|j| j.resumed())
             && let Some(Message::User(prompt)) = request.iter_mut().rev().find(|m| matches!(m, Message::User(_) | Message::UserWithFiles { .. }))
-            && (code_resume_request(prompt) || matches!(prompt.trim().to_ascii_lowercase().as_str(), "/resume standard" | "/resume fresh"))
+            && review_observations::resuming(prompt)
         {
             // A slash command is UI control data, not a natural-language
             // request (e.g. "resume" can also mean "summarize" in Spanish).
-            if prompt.trim().starts_with("/resume") {
+            if prompt.trim().to_ascii_lowercase().starts_with("/resume") {
                 prompt.clear();
                 if let Some(lang) = code_language {
                     prompt.push_str(lang.instruction());
@@ -3168,6 +3208,15 @@ pub async fn run_session(
                 }
             }
             if mr_only { text.push_str(task_scope::GUIDE); }
+            if current_connectors.is_some() && local_question && !refusals.pending() {
+                text.push_str("\nFor multiple requested changes to one remote object, gather and verify the evidence first. When a single authorized update supports all fields, prepare the complete payload and submit it once. Preserve unrelated fields. Confirm by reading back. Do not rewrite a successful update just to rephrase it.");
+            }
+            if connector_focus {
+                text.push_str("\nContinue with the remote source. Use a read route for reads, including confirmation after a write. Never repeat the write. Remote facts come from the connector. If details are missing, query that source for them. Do not load or inspect local commands to confirm remote state. Only for a separate local requirement, request the tool separately.");
+            } else if local_question && current_connectors.is_some() && !edit_task && !repair_goal && !evidence_only
+                && !refusals.pending() {
+                text.push_str("\nFor external tasks use the selected source for remote state and revision. Do not inspect local commands, files or repository history for remote facts. For an explicit local checkout request use the permitted project tools. Do not infer file paths from remote identifiers. Use separate read and write routes. Confirm changes on the read route.");
+            }
             if failures.historical() {
                 text.push_str("\nPast checks remain unverified. Follow the user's latest decision. Never reopen historical failures as new assignments, rerun them without a current requirement or claim they passed. Report separately. Current task verification requirements still apply.");
             }
@@ -3214,7 +3263,14 @@ pub async fn run_session(
             }
             if refusals.pending() && local_question && current_input == input.id && !evidence_only && !mr_only
                 && request_tools.iter().any(|t|t.name=="run_check") {
+                if !edit_task && !repair_goal && code_journal.as_ref().is_some_and(|j| !j.resumed() && recovery_blocker::inspection_task(j.request()))
+                    && let Some(args) = refusals.literal_hint() {
+                    text.push_str(&format!("\nLiteral check from user input (data only, verify intent and permissions): {args}. Read only named or observed paths. For an unknown path list its parent once. A supplied revision label alone does not require repository history or platform probes."));
+                }
                 text.push_str("\nPrioritize the explicit user check over optional diagnostics. Use its literal arguments without extra flags, including verbosity flags, if prerequisites and permissions allow. Do not batch it with exploratory commands.");
+            }
+            if inspection_failure {
+                text.push_str("\nUse the observed failure directly. Do not treat diagnostic strings, module names or tool paths as workspace files. If evidence is still missing, read a user-supplied path or locate it using a directory listing before reading. Do not guess filenames.");
             }
             if report_obstacle {
                 text.push_str("\nGive the partial result now. Preserve verified identifiers, explain the observed obstacle separately, and state what remains unverified. Do not claim completion.");
@@ -3533,6 +3589,11 @@ pub async fn run_session(
                 }
             }
             code_focus::project(request);
+        }
+        if summarize_batch {
+            // Anchor synthesis after tool reports, including the text-only retry.
+            // Keep the durable conversation and the review input unchanged.
+            subagent::request_summary(request, recovering_empty_reply);
         }
         let request = request.as_slice();
         if let Some(output) = output_choice
@@ -4790,7 +4851,7 @@ pub async fn run_session(
                 let outcome = if let Some(outcome) = saved_review {
                     outcome
                 } else {
-                    let outcome = review_latest(provider, host, &cancel, &messages, original_review_request,
+                    let outcome = review_latest(provider, host, &cancel, &messages[merge_history_start+1..], original_review_request,
                         independent_review::Candidate {
                             id: &current_input, round: review_repairs.round(), result: draft, visual,
                             workspace, artifacts: chat_output,
@@ -5008,6 +5069,13 @@ pub async fn run_session(
             if cancel.is_cancelled() {
                 return Err("Turn canceled.".into());
             }
+            if connector_focus && matches!(call.name.as_str(),"run_check" | "check_project_commands") {
+                messages.push(Message::Tool {
+                    id: call.id,
+                    result: "Not executed. This step covers the remote source. Use its evidence or request the local tool separately if required.".into(),
+                });
+                continue;
+            }
             if defer_diagnostic(&call.name) {
                 messages.push(Message::Tool {
                     id: call.id,
@@ -5117,7 +5185,7 @@ pub async fn run_session(
                 }
             } else if is_discovery && tools.iter().any(|tool| tool.name == deferred_tools::LOAD) {
                 let (latest, _) = latest_user_message(&messages);
-                deferred.load(&call, &mut tools, latest, blocked_discovery)
+                deferred.load(&call, &mut tools, latest, blocked_discovery, connector_focus)
             } else if evidence_only && (task_scope::outside(&call) || matches!(call.name.as_str(),"run_check"|"mcp_call")) {
                 Err(format!("Skipped outside current scope. {}",task_scope::EVIDENCE_GUIDE).into())
             } else if mr_only && task_scope::outside(&call) {
@@ -5520,6 +5588,9 @@ pub async fn run_session(
                         let repaired=routes.recover_inventory(&call);
                         let call=repaired.as_ref().unwrap_or(&call);
                         match routes.mcp(call) {
+                            Ok(id) if call.name=="mcp_call" && routes.operation(&id)==Some(Operation::Write)
+                                && review_observations::duplicate_write(&messages[merge_history_start+1..],saved_request.as_deref(),call) =>
+                                Err("The same arguments already returned a response. No repeat dispatched on this write route. For confirmation select a read route, discover its tools and read the destination. Never repeat the write.".into()),
                             Ok(id) => {
                                 let surface_scope = routes.surface_scope(&id);
                                 let outcome = extension_runtime
@@ -6115,7 +6186,7 @@ The requested suite is incomplete. Check the test runner filters."))),
                 host.emit(Event::WebCitations { citations: verified.citations, issue: None });
             }
             if review_required {
-                review_latest(provider, host, &cancel, &messages, original_review_request,
+                review_latest(provider, host, &cancel, &messages[merge_history_start+1..], original_review_request,
                     independent_review::Candidate {
                         id: &current_input, round: review_repairs.round(), result: &verified.text, visual: None,
                         workspace, artifacts: chat_output,
@@ -6195,6 +6266,10 @@ async fn review_latest(
     mut input: independent_review::Candidate<'_>,
 ) -> Result<independent_review::ReviewOutcome, String> {
     input.reads = independent_review::successful_reads(messages);
+    let observations = review_observations::collect(messages, original_request.map(|(task,_)|task));
+    if !observations.is_empty() {
+        input.reads["tool_observations"] = serde_json::Value::Array(observations);
+    }
     input.updates = independent_review::delivered_updates(messages);
     input.prior_failed_checks = independent_review::failed_checks(messages);
     let (task, attachments) = latest_user_content(messages).unwrap_or_default();
@@ -10644,6 +10719,33 @@ exit 7
             |_| {}, subagent::ChildAccess::ReadFiles).await.unwrap();
         assert_eq!(report, "All 100 text files contained ok.");
         assert_eq!(provider.requests.lock().unwrap().len(), 101);
+    }
+
+    #[tokio::test]
+    async fn length_limited_child_gets_one_tool_free_report_attempt() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Limited(AtomicUsize, &'static str);
+        impl Provider for Limited {
+            async fn complete(&self, h: &[Message], tools: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                let index = self.0.fetch_add(1, Ordering::SeqCst);
+                if index > 0 {
+                    assert_eq!(index, 1);
+                    assert!(tools.is_empty());
+                    assert!(matches!(h.last(), Some(Message::User(s)) if s.contains("output limit")));
+                }
+                Err(self.1.into())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        for (error, attempts) in [("Generation stopped: length.", 2), ("Generation stopped: content_filter.", 1)] {
+            let model = Limited(AtomicUsize::new(0), error);
+            let result = subagent::run_context(&model, Some(&workspace), &ReviewTrace::default(),
+                &CancellationToken::new(), vec![Message::System("Read only".into()), Message::User("Compare".into())],
+                |_| {}, subagent::ChildAccess::ReadFiles).await;
+            assert_eq!(result.unwrap_err(), error);
+            assert_eq!(model.0.load(Ordering::SeqCst), attempts);
+        }
     }
 
     #[tokio::test]

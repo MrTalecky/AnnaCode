@@ -348,7 +348,7 @@ pub struct RouteDecision {
     pub reason: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct RouteRequest {
     source: Source,
@@ -596,18 +596,27 @@ impl RouteRuntime {
 
     // Match whole service names only. Recompute from the current turn's
     // configuration, never infer permission from a historical catalog.
-    pub(crate) fn mentioned_connectors(&self, prompt: &str) -> Option<String> {
+    pub(crate) fn mentions_enabled_connector(&self, prompt: &str) -> bool {
+        self.matching_connectors(prompt).any(|cap| cap.enabled)
+    }
+
+    fn matching_connectors(&self, prompt: &str) -> impl Iterator<Item = &Capability> {
+
         let prompt = prompt.to_lowercase();
         let boundary = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-');
-        let mentioned = |name: &str| {
+        let mentioned = move |name: &str| {
             let name = name.trim().to_lowercase();
             name.chars().count() >= 3 && prompt.match_indices(&name).any(|(i, _)| {
                 prompt[..i].chars().next_back().is_none_or(boundary)
                     && prompt[i+name.len()..].chars().next().is_none_or(boundary)
             })
         };
-        let matches: Vec<_> = self.catalog.iter().filter(|cap| cap.profile.kind == CapabilityKind::Connector
+        self.catalog.iter().filter(move |cap| cap.profile.kind == CapabilityKind::Connector
             && (mentioned(&cap.id) || mentioned(&cap.label) || cap.profile.aliases.iter().any(|a| mentioned(a))))
+    }
+
+    pub(crate) fn mentioned_connectors(&self, prompt: &str) -> Option<String> {
+        let matches: Vec<_> = self.matching_connectors(prompt)
             .take(6).map(|cap| json!({"id":cap.id,"enabled":cap.enabled,"operations":cap.profile.operations})).collect();
         (!matches.is_empty()).then(|| json!(matches).to_string())
     }
@@ -887,6 +896,17 @@ impl RouteRuntime {
             LIVE_PREVIEW => "inspect_preview",
             _ => "mcp_tools",
         };
+        // Re-selecting the same connector read does not invalidate its
+        // permission-filtered discovery. Never alias writes or different targets.
+        if next=="mcp_tools" && capability.profile.kind==CapabilityKind::Connector
+            && matches!(request.operation, Operation::Read|Operation::Search) && !verification
+            && let Some((id,_))=self.plans.iter().find(|(id,p)|p.request==request
+                && p.capability.id==capability.id && !p.verification && self.plan(id).is_ok())
+        {
+            host.emit(Event::SourceRouted { decision:event.clone() });
+            return Ok(json!({"route_id":id,"adapter_id":capability.id,"decision":event,
+                "reuse":"Same authorized route. Reuse its discovered schemas if available. Otherwise request mcp_tools."}).to_string());
+        }
         self.next_id += 1;
         let id = format!("source-{}", self.next_id);
         let mut result =
@@ -919,6 +939,20 @@ impl RouteRuntime {
 
     // A missing/stale route may be repaired for schema reads only. Never
     // change a requested action or infer a target when several plans exist.
+    pub(crate) fn expire_history(&mut self, history: &[crate::Message]) {
+        // Do not accidentally bind an old route ID to a different target.
+        for m in history {
+            if let crate::Message::Tool{result,..}=m
+                && result.contains("route_id")
+                && let Ok(value)=serde_json::from_str::<serde_json::Value>(result)
+                && value["adapter_id"].is_string()
+                && let Some(n)=value["route_id"].as_str().and_then(|id|id.strip_prefix("source-"))
+                    .and_then(|s|s.parse::<u32>().ok()) {
+                self.next_id=self.next_id.max(n as u64);
+            }
+        }
+    }
+
     pub(crate) fn recover_inventory(&self, call:&ToolCall) -> Option<ToolCall> {
         if call.name!="mcp_tools" {return None;}
         let mut args:serde_json::Value=serde_json::from_str(&call.arguments).ok()?;
@@ -1612,6 +1646,10 @@ mod tests {
         let mut routes=RouteRuntime::new(&config,false);
         let route=ToolCall{id:"read".into(),name:ROUTE.into(),arguments:json!({"source":"user_data","operation":"read","service":"YouTrack","target":"https://youtrack.example.org/issue/QA-21"}).to_string()};
         let id=parse::<RouteId>(&routes.select(&route,&IdleHost).unwrap()).unwrap().route_id;
+        assert_eq!(parse::<RouteId>(&routes.select(&route,&IdleHost).unwrap()).unwrap().route_id,id);
+        let mut fresh=RouteRuntime::new(&config,false);
+        fresh.expire_history(&[crate::Message::Tool{id:"prior".into(),result:json!({"route_id":id,"adapter_id":"connections:youtrack"}).to_string()}]);
+        assert_ne!(parse::<RouteId>(&fresh.select(&route,&IdleHost).unwrap()).unwrap().route_id,id);
         let mut stale=ToolCall{id:"old".into(),name:"mcp_tools".into(),arguments:json!({"server":"connections:youtrack","route_id":"old","cursor":"old"}).to_string()};
         let fixed=routes.recover_inventory(&stale).unwrap();
         assert_eq!(routes.mcp(&fixed).unwrap(),id);
@@ -1785,11 +1823,14 @@ mod tests {
         };
         let mut routes = RouteRuntime::new(&extensions, false);
         assert!(routes.mentioned_connectors("mycalendar").is_none());
+        assert!(!routes.mentions_enabled_connector("Read Calendar."));
         let inventory = |r: &RouteRuntime| r.mentioned_connectors("Read CALENDAR.").unwrap();
         assert!(inventory(&routes).contains("\"enabled\":false"));
         extensions.capabilities[0].enabled = true;
         let refreshed = RouteRuntime::new(&extensions, false);
         assert!(inventory(&refreshed).contains("\"enabled\":true"));
+        assert!(refreshed.mentions_enabled_connector("Read Calendar."));
+        assert!(!refreshed.mentions_enabled_connector("Read mycalendar."));
         extensions.capabilities[0].enabled = false;
         let unsupported = routes.select(&route("Calendar", "write"), &host).unwrap_err();
         assert_eq!(unsupported.status, ToolStatus::Unavailable);

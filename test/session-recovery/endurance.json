@@ -1,0 +1,346 @@
+{
+  "before": {
+    "sha256": "bc306b8fcbb45e421cc24c6eeded39b48dd3a5be05104cd2c4c3afab9cff03b7",
+    "metrics": {
+      "elapsed_ms": 3599999,
+      "started": 118,
+      "finished": 117,
+      "paused": [
+        3,
+        21,
+        41,
+        43,
+        99,
+        100,
+        116
+      ],
+      "incomplete": [
+        3,
+        99,
+        100,
+        116
+      ],
+      "errors": [],
+      "expected_finished": 476,
+      "hits": 460,
+      "requests": 978,
+      "responses": 967,
+      "failed": {
+        "generation_stopped": 10
+      },
+      "unfinished": 1,
+      "paired": null,
+      "tokens": {
+        "input": 7392892,
+        "output": 594129,
+        "read": 940800
+      },
+      "ttft_ms": [
+        701,
+        1719
+      ],
+      "latency_ms": [
+        2540,
+        11849
+      ],
+      "cumulative_request_ms": 3934074,
+      "tools": {
+        "load_tools": 178,
+        "delegate_explore": 248,
+        "read_file": 474
+      },
+      "status": {
+        "Succeeded": 896,
+        "Failed": 4
+      },
+      "compact": {
+        "true": 66,
+        "false": 1
+      },
+      "children": 244,
+      "outcomes": {
+        "complete": 244
+      },
+      "child_requests": 685,
+      "child_tools": {
+        "read_file": 1105
+      },
+      "child_status": {
+        "Succeeded": 1087,
+        "Failed": 18
+      }
+    }
+  },
+  "intermediate": {
+    "sha256": "e9d73cc0561320b4435cfb2e4dc0d2222a586af51b0e72e299824231d68ef19a",
+    "metrics": {
+      "elapsed_ms": 3600003,
+      "started": 111,
+      "finished": 110,
+      "paused": [
+        29,
+        41,
+        45,
+        53,
+        73,
+        75,
+        89
+      ],
+      "incomplete": [
+        41,
+        45,
+        53,
+        73,
+        75,
+        89
+      ],
+      "errors": [],
+      "expected_finished": 448,
+      "hits": 424,
+      "requests": 971,
+      "responses": 964,
+      "failed": {
+        "generation_stopped": 6
+      },
+      "unfinished": 1,
+      "paired": 424,
+      "tokens": {
+        "input": 8432921,
+        "output": 648346,
+        "read": 1593600
+      },
+      "ttft_ms": [
+        679,
+        1683
+      ],
+      "latency_ms": [
+        2248,
+        12369
+      ],
+      "cumulative_request_ms": 3964323,
+      "tools": {
+        "load_tools": 168,
+        "delegate_explore": 236,
+        "read_file": 440
+      },
+      "status": {
+        "Succeeded": 840,
+        "Failed": 4
+      },
+      "compact": {
+        "true": 63,
+        "false": 2
+      },
+      "children": 232,
+      "outcomes": {
+        "complete": 232
+      },
+      "child_requests": 687,
+      "child_tools": {
+        "read_file": 1189
+      },
+      "child_status": {
+        "Succeeded": 1184,
+        "Failed": 5
+      }
+    }
+  },
+  "after": {
+    "sha256": "f9928fd05dc8441abb7ea649fd1c271f9bc4bcb2e6d3f68cc1e5c87364b5b220",
+    "metrics": {
+      "elapsed_ms": 3600001,
+      "started": 145,
+      "finished": 144,
+      "paused": [
+        41,
+        83
+      ],
+      "incomplete": [
+        41
+      ],
+      "errors": [],
+      "expected_finished": 584,
+      "hits": 580,
+      "requests": 1310,
+      "responses": 1307,
+      "failed": {
+        "generation_stopped": 2
+      },
+      "unfinished": 1,
+      "paired": 572,
+      "tokens": {
+        "input": 11746066,
+        "output": 760266,
+        "read": 3033600
+      },
+      "ttft_ms": [
+        467,
+        1458
+      ],
+      "latency_ms": [
+        1813,
+        8663
+      ],
+      "cumulative_request_ms": 4045624,
+      "tools": {
+        "load_tools": 219,
+        "delegate_explore": 304,
+        "read_file": 580
+      },
+      "status": {
+        "Succeeded": 1099,
+        "Failed": 4
+      },
+      "compact": {
+        "true": 80,
+        "false": 2
+      },
+      "children": 300,
+      "outcomes": {
+        "complete": 300
+      },
+      "child_requests": 933,
+      "child_tools": {
+        "read_file": 1589
+      },
+      "child_status": {
+        "Succeeded": 1581,
+        "Failed": 8
+      }
+    }
+  },
+  "before117": {
+    "metrics": {
+      "elapsed_ms": 3582840,
+      "started": 117,
+      "finished": 117,
+      "paused": [
+        3,
+        21,
+        41,
+        43,
+        99,
+        100,
+        116
+      ],
+      "incomplete": [
+        3,
+        99,
+        100,
+        116
+      ],
+      "errors": [],
+      "expected_finished": 476,
+      "hits": 460,
+      "requests": 974,
+      "responses": 964,
+      "failed": {
+        "generation_stopped": 10
+      },
+      "unfinished": 0,
+      "paired": null,
+      "tokens": {
+        "input": 7343730,
+        "output": 592212,
+        "read": 934400
+      },
+      "ttft_ms": [
+        699,
+        1719
+      ],
+      "latency_ms": [
+        2540,
+        11849
+      ],
+      "cumulative_request_ms": 3922223,
+      "tools": {
+        "load_tools": 177,
+        "delegate_explore": 248,
+        "read_file": 466
+      },
+      "status": {
+        "Succeeded": 887,
+        "Failed": 4
+      },
+      "compact": {
+        "true": 65,
+        "false": 1
+      },
+      "children": 244,
+      "outcomes": {
+        "complete": 244
+      },
+      "child_requests": 685,
+      "child_tools": {
+        "read_file": 1105
+      },
+      "child_status": {
+        "Succeeded": 1087,
+        "Failed": 18
+      }
+    }
+  },
+  "after117": {
+    "metrics": {
+      "elapsed_ms": 2865937,
+      "started": 117,
+      "finished": 117,
+      "paused": [
+        41,
+        83
+      ],
+      "incomplete": [
+        41
+      ],
+      "errors": [],
+      "expected_finished": 476,
+      "hits": 472,
+      "requests": 1057,
+      "responses": 1056,
+      "failed": {
+        "generation_stopped": 1
+      },
+      "unfinished": 0,
+      "paired": 464,
+      "tokens": {
+        "input": 9429798,
+        "output": 608941,
+        "read": 2310400
+      },
+      "ttft_ms": [
+        465,
+        1463
+      ],
+      "latency_ms": [
+        1805,
+        8634
+      ],
+      "cumulative_request_ms": 3251042,
+      "tools": {
+        "load_tools": 177,
+        "delegate_explore": 248,
+        "read_file": 468
+      },
+      "status": {
+        "Succeeded": 889,
+        "Failed": 4
+      },
+      "compact": {
+        "true": 64,
+        "false": 2
+      },
+      "children": 244,
+      "outcomes": {
+        "complete": 244
+      },
+      "child_requests": 752,
+      "child_tools": {
+        "read_file": 1302
+      },
+      "child_status": {
+        "Succeeded": 1298,
+        "Failed": 4
+      }
+    }
+  }
+}

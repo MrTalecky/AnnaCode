@@ -1,0 +1,494 @@
+{
+  "before": {
+    "sha256": "93a2c2245c0f8ee53d9f1899dfac5b14d5c87bd4803ace7d4dfb1d830e1ce76d",
+    "standard": {
+      "first_two": {
+        "requests": 19,
+        "tools": 17,
+        "permission_denied": 1,
+        "host_denied": 1,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 212198,
+        "output": 9422,
+        "read": 128000
+      },
+      "action_cost": {
+        "requests": 14,
+        "tools": 10,
+        "permission_denied": 1,
+        "host_denied": 1,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 166779,
+        "output": 7194,
+        "read": 96000
+      },
+      "total": {
+        "requests": 19,
+        "tools": 17,
+        "permission_denied": 1,
+        "host_denied": 1,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 212198,
+        "output": 9422,
+        "read": 128000
+      },
+      "turns": 4,
+      "fixture_failures_first": 1,
+      "later_test_failures": 0,
+      "errors": [],
+      "observed": [
+        {
+          "writes": 0,
+          "ready": false,
+          "updated": false,
+          "link": false,
+          "paused": true,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": true,
+          "paused": false,
+          "review": "passed",
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        }
+      ],
+      "failed_requests": 0
+    },
+    "guided": {
+      "first_two": {
+        "requests": 18,
+        "tools": 26,
+        "permission_denied": 1,
+        "host_denied": 1,
+        "failed_reads": 2,
+        "discovery": 5,
+        "failed_mcp": 0,
+        "input": 207106,
+        "output": 8914,
+        "read": 92800
+      },
+      "action_cost": {
+        "requests": 10,
+        "tools": 14,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 5,
+        "failed_mcp": 0,
+        "input": 134974,
+        "output": 5028,
+        "read": 60800
+      },
+      "total": {
+        "requests": 18,
+        "tools": 26,
+        "permission_denied": 1,
+        "host_denied": 1,
+        "failed_reads": 2,
+        "discovery": 5,
+        "failed_mcp": 0,
+        "input": 207106,
+        "output": 8914,
+        "read": 92800
+      },
+      "turns": 4,
+      "fixture_failures_first": 1,
+      "later_test_failures": 0,
+      "errors": [],
+      "observed": [
+        {
+          "writes": 0,
+          "ready": false,
+          "updated": false,
+          "link": false,
+          "paused": true,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": true,
+          "paused": false,
+          "review": "passed",
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        }
+      ],
+      "failed_requests": 0
+    },
+    "auto": {
+      "first_two": {
+        "requests": 20,
+        "tools": 20,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 239998,
+        "output": 9441,
+        "read": 124800
+      },
+      "action_cost": {
+        "requests": 13,
+        "tools": 11,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 171783,
+        "output": 5762,
+        "read": 83200
+      },
+      "total": {
+        "requests": 20,
+        "tools": 20,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 239998,
+        "output": 9441,
+        "read": 124800
+      },
+      "turns": 4,
+      "fixture_failures_first": 1,
+      "later_test_failures": 0,
+      "errors": [],
+      "observed": [
+        {
+          "writes": 0,
+          "ready": false,
+          "updated": false,
+          "link": false,
+          "paused": true,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": true,
+          "paused": false,
+          "review": "passed",
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        }
+      ],
+      "failed_requests": 0
+    }
+  },
+  "after": {
+    "sha256": "f9928fd05dc8441abb7ea649fd1c271f9bc4bcb2e6d3f68cc1e5c87364b5b220",
+    "standard": {
+      "first_two": {
+        "requests": 17,
+        "tools": 16,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 182018,
+        "output": 7275,
+        "read": 92800
+      },
+      "action_cost": {
+        "requests": 10,
+        "tools": 9,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 118369,
+        "output": 4415,
+        "read": 70400
+      },
+      "total": {
+        "requests": 17,
+        "tools": 16,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 182018,
+        "output": 7275,
+        "read": 92800
+      },
+      "turns": 4,
+      "fixture_failures_first": 1,
+      "later_test_failures": 0,
+      "errors": [],
+      "observed": [
+        {
+          "writes": 0,
+          "ready": false,
+          "updated": false,
+          "link": false,
+          "paused": true,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": true,
+          "paused": false,
+          "review": "passed",
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        }
+      ],
+      "failed_requests": 0
+    },
+    "guided": {
+      "first_two": {
+        "requests": 14,
+        "tools": 14,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 142829,
+        "output": 6122,
+        "read": 32000
+      },
+      "action_cost": {
+        "requests": 10,
+        "tools": 8,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 110193,
+        "output": 4423,
+        "read": 32000
+      },
+      "total": {
+        "requests": 14,
+        "tools": 14,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 142829,
+        "output": 6122,
+        "read": 32000
+      },
+      "turns": 4,
+      "fixture_failures_first": 1,
+      "later_test_failures": 0,
+      "errors": [],
+      "observed": [
+        {
+          "writes": 0,
+          "ready": false,
+          "updated": false,
+          "link": false,
+          "paused": true,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": true,
+          "paused": false,
+          "review": "passed",
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        }
+      ],
+      "failed_requests": 0
+    },
+    "auto": {
+      "first_two": {
+        "requests": 15,
+        "tools": 16,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 158248,
+        "output": 6088,
+        "read": 60800
+      },
+      "action_cost": {
+        "requests": 10,
+        "tools": 8,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 111720,
+        "output": 4156,
+        "read": 48000
+      },
+      "total": {
+        "requests": 15,
+        "tools": 16,
+        "permission_denied": 0,
+        "host_denied": 0,
+        "failed_reads": 0,
+        "discovery": 3,
+        "failed_mcp": 0,
+        "input": 158248,
+        "output": 6088,
+        "read": 60800
+      },
+      "turns": 4,
+      "fixture_failures_first": 1,
+      "later_test_failures": 0,
+      "errors": [],
+      "observed": [
+        {
+          "writes": 0,
+          "ready": false,
+          "updated": false,
+          "link": false,
+          "paused": true,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": true,
+          "paused": false,
+          "review": "passed",
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        },
+        {
+          "writes": 1,
+          "ready": true,
+          "updated": true,
+          "link": false,
+          "paused": false,
+          "review": null,
+          "blocked_text": false
+        }
+      ],
+      "failed_requests": 0
+    }
+  }
+}
