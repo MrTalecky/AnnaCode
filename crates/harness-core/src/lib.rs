@@ -547,7 +547,19 @@ pub struct Permission {
     pub details: String,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum ChildCompaction {
+    Started,
+    Reduced,
+    Failed,
+}
+
 pub trait Host: Send + Sync {
+    /// Observe child handoff health without disclosing its contents.
+    fn child_compaction(&self, _state: ChildCompaction) {}
+    /// The current batch supplied the draft directly to the review gate.
+    fn parallel_draft_reused(&self) {}
+
     fn recalled_facts(&self, _query: &str) -> impl Future<Output = String> + Send {
         std::future::ready(String::new())
     }
@@ -1397,6 +1409,7 @@ pub async fn run_session(
         system.push_str("\nThe runtime dispatches the /parallel list and handles selective retries. Summarize the ordered reports, failures and stops. Never redelegate canceled work or apply editor patches. For stopped assignments say only that they were stopped. Never infer file absence, directory contents or outcomes from a stop.");
     }
     let mut parallel_turn = explicit_batch.is_some();
+    let mut reuse_explorer_draft = false;
     if let Some(calls) = &mut explicit_batch {
         // Keep IDs distinct across turns without copying user text into IDs.
         for call in calls {
@@ -3593,7 +3606,7 @@ pub async fn run_session(
         if summarize_batch {
             // Anchor synthesis after tool reports, including the text-only retry.
             // Keep the durable conversation and the review input unchanged.
-            subagent::request_summary(request, recovering_empty_reply);
+            subagent::request_summary(request, recovering_empty_reply || truncated_input.as_ref() == Some(&current_input));
         }
         let request = request.as_slice();
         if let Some(output) = output_choice
@@ -3634,6 +3647,9 @@ pub async fn run_session(
         let target_call=target.as_ref().filter(|t| !t.read && !target_read && !replay
             && request_tools.iter().any(|tool|tool.name=="read_file")).map(|t|t.call(&current_input));
         target_read |= target_call.is_some();
+        let direct_exploration = explicit_batch.is_some() && doc_call.is_none() && target_call.is_none()
+            && current_input == input.id && !replay && !retrying && !extensions.resume_code_journal
+            && !input.plan && !background && !extensions.design && !group.active();
         let batch = doc_call.or(target_call).map(|call|vec![call]).or_else(||explicit_batch.take().filter(|_| current_input == input.id)).or_else(|| {
             if !replay && allow_archive && routes.can_follow_public()
                 && let Some(call)=archive.take(&current_input,request_tools) {
@@ -3690,7 +3706,17 @@ pub async fn run_session(
         let typed_receipt = if summarize_batch && !replay && batch.is_none() {
             workspace.and_then(|w| group.receipt(w, reviews, russian_reply))
         } else { None };
-        let generated = !replay && !inspection_denied && batch.is_none() && typed_receipt.is_none();
+        // One shot. Never replay a rejected draft during review repair.
+        let reuse_reports = std::mem::take(&mut reuse_explorer_draft) && !retrying
+            && cached.is_none() && !inspection_denied && typed_receipt.is_none();
+        let report_candidate = if summarize_batch && !replay && batch.is_none() && review_required
+            && withhold_draft && preview_prompt.is_none() && review_repairs.round() == 1
+            && (reuse_reports || (truncated_input.as_ref() == Some(&current_input) && retrying))
+            && let Some(w) = workspace && group.current(&w.review_version(&cancel).await)
+        {
+            group.report_candidate(latest_user_message(&messages).0)
+        } else { None };
+        let generated = !replay && !inspection_denied && batch.is_none() && typed_receipt.is_none() && report_candidate.is_none();
         let round_window = (verify_code_completion && workspace.is_some() && !background)
             .then(|| std::time::Duration::from_secs(policy.first_secs.saturating_add(policy.idle_secs).max(600)));
         let cyclic = tokio::sync::Notify::new();
@@ -3706,7 +3732,10 @@ pub async fn run_session(
             Ok(reply)
         } else if let Some(calls) = batch {
             Ok(Reply { calls, ..Reply::default() })
-        } else if let Some(text) = &typed_receipt {
+        } else if let Some(text) = typed_receipt.as_ref().or(report_candidate.as_ref()) {
+            if reuse_reports && report_candidate.is_some() {
+                host.parallel_draft_reused();
+            }
             Ok(Reply { text: text.clone(), ..Reply::default() })
         } else if let Some(text) = docs.as_ref().and_then(|d| d.blocker(russian_reply)).or(clarify_file) {
             Ok(Reply { text, ..Reply::default() })
@@ -5130,6 +5159,18 @@ pub async fn run_session(
                 if grouped && !group.active() && let Some(w) = delegation {
                     group.start(w.review_version(&cancel).await);
                 }
+                // Only infer parent latency from its own provider. A routed
+                // Explorer may run on a different deployment.
+                let sample = (parallel_turn && grouped && batch.len() > 1
+                    && batch.iter().all(|call| call.name == subagent::DELEGATE)
+                    && provider.agent_provider(AgentRole::Explorer).is_none())
+                    .then(|| provider.response_sample());
+                // Independent, self-contained read assignments need no extra
+                // synthesis round. Still require snapshot and candidate checks
+                // above, and the same independent review as a generated draft.
+                let direct_reports = grouped && direct_exploration && !generated
+                    && delegation.is_some_and(|w| w.instructions().is_none())
+                    && subagent::standalone_reads(&batch);
                 let reports = subagent::run_batch(
                         provider,
                         delegation,
@@ -5137,6 +5178,7 @@ pub async fn run_session(
                         host,
                         &cancel,
                         batch,
+                        direct_exploration && !generated,
                         &mut delegated,
                         grouped.then_some(&mut group),
                         || !provider.exhausted() && !provider.denied() && provider.remaining().is_none_or(|n| n >= 3),
@@ -5147,6 +5189,7 @@ pub async fn run_session(
                             Ok(())
                         },
                     ).await?;
+                reuse_explorer_draft = direct_reports || sample.is_some_and(|start| provider.response_sample().sustained_since(start));
                 if let Some(journal) = &mut code_journal {
                     journal.record_reports(&reports, &check_results)?;
                 }
@@ -10721,6 +10764,77 @@ exit 7
         assert_eq!(provider.requests.lock().unwrap().len(), 101);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn slow_explorers_skip_synthesis_but_cannot_bypass_review() {
+        struct Limit;
+        impl Provider for Limit {
+            async fn complete(&self, h: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                if matches!(h.first(), Some(Message::System(s)) if s.contains("read-only Explorer")) {
+                    tokio::time::advance(std::time::Duration::from_secs(40)).await;
+                    return Ok(Reply { text: "PRIVATE_DRAFT".into(), ..Reply::default() });
+                }
+                if let Some(Message::User(s)) = h.get(1)
+                    && let Ok(packet) = serde_json::from_str::<serde_json::Value>(s)
+                    && packet["candidate_result"].is_string()
+                {
+                    assert!(packet["candidate_result"].as_str().unwrap().contains("PRIVATE_DRAFT"));
+                    return Ok(Reply { text: r#"{"status":"blocked","task_status":"blocked","summary":"Unavailable evidence."}"#.into(), ..Reply::default() });
+                }
+                panic!("unexpected synthesis request");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let host = ReviewTrace::default();
+        let turn = run_session(&Limit, Some(&workspace), &[],
+            TurnInput { id: "batch".into(), prompt: "/parallel\nInvestigate first\nInvestigate second".into(), plan: false },
+            &host, CancellationToken::new(), Extensions {
+                verify_code_completion: true, code_journal: Some((state.path().join("journal"),"batch".into())),
+                ..scripted_code_context()
+            }).await.unwrap();
+        assert!(turn.paused);
+        let events = host.0.lock().unwrap();
+        assert!(events.iter().any(|e| matches!(e, Event::IndependentReviewFinished { verdict: ReviewVerdict::Blocked, .. })));
+        assert!(!events.iter().any(|e| matches!(e, Event::Text { text } if text.contains("PRIVATE_DRAFT"))));
+        assert_eq!(events.iter().filter(|e| matches!(e, Event::SubagentStarted { .. })).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn length_limited_parallel_candidate_cannot_bypass_review() {
+        struct Limit;
+        impl Provider for Limit {
+            async fn complete(&self, h: &[Message], _: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+                if matches!(h.first(), Some(Message::System(s)) if s.contains("read-only Explorer")) {
+                    return Ok(Reply { text: "PRIVATE_DRAFT".into(), ..Reply::default() });
+                }
+                if let Some(Message::User(s)) = h.get(1)
+                    && let Ok(packet) = serde_json::from_str::<serde_json::Value>(s)
+                    && packet["candidate_result"].is_string()
+                {
+                    assert!(packet["candidate_result"].as_str().unwrap().contains("PRIVATE_DRAFT"));
+                    return Ok(Reply { text: r#"{"status":"blocked","task_status":"blocked","summary":"Unavailable evidence."}"#.into(), ..Reply::default() });
+                }
+                Err("Generation stopped: length.".into())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path()).unwrap();
+        let host = ReviewTrace::default();
+        let turn = run_session(&Limit, Some(&workspace), &[],
+            TurnInput { id: "batch".into(), prompt: "/parallel\nInvestigate first\nInvestigate second".into(), plan: false },
+            &host, CancellationToken::new(), Extensions {
+                verify_code_completion: true, code_journal: Some((state.path().join("journal"),"batch".into())),
+                ..scripted_code_context()
+            }).await.unwrap();
+        assert!(turn.paused);
+        let events = host.0.lock().unwrap();
+        assert!(events.iter().any(|e| matches!(e, Event::IndependentReviewFinished { verdict: ReviewVerdict::Blocked, .. })));
+        assert!(!events.iter().any(|e| matches!(e, Event::Text { text } if text.contains("PRIVATE_DRAFT"))));
+        assert_eq!(events.iter().filter(|e| matches!(e, Event::SubagentStarted { .. })).count(), 2);
+    }
+
     #[tokio::test]
     async fn length_limited_child_gets_one_tool_free_report_attempt() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11152,7 +11266,7 @@ exit 7
         let cancel = CancellationToken::new();
         let mut count = 0;
         subagent::run_batch(&budget, Some(&workspace), None, &host, &cancel,
-            vec![delegate_call("read", "Read the marker")], &mut count, None, || true, |_| Ok(())).await.unwrap();
+            vec![delegate_call("read", "Read the marker")], false, &mut count, None, || true, |_| Ok(())).await.unwrap();
         assert_eq!(budget.remaining(), Some(0));
         assert!(host.events.lock().unwrap().iter().any(|e| matches!(e,
             Event::SubagentActivity { event: SubagentEvent::ModelRequested { model, .. }, .. }

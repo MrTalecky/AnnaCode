@@ -490,6 +490,25 @@ impl Workspace {
         (value.len() <= 128 && !value.is_empty() && value.chars().all(|c| c.is_alphanumeric() || "-_.+".contains(c))).then_some(value)
     }
 
+    pub(super) fn small_child_input(&self, path: &str) -> bool {
+        self.small_child_path(path).is_some()
+    }
+
+    fn small_child_path(&self, path: &str) -> Option<PathBuf> {
+        let file = self.file(path).ok()?;
+        (file == self.root.join(path) && (1..=4096).contains(&file.metadata().ok()?.len())).then_some(file)
+    }
+
+    pub(super) fn small_child_text(&self, path: &str) -> Result<String, String> {
+        let file = self.small_child_path(path)
+            .ok_or_else(|| format!("Missing, linked, empty or oversized file at {path}. No endpoint proved."))?;
+        let text = read_text(&file)?;
+        if text.len() > 4096 || text.trim().is_empty() {
+            return Err("Expected a small nonempty record.".into());
+        }
+        Ok(text)
+    }
+
     fn file(&self, relative: &str) -> Result<PathBuf, String> {
         let file = self.resolve_entry(relative)?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
@@ -1059,6 +1078,12 @@ impl SourceReads {
         let mut lines = text.lines().filter(|s| s.contains(option));
         let line = lines.next()?;
         (line.len() <= 240 && lines.next().is_none()).then(|| line.to_owned())
+    }
+
+    pub(super) fn complete_child_record(&self, workspace: &Workspace, path: &str) -> Option<String> {
+        if self.state(workspace, path) != "read" { return None; }
+        let entry = self.files.iter().find(|e| e.relative == path)?;
+        (entry.text.len() <= 4096 && !entry.text.trim().is_empty()).then(|| entry.text.clone())
     }
 
     pub(super) fn completed_version(&self,w:&Workspace,path:&str)->Option<[u64;7]>{

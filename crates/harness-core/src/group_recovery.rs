@@ -360,6 +360,27 @@ impl Group {
         Some(lines.join("\n"))
     }
 
+    // A long independent list may not fit into a single generation. Only
+    // complete, bounded explorer reports can be offered as a *candidate*.
+    // This is intentionally not a typed receipt and never overrides review.
+    pub fn report_candidate(&self, prompt: &str) -> Option<String> {
+        let calls = crate::subagent::parallel_calls(prompt, false).ok()??;
+        if self.omitted != 0 || calls.len() != self.entries.len() { return None; }
+        let mut lines = Vec::new();
+        for call in calls {
+            let args: Value = serde_json::from_str(&call.arguments).ok()?;
+            let task = args["task"].as_str()?;
+            let expected = key(&call.name, task);
+            let e = self.entries.iter().find(|e| e.key == expected)?;
+            if e.status != "reported" || e.target.is_some() || e.role != crate::subagent::DELEGATE
+                || e.excerpt.trim().is_empty() || e.excerpt.chars().count() >= 800
+                || e.excerpt.contains("```") { return None; }
+            lines.push(e.excerpt.trim());
+        }
+        let candidate = format!("```text\n{}\n```", lines.join("\n"));
+        (prompt.len() + candidate.len() <= 24 * 1024).then_some(candidate)
+    }
+
     pub fn packet(&self, mut data: Value) -> Value {
         if self.active() {
             data["group_version"] = json!(self.version);
@@ -424,4 +445,23 @@ fn stopped_lines_leave_review_scope_without_erasing_other_goals() {
         "/parallel\neditor: Inspect docs\nReport status"
     );
     assert_eq!(review_scope("Inspect docs", &data), "Inspect docs");
+}
+
+
+#[test]
+fn report_candidate_needs_complete_matching_explorers() {
+    let prompt = "/parallel\nfirst\nsecond";
+    let calls = crate::subagent::parallel_calls(prompt, false).unwrap().unwrap();
+    let mut group = Group::default();
+    for (call, task) in calls.iter().zip(["first", "second"]) {
+        group.reserve(call, task);
+        group.record(call, task, ToolStatus::Succeeded, None, task, None);
+    }
+    assert!(group.report_candidate(prompt).unwrap().contains("first\nsecond"));
+    assert!(group.report_candidate("/parallel\nfirst\nother").is_none());
+    group.entries[0].status = "stopped".into();
+    assert!(group.report_candidate(prompt).is_none());
+    group.entries[0].status = "reported".into();
+    group.entries[0].excerpt = "x".repeat(800);
+    assert!(group.report_candidate(prompt).is_none());
 }

@@ -67,7 +67,61 @@ fn parse(prompt: &str) -> Result<Option<(Budget, &str)>, String> {
     Ok(Some((Budget { requests, seconds }, body.trim_start())))
 }
 
+/// Turn-local counters. Compare snapshots around a single read-only batch,
+/// never infer parent latency from a separately routed provider.
+#[derive(Default)]
+struct ResponseTimes {
+    completed: std::sync::atomic::AtomicU64,
+    slow: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Sample {
+    completed: u64,
+    slow: u64,
+}
+
+impl Sample {
+    pub(super) fn sustained_since(self, start: Self) -> bool {
+        let count = self.completed.saturating_sub(start.completed);
+        let slow = self.slow.saturating_sub(start.slow);
+        count >= 2 && slow > count / 2
+    }
+}
+
+impl ResponseTimes {
+    fn record(&self, policy: crate::ModelPolicy, first: Option<Duration>, elapsed: Duration) {
+        // Waiting for the first event and slow generation both make another
+        // synthesis round expensive relative to the configured time budgets.
+        let waiting = first.is_some_and(|t| t >= Duration::from_secs(policy.first_secs) / 10);
+        if waiting || elapsed >= Duration::from_secs(policy.summary_secs) / 3 {
+            self.slow.fetch_add(1, Relaxed);
+        }
+        self.completed.fetch_add(1, Relaxed);
+    }
+
+    fn sample(&self) -> Sample {
+        Sample { completed: self.completed.load(Relaxed), slow: self.slow.load(Relaxed) }
+    }
+}
+
+#[test]
+fn latency_is_local_to_batch_and_respects_budget() {
+    let times = ResponseTimes::default();
+    let policy = crate::ModelPolicy::default();
+    let start = times.sample();
+    times.record(policy, Some(Duration::from_secs(policy.first_secs / 2)), Duration::from_secs(90));
+    assert!(!times.sample().sustained_since(start));
+    times.record(policy, None, Duration::from_secs(policy.summary_secs));
+    assert!(times.sample().sustained_since(start));
+    let next = times.sample();
+    times.record(policy, Some(Duration::ZERO), Duration::ZERO);
+    times.record(policy, None, Duration::from_secs(policy.summary_secs));
+    assert!(!times.sample().sustained_since(next));
+}
+
 pub(super) struct BudgetedProvider<'a, P, H> {
+    response_times: ResponseTimes,
     context_window: Option<u32>,
     inner: &'a P,
     host: &'a H,
@@ -149,6 +203,7 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
             _ => return Err("The time limit differs from the saved background budget.".into()),
         };
         let mut root = Self {
+            response_times: ResponseTimes::default(),
             routes: Vec::new(),
             context_window,
             inner,
@@ -164,6 +219,7 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
         for role in [Explorer, Editor, Local, Verifier] {
             if let Some(child) = inner.agent_provider(role) {
                 root.routes.push((role, Self {
+                    response_times: ResponseTimes::default(),
                     inner: child, host, limit, deadline, routes: Vec::new(),
                     context_window: child.context_window(),
                     checkpoint: root.checkpoint.clone(),
@@ -173,6 +229,10 @@ impl<'a, P: Provider, H: Host> BudgetedProvider<'a, P, H> {
             }
         }
         Ok(root)
+    }
+
+    pub(super) fn response_sample(&self) -> Sample {
+        self.response_times.sample()
     }
 
     pub(super) fn time_remaining(&self) -> Option<Duration> {
@@ -273,9 +333,22 @@ impl<P: Provider, H: Host> Provider for BudgetedProvider<'_, P, H> {
         on_delta: impl FnMut(ProviderDelta<'_>) + Send,
     ) -> Result<Reply, String> {
         self.reserve()?;
-        self.inner
-            .complete_streaming(history, tools, on_delta)
-            .await
+        let start = tokio::time::Instant::now();
+        let mut first = None;
+        let mut on_delta = on_delta;
+        let reply = self.inner.complete_streaming(history, tools, |delta| {
+            if first.is_none() && match &delta {
+                ProviderDelta::Text(s) | ProviderDelta::Reasoning(s) => !s.is_empty(),
+                ProviderDelta::ToolInput { name, part, .. } => !name.is_empty() || !part.is_empty(),
+            } {
+                first = Some(start.elapsed());
+            }
+            on_delta(delta);
+        }).await?;
+        if !tools.is_empty() {
+            self.response_times.record(self.model_policy(), first, start.elapsed());
+        }
+        Ok(reply)
     }
 }
 

@@ -1,0 +1,5656 @@
+{
+  "before": {
+    "sha256": "acd391dcbc6b725da5821134c4567b6bf7189a98935dff990e739a7dc0e1c187",
+    "runs": {
+      "smallstandard": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 19442,
+          "requests": 4,
+          "tokens": {
+            "input": 13147,
+            "output": 1498,
+            "read": 0
+          },
+          "uncached_input": 13147,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1537,
+              "ttft_ms": 531,
+              "input": 1651,
+              "output": 165
+            },
+            {
+              "kind": "explorer",
+              "ms": 7290,
+              "ttft_ms": 1055,
+              "input": 1671,
+              "output": 839
+            },
+            {
+              "kind": "code",
+              "ms": 2545,
+              "ttft_ms": 862,
+              "input": 4343,
+              "output": 280
+            },
+            {
+              "kind": "verifier",
+              "ms": 9353,
+              "ttft_ms": 7561,
+              "input": 5482,
+              "output": 214
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 8048,
+          "requests": 4,
+          "tokens": {
+            "input": 12570,
+            "output": 686,
+            "read": 0
+          },
+          "uncached_input": 12570,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1859,
+              "ttft_ms": 602,
+              "input": 1671,
+              "output": 135
+            },
+            {
+              "kind": "explorer",
+              "ms": 2697,
+              "ttft_ms": 1185,
+              "input": 1651,
+              "output": 150
+            },
+            {
+              "kind": "code",
+              "ms": 2178,
+              "ttft_ms": 1005,
+              "input": 4063,
+              "output": 171
+            },
+            {
+              "kind": "verifier",
+              "ms": 3006,
+              "ttft_ms": 908,
+              "input": 5185,
+              "output": 230
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 12897,
+          "requests": 4,
+          "tokens": {
+            "input": 12550,
+            "output": 625,
+            "read": 0
+          },
+          "uncached_input": 12550,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 5466,
+              "ttft_ms": 3355,
+              "input": 1651,
+              "output": 148
+            },
+            {
+              "kind": "explorer",
+              "ms": 6735,
+              "ttft_ms": 3083,
+              "input": 1671,
+              "output": 147
+            },
+            {
+              "kind": "code",
+              "ms": 1611,
+              "ttft_ms": 722,
+              "input": 4066,
+              "output": 119
+            },
+            {
+              "kind": "verifier",
+              "ms": 4359,
+              "ttft_ms": 2840,
+              "input": 5162,
+              "output": 211
+            }
+          ]
+        }
+      ],
+      "smallguided": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 6517,
+          "requests": 4,
+          "tokens": {
+            "input": 12505,
+            "output": 713,
+            "read": 0
+          },
+          "uncached_input": 12505,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1704,
+              "ttft_ms": 782,
+              "input": 1754,
+              "output": 143
+            },
+            {
+              "kind": "explorer",
+              "ms": 1720,
+              "ttft_ms": 805,
+              "input": 1774,
+              "output": 141
+            },
+            {
+              "kind": "code",
+              "ms": 1890,
+              "ttft_ms": 742,
+              "input": 3620,
+              "output": 222
+            },
+            {
+              "kind": "verifier",
+              "ms": 2720,
+              "ttft_ms": 1454,
+              "input": 5357,
+              "output": 207
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 12519,
+          "requests": 4,
+          "tokens": {
+            "input": 12411,
+            "output": 640,
+            "read": 0
+          },
+          "uncached_input": 12411,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2296,
+              "ttft_ms": 1512,
+              "input": 1774,
+              "output": 122
+            },
+            {
+              "kind": "explorer",
+              "ms": 3271,
+              "ttft_ms": 1914,
+              "input": 1754,
+              "output": 132
+            },
+            {
+              "kind": "code",
+              "ms": 3439,
+              "ttft_ms": 2282,
+              "input": 3586,
+              "output": 173
+            },
+            {
+              "kind": "verifier",
+              "ms": 5628,
+              "ttft_ms": 1433,
+              "input": 5297,
+              "output": 213
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 5,
+          "elapsed_ms": 13144,
+          "requests": 5,
+          "tokens": {
+            "input": 16177,
+            "output": 705,
+            "read": 0
+          },
+          "uncached_input": 16177,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1724,
+              "ttft_ms": 858,
+              "input": 1754,
+              "output": 153
+            },
+            {
+              "kind": "explorer",
+              "ms": 2394,
+              "ttft_ms": 1279,
+              "input": 1774,
+              "output": 155
+            },
+            {
+              "kind": "code",
+              "ms": 4533,
+              "ttft_ms": 4066,
+              "input": 3653,
+              "output": 86
+            },
+            {
+              "kind": "code",
+              "ms": 2909,
+              "ttft_ms": 2109,
+              "input": 3678,
+              "output": 109
+            },
+            {
+              "kind": "verifier",
+              "ms": 3131,
+              "ttft_ms": 1952,
+              "input": 5318,
+              "output": 202
+            }
+          ]
+        }
+      ],
+      "smallauto": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 8614,
+          "requests": 4,
+          "tokens": {
+            "input": 12652,
+            "output": 776,
+            "read": 0
+          },
+          "uncached_input": 12652,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1920,
+              "ttft_ms": 1129,
+              "input": 1671,
+              "output": 136
+            },
+            {
+              "kind": "explorer",
+              "ms": 1940,
+              "ttft_ms": 798,
+              "input": 1651,
+              "output": 174
+            },
+            {
+              "kind": "code",
+              "ms": 3401,
+              "ttft_ms": 1300,
+              "input": 4072,
+              "output": 258
+            },
+            {
+              "kind": "verifier",
+              "ms": 3023,
+              "ttft_ms": 829,
+              "input": 5258,
+              "output": 208
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 16073,
+          "requests": 4,
+          "tokens": {
+            "input": 12446,
+            "output": 553,
+            "read": 0
+          },
+          "uncached_input": 12446,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1950,
+              "ttft_ms": 831,
+              "input": 1671,
+              "output": 131
+            },
+            {
+              "kind": "explorer",
+              "ms": 5938,
+              "ttft_ms": 1742,
+              "input": 1651,
+              "output": 118
+            },
+            {
+              "kind": "code",
+              "ms": 6983,
+              "ttft_ms": 1516,
+              "input": 4030,
+              "output": 96
+            },
+            {
+              "kind": "verifier",
+              "ms": 2925,
+              "ttft_ms": 979,
+              "input": 5094,
+              "output": 208
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 14871,
+          "requests": 4,
+          "tokens": {
+            "input": 12467,
+            "output": 748,
+            "read": 0
+          },
+          "uncached_input": 12467,
+          "confirmed_pairs": 0,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1705,
+              "ttft_ms": 746,
+              "input": 1671,
+              "output": 151
+            },
+            {
+              "kind": "explorer",
+              "ms": 6248,
+              "ttft_ms": 873,
+              "input": 1651,
+              "output": 119
+            },
+            {
+              "kind": "code",
+              "ms": 2848,
+              "ttft_ms": 1190,
+              "input": 4038,
+              "output": 210
+            },
+            {
+              "kind": "verifier",
+              "ms": 5591,
+              "ttft_ms": 1332,
+              "input": 5107,
+              "output": 268
+            }
+          ]
+        }
+      ],
+      "mediumstandard": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 9,
+          "elapsed_ms": 20720,
+          "requests": 9,
+          "tokens": {
+            "input": 20138,
+            "output": 1347,
+            "read": 3200
+          },
+          "uncached_input": 16938,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 4,
+            "trace_file_chain": 4
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1482,
+              "ttft_ms": 1229,
+              "input": 896,
+              "output": 51
+            },
+            {
+              "kind": "explorer",
+              "ms": 1910,
+              "ttft_ms": 1236,
+              "input": 896,
+              "output": 88
+            },
+            {
+              "kind": "explorer",
+              "ms": 3247,
+              "ttft_ms": 2297,
+              "input": 1014,
+              "output": 210
+            },
+            {
+              "kind": "explorer",
+              "ms": 8425,
+              "ttft_ms": 3048,
+              "input": 968,
+              "output": 70
+            },
+            {
+              "kind": "explorer",
+              "ms": 988,
+              "ttft_ms": 458,
+              "input": 1082,
+              "output": 82
+            },
+            {
+              "kind": "code",
+              "ms": 3585,
+              "ttft_ms": 927,
+              "input": 4132,
+              "output": 316
+            },
+            {
+              "kind": "verifier",
+              "ms": 1117,
+              "ttft_ms": 695,
+              "input": 3527,
+              "output": 74
+            },
+            {
+              "kind": "verifier",
+              "ms": 1967,
+              "ttft_ms": 1263,
+              "input": 3794,
+              "output": 76
+            },
+            {
+              "kind": "verifier",
+              "ms": 2956,
+              "ttft_ms": 537,
+              "input": 3829,
+              "output": 380
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 9,
+          "elapsed_ms": 35449,
+          "requests": 9,
+          "tokens": {
+            "input": 20125,
+            "output": 1626,
+            "read": 0
+          },
+          "uncached_input": 20125,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 5,
+            "read_file": 3
+          },
+          "child_status": {
+            "Succeeded": 7,
+            "Unavailable": 1
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1571,
+              "ttft_ms": 1011,
+              "input": 896,
+              "output": 91
+            },
+            {
+              "kind": "explorer",
+              "ms": 1571,
+              "ttft_ms": 1039,
+              "input": 896,
+              "output": 86
+            },
+            {
+              "kind": "explorer",
+              "ms": 1006,
+              "ttft_ms": 644,
+              "input": 1010,
+              "output": 82
+            },
+            {
+              "kind": "explorer",
+              "ms": 5369,
+              "ttft_ms": 1303,
+              "input": 1014,
+              "output": 281
+            },
+            {
+              "kind": "explorer",
+              "ms": 3674,
+              "ttft_ms": 1701,
+              "input": 1049,
+              "output": 220
+            },
+            {
+              "kind": "code",
+              "ms": 6820,
+              "ttft_ms": 1852,
+              "input": 4113,
+              "output": 323
+            },
+            {
+              "kind": "verifier",
+              "ms": 6216,
+              "ttft_ms": 5744,
+              "input": 3528,
+              "output": 76
+            },
+            {
+              "kind": "verifier",
+              "ms": 2522,
+              "ttft_ms": 1598,
+              "input": 3795,
+              "output": 137
+            },
+            {
+              "kind": "verifier",
+              "ms": 9105,
+              "ttft_ms": 4313,
+              "input": 3824,
+              "output": 330
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 13466,
+          "requests": 7,
+          "tokens": {
+            "input": 14891,
+            "output": 796,
+            "read": 0
+          },
+          "uncached_input": 14891,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 2
+          },
+          "child_status": {
+            "Succeeded": 6
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 3914,
+              "ttft_ms": 2158,
+              "input": 896,
+              "output": 84
+            },
+            {
+              "kind": "explorer",
+              "ms": 5168,
+              "ttft_ms": 1375,
+              "input": 896,
+              "output": 88
+            },
+            {
+              "kind": "explorer",
+              "ms": 1567,
+              "ttft_ms": 1053,
+              "input": 1010,
+              "output": 96
+            },
+            {
+              "kind": "explorer",
+              "ms": 1116,
+              "ttft_ms": 385,
+              "input": 1014,
+              "output": 120
+            },
+            {
+              "kind": "code",
+              "ms": 2825,
+              "ttft_ms": 2178,
+              "input": 4044,
+              "output": 112
+            },
+            {
+              "kind": "verifier",
+              "ms": 1854,
+              "ttft_ms": 1330,
+              "input": 3382,
+              "output": 104
+            },
+            {
+              "kind": "verifier",
+              "ms": 2317,
+              "ttft_ms": 1090,
+              "input": 3649,
+              "output": 192
+            }
+          ]
+        }
+      ],
+      "mediumguided": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 14,
+          "elapsed_ms": 34294,
+          "requests": 14,
+          "tokens": {
+            "input": 30085,
+            "output": 1932,
+            "read": 0
+          },
+          "uncached_input": 30085,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 9
+          },
+          "child_status": {
+            "Succeeded": 13
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 938,
+              "ttft_ms": 622,
+              "input": 961,
+              "output": 67
+            },
+            {
+              "kind": "explorer",
+              "ms": 1321,
+              "ttft_ms": 952,
+              "input": 961,
+              "output": 67
+            },
+            {
+              "kind": "explorer",
+              "ms": 1454,
+              "ttft_ms": 975,
+              "input": 1071,
+              "output": 84
+            },
+            {
+              "kind": "explorer",
+              "ms": 3110,
+              "ttft_ms": 869,
+              "input": 1071,
+              "output": 377
+            },
+            {
+              "kind": "explorer",
+              "ms": 2249,
+              "ttft_ms": 1849,
+              "input": 1156,
+              "output": 67
+            },
+            {
+              "kind": "explorer",
+              "ms": 1308,
+              "ttft_ms": 943,
+              "input": 1241,
+              "output": 53
+            },
+            {
+              "kind": "explorer",
+              "ms": 1456,
+              "ttft_ms": 932,
+              "input": 1326,
+              "output": 77
+            },
+            {
+              "kind": "explorer",
+              "ms": 2040,
+              "ttft_ms": 956,
+              "input": 1419,
+              "output": 164
+            },
+            {
+              "kind": "explorer",
+              "ms": 9879,
+              "ttft_ms": 1282,
+              "input": 1487,
+              "output": 96
+            },
+            {
+              "kind": "code",
+              "ms": 2026,
+              "ttft_ms": 488,
+              "input": 3810,
+              "output": 295
+            },
+            {
+              "kind": "verifier",
+              "ms": 1294,
+              "ttft_ms": 780,
+              "input": 3666,
+              "output": 81
+            },
+            {
+              "kind": "verifier",
+              "ms": 933,
+              "ttft_ms": 512,
+              "input": 3887,
+              "output": 75
+            },
+            {
+              "kind": "verifier",
+              "ms": 1870,
+              "ttft_ms": 821,
+              "input": 3968,
+              "output": 153
+            },
+            {
+              "kind": "verifier",
+              "ms": 8248,
+              "ttft_ms": 6317,
+              "input": 4061,
+              "output": 276
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 10,
+          "elapsed_ms": 36772,
+          "requests": 10,
+          "tokens": {
+            "input": 24163,
+            "output": 1517,
+            "read": 0
+          },
+          "uncached_input": 24163,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 5,
+            "read_file": 5
+          },
+          "child_status": {
+            "Succeeded": 9,
+            "Unavailable": 1
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 950,
+              "ttft_ms": 551,
+              "input": 961,
+              "output": 77
+            },
+            {
+              "kind": "explorer",
+              "ms": 981,
+              "ttft_ms": 581,
+              "input": 961,
+              "output": 87
+            },
+            {
+              "kind": "explorer",
+              "ms": 794,
+              "ttft_ms": 517,
+              "input": 1071,
+              "output": 49
+            },
+            {
+              "kind": "explorer",
+              "ms": 1865,
+              "ttft_ms": 547,
+              "input": 1067,
+              "output": 173
+            },
+            {
+              "kind": "explorer",
+              "ms": 1977,
+              "ttft_ms": 1250,
+              "input": 1147,
+              "output": 97
+            },
+            {
+              "kind": "code",
+              "ms": 4794,
+              "ttft_ms": 3593,
+              "input": 3631,
+              "output": 199
+            },
+            {
+              "kind": "verifier",
+              "ms": 1589,
+              "ttft_ms": 1215,
+              "input": 3514,
+              "output": 77
+            },
+            {
+              "kind": "verifier",
+              "ms": 14327,
+              "ttft_ms": 2130,
+              "input": 3735,
+              "output": 153
+            },
+            {
+              "kind": "verifier",
+              "ms": 4230,
+              "ttft_ms": 2057,
+              "input": 3897,
+              "output": 325
+            },
+            {
+              "kind": "verifier",
+              "ms": 6843,
+              "ttft_ms": 1147,
+              "input": 4179,
+              "output": 280
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 8,
+          "elapsed_ms": 15034,
+          "requests": 8,
+          "tokens": {
+            "input": 16459,
+            "output": 1147,
+            "read": 0
+          },
+          "uncached_input": 16459,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 3
+          },
+          "child_status": {
+            "Succeeded": 7
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 998,
+              "ttft_ms": 659,
+              "input": 961,
+              "output": 87
+            },
+            {
+              "kind": "explorer",
+              "ms": 1945,
+              "ttft_ms": 1421,
+              "input": 961,
+              "output": 90
+            },
+            {
+              "kind": "explorer",
+              "ms": 3715,
+              "ttft_ms": 1743,
+              "input": 1067,
+              "output": 166
+            },
+            {
+              "kind": "explorer",
+              "ms": 1270,
+              "ttft_ms": 558,
+              "input": 1147,
+              "output": 122
+            },
+            {
+              "kind": "explorer",
+              "ms": 7099,
+              "ttft_ms": 1571,
+              "input": 1071,
+              "output": 215
+            },
+            {
+              "kind": "code",
+              "ms": 1640,
+              "ttft_ms": 1052,
+              "input": 3745,
+              "output": 101
+            },
+            {
+              "kind": "verifier",
+              "ms": 2007,
+              "ttft_ms": 1510,
+              "input": 3643,
+              "output": 79
+            },
+            {
+              "kind": "verifier",
+              "ms": 2115,
+              "ttft_ms": 540,
+              "input": 3864,
+              "output": 287
+            }
+          ]
+        }
+      ],
+      "mediumauto": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 10,
+          "elapsed_ms": 24647,
+          "requests": 10,
+          "tokens": {
+            "input": 28045,
+            "output": 1601,
+            "read": 6400
+          },
+          "uncached_input": 21645,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 4,
+            "final_answer": 2
+          },
+          "child_status": {
+            "Succeeded": 8,
+            "Unavailable": 2
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1509,
+              "ttft_ms": 1115,
+              "input": 896,
+              "output": 69
+            },
+            {
+              "kind": "explorer",
+              "ms": 1668,
+              "ttft_ms": 1233,
+              "input": 896,
+              "output": 95
+            },
+            {
+              "kind": "explorer",
+              "ms": 3421,
+              "ttft_ms": 1856,
+              "input": 1010,
+              "output": 245
+            },
+            {
+              "kind": "explorer",
+              "ms": 3404,
+              "ttft_ms": 1698,
+              "input": 1014,
+              "output": 312
+            },
+            {
+              "kind": "code",
+              "ms": 3051,
+              "ttft_ms": 1726,
+              "input": 4227,
+              "output": 184
+            },
+            {
+              "kind": "verifier",
+              "ms": 2013,
+              "ttft_ms": 1555,
+              "input": 3583,
+              "output": 75
+            },
+            {
+              "kind": "verifier",
+              "ms": 2132,
+              "ttft_ms": 495,
+              "input": 3850,
+              "output": 107
+            },
+            {
+              "kind": "verifier",
+              "ms": 3051,
+              "ttft_ms": 1609,
+              "input": 3966,
+              "output": 261
+            },
+            {
+              "kind": "verifier",
+              "ms": 3028,
+              "ttft_ms": 2193,
+              "input": 4256,
+              "output": 56
+            },
+            {
+              "kind": "verifier",
+              "ms": 6080,
+              "ttft_ms": 1525,
+              "input": 4347,
+              "output": 197
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 12,
+          "elapsed_ms": 25457,
+          "requests": 12,
+          "tokens": {
+            "input": 21402,
+            "output": 1796,
+            "read": 0
+          },
+          "uncached_input": 21402,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 12
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 5617,
+              "ttft_ms": 2414,
+              "input": 896,
+              "output": 84
+            },
+            {
+              "kind": "explorer",
+              "ms": 7184,
+              "ttft_ms": 2161,
+              "input": 896,
+              "output": 51
+            },
+            {
+              "kind": "explorer",
+              "ms": 2519,
+              "ttft_ms": 816,
+              "input": 1014,
+              "output": 241
+            },
+            {
+              "kind": "explorer",
+              "ms": 1485,
+              "ttft_ms": 456,
+              "input": 1010,
+              "output": 161
+            },
+            {
+              "kind": "explorer",
+              "ms": 2102,
+              "ttft_ms": 747,
+              "input": 1044,
+              "output": 127
+            },
+            {
+              "kind": "explorer",
+              "ms": 818,
+              "ttft_ms": 516,
+              "input": 1189,
+              "output": 55
+            },
+            {
+              "kind": "explorer",
+              "ms": 6195,
+              "ttft_ms": 2086,
+              "input": 1049,
+              "output": 170
+            },
+            {
+              "kind": "explorer",
+              "ms": 3797,
+              "ttft_ms": 1764,
+              "input": 1274,
+              "output": 53
+            },
+            {
+              "kind": "explorer",
+              "ms": 1977,
+              "ttft_ms": 718,
+              "input": 1359,
+              "output": 209
+            },
+            {
+              "kind": "code",
+              "ms": 3725,
+              "ttft_ms": 719,
+              "input": 4222,
+              "output": 328
+            },
+            {
+              "kind": "verifier",
+              "ms": 1979,
+              "ttft_ms": 1387,
+              "input": 3591,
+              "output": 99
+            },
+            {
+              "kind": "verifier",
+              "ms": 2198,
+              "ttft_ms": 741,
+              "input": 3858,
+              "output": 218
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 14,
+          "elapsed_ms": 35645,
+          "requests": 14,
+          "tokens": {
+            "input": 45317,
+            "output": 2200,
+            "read": 16000
+          },
+          "uncached_input": 29317,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 5,
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 12,
+            "Unavailable": 1
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": false,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1436,
+              "ttft_ms": 934,
+              "input": 896,
+              "output": 84
+            },
+            {
+              "kind": "explorer",
+              "ms": 1441,
+              "ttft_ms": 934,
+              "input": 896,
+              "output": 90
+            },
+            {
+              "kind": "explorer",
+              "ms": 1570,
+              "ttft_ms": 772,
+              "input": 1010,
+              "output": 126
+            },
+            {
+              "kind": "explorer",
+              "ms": 6182,
+              "ttft_ms": 774,
+              "input": 1014,
+              "output": 274
+            },
+            {
+              "kind": "code",
+              "ms": 8786,
+              "ttft_ms": 1291,
+              "input": 4155,
+              "output": 415
+            },
+            {
+              "kind": "verifier",
+              "ms": 1776,
+              "ttft_ms": 673,
+              "input": 3582,
+              "output": 109
+            },
+            {
+              "kind": "verifier",
+              "ms": 2184,
+              "ttft_ms": 1610,
+              "input": 3849,
+              "output": 64
+            },
+            {
+              "kind": "verifier",
+              "ms": 2072,
+              "ttft_ms": 1790,
+              "input": 3884,
+              "output": 73
+            },
+            {
+              "kind": "verifier",
+              "ms": 2502,
+              "ttft_ms": 406,
+              "input": 3977,
+              "output": 225
+            },
+            {
+              "kind": "verifier",
+              "ms": 1630,
+              "ttft_ms": 1259,
+              "input": 4224,
+              "output": 66
+            },
+            {
+              "kind": "verifier",
+              "ms": 2037,
+              "ttft_ms": 1597,
+              "input": 4327,
+              "output": 76
+            },
+            {
+              "kind": "verifier",
+              "ms": 1643,
+              "ttft_ms": 1251,
+              "input": 4415,
+              "output": 86
+            },
+            {
+              "kind": "verifier",
+              "ms": 2025,
+              "ttft_ms": 1300,
+              "input": 4501,
+              "output": 107
+            },
+            {
+              "kind": "verifier",
+              "ms": 3141,
+              "ttft_ms": 515,
+              "input": 4587,
+              "output": 405
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "after": {
+    "sha256": "43e05b90a696e4e8037220decf4983b820411500cac681fe79d4a792c8d49dee",
+    "runs": {
+      "smallstandard": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 5314,
+          "requests": 3,
+          "tokens": {
+            "input": 8621,
+            "output": 482,
+            "read": 0
+          },
+          "uncached_input": 8621,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1301,
+              "ttft_ms": 538,
+              "input": 1705,
+              "output": 140
+            },
+            {
+              "kind": "explorer",
+              "ms": 1330,
+              "ttft_ms": 536,
+              "input": 1685,
+              "output": 143
+            },
+            {
+              "kind": "verifier",
+              "ms": 3820,
+              "ttft_ms": 834,
+              "input": 5231,
+              "output": 199
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 5813,
+          "requests": 3,
+          "tokens": {
+            "input": 8579,
+            "output": 708,
+            "read": 0
+          },
+          "uncached_input": 8579,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2151,
+              "ttft_ms": 1206,
+              "input": 1705,
+              "output": 138
+            },
+            {
+              "kind": "explorer",
+              "ms": 2179,
+              "ttft_ms": 1433,
+              "input": 1685,
+              "output": 140
+            },
+            {
+              "kind": "verifier",
+              "ms": 3467,
+              "ttft_ms": 1296,
+              "input": 5189,
+              "output": 430
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 7302,
+          "requests": 3,
+          "tokens": {
+            "input": 8544,
+            "output": 446,
+            "read": 0
+          },
+          "uncached_input": 8544,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1530,
+              "ttft_ms": 929,
+              "input": 1705,
+              "output": 109
+            },
+            {
+              "kind": "explorer",
+              "ms": 4767,
+              "ttft_ms": 1157,
+              "input": 1685,
+              "output": 114
+            },
+            {
+              "kind": "verifier",
+              "ms": 2351,
+              "ttft_ms": 1399,
+              "input": 5154,
+              "output": 223
+            }
+          ]
+        }
+      ],
+      "smallguided": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 5987,
+          "requests": 3,
+          "tokens": {
+            "input": 8632,
+            "output": 535,
+            "read": 0
+          },
+          "uncached_input": 8632,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2410,
+              "ttft_ms": 1357,
+              "input": 1685,
+              "output": 138
+            },
+            {
+              "kind": "explorer",
+              "ms": 3540,
+              "ttft_ms": 1415,
+              "input": 1705,
+              "output": 129
+            },
+            {
+              "kind": "verifier",
+              "ms": 2268,
+              "ttft_ms": 698,
+              "input": 5242,
+              "output": 268
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 6481,
+          "requests": 3,
+          "tokens": {
+            "input": 8677,
+            "output": 502,
+            "read": 0
+          },
+          "uncached_input": 8677,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1509,
+              "ttft_ms": 873,
+              "input": 1705,
+              "output": 124
+            },
+            {
+              "kind": "explorer",
+              "ms": 1675,
+              "ttft_ms": 751,
+              "input": 1685,
+              "output": 161
+            },
+            {
+              "kind": "verifier",
+              "ms": 4634,
+              "ttft_ms": 3370,
+              "input": 5287,
+              "output": 217
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 8681,
+          "requests": 3,
+          "tokens": {
+            "input": 8614,
+            "output": 515,
+            "read": 0
+          },
+          "uncached_input": 8614,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1407,
+              "ttft_ms": 527,
+              "input": 1685,
+              "output": 142
+            },
+            {
+              "kind": "explorer",
+              "ms": 5015,
+              "ttft_ms": 1039,
+              "input": 1705,
+              "output": 124
+            },
+            {
+              "kind": "verifier",
+              "ms": 3484,
+              "ttft_ms": 852,
+              "input": 5224,
+              "output": 249
+            }
+          ]
+        }
+      ],
+      "smallauto": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 6207,
+          "requests": 3,
+          "tokens": {
+            "input": 8555,
+            "output": 452,
+            "read": 0
+          },
+          "uncached_input": 8555,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 3169,
+              "ttft_ms": 2278,
+              "input": 1705,
+              "output": 122
+            },
+            {
+              "kind": "explorer",
+              "ms": 3644,
+              "ttft_ms": 2192,
+              "input": 1685,
+              "output": 114
+            },
+            {
+              "kind": "verifier",
+              "ms": 2405,
+              "ttft_ms": 1010,
+              "input": 5165,
+              "output": 216
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 5555,
+          "requests": 3,
+          "tokens": {
+            "input": 9174,
+            "output": 1166,
+            "read": 0
+          },
+          "uncached_input": 9174,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2826,
+              "ttft_ms": 1063,
+              "input": 1685,
+              "output": 388
+            },
+            {
+              "kind": "explorer",
+              "ms": 3652,
+              "ttft_ms": 1062,
+              "input": 1705,
+              "output": 579
+            },
+            {
+              "kind": "verifier",
+              "ms": 1690,
+              "ttft_ms": 815,
+              "input": 5784,
+              "output": 199
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 9538,
+          "requests": 3,
+          "tokens": {
+            "input": 8582,
+            "output": 481,
+            "read": 0
+          },
+          "uncached_input": 8582,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2061,
+              "ttft_ms": 1280,
+              "input": 1705,
+              "output": 117
+            },
+            {
+              "kind": "explorer",
+              "ms": 2139,
+              "ttft_ms": 1468,
+              "input": 1685,
+              "output": 123
+            },
+            {
+              "kind": "verifier",
+              "ms": 7169,
+              "ttft_ms": 5086,
+              "input": 5192,
+              "output": 241
+            }
+          ]
+        }
+      ],
+      "mediumstandard": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 8,
+          "elapsed_ms": 14020,
+          "requests": 8,
+          "tokens": {
+            "input": 19197,
+            "output": 1222,
+            "read": 3200
+          },
+          "uncached_input": 15997,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 4
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1027,
+              "ttft_ms": 545,
+              "input": 944,
+              "output": 79
+            },
+            {
+              "kind": "explorer",
+              "ms": 1188,
+              "ttft_ms": 786,
+              "input": 944,
+              "output": 68
+            },
+            {
+              "kind": "explorer",
+              "ms": 1480,
+              "ttft_ms": 730,
+              "input": 1044,
+              "output": 137
+            },
+            {
+              "kind": "explorer",
+              "ms": 2431,
+              "ttft_ms": 642,
+              "input": 1048,
+              "output": 218
+            },
+            {
+              "kind": "verifier",
+              "ms": 1085,
+              "ttft_ms": 463,
+              "input": 3581,
+              "output": 92
+            },
+            {
+              "kind": "verifier",
+              "ms": 2576,
+              "ttft_ms": 1062,
+              "input": 3829,
+              "output": 104
+            },
+            {
+              "kind": "verifier",
+              "ms": 4091,
+              "ttft_ms": 2384,
+              "input": 3857,
+              "output": 227
+            },
+            {
+              "kind": "verifier",
+              "ms": 2617,
+              "ttft_ms": 787,
+              "input": 3950,
+              "output": 297
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 18346,
+          "requests": 7,
+          "tokens": {
+            "input": 15139,
+            "output": 1076,
+            "read": 0
+          },
+          "uncached_input": 15139,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 3
+          },
+          "child_status": {
+            "Succeeded": 7
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1292,
+              "ttft_ms": 937,
+              "input": 944,
+              "output": 83
+            },
+            {
+              "kind": "explorer",
+              "ms": 1461,
+              "ttft_ms": 1188,
+              "input": 944,
+              "output": 62
+            },
+            {
+              "kind": "explorer",
+              "ms": 2267,
+              "ttft_ms": 1374,
+              "input": 1044,
+              "output": 143
+            },
+            {
+              "kind": "explorer",
+              "ms": 3914,
+              "ttft_ms": 1446,
+              "input": 1048,
+              "output": 322
+            },
+            {
+              "kind": "verifier",
+              "ms": 2859,
+              "ttft_ms": 1821,
+              "input": 3545,
+              "output": 102
+            },
+            {
+              "kind": "verifier",
+              "ms": 5028,
+              "ttft_ms": 2271,
+              "input": 3793,
+              "output": 136
+            },
+            {
+              "kind": "verifier",
+              "ms": 5083,
+              "ttft_ms": 3576,
+              "input": 3821,
+              "output": 228
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 6,
+          "elapsed_ms": 11468,
+          "requests": 6,
+          "tokens": {
+            "input": 11068,
+            "output": 638,
+            "read": 0
+          },
+          "uncached_input": 11068,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 2
+          },
+          "child_status": {
+            "Succeeded": 6
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 3144,
+              "ttft_ms": 1922,
+              "input": 944,
+              "output": 81
+            },
+            {
+              "kind": "explorer",
+              "ms": 3498,
+              "ttft_ms": 2535,
+              "input": 944,
+              "output": 77
+            },
+            {
+              "kind": "explorer",
+              "ms": 1924,
+              "ttft_ms": 978,
+              "input": 1048,
+              "output": 100
+            },
+            {
+              "kind": "explorer",
+              "ms": 1719,
+              "ttft_ms": 1045,
+              "input": 1044,
+              "output": 108
+            },
+            {
+              "kind": "verifier",
+              "ms": 3473,
+              "ttft_ms": 2678,
+              "input": 3420,
+              "output": 85
+            },
+            {
+              "kind": "verifier",
+              "ms": 2617,
+              "ttft_ms": 1605,
+              "input": 3668,
+              "output": 187
+            }
+          ]
+        }
+      ],
+      "mediumguided": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 15238,
+          "requests": 7,
+          "tokens": {
+            "input": 14854,
+            "output": 898,
+            "read": 0
+          },
+          "uncached_input": 14854,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 4
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1104,
+              "ttft_ms": 816,
+              "input": 944,
+              "output": 76
+            },
+            {
+              "kind": "explorer",
+              "ms": 1128,
+              "ttft_ms": 688,
+              "input": 944,
+              "output": 59
+            },
+            {
+              "kind": "explorer",
+              "ms": 1366,
+              "ttft_ms": 596,
+              "input": 1044,
+              "output": 158
+            },
+            {
+              "kind": "explorer",
+              "ms": 1430,
+              "ttft_ms": 901,
+              "input": 1048,
+              "output": 130
+            },
+            {
+              "kind": "verifier",
+              "ms": 5807,
+              "ttft_ms": 5299,
+              "input": 3423,
+              "output": 94
+            },
+            {
+              "kind": "verifier",
+              "ms": 2082,
+              "ttft_ms": 1067,
+              "input": 3671,
+              "output": 186
+            },
+            {
+              "kind": "verifier",
+              "ms": 4613,
+              "ttft_ms": 875,
+              "input": 3780,
+              "output": 195
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 9,
+          "elapsed_ms": 18134,
+          "requests": 9,
+          "tokens": {
+            "input": 23545,
+            "output": 1343,
+            "read": 6400
+          },
+          "uncached_input": 17145,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 5
+          },
+          "child_status": {
+            "Succeeded": 8,
+            "Failed": 1
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 917,
+              "ttft_ms": 569,
+              "input": 944,
+              "output": 66
+            },
+            {
+              "kind": "explorer",
+              "ms": 1278,
+              "ttft_ms": 957,
+              "input": 944,
+              "output": 91
+            },
+            {
+              "kind": "explorer",
+              "ms": 1046,
+              "ttft_ms": 689,
+              "input": 1044,
+              "output": 61
+            },
+            {
+              "kind": "explorer",
+              "ms": 4236,
+              "ttft_ms": 1418,
+              "input": 1048,
+              "output": 332
+            },
+            {
+              "kind": "verifier",
+              "ms": 3534,
+              "ttft_ms": 2044,
+              "input": 3626,
+              "output": 80
+            },
+            {
+              "kind": "verifier",
+              "ms": 1949,
+              "ttft_ms": 1132,
+              "input": 3874,
+              "output": 100
+            },
+            {
+              "kind": "verifier",
+              "ms": 2247,
+              "ttft_ms": 675,
+              "input": 3928,
+              "output": 204
+            },
+            {
+              "kind": "verifier",
+              "ms": 1267,
+              "ttft_ms": 517,
+              "input": 4022,
+              "output": 113
+            },
+            {
+              "kind": "verifier",
+              "ms": 3438,
+              "ttft_ms": 1055,
+              "input": 4115,
+              "output": 296
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 12,
+          "elapsed_ms": 28126,
+          "requests": 12,
+          "tokens": {
+            "input": 35717,
+            "output": 1671,
+            "read": 6400
+          },
+          "uncached_input": 29317,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 5,
+            "read_file": 10
+          },
+          "child_status": {
+            "Succeeded": 14,
+            "Unavailable": 1
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1087,
+              "ttft_ms": 651,
+              "input": 944,
+              "output": 63
+            },
+            {
+              "kind": "explorer",
+              "ms": 1210,
+              "ttft_ms": 853,
+              "input": 944,
+              "output": 84
+            },
+            {
+              "kind": "explorer",
+              "ms": 1927,
+              "ttft_ms": 1489,
+              "input": 1044,
+              "output": 80
+            },
+            {
+              "kind": "explorer",
+              "ms": 2608,
+              "ttft_ms": 1783,
+              "input": 1048,
+              "output": 107
+            },
+            {
+              "kind": "verifier",
+              "ms": 4113,
+              "ttft_ms": 2268,
+              "input": 3435,
+              "output": 140
+            },
+            {
+              "kind": "verifier",
+              "ms": 1591,
+              "ttft_ms": 1237,
+              "input": 3570,
+              "output": 101
+            },
+            {
+              "kind": "verifier",
+              "ms": 3215,
+              "ttft_ms": 2602,
+              "input": 3729,
+              "output": 105
+            },
+            {
+              "kind": "verifier",
+              "ms": 6183,
+              "ttft_ms": 676,
+              "input": 3888,
+              "output": 145
+            },
+            {
+              "kind": "verifier",
+              "ms": 3350,
+              "ttft_ms": 1463,
+              "input": 4063,
+              "output": 272
+            },
+            {
+              "kind": "verifier",
+              "ms": 1049,
+              "ttft_ms": 552,
+              "input": 4104,
+              "output": 83
+            },
+            {
+              "kind": "verifier",
+              "ms": 2280,
+              "ttft_ms": 879,
+              "input": 4378,
+              "output": 230
+            },
+            {
+              "kind": "verifier",
+              "ms": 2331,
+              "ttft_ms": 871,
+              "input": 4570,
+              "output": 261
+            }
+          ]
+        }
+      ],
+      "mediumauto": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 23426,
+          "requests": 7,
+          "tokens": {
+            "input": 12162,
+            "output": 850,
+            "read": 0
+          },
+          "uncached_input": 12162,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 3
+          },
+          "child_status": {
+            "Succeeded": 7
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1943,
+              "ttft_ms": 1447,
+              "input": 944,
+              "output": 91
+            },
+            {
+              "kind": "explorer",
+              "ms": 7184,
+              "ttft_ms": 1679,
+              "input": 944,
+              "output": 61
+            },
+            {
+              "kind": "explorer",
+              "ms": 7572,
+              "ttft_ms": 3828,
+              "input": 1048,
+              "output": 224
+            },
+            {
+              "kind": "explorer",
+              "ms": 1642,
+              "ttft_ms": 1124,
+              "input": 1076,
+              "output": 58
+            },
+            {
+              "kind": "explorer",
+              "ms": 4302,
+              "ttft_ms": 2973,
+              "input": 1044,
+              "output": 92
+            },
+            {
+              "kind": "verifier",
+              "ms": 3580,
+              "ttft_ms": 2780,
+              "input": 3429,
+              "output": 106
+            },
+            {
+              "kind": "verifier",
+              "ms": 8146,
+              "ttft_ms": 2275,
+              "input": 3677,
+              "output": 218
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 11771,
+          "requests": 7,
+          "tokens": {
+            "input": 12139,
+            "output": 783,
+            "read": 0
+          },
+          "uncached_input": 12139,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 3
+          },
+          "child_status": {
+            "Succeeded": 7
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2083,
+              "ttft_ms": 1485,
+              "input": 944,
+              "output": 63
+            },
+            {
+              "kind": "explorer",
+              "ms": 2285,
+              "ttft_ms": 2008,
+              "input": 944,
+              "output": 62
+            },
+            {
+              "kind": "explorer",
+              "ms": 1093,
+              "ttft_ms": 551,
+              "input": 1048,
+              "output": 86
+            },
+            {
+              "kind": "explorer",
+              "ms": 1580,
+              "ttft_ms": 561,
+              "input": 1044,
+              "output": 149
+            },
+            {
+              "kind": "explorer",
+              "ms": 1533,
+              "ttft_ms": 344,
+              "input": 1071,
+              "output": 104
+            },
+            {
+              "kind": "verifier",
+              "ms": 3229,
+              "ttft_ms": 1107,
+              "input": 3420,
+              "output": 103
+            },
+            {
+              "kind": "verifier",
+              "ms": 2956,
+              "ttft_ms": 1188,
+              "input": 3668,
+              "output": 216
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 6,
+          "elapsed_ms": 15793,
+          "requests": 6,
+          "tokens": {
+            "input": 11200,
+            "output": 975,
+            "read": 0
+          },
+          "uncached_input": 11200,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 2
+          },
+          "child_status": {
+            "Succeeded": 6
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 5423,
+              "ttft_ms": 1697,
+              "input": 944,
+              "output": 61
+            },
+            {
+              "kind": "explorer",
+              "ms": 7625,
+              "ttft_ms": 6811,
+              "input": 944,
+              "output": 67
+            },
+            {
+              "kind": "explorer",
+              "ms": 3711,
+              "ttft_ms": 767,
+              "input": 1044,
+              "output": 399
+            },
+            {
+              "kind": "explorer",
+              "ms": 2018,
+              "ttft_ms": 1393,
+              "input": 1048,
+              "output": 105
+            },
+            {
+              "kind": "verifier",
+              "ms": 2122,
+              "ttft_ms": 1191,
+              "input": 3486,
+              "output": 122
+            },
+            {
+              "kind": "verifier",
+              "ms": 3856,
+              "ttft_ms": 2288,
+              "input": 3734,
+              "output": 221
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "verified": {
+    "sha256": "a6143430f5403547683ef730220735d7b3766f84ab3b86da28c8ffab4a610f2d",
+    "runs": {
+      "smallstandard": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 4,
+          "elapsed_ms": 10834,
+          "requests": 4,
+          "tokens": {
+            "input": 14537,
+            "output": 1530,
+            "read": 3200
+          },
+          "uncached_input": 11337,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 9
+          },
+          "child_status": {
+            "Succeeded": 9
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1693,
+              "ttft_ms": 923,
+              "input": 1685,
+              "output": 115
+            },
+            {
+              "kind": "explorer",
+              "ms": 4248,
+              "ttft_ms": 1270,
+              "input": 1705,
+              "output": 629
+            },
+            {
+              "kind": "verifier",
+              "ms": 3457,
+              "ttft_ms": 957,
+              "input": 5173,
+              "output": 433
+            },
+            {
+              "kind": "verifier",
+              "ms": 2932,
+              "ttft_ms": 1188,
+              "input": 5974,
+              "output": 353
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 5814,
+          "requests": 3,
+          "tokens": {
+            "input": 9466,
+            "output": 952,
+            "read": 0
+          },
+          "uncached_input": 9466,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1715,
+              "ttft_ms": 680,
+              "input": 1685,
+              "output": 158
+            },
+            {
+              "kind": "explorer",
+              "ms": 3438,
+              "ttft_ms": 681,
+              "input": 1705,
+              "output": 578
+            },
+            {
+              "kind": "verifier",
+              "ms": 2200,
+              "ttft_ms": 1111,
+              "input": 6076,
+              "output": 216
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 5859,
+          "requests": 3,
+          "tokens": {
+            "input": 8561,
+            "output": 426,
+            "read": 0
+          },
+          "uncached_input": 8561,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1259,
+              "ttft_ms": 700,
+              "input": 1685,
+              "output": 100
+            },
+            {
+              "kind": "explorer",
+              "ms": 1428,
+              "ttft_ms": 699,
+              "input": 1705,
+              "output": 126
+            },
+            {
+              "kind": "verifier",
+              "ms": 4269,
+              "ttft_ms": 1954,
+              "input": 5171,
+              "output": 200
+            }
+          ]
+        }
+      ],
+      "smallguided": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 3955,
+          "requests": 3,
+          "tokens": {
+            "input": 8592,
+            "output": 451,
+            "read": 0
+          },
+          "uncached_input": 8592,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1518,
+              "ttft_ms": 929,
+              "input": 1685,
+              "output": 109
+            },
+            {
+              "kind": "explorer",
+              "ms": 2001,
+              "ttft_ms": 1297,
+              "input": 1705,
+              "output": 126
+            },
+            {
+              "kind": "verifier",
+              "ms": 1759,
+              "ttft_ms": 731,
+              "input": 5202,
+              "output": 216
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 3382,
+          "requests": 3,
+          "tokens": {
+            "input": 8596,
+            "output": 444,
+            "read": 0
+          },
+          "uncached_input": 8596,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1236,
+              "ttft_ms": 588,
+              "input": 1685,
+              "output": 109
+            },
+            {
+              "kind": "explorer",
+              "ms": 1272,
+              "ttft_ms": 585,
+              "input": 1705,
+              "output": 124
+            },
+            {
+              "kind": "verifier",
+              "ms": 1937,
+              "ttft_ms": 658,
+              "input": 5206,
+              "output": 211
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 3526,
+          "requests": 3,
+          "tokens": {
+            "input": 8587,
+            "output": 457,
+            "read": 0
+          },
+          "uncached_input": 8587,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1218,
+              "ttft_ms": 544,
+              "input": 1685,
+              "output": 112
+            },
+            {
+              "kind": "explorer",
+              "ms": 1242,
+              "ttft_ms": 552,
+              "input": 1705,
+              "output": 117
+            },
+            {
+              "kind": "verifier",
+              "ms": 2111,
+              "ttft_ms": 673,
+              "input": 5197,
+              "output": 228
+            }
+          ]
+        }
+      ],
+      "smallauto": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 7714,
+          "requests": 3,
+          "tokens": {
+            "input": 8517,
+            "output": 1199,
+            "read": 0
+          },
+          "uncached_input": 8517,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1609,
+              "ttft_ms": 783,
+              "input": 1705,
+              "output": 139
+            },
+            {
+              "kind": "explorer",
+              "ms": 5424,
+              "ttft_ms": 1861,
+              "input": 1685,
+              "output": 833
+            },
+            {
+              "kind": "verifier",
+              "ms": 2101,
+              "ttft_ms": 853,
+              "input": 5127,
+              "output": 227
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 5014,
+          "requests": 3,
+          "tokens": {
+            "input": 8563,
+            "output": 429,
+            "read": 0
+          },
+          "uncached_input": 8563,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2446,
+              "ttft_ms": 1888,
+              "input": 1705,
+              "output": 120
+            },
+            {
+              "kind": "explorer",
+              "ms": 3143,
+              "ttft_ms": 2266,
+              "input": 1685,
+              "output": 95
+            },
+            {
+              "kind": "verifier",
+              "ms": 1692,
+              "ttft_ms": 676,
+              "input": 5173,
+              "output": 214
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [],
+          "attempts": 3,
+          "elapsed_ms": 9415,
+          "requests": 3,
+          "tokens": {
+            "input": 8560,
+            "output": 493,
+            "read": 0
+          },
+          "uncached_input": 8560,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 969,
+              "ttft_ms": 459,
+              "input": 1705,
+              "output": 110
+            },
+            {
+              "kind": "explorer",
+              "ms": 6396,
+              "ttft_ms": 1963,
+              "input": 1685,
+              "output": 110
+            },
+            {
+              "kind": "verifier",
+              "ms": 2847,
+              "ttft_ms": 1110,
+              "input": 5170,
+              "output": 273
+            }
+          ]
+        }
+      ],
+      "mediumstandard": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 6,
+          "elapsed_ms": 7782,
+          "requests": 6,
+          "tokens": {
+            "input": 10819,
+            "output": 677,
+            "read": 0
+          },
+          "uncached_input": 10819,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 2
+          },
+          "child_status": {
+            "Succeeded": 6
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2063,
+              "ttft_ms": 1017,
+              "input": 912,
+              "output": 70
+            },
+            {
+              "kind": "explorer",
+              "ms": 2063,
+              "ttft_ms": 1016,
+              "input": 912,
+              "output": 65
+            },
+            {
+              "kind": "explorer",
+              "ms": 2003,
+              "ttft_ms": 1614,
+              "input": 985,
+              "output": 77
+            },
+            {
+              "kind": "explorer",
+              "ms": 2505,
+              "ttft_ms": 1611,
+              "input": 989,
+              "output": 175
+            },
+            {
+              "kind": "verifier",
+              "ms": 1086,
+              "ttft_ms": 576,
+              "input": 3400,
+              "output": 89
+            },
+            {
+              "kind": "verifier",
+              "ms": 1913,
+              "ttft_ms": 797,
+              "input": 3621,
+              "output": 201
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 8,
+          "elapsed_ms": 11980,
+          "requests": 8,
+          "tokens": {
+            "input": 18816,
+            "output": 1608,
+            "read": 0
+          },
+          "uncached_input": 18816,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 4
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 764,
+              "ttft_ms": 407,
+              "input": 912,
+              "output": 69
+            },
+            {
+              "kind": "explorer",
+              "ms": 838,
+              "ttft_ms": 500,
+              "input": 912,
+              "output": 68
+            },
+            {
+              "kind": "explorer",
+              "ms": 2885,
+              "ttft_ms": 511,
+              "input": 985,
+              "output": 293
+            },
+            {
+              "kind": "explorer",
+              "ms": 3407,
+              "ttft_ms": 517,
+              "input": 989,
+              "output": 470
+            },
+            {
+              "kind": "verifier",
+              "ms": 940,
+              "ttft_ms": 550,
+              "input": 3565,
+              "output": 82
+            },
+            {
+              "kind": "verifier",
+              "ms": 1373,
+              "ttft_ms": 773,
+              "input": 3786,
+              "output": 134
+            },
+            {
+              "kind": "verifier",
+              "ms": 1905,
+              "ttft_ms": 783,
+              "input": 3787,
+              "output": 164
+            },
+            {
+              "kind": "verifier",
+              "ms": 3232,
+              "ttft_ms": 847,
+              "input": 3880,
+              "output": 328
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 10,
+          "elapsed_ms": 16472,
+          "requests": 10,
+          "tokens": {
+            "input": 26519,
+            "output": 1709,
+            "read": 6400
+          },
+          "uncached_input": 20119,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 10
+          },
+          "child_status": {
+            "Succeeded": 14
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1410,
+              "ttft_ms": 1114,
+              "input": 912,
+              "output": 71
+            },
+            {
+              "kind": "explorer",
+              "ms": 2070,
+              "ttft_ms": 1396,
+              "input": 912,
+              "output": 90
+            },
+            {
+              "kind": "explorer",
+              "ms": 1619,
+              "ttft_ms": 1115,
+              "input": 985,
+              "output": 97
+            },
+            {
+              "kind": "explorer",
+              "ms": 2196,
+              "ttft_ms": 1867,
+              "input": 989,
+              "output": 85
+            },
+            {
+              "kind": "verifier",
+              "ms": 979,
+              "ttft_ms": 637,
+              "input": 3388,
+              "output": 74
+            },
+            {
+              "kind": "verifier",
+              "ms": 1565,
+              "ttft_ms": 891,
+              "input": 3609,
+              "output": 179
+            },
+            {
+              "kind": "verifier",
+              "ms": 3146,
+              "ttft_ms": 720,
+              "input": 3691,
+              "output": 282
+            },
+            {
+              "kind": "verifier",
+              "ms": 2657,
+              "ttft_ms": 641,
+              "input": 3852,
+              "output": 331
+            },
+            {
+              "kind": "verifier",
+              "ms": 1340,
+              "ttft_ms": 498,
+              "input": 4011,
+              "output": 193
+            },
+            {
+              "kind": "verifier",
+              "ms": 2172,
+              "ttft_ms": 716,
+              "input": 4170,
+              "output": 307
+            }
+          ]
+        }
+      ],
+      "mediumguided": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 9414,
+          "requests": 7,
+          "tokens": {
+            "input": 14639,
+            "output": 690,
+            "read": 0
+          },
+          "uncached_input": 14639,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 4
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 2154,
+              "ttft_ms": 1719,
+              "input": 939,
+              "output": 86
+            },
+            {
+              "kind": "explorer",
+              "ms": 2444,
+              "ttft_ms": 2183,
+              "input": 939,
+              "output": 69
+            },
+            {
+              "kind": "explorer",
+              "ms": 1329,
+              "ttft_ms": 962,
+              "input": 985,
+              "output": 77
+            },
+            {
+              "kind": "explorer",
+              "ms": 1071,
+              "ttft_ms": 702,
+              "input": 989,
+              "output": 76
+            },
+            {
+              "kind": "verifier",
+              "ms": 2459,
+              "ttft_ms": 1641,
+              "input": 3430,
+              "output": 132
+            },
+            {
+              "kind": "verifier",
+              "ms": 1558,
+              "ttft_ms": 868,
+              "input": 3624,
+              "output": 118
+            },
+            {
+              "kind": "verifier",
+              "ms": 1710,
+              "ttft_ms": 842,
+              "input": 3733,
+              "output": 132
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 6,
+          "elapsed_ms": 7501,
+          "requests": 6,
+          "tokens": {
+            "input": 11036,
+            "output": 883,
+            "read": 0
+          },
+          "uncached_input": 11036,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 2
+          },
+          "child_status": {
+            "Succeeded": 6
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1030,
+              "ttft_ms": 580,
+              "input": 939,
+              "output": 89
+            },
+            {
+              "kind": "explorer",
+              "ms": 1749,
+              "ttft_ms": 1205,
+              "input": 939,
+              "output": 88
+            },
+            {
+              "kind": "explorer",
+              "ms": 2300,
+              "ttft_ms": 1512,
+              "input": 989,
+              "output": 148
+            },
+            {
+              "kind": "explorer",
+              "ms": 2431,
+              "ttft_ms": 1381,
+              "input": 985,
+              "output": 163
+            },
+            {
+              "kind": "verifier",
+              "ms": 1166,
+              "ttft_ms": 641,
+              "input": 3495,
+              "output": 88
+            },
+            {
+              "kind": "verifier",
+              "ms": 1993,
+              "ttft_ms": 493,
+              "input": 3689,
+              "output": 307
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 7598,
+          "requests": 7,
+          "tokens": {
+            "input": 14585,
+            "output": 993,
+            "read": 0
+          },
+          "uncached_input": 14585,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 4
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 916,
+              "ttft_ms": 573,
+              "input": 939,
+              "output": 93
+            },
+            {
+              "kind": "explorer",
+              "ms": 1100,
+              "ttft_ms": 871,
+              "input": 939,
+              "output": 66
+            },
+            {
+              "kind": "explorer",
+              "ms": 1429,
+              "ttft_ms": 560,
+              "input": 989,
+              "output": 189
+            },
+            {
+              "kind": "explorer",
+              "ms": 1454,
+              "ttft_ms": 422,
+              "input": 985,
+              "output": 150
+            },
+            {
+              "kind": "verifier",
+              "ms": 1105,
+              "ttft_ms": 572,
+              "input": 3412,
+              "output": 109
+            },
+            {
+              "kind": "verifier",
+              "ms": 1669,
+              "ttft_ms": 808,
+              "input": 3606,
+              "output": 198
+            },
+            {
+              "kind": "verifier",
+              "ms": 2087,
+              "ttft_ms": 826,
+              "input": 3715,
+              "output": 188
+            }
+          ]
+        }
+      ],
+      "mediumauto": [
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 10,
+          "elapsed_ms": 17976,
+          "requests": 10,
+          "tokens": {
+            "input": 26556,
+            "output": 1397,
+            "read": 3200
+          },
+          "uncached_input": 23356,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 10
+          },
+          "child_status": {
+            "Succeeded": 14
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1617,
+              "ttft_ms": 1153,
+              "input": 912,
+              "output": 88
+            },
+            {
+              "kind": "explorer",
+              "ms": 1617,
+              "ttft_ms": 1172,
+              "input": 912,
+              "output": 85
+            },
+            {
+              "kind": "explorer",
+              "ms": 1046,
+              "ttft_ms": 609,
+              "input": 985,
+              "output": 77
+            },
+            {
+              "kind": "explorer",
+              "ms": 1324,
+              "ttft_ms": 589,
+              "input": 989,
+              "output": 97
+            },
+            {
+              "kind": "verifier",
+              "ms": 1127,
+              "ttft_ms": 521,
+              "input": 3391,
+              "output": 110
+            },
+            {
+              "kind": "verifier",
+              "ms": 1574,
+              "ttft_ms": 1069,
+              "input": 3552,
+              "output": 96
+            },
+            {
+              "kind": "verifier",
+              "ms": 2575,
+              "ttft_ms": 1808,
+              "input": 3773,
+              "output": 101
+            },
+            {
+              "kind": "verifier",
+              "ms": 5965,
+              "ttft_ms": 698,
+              "input": 3855,
+              "output": 188
+            },
+            {
+              "kind": "verifier",
+              "ms": 1087,
+              "ttft_ms": 540,
+              "input": 4014,
+              "output": 115
+            },
+            {
+              "kind": "verifier",
+              "ms": 2535,
+              "ttft_ms": 482,
+              "input": 4173,
+              "output": 440
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 8841,
+          "requests": 7,
+          "tokens": {
+            "input": 14540,
+            "output": 800,
+            "read": 0
+          },
+          "uncached_input": 14540,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 4
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 1383,
+              "ttft_ms": 940,
+              "input": 912,
+              "output": 81
+            },
+            {
+              "kind": "explorer",
+              "ms": 1616,
+              "ttft_ms": 1169,
+              "input": 912,
+              "output": 66
+            },
+            {
+              "kind": "explorer",
+              "ms": 952,
+              "ttft_ms": 568,
+              "input": 985,
+              "output": 83
+            },
+            {
+              "kind": "explorer",
+              "ms": 1301,
+              "ttft_ms": 651,
+              "input": 989,
+              "output": 114
+            },
+            {
+              "kind": "verifier",
+              "ms": 2407,
+              "ttft_ms": 2052,
+              "input": 3406,
+              "output": 75
+            },
+            {
+              "kind": "verifier",
+              "ms": 1193,
+              "ttft_ms": 976,
+              "input": 3627,
+              "output": 114
+            },
+            {
+              "kind": "verifier",
+              "ms": 2380,
+              "ttft_ms": 837,
+              "input": 3709,
+              "output": 267
+            }
+          ]
+        },
+        {
+          "deadlines": [],
+          "compaction_at_ms": [],
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "attempts": 7,
+          "elapsed_ms": 9582,
+          "requests": 7,
+          "tokens": {
+            "input": 12168,
+            "output": 1336,
+            "read": 0
+          },
+          "uncached_input": 12168,
+          "confirmed_pairs": 2,
+          "reviews": {
+            "Passed": 1
+          },
+          "paused": [],
+          "errors": [],
+          "failed": {},
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 3
+          },
+          "child_status": {
+            "Succeeded": 7
+          },
+          "outcomes": {
+            "complete": 2
+          },
+          "compact": {},
+          "child_compact": {},
+          "started": 1,
+          "finished": 1,
+          "unfinished": 0,
+          "current_review": [
+            true
+          ],
+          "draft_reused": true,
+          "models": [
+            "Qwen3.8-Flash-Next-NVFP4"
+          ],
+          "calls": [
+            {
+              "kind": "explorer",
+              "ms": 840,
+              "ttft_ms": 571,
+              "input": 912,
+              "output": 68
+            },
+            {
+              "kind": "explorer",
+              "ms": 1019,
+              "ttft_ms": 610,
+              "input": 912,
+              "output": 86
+            },
+            {
+              "kind": "explorer",
+              "ms": 1066,
+              "ttft_ms": 525,
+              "input": 989,
+              "output": 119
+            },
+            {
+              "kind": "explorer",
+              "ms": 2270,
+              "ttft_ms": 569,
+              "input": 985,
+              "output": 313
+            },
+            {
+              "kind": "explorer",
+              "ms": 3330,
+              "ttft_ms": 1230,
+              "input": 985,
+              "output": 376
+            },
+            {
+              "kind": "verifier",
+              "ms": 1211,
+              "ttft_ms": 539,
+              "input": 3582,
+              "output": 126
+            },
+            {
+              "kind": "verifier",
+              "ms": 1746,
+              "ttft_ms": 643,
+              "input": 3803,
+              "output": 248
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "control_mixed": {
+    "sha256": "1935027742526ddc71edd69738b493d21a3deac24ae7414e478c2b4979aac251",
+    "runs": {
+      "standard": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          16341
+        ],
+        "chain_files": [],
+        "attempts": 6,
+        "elapsed_ms": 25191,
+        "requests": 6,
+        "tokens": {
+          "input": 63005,
+          "output": 2159,
+          "read": 0
+        },
+        "uncached_input": 63005,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 8
+        },
+        "child_status": {
+          "Succeeded": 8
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": false,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 8280,
+            "ttft_ms": 2793,
+            "input": 23395,
+            "output": 612
+          },
+          {
+            "kind": "code",
+            "ms": 7999,
+            "ttft_ms": 1118,
+            "input": 13564,
+            "output": 883
+          },
+          {
+            "kind": "explorer",
+            "ms": 1684,
+            "ttft_ms": 722,
+            "input": 1671,
+            "output": 143
+          },
+          {
+            "kind": "explorer",
+            "ms": 2642,
+            "ttft_ms": 1411,
+            "input": 1651,
+            "output": 111
+          },
+          {
+            "kind": "code",
+            "ms": 2969,
+            "ttft_ms": 1812,
+            "input": 17557,
+            "output": 206
+          },
+          {
+            "kind": "verifier",
+            "ms": 3097,
+            "ttft_ms": 1972,
+            "input": 5167,
+            "output": 204
+          }
+        ]
+      },
+      "guided": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          10036
+        ],
+        "chain_files": [],
+        "attempts": 7,
+        "elapsed_ms": 32753,
+        "requests": 7,
+        "tokens": {
+          "input": 79994,
+          "output": 3232,
+          "read": 0
+        },
+        "uncached_input": 79994,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 8
+        },
+        "child_status": {
+          "Succeeded": 8
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": false,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 5297,
+            "ttft_ms": 1837,
+            "input": 23395,
+            "output": 534
+          },
+          {
+            "kind": "code",
+            "ms": 4683,
+            "ttft_ms": 1005,
+            "input": 13555,
+            "output": 595
+          },
+          {
+            "kind": "explorer",
+            "ms": 3403,
+            "ttft_ms": 1412,
+            "input": 1774,
+            "output": 144
+          },
+          {
+            "kind": "explorer",
+            "ms": 6202,
+            "ttft_ms": 1591,
+            "input": 1754,
+            "output": 742
+          },
+          {
+            "kind": "code",
+            "ms": 4157,
+            "ttft_ms": 1867,
+            "input": 17077,
+            "output": 370
+          },
+          {
+            "kind": "code",
+            "ms": 5506,
+            "ttft_ms": 1463,
+            "input": 17102,
+            "output": 395
+          },
+          {
+            "kind": "verifier",
+            "ms": 6676,
+            "ttft_ms": 3706,
+            "input": 5337,
+            "output": 452
+          }
+        ]
+      },
+      "auto": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          12097
+        ],
+        "chain_files": [],
+        "attempts": 6,
+        "elapsed_ms": 22621,
+        "requests": 6,
+        "tokens": {
+          "input": 62989,
+          "output": 2396,
+          "read": 22400
+        },
+        "uncached_input": 40589,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 8
+        },
+        "child_status": {
+          "Succeeded": 8
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": false,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 3710,
+            "ttft_ms": 565,
+            "input": 23395,
+            "output": 484
+          },
+          {
+            "kind": "code",
+            "ms": 8284,
+            "ttft_ms": 1702,
+            "input": 13516,
+            "output": 900
+          },
+          {
+            "kind": "explorer",
+            "ms": 2247,
+            "ttft_ms": 1720,
+            "input": 1651,
+            "output": 109
+          },
+          {
+            "kind": "explorer",
+            "ms": 2600,
+            "ttft_ms": 1282,
+            "input": 1671,
+            "output": 148
+          },
+          {
+            "kind": "code",
+            "ms": 4826,
+            "ttft_ms": 2036,
+            "input": 17543,
+            "output": 301
+          },
+          {
+            "kind": "verifier",
+            "ms": 2752,
+            "ttft_ms": 659,
+            "input": 5213,
+            "output": 454
+          }
+        ]
+      }
+    }
+  },
+  "after_mixed": {
+    "sha256": "43e05b90a696e4e8037220decf4983b820411500cac681fe79d4a792c8d49dee",
+    "runs": {
+      "standard": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          20781
+        ],
+        "chain_files": [],
+        "attempts": 6,
+        "elapsed_ms": 30349,
+        "requests": 6,
+        "tokens": {
+          "input": 52594,
+          "output": 3193,
+          "read": 0
+        },
+        "uncached_input": 52594,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 9
+        },
+        "child_status": {
+          "Succeeded": 9
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": true,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 11599,
+            "ttft_ms": 4269,
+            "input": 23395,
+            "output": 1234
+          },
+          {
+            "kind": "code",
+            "ms": 9125,
+            "ttft_ms": 3039,
+            "input": 14119,
+            "output": 1003
+          },
+          {
+            "kind": "explorer",
+            "ms": 3093,
+            "ttft_ms": 1504,
+            "input": 1705,
+            "output": 142
+          },
+          {
+            "kind": "explorer",
+            "ms": 3797,
+            "ttft_ms": 1875,
+            "input": 1685,
+            "output": 402
+          },
+          {
+            "kind": "verifier",
+            "ms": 2369,
+            "ttft_ms": 1794,
+            "input": 5788,
+            "output": 135
+          },
+          {
+            "kind": "verifier",
+            "ms": 3199,
+            "ttft_ms": 1194,
+            "input": 5902,
+            "output": 277
+          }
+        ]
+      },
+      "guided": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          23423
+        ],
+        "chain_files": [],
+        "attempts": 5,
+        "elapsed_ms": 28598,
+        "requests": 5,
+        "tokens": {
+          "input": 46158,
+          "output": 2685,
+          "read": 22400
+        },
+        "uncached_input": 23758,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 8
+        },
+        "child_status": {
+          "Succeeded": 8
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": true,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 9284,
+            "ttft_ms": 1184,
+            "input": 23395,
+            "output": 1159
+          },
+          {
+            "kind": "code",
+            "ms": 14026,
+            "ttft_ms": 1466,
+            "input": 14110,
+            "output": 1046
+          },
+          {
+            "kind": "explorer",
+            "ms": 2752,
+            "ttft_ms": 1807,
+            "input": 1705,
+            "output": 138
+          },
+          {
+            "kind": "explorer",
+            "ms": 2777,
+            "ttft_ms": 1930,
+            "input": 1685,
+            "output": 130
+          },
+          {
+            "kind": "verifier",
+            "ms": 2228,
+            "ttft_ms": 643,
+            "input": 5263,
+            "output": 212
+          }
+        ]
+      },
+      "auto": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          22085
+        ],
+        "chain_files": [],
+        "attempts": 6,
+        "elapsed_ms": 27749,
+        "requests": 6,
+        "tokens": {
+          "input": 50675,
+          "output": 2022,
+          "read": 25600
+        },
+        "uncached_input": 25075,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 9
+        },
+        "child_status": {
+          "Succeeded": 9
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": true,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 4561,
+            "ttft_ms": 1148,
+            "input": 23395,
+            "output": 511
+          },
+          {
+            "kind": "code",
+            "ms": 17470,
+            "ttft_ms": 1047,
+            "input": 13554,
+            "output": 939
+          },
+          {
+            "kind": "explorer",
+            "ms": 974,
+            "ttft_ms": 476,
+            "input": 1685,
+            "output": 101
+          },
+          {
+            "kind": "explorer",
+            "ms": 1912,
+            "ttft_ms": 1419,
+            "input": 1705,
+            "output": 112
+          },
+          {
+            "kind": "verifier",
+            "ms": 1601,
+            "ttft_ms": 1046,
+            "input": 5129,
+            "output": 142
+          },
+          {
+            "kind": "verifier",
+            "ms": 1971,
+            "ttft_ms": 936,
+            "input": 5207,
+            "output": 217
+          }
+        ]
+      }
+    }
+  },
+  "verified_mixed": {
+    "sha256": "a6143430f5403547683ef730220735d7b3766f84ab3b86da28c8ffab4a610f2d",
+    "runs": {
+      "standard": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          17780
+        ],
+        "chain_files": [],
+        "attempts": 5,
+        "elapsed_ms": 21164,
+        "requests": 5,
+        "tokens": {
+          "input": 45593,
+          "output": 2417,
+          "read": 22400
+        },
+        "uncached_input": 23193,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 8
+        },
+        "child_status": {
+          "Succeeded": 8
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": true,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 11255,
+            "ttft_ms": 2242,
+            "input": 23395,
+            "output": 1245
+          },
+          {
+            "kind": "code",
+            "ms": 6474,
+            "ttft_ms": 1142,
+            "input": 13624,
+            "output": 745
+          },
+          {
+            "kind": "explorer",
+            "ms": 1254,
+            "ttft_ms": 512,
+            "input": 1685,
+            "output": 146
+          },
+          {
+            "kind": "explorer",
+            "ms": 1673,
+            "ttft_ms": 486,
+            "input": 1705,
+            "output": 98
+          },
+          {
+            "kind": "verifier",
+            "ms": 1561,
+            "ttft_ms": 530,
+            "input": 5184,
+            "output": 183
+          }
+        ]
+      },
+      "guided": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          10573
+        ],
+        "chain_files": [],
+        "attempts": 5,
+        "elapsed_ms": 15245,
+        "requests": 5,
+        "tokens": {
+          "input": 45582,
+          "output": 1691,
+          "read": 0
+        },
+        "uncached_input": 45582,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 8
+        },
+        "child_status": {
+          "Succeeded": 8
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": true,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 6123,
+            "ttft_ms": 1928,
+            "input": 23395,
+            "output": 645
+          },
+          {
+            "kind": "code",
+            "ms": 4391,
+            "ttft_ms": 1463,
+            "input": 13524,
+            "output": 555
+          },
+          {
+            "kind": "explorer",
+            "ms": 2369,
+            "ttft_ms": 1683,
+            "input": 1705,
+            "output": 136
+          },
+          {
+            "kind": "explorer",
+            "ms": 2780,
+            "ttft_ms": 1675,
+            "input": 1685,
+            "output": 150
+          },
+          {
+            "kind": "verifier",
+            "ms": 1733,
+            "ttft_ms": 776,
+            "input": 5273,
+            "output": 205
+          }
+        ]
+      },
+      "auto": {
+        "deadlines": [],
+        "compaction_at_ms": [
+          10161
+        ],
+        "chain_files": [],
+        "attempts": 5,
+        "elapsed_ms": 19963,
+        "requests": 5,
+        "tokens": {
+          "input": 45472,
+          "output": 2592,
+          "read": 22400
+        },
+        "uncached_input": 23072,
+        "confirmed_pairs": 2,
+        "reviews": {
+          "Passed": 1
+        },
+        "paused": [],
+        "errors": [],
+        "failed": {},
+        "child_tools": {
+          "read_file": 8
+        },
+        "child_status": {
+          "Succeeded": 8
+        },
+        "outcomes": {
+          "complete": 2
+        },
+        "compact": {
+          "true": 1
+        },
+        "child_compact": {},
+        "started": 1,
+        "finished": 1,
+        "unfinished": 0,
+        "current_review": [
+          true
+        ],
+        "draft_reused": true,
+        "models": [
+          "Qwen3.8-Flash-Next-NVFP4"
+        ],
+        "calls": [
+          {
+            "kind": "code",
+            "ms": 4169,
+            "ttft_ms": 1096,
+            "input": 23395,
+            "output": 551
+          },
+          {
+            "kind": "code",
+            "ms": 5933,
+            "ttft_ms": 1039,
+            "input": 13508,
+            "output": 1052
+          },
+          {
+            "kind": "explorer",
+            "ms": 3579,
+            "ttft_ms": 876,
+            "input": 1705,
+            "output": 652
+          },
+          {
+            "kind": "explorer",
+            "ms": 7275,
+            "ttft_ms": 1536,
+            "input": 1685,
+            "output": 119
+          },
+          {
+            "kind": "verifier",
+            "ms": 2352,
+            "ttft_ms": 1274,
+            "input": 5179,
+            "output": 218
+          }
+        ]
+      }
+    }
+  }
+}

@@ -17,7 +17,24 @@ def summarize(rows):
         return [values[math.ceil(q*len(values))-1] for q in (.5, .95)] if values else []
     def counts(key):
         return Counter(e[key] for e in events if key in e)
+    tokens = {k:sum(r[k] for r in calls) if calls and all(r.get(k) is not None for r in calls) else None
+              for k in ('input','output','read')}
+    # Credit only exact, complete turns with an independent pass. Count all
+    # attempts in the numerator, including recovery. Missing usage is unknown.
+    latest = {r['turn']: r['event']['review'] for r in rows if 'review' in r.get('event', {})}
+    confirmed = sum(r['paired'] for r in ends if not r['paused'] and r.get('current_review', True)
+                    and latest.get(r['turn']) == 'Passed'
+                    and r.get('paired') == expected[r['turn']])
+    uncached = None
+    if not failures and starts == len(calls) and calls and all(
+            r.get('read') is not None and r.get('input') is not None
+            and 0 <= r['read'] <= r['input'] for r in calls):
+        uncached = tokens['input'] - tokens['read']
     return dict(
+        confirmed_pairs=confirmed,
+        uncached_input=uncached,
+        uncached_per_confirmed_pair=uncached/confirmed if confirmed and uncached is not None else None,
+        chain_files=[e['chain_files'] for e in events if 'chain_files' in e],
         elapsed_ms=max(r.get('done', r.get('end', r.get('at', 0))) for r in rows),
         started=len(expected), finished=len(ends),
         paused=[r['turn'] for r in ends if r['paused']],
@@ -28,13 +45,14 @@ def summarize(rows):
         requests=starts, responses=len(calls), failed=Counter(r['failure_kind'] for r in failures),
         unfinished=starts-len(calls)-len(failures),
         paired=sum(r['paired'] for r in ends) if ends and all('paired' in r for r in ends) else None,
-        tokens={k:sum(r[k] for r in calls) if calls and all(r.get(k) is not None for r in calls) else None for k in ('input','output','read')},
+        tokens=tokens,
         ttft_ms=quantiles('ttft_ms'), latency_ms=quantiles('ms'),
         cumulative_request_ms=sum(r['ms'] for r in calls),
-        tools=counts('tool'), status=counts('status'), compact=counts('compact'),
+        tools=counts('tool'), status=counts('status'), compact=counts('compact'), child_compact=counts('child_compact'), reviews=counts('review'),
         children=sum('child_start' in e for e in events), outcomes=counts('child_end'),
         child_requests=sum('child_request' in e for e in events),
-        child_tools=counts('child_tool'), child_status=counts('child_status'))
+        child_tools=counts('child_tool'), child_status=counts('child_status'),
+        distinct_observations=len(counts('observation')) or None)
 
 
 if __name__ == '__main__':

@@ -70,7 +70,8 @@ impl<P: Provider> Meter<P> {
         let round = self.calls.fetch_add(1, SeqCst);
         let endurance = std::env::var_os("ANNACODE_EVAL_ENDURANCE").is_some();
         let kind = if endurance && matches!(h.first(), Some(Message::System(s)) if s.contains("You are a read-only Explorer")) { "explorer" } else { kind };
-        if round >= if endurance { 160 } else if std::env::var_os("ANNACODE_EVAL_CONNECTOR").is_some() { 36 } else { 12 } {
+        let kind = if endurance && matches!(h.first(), Some(Message::System(s)) if s.starts_with("You are the independent verifier.")) { "verifier" } else { kind };
+        if round >= if endurance && std::env::var_os("ANNACODE_EVAL_SINGLE").is_some() { 1400 } else if endurance { 160 } else if std::env::var_os("ANNACODE_EVAL_CONNECTOR").is_some() { 36 } else { 12 } {
             return Err("trial budget".into());
         }
         // A fault, never a model answer. Do not send a request while offline.
@@ -103,6 +104,7 @@ impl<P: Provider> Meter<P> {
             println!("{}", json!({"start_ms":endurance::elapsed(),"turn":self.trial.load(SeqCst),"round":round,"kind":kind}));
         }
         let mut first = None;
+        let mut last = None;
         let reply = self
             .inner
             .complete_streaming(h, t, |d| {
@@ -112,7 +114,9 @@ impl<P: Provider> Meter<P> {
                         !part.is_empty() || !name.is_empty()
                     }
                 } {
-                    first.get_or_insert(now.elapsed().as_millis());
+                    let elapsed = now.elapsed().as_millis();
+                    first.get_or_insert(elapsed);
+                    last = Some(elapsed);
                 }
                 emit(d)
             })
@@ -130,7 +134,7 @@ impl<P: Provider> Meter<P> {
         println!(
             "{}",
             json!({"model":self.model,"mode":self.mode,"turn":self.trial.load(SeqCst),"round":round,"kind":kind,
-            "ttft_ms":first,"ms":now.elapsed().as_millis(),"input":u.input_tokens,"read":u.cache_read_tokens,"write":u.cache_write_tokens,
+            "ttft_ms":first,"last_delta_ms":last,"ms":now.elapsed().as_millis(),"input":u.input_tokens,"read":u.cache_read_tokens,"write":u.cache_write_tokens,
             "output":u.output_tokens,"credits":u.openrouter_cost,"tools":t.len(),"common_bytes":common,"bytes":size,"reported":u.reported_model})
         );
         Ok(reply)
@@ -186,6 +190,19 @@ async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), St
         dropped: AtomicUsize::new(0),
         previous: Default::default(),
     };
+    if std::env::var_os("ANNACODE_EVAL_SPEED").is_some() {
+        // Independent, serial requests without session history or tools.
+        return tokio::time::timeout(std::time::Duration::from_secs(180), async {
+            for start in [11, 21, 31] {
+                let prompt = format!("List consecutive integers from {start} through {} inclusive, separated by spaces. Output only the numbers.", start + 31);
+                let reply = p.measure(&[Message::User(prompt)], &[], "speed", |_| {}).await?;
+                let correct = reply.text.split_whitespace().map(str::parse::<u32>)
+                    .eq((start..start + 32).map(Ok));
+                println!("{}", json!({"start": start, "correct": correct}));
+            }
+            Ok(())
+        }).await.map_err(|_| "speed trial deadline")?;
+    }
     if std::env::var_os("ANNACODE_EVAL_ENDURANCE").is_some() { return endurance::audit(&p).await; }
     if std::env::var_os("ANNACODE_EVAL_RECOVERY").is_some() { return recovery::replay(&p).await; }
     if std::env::var_os("ANNACODE_EVAL_FRESH").is_some() {

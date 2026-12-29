@@ -1,0 +1,174 @@
+{
+  "chainBefore": {
+    "sha256": "7ad807cac46d4b4ae4ac735973866e8a680f28b0cb993d0f108619894d4da503",
+    "deadline": false,
+    "elapsed_ms": 1836485,
+    "started": 1,
+    "finished": 1,
+    "paused": [
+      1
+    ],
+    "incomplete": [
+      1
+    ],
+    "errors": [],
+    "expected_finished": 2,
+    "hits": 0,
+    "requests": 697,
+    "responses": 694,
+    "failed": {
+      "generation_stopped": 2
+    },
+    "unfinished": 1,
+    "paired": 0,
+    "tokens": {
+      "input": 10200187,
+      "output": 91327,
+      "read": 8316800
+    },
+    "ttft_ms": [
+      808,
+      5763
+    ],
+    "latency_ms": [
+      2073,
+      13992
+    ],
+    "cumulative_request_ms": 2918576,
+    "tools": {
+      "load_tools": 2,
+      "delegate_explore": 2
+    },
+    "status": {
+      "Succeeded": 4
+    },
+    "compact": {},
+    "child_compact": {},
+    "reviews": {
+      "Blocked": 1
+    },
+    "children": 2,
+    "outcomes": {
+      "complete": 2
+    },
+    "child_requests": 687,
+    "child_tools": {
+      "read_file": 812
+    },
+    "child_status": {
+      "Succeeded": 746,
+      "Failed": 66
+    },
+    "distinct_observations": null
+  },
+  "chain8": {
+    "sha256": "e60f42bfe9c6ad9e890a4614469ca3c2d41dcdff38319170ef48f0ea078a519f",
+    "deadline": true,
+    "elapsed_ms": 3599944,
+    "started": 1,
+    "finished": 0,
+    "paused": [],
+    "incomplete": [],
+    "errors": [],
+    "expected_finished": 0,
+    "hits": 0,
+    "requests": 830,
+    "responses": 824,
+    "failed": {},
+    "unfinished": 6,
+    "paired": null,
+    "tokens": {
+      "input": 5332463,
+      "output": 180379,
+      "read": 3136000
+    },
+    "ttft_ms": [
+      802,
+      8787
+    ],
+    "latency_ms": [
+      3098,
+      31430
+    ],
+    "cumulative_request_ms": 6808536,
+    "tools": {
+      "load_tools": 2
+    },
+    "status": {
+      "Succeeded": 2
+    },
+    "compact": {},
+    "child_compact": {
+      "Started": 26,
+      "Reduced": 22,
+      "Failed": 4
+    },
+    "reviews": {},
+    "children": 2,
+    "outcomes": {},
+    "child_requests": 804,
+    "child_tools": {
+      "read_file": 1251
+    },
+    "child_status": {
+      "Succeeded": 1143,
+      "Failed": 108
+    },
+    "distinct_observations": 581
+  },
+  "chain9": {
+    "sha256": "a479a0b06e8c098dd511b579cd2c8635be74e93fbee7e6b15aa1ab9216a15c31",
+    "deadline": true,
+    "elapsed_ms": 3599947,
+    "started": 1,
+    "finished": 0,
+    "paused": [],
+    "incomplete": [],
+    "errors": [],
+    "expected_finished": 0,
+    "hits": 0,
+    "requests": 547,
+    "responses": 543,
+    "failed": {},
+    "unfinished": 4,
+    "paired": null,
+    "tokens": {
+      "input": 3407570,
+      "output": 120560,
+      "read": 1849600
+    },
+    "ttft_ms": [
+      1964,
+      13680
+    ],
+    "latency_ms": [
+      8914,
+      36726
+    ],
+    "cumulative_request_ms": 6966901,
+    "tools": {
+      "load_tools": 2
+    },
+    "status": {
+      "Succeeded": 2
+    },
+    "compact": {},
+    "child_compact": {
+      "Started": 13,
+      "Reduced": 11,
+      "Failed": 2
+    },
+    "reviews": {},
+    "children": 2,
+    "outcomes": {},
+    "child_requests": 534,
+    "child_tools": {
+      "read_file": 802
+    },
+    "child_status": {
+      "Succeeded": 685,
+      "Failed": 117
+    },
+    "distinct_observations": 492
+  }
+}

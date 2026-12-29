@@ -1547,7 +1547,7 @@ async fn explorer_recovers_once_then_repairs_report_without_tools() {
     let mut delegated = 0;
     let reports = subagent::run_batch(&Probe(Mutex::new(0)), Some(&workspace), None,
         &ReviewTrace::default(), &CancellationToken::new(),
-        [delegate_call("first", "find fixture"), delegate_call("again", "find fixture")],
+        [delegate_call("first", "find fixture"), delegate_call("again", "find fixture")], false,
         &mut delegated, None, || false, |_| Ok(())).await.unwrap();
     assert_eq!(delegated, 1);
     assert!(matches!(&reports[1], Message::Tool { result, .. } if result.contains("Duplicate assignment")));
@@ -2795,12 +2795,18 @@ async fn group_resume_selective() {
             let text = match history.last() {
                 Some(Message::User(s)) if s.starts_with("Read a.txt") => "a.txt Moss-472",
                 Some(Message::User(s)) if s.starts_with("Read b.txt") => "b.txt Kite-951",
-                Some(Message::User(s)) if s.contains("requested_outcomes") => {
+                _ if matches!(history.get(1), Some(Message::User(s)) if s.contains("requested_outcomes")) => {
+                    let Some(Message::User(s)) = history.get(1) else { unreachable!() };
                     let data: Value = serde_json::from_str(s).unwrap();
-                    assert_eq!(data["primary_files"][0]["content"], "Moss-472");
                     if s.contains("retried once") {
                         assert_eq!(data["completed_read_operations"]["reads"][1]["actor"],"verifier");
-                        assert_eq!(data["primary_files"][1]["content"], "Kite-951");
+                        for (i, expected) in ["Moss-472","Kite-951"].iter().enumerate() {
+                            let file = &data["primary_files"][i];
+                            assert!(history.iter().any(|m| matches!(m, Message::Tool { id, result }
+                                if file["call_id"] == *id && result == expected)));
+                        }
+                    } else {
+                        assert_eq!(data["primary_files"][0]["content"], "Moss-472");
                     }
                     assert!(
                         s.contains("assignments")
@@ -2896,6 +2902,7 @@ async fn group_recovery_respects_budget_stop_and_version() {
                 delegate_call("a", "Skip me"),
                 delegate_call("b", "Find marker"),
             ],
+            false,
             &mut delegated,
             Some(&mut g),
             || dirty,
@@ -2998,6 +3005,7 @@ async fn group_editor_timeout_after_edit_keeps_one_patch() {
         &host,
         &cancel,
         calls,
+        false,
         &mut delegated,
         Some(&mut g),
         || true,
@@ -3737,4 +3745,239 @@ async fn cancel_after_read_keeps_current_build_receipt() {
     let mut text = String::new();
     recovery_blocker::preserve_build(&mut text,&j,&Default::default(),&w,false);
     assert!(text.contains("M-73"));
+}
+
+#[tokio::test]
+async fn explicit_comparisons_dispatch_real_child_reads_only_on_fresh_direct_tasks() {
+    struct Probe(bool);
+    impl Provider for Probe {
+        async fn complete(&self, h: &[Message], tools: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+            assert!(tools.iter().any(|t| t.name == "read_file"));
+            let results: Vec<_> = h.iter().filter_map(|m| match m {
+                Message::Tool { result, .. } => Some(result),
+                _ => None,
+            }).collect();
+            if self.0 {
+                assert_eq!(results.len(), 2);
+                assert!(results[0].contains("unique-left"));
+                assert!(results[1].contains("unique-right"));
+            } else {
+                assert!(results.is_empty());
+            }
+            Ok(Reply { text: "Report".into(), ..Reply::default() })
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let w = Workspace::open(root.path()).unwrap();
+    for (name, value) in [("a.md","unique-left"), ("b.rs","unique-right")] {
+        std::fs::write(root.path().join(name), value).unwrap();
+    }
+
+    let run = |task: &'static str, direct, expected| {
+        let w = &w;
+        async move {
+            let calls = subagent::parallel_calls(&format!("/parallel\nCompare a.md with b.rs.\n{task}"), false).unwrap().unwrap();
+            let reports = subagent::run_batch(&Probe(expected), Some(w), None, &ReviewTrace::default(),
+                &CancellationToken::new(), calls, direct, &mut 0, None, || false, |_| Ok(())).await.unwrap();
+            assert_eq!(reports.len(), 2);
+        }
+    };
+    let task = "Сопоставь a.md и b.rs по sku. Покажи отличия, без правок.";
+    run(task, true, true).await;
+    run(task, false, false).await;
+    for ambiguous in ["Compare ../a.md with b.rs", "Compare a.md and .env", "Compare a.md and b.rs only if approved",
+        "Compare a.md and b.rs. Show nothing until approved", "Сравни a.md и b.rs. Не читай a.md", "Wait for approval",
+        "Compare a.md and b.rs on approval", "Сравни a.md и b.rs по согласованию",
+        "Compare a.md and b.rs. Show a consent prompt prior to reading either file",
+        "Сравни a.md и b.rs. Покажи запрос на разрешение перед чтением файлов"] {
+        run(ambiguous, true, false).await;
+    }
+    std::fs::write(root.path().join("a.md"), "x".repeat(8192)).unwrap();
+    run(task, true, false).await;
+    std::fs::write(root.path().join("a.md"), "unique-left").unwrap();
+    std::fs::write(root.path().join("AGENTS.md"), "Ask before reading").unwrap();
+    run(task, true, false).await;
+}
+
+#[tokio::test]
+async fn fresh_comparison_reads_are_not_injected_into_restored_groups() {
+    let request = "/parallel\nCompare a.txt with b.txt\nCompare b.txt and a.txt";
+    for resume in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for name in ["a.txt","b.txt"] { std::fs::write(project.path().join(name), name).unwrap(); }
+        let w = Workspace::open(project.path()).unwrap();
+        if resume {
+            let mut group = group_recovery::Group::default();
+            group.start(w.review_version(&CancellationToken::new()).await);
+            let calls = subagent::parallel_calls(request, false).unwrap().unwrap();
+            for (call, task) in calls.iter().zip(request.lines().skip(1)) {
+                group.reserve(call, task);
+            }
+            let mut journal = code_journal::Journal::open(dir.path().join("journal.json"),
+                w.path(), "fixture".into(), "task", request, false).unwrap();
+            journal.save_group(&group, &workspace::CheckResults::default()).unwrap();
+        }
+        let p = ScriptedProvider::new((0..10).map(|_| Reply { text: "Report".into(), ..Reply::default() }));
+        let _turn = run_session(&p, Some(&w), &[], input(if resume { "/resume" } else { request }),
+            &ReviewTrace::default(), CancellationToken::new(),
+            Extensions { resume_code_journal: resume, ..options(dir.path()) }).await;
+        let requests = p.requests.lock().unwrap();
+        let explorers = requests.iter().filter(|(h,_)| matches!(h.first(), Some(Message::System(s)) if s.contains("read-only Explorer"))).collect::<Vec<_>>();
+        assert_eq!(explorers.len(), 2, "resume={resume}");
+        for (h,_) in explorers {
+            assert_eq!(h.iter().filter(|m| matches!(m, Message::Tool { .. })).count(), if resume { 0 } else { 2 });
+        }
+    }
+}
+
+#[tokio::test]
+async fn parallel_chains_require_separate_verifier_reads() {
+    struct TraceModel;
+    impl Provider for TraceModel {
+        async fn complete(&self, h: &[Message], tools: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+            let Some(Message::User(prompt)) = h.get(1) else { panic!("missing task") };
+            let review = prompt.contains("candidate_result");
+            let explorer = matches!(&h[0], Message::System(s) if s.contains("read-only Explorer"));
+            if explorer || review {
+                let complete = h.iter().any(|m| matches!(m, Message::Tool { result, .. } if result.contains("last_record")));
+                assert_eq!(tools.iter().any(|t| t.name == "trace_file_chain"), !complete);
+                assert_eq!(matches!(&h[0], Message::System(s) if s.contains("trace_file_chain")), !complete);
+                assert!(tools.iter().any(|t| t.name == "read_file"));
+                if !complete {
+                    let calls = ["a.ini","b.ini"].into_iter().filter(|p| prompt.contains(p))
+                        .map(|p| ToolCall { name: "trace_file_chain".into(), id: format!("read-{p}"),
+                            arguments: json!({"path":p}).to_string() }).collect();
+                    return Ok(Reply { calls, ..Reply::default() });
+                }
+                for name in ["a.ini","b.ini"] {
+                    if prompt.contains(name) {
+                        assert!(h.iter().any(|m| matches!(m, Message::Tool {result, ..}
+                            if result.contains(&format!("value for {name}")))));
+                    }
+                }
+            }
+            Ok(Reply { text: if review {
+                r#"{"status":"passed","task_status":"passed","summary":"Confirmed endpoints."}"#
+            } else if explorer && prompt.contains("a.ini") { "value for a.ini" }
+            else if explorer { "value for b.ini" }
+            else { panic!("completed independent findings must go directly to review") }.into(), ..Reply::default() })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    for name in ["a.ini","b.ini"] {
+        std::fs::write(dir.path().join(name), format!("Next: end-{name}")).unwrap();
+        std::fs::write(dir.path().join(format!("end-{name}")), format!("value for {name}")).unwrap();
+    }
+    let w = Workspace::open(dir.path()).unwrap();
+    let turn = run_session(&TraceModel, Some(&w), &[],
+        input("/parallel\nFollow the chain from a.ini\nTrace the chain from b.ini"),
+        &ReviewTrace::default(), CancellationToken::new(), options(state.path())).await.unwrap();
+    assert!(turn.current_independent_review && !turn.paused);
+}
+
+#[tokio::test]
+async fn incomplete_chain_proof_cannot_pass_even_in_fenced_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("a.log"),"Successor: final.log").unwrap();
+    std::fs::write(dir.path().join("final.log"),"Complete").unwrap();
+    std::fs::write(dir.path().join("b.log"),"Next: missing.log").unwrap();
+    let task = "/parallel\nFollow chain from a.log\nTrace chain from b.log";
+    for paths in [vec!["a.log"],vec!["a.log","b.log"]] {
+        let calls = paths.into_iter().map(|name| ToolCall {
+            name: "trace_file_chain".into(), id: name.into(),
+            arguments: json!({"path":name}).to_string()
+        }).collect();
+        let pass = Reply { text: "```json\n{\"status\":\"passed\",\"task_status\":\"passed\",\"summary\":\"confirmed\"}\n```".into(),
+            ..Reply::default() };
+        let model = ScriptedProvider::new([Reply { calls, ..Reply::default() },pass.clone(),pass]);
+        let result = subagent::run_context(&model,Some(&w),&ReviewTrace::default(),&CancellationToken::new(),
+            vec![Message::System("review".into()),Message::User(json!({"original_task":task}).to_string())],
+            |_|{},subagent::ChildAccess::ReviewFiles).await;
+        assert!(result.unwrap_err().contains("Missing independent endpoint evidence"));
+    }
+}
+
+#[tokio::test]
+async fn complete_manual_chain_reads_count_but_missing_file_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("a.ini"),"Next: b.ini").unwrap();
+    let task = "/parallel\nFollow chain from a.ini";
+    assert!(!independent_review::claims_pass(r#"{"status":"passed","task_status":"blocked","summary":"Missing."}"#));
+    for record in [None, Some("ID: 123"), Some("Amount: 12.50")] {
+        if let Some(value) = record { std::fs::write(dir.path().join("b.ini"),value).unwrap(); }
+        let calls = ["a.ini","b.ini"].into_iter().map(|name| ToolCall {
+            name: "read_file".into(), id: name.into(),
+            arguments: json!({"path":name,"offset":0}).to_string()
+        }).collect();
+        let pass = Reply { text: r#"{"status":"passed","task_status":"passed","summary":"ID: 123"}"#.into(), ..Reply::default() };
+        let model = ScriptedProvider::new([Reply { calls, ..Reply::default() },pass.clone(),pass]);
+        let result = subagent::run_context(&model,Some(&w),&ReviewTrace::default(),&CancellationToken::new(),
+            vec![Message::System("review".into()),Message::User(json!({"original_task":task}).to_string())],
+            |_|{},subagent::ChildAccess::ReviewFiles).await;
+        assert_eq!(result.is_ok(),record.is_some());
+    }
+}
+
+#[tokio::test]
+async fn exhausted_chain_budget_prompts_only_available_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let calls = ["first", "retry"].map(|id| ToolCall {
+        name: "trace_file_chain".into(),
+        id: id.into(),
+        arguments: json!({"path":"missing.log"}).to_string(),
+    });
+    for premature in [false, true] {
+        let mut replies = [
+            Reply { calls: calls.clone().into(), ..Reply::default() },
+            Reply { text: r#"{"status":"passed","task_status":"passed","summary":"OK"}"#.into(), ..Reply::default() },
+            Reply { text: r#"{"status":"blocked","task_status":"blocked","summary":"Missing file"}"#.into(), ..Reply::default() },
+        ];
+        if premature { replies.swap(0, 1); }
+        let model = ScriptedProvider::new(replies);
+        let task = json!({"original_task":"/parallel\nFollow chain from missing.log"});
+        let report = subagent::run_context(&model, Some(&w), &ReviewTrace::default(), &CancellationToken::new(),
+            vec![Message::System("review".into()), Message::User(task.to_string())],
+            |_| {}, subagent::ChildAccess::ReviewFiles).await.unwrap();
+        assert!(report.contains("blocked"));
+        let requests = model.requests.lock().unwrap();
+        let (history, tools) = requests.last().unwrap();
+        assert!(!tools.contains(&"trace_file_chain"));
+        assert!(!history.iter().any(|m| matches!(m, Message::User(s) | Message::System(s)
+            if s.contains("trace_file_chain"))));
+        assert!(tools.contains(&"read_file"));
+        assert!(history.iter().any(|m| matches!(m, Message::User(s)
+            if s.contains("read_file") && s.contains("blocked") && !s.contains("trace_file_chain"))));
+    }
+}
+
+#[tokio::test]
+async fn guided_read_error_does_not_suggest_editing() {
+    struct Reader;
+    impl Provider for Reader {
+        fn model_policy(&self) -> crate::ModelPolicy {
+            crate::ModelPolicy { mode: crate::HarnessMode::Guided, ..Default::default() }
+        }
+        async fn complete(&self, h: &[Message], tools: &[ToolSpec], _: impl FnMut(&str) + Send) -> Result<Reply, String> {
+            assert!(tools.iter().all(|tool| tool.name != "replace_text"));
+            if h.iter().any(|m| matches!(m, Message::Tool { .. })) {
+                assert!(matches!(&h[0], Message::System(s) if !s.contains("replace_text") && s.contains("read error")));
+                return Ok(Reply { text: "Missing input".into(), ..Reply::default() });
+            }
+            Ok(Reply { calls: vec![ToolCall { name: "read_file".into(), id: "missing".into(),
+                arguments: json!({"path":"missing.txt"}).to_string() }], ..Reply::default() })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let calls = subagent::parallel_calls("/parallel\nCompare a.txt with missing.txt\nCompare c.txt with missing.txt", false)
+        .unwrap().unwrap();
+    let reports = subagent::run_batch(&Reader, Some(&w), None, &ReviewTrace::default(),
+        &CancellationToken::new(), calls, true, &mut 0, None, || false, |_| Ok(())).await.unwrap();
+    assert_eq!(reports.len(), 2);
+    assert!(reports.iter().all(|m| matches!(m, Message::Tool {result, ..} if result.contains("Missing input"))));
 }

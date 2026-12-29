@@ -1,0 +1,1932 @@
+{
+  "before": {
+    "sha256": "5e31b6ec2520853f2d6649183247b2911e4808b73aba02eaa1fa100da9ce3ad7",
+    "runs": {
+      "small": [
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 12542,
+          "uncached_per_confirmed_pair": 6271.0,
+          "chain_files": [],
+          "elapsed_ms": 81514,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 4,
+          "responses": 4,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 12542,
+            "output": 687,
+            "read": 0
+          },
+          "ttft_ms": [
+            4906,
+            18177
+          ],
+          "latency_ms": [
+            9997,
+            43429
+          ],
+          "cumulative_request_ms": 84681,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 3,
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "distinct_observations": null,
+          "mode": "standard",
+          "task": "small",
+          "final_review": [
+            null
+          ],
+          "calls": [
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 3347,
+              "input": 1651,
+              "output": 138,
+              "read": 0,
+              "ttft_ms": 1765
+            },
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 9997,
+              "input": 1671,
+              "output": 127,
+              "read": 0,
+              "ttft_ms": 4906
+            },
+            {
+              "round": 2,
+              "kind": "code",
+              "ms": 43429,
+              "input": 4049,
+              "output": 228,
+              "read": 0,
+              "ttft_ms": 18177
+            },
+            {
+              "round": 3,
+              "kind": "verifier",
+              "ms": 27908,
+              "input": 5171,
+              "output": 194,
+              "read": 0,
+              "ttft_ms": 7541
+            }
+          ]
+        },
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 16112,
+          "uncached_per_confirmed_pair": 8056.0,
+          "chain_files": [],
+          "elapsed_ms": 39597,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 5,
+          "responses": 5,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 16112,
+            "output": 827,
+            "read": 0
+          },
+          "ttft_ms": [
+            1971,
+            10934
+          ],
+          "latency_ms": [
+            11529,
+            12484
+          ],
+          "cumulative_request_ms": 42966,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 3,
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "distinct_observations": null,
+          "mode": "guided",
+          "task": "small",
+          "final_review": [
+            null
+          ],
+          "calls": [
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 3537,
+              "input": 1754,
+              "output": 150,
+              "read": 0,
+              "ttft_ms": 1810
+            },
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 3754,
+              "input": 1774,
+              "output": 165,
+              "read": 0,
+              "ttft_ms": 1971
+            },
+            {
+              "round": 2,
+              "kind": "code",
+              "ms": 11529,
+              "input": 3632,
+              "output": 74,
+              "read": 0,
+              "ttft_ms": 10934
+            },
+            {
+              "round": 3,
+              "kind": "code",
+              "ms": 11662,
+              "input": 3658,
+              "output": 239,
+              "read": 0,
+              "ttft_ms": 1524
+            },
+            {
+              "round": 4,
+              "kind": "verifier",
+              "ms": 12484,
+              "input": 5294,
+              "output": 199,
+              "read": 0,
+              "ttft_ms": 7640
+            }
+          ]
+        },
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 12593,
+          "uncached_per_confirmed_pair": 6296.5,
+          "chain_files": [],
+          "elapsed_ms": 70571,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 4,
+          "responses": 4,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 12593,
+            "output": 905,
+            "read": 0
+          },
+          "ttft_ms": [
+            3233,
+            13196
+          ],
+          "latency_ms": [
+            15158,
+            33693
+          ],
+          "cumulative_request_ms": 83513,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 3,
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "distinct_observations": null,
+          "mode": "auto",
+          "task": "small",
+          "final_review": [
+            null
+          ],
+          "calls": [
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 13162,
+              "input": 1671,
+              "output": 119,
+              "read": 0,
+              "ttft_ms": 5458
+            },
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 15158,
+              "input": 1651,
+              "output": 174,
+              "read": 0,
+              "ttft_ms": 3233
+            },
+            {
+              "round": 2,
+              "kind": "code",
+              "ms": 21500,
+              "input": 4055,
+              "output": 417,
+              "read": 0,
+              "ttft_ms": 2612
+            },
+            {
+              "round": 3,
+              "kind": "verifier",
+              "ms": 33693,
+              "input": 5216,
+              "output": 195,
+              "read": 0,
+              "ttft_ms": 13196
+            }
+          ]
+        }
+      ],
+      "medium": [
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 25865,
+          "uncached_per_confirmed_pair": 12932.5,
+          "chain_files": [],
+          "elapsed_ms": 245430,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 19,
+          "responses": 19,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 35465,
+            "output": 2048,
+            "read": 9600
+          },
+          "ttft_ms": [
+            7886,
+            29175
+          ],
+          "latency_ms": [
+            16397,
+            39230
+          ],
+          "cumulative_request_ms": 332801,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 18,
+          "child_tools": {
+            "read_file": 21
+          },
+          "child_status": {
+            "Failed": 1,
+            "Succeeded": 20
+          },
+          "distinct_observations": null,
+          "mode": "standard",
+          "task": "medium",
+          "final_review": [
+            null
+          ],
+          "calls": [
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 3721,
+              "input": 731,
+              "output": 43,
+              "read": 0,
+              "ttft_ms": 3297
+            },
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 12450,
+              "input": 731,
+              "output": 49,
+              "read": 0,
+              "ttft_ms": 7798
+            },
+            {
+              "round": 2,
+              "kind": "explorer",
+              "ms": 16397,
+              "input": 855,
+              "output": 46,
+              "read": 0,
+              "ttft_ms": 12589
+            },
+            {
+              "round": 3,
+              "kind": "explorer",
+              "ms": 18090,
+              "input": 803,
+              "output": 69,
+              "read": 0,
+              "ttft_ms": 10738
+            },
+            {
+              "round": 4,
+              "kind": "explorer",
+              "ms": 18701,
+              "input": 887,
+              "output": 68,
+              "read": 0,
+              "ttft_ms": 11208
+            },
+            {
+              "round": 6,
+              "kind": "explorer",
+              "ms": 10039,
+              "input": 975,
+              "output": 46,
+              "read": 0,
+              "ttft_ms": 6058
+            },
+            {
+              "round": 5,
+              "kind": "explorer",
+              "ms": 27017,
+              "input": 888,
+              "output": 62,
+              "read": 0,
+              "ttft_ms": 20290
+            },
+            {
+              "round": 7,
+              "kind": "explorer",
+              "ms": 9209,
+              "input": 1061,
+              "output": 54,
+              "read": 0,
+              "ttft_ms": 3464
+            },
+            {
+              "round": 8,
+              "kind": "explorer",
+              "ms": 4032,
+              "input": 973,
+              "output": 46,
+              "read": 0,
+              "ttft_ms": 1558
+            },
+            {
+              "round": 9,
+              "kind": "explorer",
+              "ms": 20639,
+              "input": 1147,
+              "output": 68,
+              "read": 0,
+              "ttft_ms": 12704
+            },
+            {
+              "round": 10,
+              "kind": "explorer",
+              "ms": 18380,
+              "input": 1058,
+              "output": 59,
+              "read": 0,
+              "ttft_ms": 12182
+            },
+            {
+              "round": 11,
+              "kind": "explorer",
+              "ms": 8868,
+              "input": 1241,
+              "output": 182,
+              "read": 0,
+              "ttft_ms": 4203
+            },
+            {
+              "round": 12,
+              "kind": "explorer",
+              "ms": 14369,
+              "input": 1151,
+              "output": 166,
+              "read": 0,
+              "ttft_ms": 5422
+            },
+            {
+              "round": 13,
+              "kind": "code",
+              "ms": 19251,
+              "input": 4235,
+              "output": 225,
+              "read": 0,
+              "ttft_ms": 10060
+            },
+            {
+              "round": 14,
+              "kind": "verifier",
+              "ms": 38300,
+              "input": 3423,
+              "output": 101,
+              "read": 0,
+              "ttft_ms": 29175
+            },
+            {
+              "round": 15,
+              "kind": "verifier",
+              "ms": 12326,
+              "input": 3584,
+              "output": 100,
+              "read": 3200,
+              "ttft_ms": 7886
+            },
+            {
+              "round": 16,
+              "kind": "verifier",
+              "ms": 12765,
+              "input": 3743,
+              "output": 119,
+              "read": 3200,
+              "ttft_ms": 6284
+            },
+            {
+              "round": 17,
+              "kind": "verifier",
+              "ms": 29017,
+              "input": 3902,
+              "output": 163,
+              "read": 0,
+              "ttft_ms": 12819
+            },
+            {
+              "round": 18,
+              "kind": "verifier",
+              "ms": 39230,
+              "input": 4077,
+              "output": 382,
+              "read": 3200,
+              "ttft_ms": 7175
+            }
+          ]
+        },
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 25801,
+          "uncached_per_confirmed_pair": 12900.5,
+          "chain_files": [],
+          "elapsed_ms": 148038,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 18,
+          "responses": 18,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 35401,
+            "output": 2193,
+            "read": 9600
+          },
+          "ttft_ms": [
+            2306,
+            12828
+          ],
+          "latency_ms": [
+            7521,
+            25201
+          ],
+          "cumulative_request_ms": 202660,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 17,
+          "child_tools": {
+            "read_file": 20
+          },
+          "child_status": {
+            "Succeeded": 20
+          },
+          "distinct_observations": null,
+          "mode": "guided",
+          "task": "medium",
+          "final_review": [
+            null
+          ],
+          "calls": [
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 15425,
+              "input": 796,
+              "output": 70,
+              "read": 0,
+              "ttft_ms": 8133
+            },
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 21566,
+              "input": 796,
+              "output": 77,
+              "read": 0,
+              "ttft_ms": 12828
+            },
+            {
+              "round": 2,
+              "kind": "explorer",
+              "ms": 14823,
+              "input": 909,
+              "output": 57,
+              "read": 0,
+              "ttft_ms": 9119
+            },
+            {
+              "round": 4,
+              "kind": "explorer",
+              "ms": 12908,
+              "input": 997,
+              "output": 52,
+              "read": 0,
+              "ttft_ms": 7883
+            },
+            {
+              "round": 3,
+              "kind": "explorer",
+              "ms": 23788,
+              "input": 906,
+              "output": 99,
+              "read": 0,
+              "ttft_ms": 12025
+            },
+            {
+              "round": 5,
+              "kind": "explorer",
+              "ms": 2930,
+              "input": 1083,
+              "output": 57,
+              "read": 0,
+              "ttft_ms": 2048
+            },
+            {
+              "round": 6,
+              "kind": "explorer",
+              "ms": 1521,
+              "input": 991,
+              "output": 72,
+              "read": 0,
+              "ttft_ms": 932
+            },
+            {
+              "round": 7,
+              "kind": "explorer",
+              "ms": 1634,
+              "input": 1169,
+              "output": 63,
+              "read": 0,
+              "ttft_ms": 1013
+            },
+            {
+              "round": 8,
+              "kind": "explorer",
+              "ms": 867,
+              "input": 1076,
+              "output": 46,
+              "read": 0,
+              "ttft_ms": 528
+            },
+            {
+              "round": 10,
+              "kind": "explorer",
+              "ms": 2764,
+              "input": 1161,
+              "output": 98,
+              "read": 0,
+              "ttft_ms": 947
+            },
+            {
+              "round": 11,
+              "kind": "explorer",
+              "ms": 4320,
+              "input": 1254,
+              "output": 184,
+              "read": 0,
+              "ttft_ms": 1888
+            },
+            {
+              "round": 9,
+              "kind": "explorer",
+              "ms": 7277,
+              "input": 1263,
+              "output": 274,
+              "read": 0,
+              "ttft_ms": 967
+            },
+            {
+              "round": 12,
+              "kind": "code",
+              "ms": 25201,
+              "input": 3811,
+              "output": 174,
+              "read": 0,
+              "ttft_ms": 8108
+            },
+            {
+              "round": 13,
+              "kind": "verifier",
+              "ms": 10680,
+              "input": 3515,
+              "output": 116,
+              "read": 0,
+              "ttft_ms": 1779
+            },
+            {
+              "round": 14,
+              "kind": "verifier",
+              "ms": 7225,
+              "input": 3676,
+              "output": 106,
+              "read": 0,
+              "ttft_ms": 3817
+            },
+            {
+              "round": 15,
+              "kind": "verifier",
+              "ms": 7521,
+              "input": 3835,
+              "output": 148,
+              "read": 3200,
+              "ttft_ms": 2306
+            },
+            {
+              "round": 16,
+              "kind": "verifier",
+              "ms": 19371,
+              "input": 3994,
+              "output": 122,
+              "read": 3200,
+              "ttft_ms": 8484
+            },
+            {
+              "round": 17,
+              "kind": "verifier",
+              "ms": 22839,
+              "input": 4169,
+              "output": 378,
+              "read": 3200,
+              "ttft_ms": 2948
+            }
+          ]
+        },
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 29672,
+          "uncached_per_confirmed_pair": 14836.0,
+          "chain_files": [],
+          "elapsed_ms": 266921,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 18,
+          "responses": 18,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 32872,
+            "output": 1941,
+            "read": 3200
+          },
+          "ttft_ms": [
+            10782,
+            32295
+          ],
+          "latency_ms": [
+            18474,
+            40049
+          ],
+          "cumulative_request_ms": 355720,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 17,
+          "child_tools": {
+            "read_file": 20
+          },
+          "child_status": {
+            "Succeeded": 20
+          },
+          "distinct_observations": null,
+          "mode": "auto",
+          "task": "medium",
+          "final_review": [
+            null
+          ],
+          "calls": [
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 18474,
+              "input": 731,
+              "output": 49,
+              "read": 0,
+              "ttft_ms": 13837
+            },
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 30020,
+              "input": 731,
+              "output": 85,
+              "read": 0,
+              "ttft_ms": 23103
+            },
+            {
+              "round": 2,
+              "kind": "explorer",
+              "ms": 18909,
+              "input": 803,
+              "output": 65,
+              "read": 0,
+              "ttft_ms": 12011
+            },
+            {
+              "round": 3,
+              "kind": "explorer",
+              "ms": 14833,
+              "input": 806,
+              "output": 103,
+              "read": 0,
+              "ttft_ms": 2613
+            },
+            {
+              "round": 4,
+              "kind": "explorer",
+              "ms": 8378,
+              "input": 888,
+              "output": 62,
+              "read": 0,
+              "ttft_ms": 2242
+            },
+            {
+              "round": 5,
+              "kind": "explorer",
+              "ms": 4322,
+              "input": 894,
+              "output": 54,
+              "read": 0,
+              "ttft_ms": 3116
+            },
+            {
+              "round": 6,
+              "kind": "explorer",
+              "ms": 13163,
+              "input": 973,
+              "output": 49,
+              "read": 0,
+              "ttft_ms": 8177
+            },
+            {
+              "round": 8,
+              "kind": "explorer",
+              "ms": 10461,
+              "input": 1058,
+              "output": 77,
+              "read": 0,
+              "ttft_ms": 3157
+            },
+            {
+              "round": 7,
+              "kind": "explorer",
+              "ms": 23184,
+              "input": 980,
+              "output": 59,
+              "read": 0,
+              "ttft_ms": 16463
+            },
+            {
+              "round": 9,
+              "kind": "explorer",
+              "ms": 19741,
+              "input": 1151,
+              "output": 82,
+              "read": 0,
+              "ttft_ms": 10782
+            },
+            {
+              "round": 10,
+              "kind": "explorer",
+              "ms": 17000,
+              "input": 1066,
+              "output": 51,
+              "read": 0,
+              "ttft_ms": 11857
+            },
+            {
+              "round": 11,
+              "kind": "explorer",
+              "ms": 40049,
+              "input": 1160,
+              "output": 83,
+              "read": 0,
+              "ttft_ms": 32295
+            },
+            {
+              "round": 12,
+              "kind": "code",
+              "ms": 16302,
+              "input": 4032,
+              "output": 129,
+              "read": 0,
+              "ttft_ms": 1939
+            },
+            {
+              "round": 13,
+              "kind": "verifier",
+              "ms": 19328,
+              "input": 3197,
+              "output": 101,
+              "read": 0,
+              "ttft_ms": 9487
+            },
+            {
+              "round": 14,
+              "kind": "verifier",
+              "ms": 38711,
+              "input": 3358,
+              "output": 122,
+              "read": 0,
+              "ttft_ms": 24816
+            },
+            {
+              "round": 15,
+              "kind": "verifier",
+              "ms": 21205,
+              "input": 3517,
+              "output": 99,
+              "read": 0,
+              "ttft_ms": 11342
+            },
+            {
+              "round": 16,
+              "kind": "verifier",
+              "ms": 16739,
+              "input": 3676,
+              "output": 296,
+              "read": 3200,
+              "ttft_ms": 7317
+            },
+            {
+              "round": 17,
+              "kind": "verifier",
+              "ms": 24901,
+              "input": 3851,
+              "output": 375,
+              "read": 0,
+              "ttft_ms": 11664
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "verified": {
+    "sha256": "0bb4c8d48c3a30603ea255ab39f37d428c7b98b9dba8665bfd0e03aecf1afabe",
+    "runs": {
+      "small": [
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 12598,
+          "uncached_per_confirmed_pair": 6299.0,
+          "chain_files": [],
+          "elapsed_ms": 84342,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 4,
+          "responses": 4,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 12598,
+            "output": 851,
+            "read": 0
+          },
+          "ttft_ms": [
+            4959,
+            31969
+          ],
+          "latency_ms": [
+            8105,
+            53466
+          ],
+          "cumulative_request_ms": 90326,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 3,
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "distinct_observations": null,
+          "mode": "standard",
+          "task": "small",
+          "final_review": [
+            true
+          ],
+          "calls": [
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 6205,
+              "input": 1671,
+              "output": 134,
+              "read": 0,
+              "ttft_ms": 4959
+            },
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 8105,
+              "input": 1651,
+              "output": 310,
+              "read": 0,
+              "ttft_ms": 4959
+            },
+            {
+              "round": 2,
+              "kind": "code",
+              "ms": 22550,
+              "input": 4056,
+              "output": 187,
+              "read": 0,
+              "ttft_ms": 9844
+            },
+            {
+              "round": 3,
+              "kind": "verifier",
+              "ms": 53466,
+              "input": 5220,
+              "output": 220,
+              "read": 0,
+              "ttft_ms": 31969
+            }
+          ]
+        },
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 12470,
+          "uncached_per_confirmed_pair": 6235.0,
+          "chain_files": [],
+          "elapsed_ms": 52849,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 4,
+          "responses": 4,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 12470,
+            "output": 658,
+            "read": 0
+          },
+          "ttft_ms": [
+            2323,
+            7130
+          ],
+          "latency_ms": [
+            16952,
+            20531
+          ],
+          "cumulative_request_ms": 69591,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 3,
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "distinct_observations": null,
+          "mode": "guided",
+          "task": "small",
+          "final_review": [
+            true
+          ],
+          "calls": [
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 16952,
+              "input": 1774,
+              "output": 111,
+              "read": 0,
+              "ttft_ms": 7130
+            },
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 17153,
+              "input": 1754,
+              "output": 166,
+              "read": 0,
+              "ttft_ms": 2271
+            },
+            {
+              "round": 2,
+              "kind": "code",
+              "ms": 20531,
+              "input": 3612,
+              "output": 182,
+              "read": 0,
+              "ttft_ms": 2323
+            },
+            {
+              "round": 3,
+              "kind": "verifier",
+              "ms": 14955,
+              "input": 5330,
+              "output": 199,
+              "read": 0,
+              "ttft_ms": 7053
+            }
+          ]
+        },
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 12598,
+          "uncached_per_confirmed_pair": 6299.0,
+          "chain_files": [],
+          "elapsed_ms": 80883,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 4,
+          "responses": 4,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 12598,
+            "output": 970,
+            "read": 0
+          },
+          "ttft_ms": [
+            3433,
+            15725
+          ],
+          "latency_ms": [
+            6572,
+            47903
+          ],
+          "cumulative_request_ms": 87247,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 3,
+          "child_tools": {
+            "read_file": 8
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "distinct_observations": null,
+          "mode": "auto",
+          "task": "small",
+          "final_review": [
+            true
+          ],
+          "calls": [
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 6572,
+              "input": 1651,
+              "output": 142,
+              "read": 0,
+              "ttft_ms": 5169
+            },
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 27183,
+              "input": 1671,
+              "output": 328,
+              "read": 0,
+              "ttft_ms": 1675
+            },
+            {
+              "round": 2,
+              "kind": "code",
+              "ms": 47903,
+              "input": 4048,
+              "output": 299,
+              "read": 0,
+              "ttft_ms": 15725
+            },
+            {
+              "round": 3,
+              "kind": "verifier",
+              "ms": 5589,
+              "input": 5228,
+              "output": 201,
+              "read": 0,
+              "ttft_ms": 3433
+            }
+          ]
+        }
+      ],
+      "medium": [
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 18495,
+          "uncached_per_confirmed_pair": 9247.5,
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "elapsed_ms": 179794,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 10,
+          "responses": 10,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 21695,
+            "output": 1717,
+            "read": 3200
+          },
+          "ttft_ms": [
+            8344,
+            24584
+          ],
+          "latency_ms": [
+            20826,
+            38073
+          ],
+          "cumulative_request_ms": 221534,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 9,
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 6
+          },
+          "child_status": {
+            "Succeeded": 10
+          },
+          "distinct_observations": null,
+          "mode": "standard",
+          "task": "medium",
+          "final_review": [
+            true
+          ],
+          "calls": [
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 14363,
+              "input": 896,
+              "output": 91,
+              "read": 0,
+              "ttft_ms": 8344
+            },
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 18868,
+              "input": 896,
+              "output": 84,
+              "read": 0,
+              "ttft_ms": 10593
+            },
+            {
+              "round": 2,
+              "kind": "explorer",
+              "ms": 27605,
+              "input": 1014,
+              "output": 592,
+              "read": 0,
+              "ttft_ms": 1103
+            },
+            {
+              "round": 3,
+              "kind": "explorer",
+              "ms": 23378,
+              "input": 1010,
+              "output": 146,
+              "read": 0,
+              "ttft_ms": 6816
+            },
+            {
+              "round": 4,
+              "kind": "explorer",
+              "ms": 26687,
+              "input": 1044,
+              "output": 83,
+              "read": 0,
+              "ttft_ms": 15973
+            },
+            {
+              "round": 5,
+              "kind": "explorer",
+              "ms": 993,
+              "input": 1116,
+              "output": 47,
+              "read": 0,
+              "ttft_ms": 540
+            },
+            {
+              "round": 6,
+              "kind": "code",
+              "ms": 13748,
+              "input": 4239,
+              "output": 229,
+              "read": 0,
+              "ttft_ms": 825
+            },
+            {
+              "round": 7,
+              "kind": "verifier",
+              "ms": 20826,
+              "input": 3610,
+              "output": 97,
+              "read": 0,
+              "ttft_ms": 13082
+            },
+            {
+              "round": 8,
+              "kind": "verifier",
+              "ms": 36993,
+              "input": 3877,
+              "output": 115,
+              "read": 0,
+              "ttft_ms": 24584
+            },
+            {
+              "round": 9,
+              "kind": "verifier",
+              "ms": 38073,
+              "input": 3993,
+              "output": 233,
+              "read": 3200,
+              "ttft_ms": 13859
+            }
+          ]
+        },
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 25030,
+          "uncached_per_confirmed_pair": 12515.0,
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "elapsed_ms": 229883,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 12,
+          "responses": 12,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 25030,
+            "output": 1967,
+            "read": 0
+          },
+          "ttft_ms": [
+            8419,
+            49676
+          ],
+          "latency_ms": [
+            15649,
+            75479
+          ],
+          "cumulative_request_ms": 277690,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 11,
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 7
+          },
+          "child_status": {
+            "Succeeded": 11
+          },
+          "distinct_observations": null,
+          "mode": "guided",
+          "task": "medium",
+          "final_review": [
+            true
+          ],
+          "calls": [
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 15649,
+              "input": 961,
+              "output": 89,
+              "read": 0,
+              "ttft_ms": 6479
+            },
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 20967,
+              "input": 961,
+              "output": 65,
+              "read": 0,
+              "ttft_ms": 13794
+            },
+            {
+              "round": 2,
+              "kind": "explorer",
+              "ms": 32387,
+              "input": 1067,
+              "output": 175,
+              "read": 0,
+              "ttft_ms": 20759
+            },
+            {
+              "round": 3,
+              "kind": "explorer",
+              "ms": 45045,
+              "input": 1071,
+              "output": 199,
+              "read": 0,
+              "ttft_ms": 34451
+            },
+            {
+              "round": 4,
+              "kind": "explorer",
+              "ms": 36390,
+              "input": 1152,
+              "output": 135,
+              "read": 0,
+              "ttft_ms": 16074
+            },
+            {
+              "round": 5,
+              "kind": "explorer",
+              "ms": 6033,
+              "input": 1240,
+              "output": 95,
+              "read": 0,
+              "ttft_ms": 1872
+            },
+            {
+              "round": 6,
+              "kind": "explorer",
+              "ms": 2149,
+              "input": 1326,
+              "output": 118,
+              "read": 0,
+              "ttft_ms": 504
+            },
+            {
+              "round": 7,
+              "kind": "explorer",
+              "ms": 3616,
+              "input": 1412,
+              "output": 350,
+              "read": 0,
+              "ttft_ms": 674
+            },
+            {
+              "round": 8,
+              "kind": "code",
+              "ms": 75479,
+              "input": 3929,
+              "output": 236,
+              "read": 0,
+              "ttft_ms": 49676
+            },
+            {
+              "round": 9,
+              "kind": "verifier",
+              "ms": 20810,
+              "input": 3796,
+              "output": 92,
+              "read": 0,
+              "ttft_ms": 10429
+            },
+            {
+              "round": 10,
+              "kind": "verifier",
+              "ms": 14884,
+              "input": 4017,
+              "output": 89,
+              "read": 0,
+              "ttft_ms": 8419
+            },
+            {
+              "round": 11,
+              "kind": "verifier",
+              "ms": 4281,
+              "input": 4098,
+              "output": 324,
+              "read": 0,
+              "ttft_ms": 1008
+            }
+          ]
+        },
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 15430,
+          "uncached_per_confirmed_pair": 7715.0,
+          "chain_files": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "elapsed_ms": 139811,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 7,
+          "responses": 7,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 15430,
+            "output": 1420,
+            "read": 0
+          },
+          "ttft_ms": [
+            4888,
+            13272
+          ],
+          "latency_ms": [
+            17580,
+            51516
+          ],
+          "cumulative_request_ms": 170407,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 6,
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 2
+          },
+          "child_status": {
+            "Succeeded": 6
+          },
+          "distinct_observations": null,
+          "mode": "auto",
+          "task": "medium",
+          "final_review": [
+            true
+          ],
+          "calls": [
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 17580,
+              "input": 896,
+              "output": 51,
+              "read": 0,
+              "ttft_ms": 13272
+            },
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 22290,
+              "input": 896,
+              "output": 91,
+              "read": 0,
+              "ttft_ms": 13256
+            },
+            {
+              "round": 2,
+              "kind": "explorer",
+              "ms": 13200,
+              "input": 1010,
+              "output": 109,
+              "read": 0,
+              "ttft_ms": 4888
+            },
+            {
+              "round": 3,
+              "kind": "explorer",
+              "ms": 16383,
+              "input": 1014,
+              "output": 205,
+              "read": 0,
+              "ttft_ms": 1330
+            },
+            {
+              "round": 4,
+              "kind": "code",
+              "ms": 51516,
+              "input": 4135,
+              "output": 371,
+              "read": 0,
+              "ttft_ms": 7039
+            },
+            {
+              "round": 5,
+              "kind": "verifier",
+              "ms": 2083,
+              "input": 3606,
+              "output": 129,
+              "read": 0,
+              "ttft_ms": 807
+            },
+            {
+              "round": 6,
+              "kind": "verifier",
+              "ms": 47355,
+              "input": 3873,
+              "output": 464,
+              "read": 0,
+              "ttft_ms": 3989
+            }
+          ]
+        }
+      ],
+      "chain": [
+        {
+          "confirmed_pairs": 2,
+          "uncached_input": 16144,
+          "uncached_per_confirmed_pair": 8072.0,
+          "chain_files": [
+            560,
+            560,
+            560,
+            560
+          ],
+          "elapsed_ms": 110258,
+          "started": 1,
+          "finished": 1,
+          "paused": [],
+          "incomplete": [],
+          "errors": [],
+          "expected_finished": 2,
+          "hits": 2,
+          "requests": 8,
+          "responses": 8,
+          "failed": {},
+          "unfinished": 0,
+          "paired": 2,
+          "tokens": {
+            "input": 19344,
+            "output": 1692,
+            "read": 3200
+          },
+          "ttft_ms": [
+            3674,
+            8708
+          ],
+          "latency_ms": [
+            14382,
+            30365
+          ],
+          "cumulative_request_ms": 151972,
+          "tools": {
+            "load_tools": 2,
+            "delegate_explore": 2
+          },
+          "status": {
+            "Succeeded": 4
+          },
+          "compact": {},
+          "child_compact": {},
+          "reviews": {
+            "Passed": 1
+          },
+          "children": 2,
+          "outcomes": {
+            "complete": 2
+          },
+          "child_requests": 7,
+          "child_tools": {
+            "trace_file_chain": 4,
+            "read_file": 4
+          },
+          "child_status": {
+            "Succeeded": 8
+          },
+          "distinct_observations": 6,
+          "mode": "standard",
+          "task": "chain",
+          "final_review": [
+            true
+          ],
+          "calls": [
+            {
+              "round": 1,
+              "kind": "explorer",
+              "ms": 12194,
+              "input": 896,
+              "output": 90,
+              "read": 0,
+              "ttft_ms": 8708
+            },
+            {
+              "round": 0,
+              "kind": "explorer",
+              "ms": 13108,
+              "input": 896,
+              "output": 88,
+              "read": 0,
+              "ttft_ms": 8647
+            },
+            {
+              "round": 2,
+              "kind": "explorer",
+              "ms": 30011,
+              "input": 1014,
+              "output": 331,
+              "read": 0,
+              "ttft_ms": 3588
+            },
+            {
+              "round": 3,
+              "kind": "explorer",
+              "ms": 30365,
+              "input": 1017,
+              "output": 314,
+              "read": 0,
+              "ttft_ms": 3674
+            },
+            {
+              "round": 4,
+              "kind": "code",
+              "ms": 20037,
+              "input": 4216,
+              "output": 377,
+              "read": 0,
+              "ttft_ms": 977
+            },
+            {
+              "round": 5,
+              "kind": "verifier",
+              "ms": 17851,
+              "input": 3546,
+              "output": 87,
+              "read": 0,
+              "ttft_ms": 8074
+            },
+            {
+              "round": 6,
+              "kind": "verifier",
+              "ms": 14024,
+              "input": 3820,
+              "output": 108,
+              "read": 0,
+              "ttft_ms": 7054
+            },
+            {
+              "round": 7,
+              "kind": "verifier",
+              "ms": 14382,
+              "input": 3939,
+              "output": 297,
+              "read": 3200,
+              "ttft_ms": 752
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
