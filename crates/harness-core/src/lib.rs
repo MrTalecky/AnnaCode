@@ -30,6 +30,7 @@ mod task_progress;
 mod task_scope;
 mod context;
 mod check_output;
+mod read_projection;
 mod decision;
 mod deferred_tools;
 mod diagram;
@@ -1630,8 +1631,10 @@ pub async fn run_session(
         }
     }
     let saved_request = code_journal.as_ref().filter(|j|j.resumed()).map(|j|j.request().to_owned());
-    let original_review_request = saved_request.as_deref().filter(|_| completion_gate.requires_review())
-        .map(|task|(task,&[][..])).or_else(||Message::pending_decision(history)
+    let resumed_audit = saved_request.as_deref().filter(|task| code_focus::multi_source_audit(task)
+        && code_journal::resume_request(latest_user_message(&messages).0));
+    let original_review_request = resumed_audit.map(|task| (task, &[][..])).or_else(||saved_request.as_deref().filter(|_| completion_gate.requires_review())
+        .map(|task|(task,&[][..]))).or_else(||Message::pending_decision(history)
         .and_then(|_| latest_user_content(history))
         .filter(|(task, _)| independent_review::requested(task) || completion_gate.requires_review()))
         .or_else(||saved_request.as_deref().filter(|task| group.active() || completion_gate.contract.spec.needs_audit() || completion_gate.requires_review() || independent_review::requested(task)).map(|task|(task,&[][..])));
@@ -1944,6 +1947,16 @@ pub async fn run_session(
         let local_question = verify_code_completion && workspace.is_some() && !background
             && !input.plan && !parallel_turn && !replaying && !has_files;
         let local_route = local_question && !recovering_timeout;
+        // Repeated comparisons may be performed directly or delegated.
+        // Expose an authorized read-only schema up front, never synthesize
+        // calls or give the model an editor because of earlier delegations.
+        let audit_scope = resumed_audit.filter(|_| current_input == input.id
+            && code_journal::resume_request(latest_user)).unwrap_or(latest_user);
+        let source_audit = local_question && !extensions.design && !extensions.chat_only
+            && !evidence_only && !mr_only && code_focus::multi_source_audit(audit_scope);
+        if source_audit && work_requests == 0 {
+            deferred.automatic(subagent::DELEGATE, "independent source comparisons", &mut tools, audit_scope, host);
+        }
         let review_status = local_route && current_input == input.id && !extensions.resume_code_journal
             && !code_journal.as_ref().is_some_and(|j| j.resumed())
             && Message::pending_decision(history).is_none() && output_choice.is_none()
@@ -2086,7 +2099,7 @@ pub async fn run_session(
         }
         let history_pending = history_pending_for.as_ref() == Some(&current_input);
 
-        review_requested |= independent_review::requested(latest_user);
+        review_requested |= source_audit || independent_review::requested(latest_user);
         let audit_goals = verify_code_completion && !background && workspace.is_some()
             && (completion_gate.contract.spec.needs_audit() || group.active());
         let review_required = audit_goals || communication.independent_review() || review_requested || completion_gate.requires_review();
@@ -3607,6 +3620,12 @@ pub async fn run_session(
             // Anchor synthesis after tool reports, including the text-only retry.
             // Keep the durable conversation and the review input unchanged.
             subagent::request_summary(request, recovering_empty_reply || truncated_input.as_ref() == Some(&current_input));
+        }
+        if source_audit && request_tools.iter().any(|t| t.name == "read_file") {
+            read_projection::project(request);
+            if let Some(Message::System(text)) = request.first_mut() {
+                text.push_str("\nUse the latest audit scope. Earlier reports are historical. Unless the user requests delegation, prefer one batch of direct read_file calls for independent small files. Resolve each path under its requested directory. Never guess a root file. Check all requested sources and report each finding once, preserving identifiers, units and source order. For tables use only requested columns. Mark missing evidence explicitly.");
+            }
         }
         let request = request.as_slice();
         if let Some(output) = output_choice
@@ -6317,6 +6336,9 @@ async fn review_latest(
     input.prior_failed_checks = independent_review::failed_checks(messages);
     let (task, attachments) = latest_user_content(messages).unwrap_or_default();
     if let Some((original, original_attachments)) = original_request {
+        if attachments.is_empty() && code_journal::resume_request(task) && code_focus::multi_source_audit(original) {
+            return independent_review::review(provider, host, cancel, original, original_attachments, input).await;
+        }
         let clarified = format!("{original}\n\nUser clarification: {task}");
         let mut files = original_attachments.to_vec();
         files.extend(attachments.iter().filter(|file| {

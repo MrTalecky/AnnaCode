@@ -3981,3 +3981,114 @@ async fn guided_read_error_does_not_suggest_editing() {
     assert_eq!(reports.len(), 2);
     assert!(reports.iter().all(|m| matches!(m, Message::Tool {result, ..} if result.contains("Missing input"))));
 }
+
+#[tokio::test]
+async fn audit_loads_readonly_schema_and_checks_the_current_directory_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("records")).unwrap();
+    for file in ["left.txt", "right.txt"] {
+        std::fs::write(dir.path().join("records").join(file), "verified").unwrap();
+    }
+    let workspace = Workspace::open(dir.path()).unwrap();
+    let task = "Audit left.txt and right.txt in records for consistency, no edits or commands.";
+    for resume in [false, true] {
+    if resume {
+        let mut journal = code_journal::Journal::open(state.path().join("journal.json"),
+            workspace.path(), "fixture".into(), "interrupted", task, false).unwrap();
+        journal.save(None, &workspace::CheckResults::default()).unwrap();
+    }
+    let provider = ScriptedProvider::new([
+        Reply { calls: ["left", "right"].map(|id| ToolCall {
+            name:"read_file".into(), id:id.into(),
+            arguments:json!({"path":format!("records/{id}.txt")}).to_string()
+        }).to_vec(), ..Default::default() },
+        Reply { text: "Both records contain verified.".into(), ..Default::default() },
+        Reply { text: json!({"status":"passed","summary":"Verified both records."}).to_string(), ..Default::default() },
+    ]);
+    let trace = ReviewTrace::default();
+    let turn = run_session(&provider, Some(&workspace), &[],
+        input(if resume {"/resume"} else {task}),
+        &trace, CancellationToken::new(), Extensions { resume_code_journal:resume, ..options(state.path()) }).await.unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert!(requests[0].1.contains(&"delegate_explore"));
+    assert!(!requests[0].1.contains(&"delegate_code"));
+    assert!(turn.current_independent_review && !turn.paused);
+    assert!(requests.last().unwrap().0.iter().any(|m| matches!(m, Message::User(packet)
+        if packet.contains("records/left.txt") && packet.contains("records/right.txt")
+        && packet.contains("primary_files"))));
+    assert_eq!(requests.last().unwrap().0.iter().filter(|m| matches!(m, Message::Tool { .. })).count(), 2);
+    assert!(!trace.0.lock().unwrap().iter().any(|event| matches!(event,
+        Event::SubagentActivity{event:SubagentEvent::ToolFinished{status:ToolStatus::Failed,..},..})));
+}
+}
+
+#[tokio::test]
+async fn incomplete_source_audit_cannot_pass_even_after_a_false_positive() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("left.log"), "data").unwrap();
+    let workspace = Workspace::open(dir.path()).unwrap();
+    for recover in [false, true] {
+    if recover { std::fs::write(dir.path().join("right.xml"), "data").unwrap(); }
+    let mut replies = vec![
+        Reply { calls: vec![ToolCall {name:"read_file".into(), id:"one".into(),
+            arguments:json!({"path":"left.log"}).to_string()}], ..Default::default() },
+        Reply { text: "Both records are the same.".into(), ..Default::default() },
+        Reply { text: json!({"status":"passed","summary":"Verified both records."}).to_string(), ..Default::default() },
+    ];
+    let pass = replies.last().unwrap().clone();
+    if recover {
+        replies.push(Reply { calls: vec![ToolCall {name:"read_file".into(), id:"two".into(),
+            arguments:json!({"path":"right.xml"}).to_string()}], ..Default::default() });
+    }
+    replies.push(pass);
+    let provider = ScriptedProvider::new(replies);
+    let turn = run_session(&provider, Some(&workspace), &[],
+        input("Audit left.log and right.xml for consistency."),
+        &ReviewTrace::default(), CancellationToken::new(), options(state.path())).await.unwrap();
+    if recover {
+        assert!(!turn.paused && turn.current_independent_review);
+        continue;
+    }
+    assert!(turn.paused && !turn.current_independent_review);
+    assert!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text.contains("right.xml")));
+}
+}
+
+#[test]
+fn only_complete_child_reads_count_as_primary_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    std::fs::write(dir.path().join("long.txt"), "a\n".repeat(9000)).unwrap();
+    for (ops, complete) in [
+        (vec![json!({"line":2})], false),
+        (vec![json!({"offset":0}),json!({"offset":16001})],false),
+        (vec![json!({"offset":0}),json!({"offset":16000})],true),
+    ] {
+        let mut reads = workspace::SourceReads::default();
+        for mut args in ops {
+            args["path"]=json!("long.txt");
+            reads.child_file(&w,&ToolCall {name:"read_file".into(), id:"page".into(),
+                arguments:args.to_string()}).unwrap();
+        }
+        assert_eq!(reads.completed_paths(&w).any(|p| p=="long.txt"),complete);
+    }
+}
+
+#[test]
+fn verifier_receipts_survive_body_eviction_but_not_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    let mut reads = workspace::SourceReads::default();
+    for i in 0..33 {
+        let path = format!("{i}.txt");
+        std::fs::write(dir.path().join(&path), "data").unwrap();
+        reads.child_file(&w,&ToolCall {name:"read_file".into(), id:i.to_string(),
+            arguments:json!({"path":path}).to_string()}).unwrap();
+    }
+    assert_eq!(reads.completed_paths(&w).count(), 33);
+    std::fs::write(dir.path().join("0.txt"), "changed").unwrap();
+    assert_eq!(reads.completed_paths(&w).count(), 32);
+    assert!(!reads.completed_paths(&w).any(|p| p=="0.txt"));
+}

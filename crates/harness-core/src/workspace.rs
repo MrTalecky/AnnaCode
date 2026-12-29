@@ -927,6 +927,9 @@ fn source_excerpt(text: &str, path: &str, offset: usize, limit: Option<std::num:
 #[derive(Default)]
 pub(super) struct SourceReads {
     files: VecDeque<SourceRead>,
+    // Verifier receipts outlive eviction of the file body. Revalidate each
+    // path at the end of the attempt, without retaining its contents.
+    child_versions: HashMap<String, [u64; 7]>,
     revisit: Option<bool>,
 }
 
@@ -1015,7 +1018,14 @@ impl SourceReads {
     pub(super) fn child_file(&mut self, workspace: &Workspace, call: &ToolCall) -> Result<String, String> {
         let args: Read = serde_json::from_str(&call.arguments).map_err(|error| error.to_string())?;
         // Keep the child restricted to regular workspace files (no linked folders).
-        self.read(workspace.file(&args.path)?, &args.path, &args, ReadMode::Child)
+        let result = self.read(workspace.file(&args.path)?, &args.path, &args, ReadMode::Child)?;
+        if let Some(entry) = self.files.back()
+            && entry.relative == args.path
+            && (entry.text.is_empty() || entry.covered.contains(&(0, entry.text.chars().count())))
+            && (self.child_versions.len() < 128 || self.child_versions.contains_key(&args.path)) {
+            self.child_versions.insert(args.path, entry.version.0);
+        }
+        Ok(result)
     }
 
     pub(super) fn has_file_read(&self,w:&Workspace) -> bool {
@@ -1084,6 +1094,13 @@ impl SourceReads {
         if self.state(workspace, path) != "read" { return None; }
         let entry = self.files.iter().find(|e| e.relative == path)?;
         (entry.text.len() <= 4096 && !entry.text.trim().is_empty()).then(|| entry.text.clone())
+    }
+
+    pub(super) fn completed_paths<'a>(&'a self, workspace: &'a Workspace) -> impl Iterator<Item=&'a str> {
+        self.child_versions.iter().filter_map(move |(path, version)| {
+            let metadata = std::fs::metadata(workspace.file(path).ok()?).ok()?;
+            (SourceVersion::from_metadata(&metadata)?.0 == *version).then_some(path.as_str())
+        })
     }
 
     pub(super) fn completed_version(&self,w:&Workspace,path:&str)->Option<[u64;7]>{

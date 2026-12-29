@@ -222,6 +222,9 @@ impl Context {
             return Ok(current);
         }
         let mut cutoff = covered + advance;
+        if self.check_output && !self.explorer {
+            cutoff = read_boundary(history, self.protected.start, cutoff);
+        }
         let old_summary = self
             .checkpoint
             .as_ref()
@@ -634,6 +637,49 @@ fn message_groups(history: &[Message]) -> Vec<Range<usize>> {
         start += width;
     }
     groups
+}
+
+// Once compaction is already necessary, avoid keeping a long tail of
+// unrelated read batches and paying for another summary after the next one.
+// Keep the most recent prior user turn verbatim. Never move a pending
+// decision, an edit, or current work across the normal cutoff.
+fn read_boundary(history: &[Message], active: usize, cutoff: usize) -> usize {
+    let Some(prior) = history.get(..active) else {return cutoff};
+    let Some(last) = prior.iter().rposition(|m| matches!(m, Message::User(_))) else {return cutoff};
+    if last <= cutoff {return cutoff;}
+    let mut groups = 0;
+    for message in &history[cutoff..last] {
+        match message {
+            Message::User(_) | Message::Tool { .. } => {}
+            Message::Assistant(r) => {
+                if r.calls.iter().any(|c| !matches!(c.name.as_str(), "read_file" | "read_saved_file"
+                    | "list_files" | "search_files" | "load_tools" | "task_start" | "delegate_explore")) {
+                    return cutoff;
+                }
+                if r.calls.iter().filter(|c| matches!(c.name.as_str(), "read_file" | "delegate_explore")).count() > 1 {
+                    groups += 1;
+                }
+            }
+            _ => return cutoff,
+        }
+    }
+    if groups > 0 {last} else {cutoff}
+}
+
+#[test]
+fn old_read_groups_yield_to_recent_task_but_edits_and_current_work_stay() {
+    let mut history = vec![Message::User("old".into()), Message::Assistant(crate::Reply {
+        calls: ["left", "right"].map(|id|crate::ToolCall{id:id.into(), name:"read_file".into(),arguments:"{}".into()}).to_vec(),
+        ..Default::default()
+    }), Message::Tool{id:"left".into(),result:"a".into()}, Message::Tool{id:"right".into(),result:"b".into()},
+        Message::Assistant(crate::Reply{text:"old report".into(),..Default::default()}),
+        Message::User("recent".into()), Message::User("current".into())];
+    assert_eq!(read_boundary(&history,6,1),5);
+    assert_eq!(read_boundary(&history,6,6),6);
+    assert_eq!(read_boundary(&history,0,1),1);
+    let Message::Assistant(reply)=&mut history[1] else {unreachable!()};
+    reply.calls[0].name="replace_text".into();
+    assert_eq!(read_boundary(&history,6,1),1);
 }
 
 fn choose_prefix(

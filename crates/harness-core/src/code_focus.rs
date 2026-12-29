@@ -38,6 +38,50 @@ pub(super) fn inspection(prompt: &str) -> bool {
             }))
 }
 
+// Multi-source audits need a current verdict even when the parent does
+// all reads itself. A bare filename, prior request, or pasted list of
+// commands cannot independently enable this route.
+pub(super) fn multi_source_audit(prompt: &str) -> bool {
+    static AUDIT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:audit|reconcile|аудит\p{L}*|свер(?:к\p{L}*|ь(?:те)?|ить))\b").unwrap()
+    });
+    // Excluding writes or commands doesn't exclude verification. Keep
+    // negations about reading, reviewing or delegating in the scope check.
+    static READ_ONLY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:(?:no|without) (?:edits|changes|commands|writes)(?: (?:and|or) (?:edits|changes|commands|writes))*",
+            r"|без (?:правок|изменений|команд|записи)(?: (?:и|или) (?:правок|изменений|команд|записи))*)[.! ]*$"
+        )).unwrap()
+    });
+    let scope = READ_ONLY.replace(prompt.trim(), "");
+    static QUOTES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"`[^`]*`|"[^"]*"|«[^»]*»|“[^”]*”|'[^']*'"#).unwrap()
+    });
+    let text = QUOTES.replace_all(&scope, " ");
+    let action = text.split_whitespace().filter(|w| !w.contains(['/', '\\']) &&
+        crate::code_routing::literal(w.trim_matches([',','.',':','?','!','(',')'])).is_none())
+        .any(|w| AUDIT.is_match(w));
+    if !action || scope.contains("://") || scope.contains(['\n',';'])
+        || crate::code_routing::restricts_read(&scope) {
+        return false;
+    }
+    let sources = file_operands(prompt);
+    sources.first().is_some_and(|first| sources.iter().any(|s| s != first))
+}
+
+#[test]
+fn multi_source_review_respects_restrictions() {
+    assert!(multi_source_audit("Audit west.log and east.log for discrepancies."));
+    assert!(multi_source_audit("Проведи сверку показателей в x.tsv и y.tsv без команд."));
+    assert!(multi_source_audit("Сверка версий a.xml и b.xml, без правок или записи."));
+    assert!(multi_source_audit("Сверь left.csv и right.csv"));
+    for task in ["Read audit.log and config.json", "Прочитай аудит.md и config.json",
+        "Find `audit` in x.txt and y.txt", "Find «аудит» in a.log and b.log", "Audit one.txt and one.txt", "Read a.md and b.md", "Never audit a.md and b.md",
+        "Audit a.txt but skip b.txt", "Audit a.md and b.md without an independent review"] {
+        assert!(!multi_source_audit(task));
+    }
+}
+
 pub(super) fn file_operands(prompt: &str) -> Vec<&str> {
     prompt
         .split_whitespace()

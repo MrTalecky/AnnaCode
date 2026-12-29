@@ -56,9 +56,26 @@ struct Meter<P> {
     mode: String,
     trial: AtomicUsize,
     calls: AtomicUsize,
+    available: AtomicUsize,
     dropped: AtomicUsize,
     previous: Mutex<Vec<u8>>,
 }
+fn reserve_round(calls: &AtomicUsize, limit: usize) -> Result<usize, String> {
+    calls.fetch_update(SeqCst, SeqCst, |n| (n < limit).then_some(n + 1))
+        .map_err(|_| "trial budget".to_owned())
+}
+
+#[test]
+fn parallel_and_resumed_requests_share_the_remaining_budget() {
+    let calls = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        let attempts: Vec<_> = (0..8).map(|_| s.spawn(|| reserve_round(&calls, 1))).collect();
+        assert_eq!(attempts.into_iter().map(|t| t.join().unwrap()).filter(Result::is_ok).count(), 1);
+    });
+    assert!(reserve_round(&calls, 1).is_err());
+    assert_eq!(calls.load(SeqCst), 1);
+}
+
 impl<P: Provider> Meter<P> {
     async fn measure(
         &self,
@@ -67,13 +84,14 @@ impl<P: Provider> Meter<P> {
         kind: &str,
         mut emit: impl FnMut(ProviderDelta<'_>) + Send,
     ) -> Result<Reply, String> {
-        let round = self.calls.fetch_add(1, SeqCst);
         let endurance = std::env::var_os("ANNACODE_EVAL_ENDURANCE").is_some();
         let kind = if endurance && matches!(h.first(), Some(Message::System(s)) if s.contains("You are a read-only Explorer")) { "explorer" } else { kind };
         let kind = if endurance && matches!(h.first(), Some(Message::System(s)) if s.starts_with("You are the independent verifier.")) { "verifier" } else { kind };
-        if round >= if endurance && std::env::var_os("ANNACODE_EVAL_SINGLE").is_some() { 1400 } else if endurance { 160 } else if std::env::var_os("ANNACODE_EVAL_CONNECTOR").is_some() { 36 } else { 12 } {
-            return Err("trial budget".into());
-        }
+        let limit = if endurance { self.available.load(SeqCst) }
+            else if std::env::var_os("ANNACODE_EVAL_CONNECTOR").is_some() {36} else {12};
+        let round = reserve_round(&self.calls, limit).inspect_err(|_| {
+            println!("{}", json!({"turn":self.trial.load(SeqCst),"rejected":"trial_budget"}));
+        })?;
         // A fault, never a model answer. Do not send a request while offline.
         if std::env::var_os("ANNACODE_EVAL_OUTAGE").is_some()
             && self.dropped.load(SeqCst) < if std::env::var_os("ANNACODE_EVAL_SLOW").is_some() { 5 } else { 3 }
@@ -187,6 +205,7 @@ async fn run(inner: impl Provider, model: String, mode: String) -> Result<(), St
         mode,
         trial: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
+        available: AtomicUsize::new(1400),
         dropped: AtomicUsize::new(0),
         previous: Default::default(),
     };
@@ -274,7 +293,7 @@ async fn main() -> Result<(), String> {
         mode: serde_json::from_value(json!(mode)).unwrap(),
         ..Default::default()
     };
-    if std::env::var_os("ANNACODE_EVAL_RECOVERY").is_some() {
+    if std::env::var_os("ANNACODE_EVAL_RECOVERY").is_some() && !(std::env::var_os("ANNACODE_EVAL_ENDURANCE").is_some() && model == "qwen" && std::env::var_os("EVAL_ENDPOINT").is_none()) {
         let endpoint=std::env::var("EVAL_ENDPOINT").map_err(|_|"missing endpoint")?;
         let id=std::env::var("EVAL_MODEL").map_err(|_|"missing model")?;
         let mut secret=String::new();

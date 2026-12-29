@@ -21,8 +21,15 @@ def summarize(rows):
               for k in ('input','output','read')}
     # Credit only exact, complete turns with an independent pass. Count all
     # attempts in the numerator, including recovery. Missing usage is unknown.
-    latest = {r['turn']: r['event']['review'] for r in rows if 'review' in r.get('event', {})}
-    confirmed = sum(r['paired'] for r in ends if not r['paused'] and r.get('current_review', True)
+    latest = {}
+    for r in rows:
+        event = r.get('event', {})
+        if event.get('resume'):
+            latest.pop(r['turn'], None)
+        if 'review' in event:
+            latest[r['turn']] = event['review']
+    confirmed = sum(r['paired'] for r in ends if not r['paused'] and r.get('current_review') is True
+                    and r.get('exact') is True and r['hits'] == expected[r['turn']]
                     and latest.get(r['turn']) == 'Passed'
                     and r.get('paired') == expected[r['turn']])
     uncached = None

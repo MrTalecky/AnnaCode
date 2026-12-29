@@ -6,6 +6,24 @@ static START: OnceLock<Instant> = OnceLock::new();
 pub(super) fn elapsed() -> u128 {
     START.get_or_init(Instant::now).elapsed().as_millis()
 }
+// Keep failures useful without logging provider messages, paths or model text.
+fn category(message: &str) -> &'static str {
+    let lower = message.to_lowercase();
+    for (name, fragments) in [
+        ("schema_hidden", &["schema was not available", "schema was not visible"][..]),
+        ("timeout", &["timeout", "timed out", "deadline"][..]),
+        ("missing", &["not found", "no such", "does not exist"]),
+        ("access", &["permission", "denied", "outside"]),
+        ("duplicate", &["duplicate", "repeat", "already"]),
+        ("budget", &["budget", "limit", "maximum"]),
+        ("schema", &["argument", "required", "invalid", "json"]),
+        ("cancelled", &["cancel"]),
+        ("transport", &["network", "connection", "stream"]),
+    ] {
+        if fragments.iter().any(|f| lower.contains(f)) { return name; }
+    }
+    "other"
+}
 struct Trace(usize, Mutex<std::collections::HashSet<(String, String)>>);
 impl Host for Trace {
     fn parallel_draft_reused(&self) {
@@ -22,8 +40,9 @@ impl Host for Trace {
     }
     fn emit(&self, e: Event) {
         let row = match e {
-            Event::ToolFinished { name, status, .. } => {
-                json!({"tool":name,"status":format!("{status:?}")})
+            Event::BudgetPaused { reason, .. } => json!({"budget_pause":reason}),
+            Event::ToolFinished { name, status, result, .. } => {
+                json!({"tool":name,"status":format!("{status:?}"),"failure":(status!=ToolStatus::Succeeded).then(||category(&result))})
             }
             Event::SubagentStarted { .. } => json!({"child_start":true}),
             Event::SubagentFinished { outcome, .. } => json!({"child_end":outcome}),
@@ -37,6 +56,7 @@ impl Host for Trace {
                 id, event: SubagentEvent::ToolFinished { id: call, status, result, .. },
             } => {
                 let mut row = json!({"child_status":format!("{status:?}")});
+                if status != ToolStatus::Succeeded { row["child_failure"] = json!(category(&result)); }
                 if self.1.lock().unwrap().remove(&(id, call)) && status == ToolStatus::Succeeded {
                     row["chain_files"] = json!(serde_json::from_str::<serde_json::Value>(&result)
                         .ok().and_then(|v| v["files_read"].as_u64()));
@@ -56,7 +76,7 @@ impl Host for Trace {
                 ..
             } => json!({"child_request":true}),
             Event::ContextCompacted { .. } => json!({"compact":true}),
-            Event::ContextCompactionFailed { error } => json!({"compact":false,"reason":error}),
+            Event::ContextCompactionFailed { error } => json!({"compact":false,"reason":category(&error)}),
             Event::IndependentReviewFinished { verdict, .. } => {
                 json!({"review":format!("{verdict:?}")})
             }
@@ -66,26 +86,67 @@ impl Host for Trace {
     }
 }
 struct Difference(String, u64, u64);
-impl Difference {
-    fn paired(&self, answer: &str) -> bool {
-        answer.lines().any(|line| {
-            let Some((_, rest)) = line.split_once(&self.0) else {
-                return false;
-            };
-            let mut numbers = rest
-                .split(|c: char| !c.is_ascii_digit())
-                .filter(|n| !n.is_empty());
-            numbers.next() == Some(self.1.to_string().as_str())
-                && numbers.next() == Some(self.2.to_string().as_str())
-        })
+// No credit for a substring, conflicting duplicate, or a foreign invoice.
+// Accept Markdown and plain rows, including a wrapped row after the ID.
+fn score(ids: &[Difference], answer: &str) -> (usize, bool, usize) {
+    static KEY: OnceLock<regex::Regex> = OnceLock::new();
+    let key = KEY.get_or_init(|| regex::Regex::new(r"(?i)\b(?:INV|END)-[a-z0-9_-]+\b").unwrap());
+    let keys: Vec<_> = key.find_iter(answer).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut correct = std::collections::HashSet::new();
+    let mut consistent = true;
+    for (i, m) in keys.iter().enumerate() {
+        let Some(row) = ids.iter().find(|row| row.0 == m.as_str()) else {
+            consistent = false;
+            continue;
+        };
+        seen.insert(m.as_str());
+        let end = keys.get(i+1).map_or(answer.len(), |next| next.start());
+        let rest = &answer[m.end()..end];
+        static NUMBER: OnceLock<regex::Regex> = OnceLock::new();
+        let number = NUMBER.get_or_init(|| regex::Regex::new(r"[-−]?[0-9]+(?:[.,][0-9]+)?").unwrap());
+        // A row may include a labelled or tabular delta. Never treat a
+        // third arbitrary value or correction as a harmless extra column.
+        let line = rest.trim_start_matches(['*', '`', ' ', ':', '\t', '\r', '\n']).lines().next().unwrap_or("");
+        let mut numbers = number.find_iter(line).filter(|m| {
+            // A directory or section label ending in digits isn't an amount.
+            !line[..m.start()].ends_with(char::is_alphabetic)
+        });
+        let (Some(first), Some(second)) = (numbers.next(), numbers.next()) else {
+            consistent = false;
+            continue;
+        };
+        let delta_ok = match numbers.next() {
+            None => true,
+            Some(third) => {
+                let separator = &line[second.end()..third.start()];
+                let delta = i128::from(row.2) - i128::from(row.1);
+                (separator.contains('|') || separator.contains('Δ') || separator.trim() == "+")
+                    && third.as_str().replace('−', "-").parse::<i128>() == Ok(delta)
+                    && numbers.next().is_none()
+            }
+        };
+        if first.as_str() == row.1.to_string() && second.as_str() == row.2.to_string()
+            && delta_ok {
+            correct.insert(m.as_str());
+        } else {
+            consistent = false;
+        }
     }
+    (correct.len(), consistent && correct.len() == ids.len(), keys.len() - seen.len())
 }
+
 #[test]
-fn paired_requires_both_values_in_order() {
-    let row = Difference("REF".into(), 71, 72);
-    assert!(row.paired("|REF|71|72|"));
-    assert!(!row.paired("REF 72 71"));
-    assert!(!row.paired("REF 71\n72"));
+fn paired_requires_consistent_rows_in_order() {
+    let ids = [Difference("INV-A".into(), 71, 72), Difference("INV-B".into(), 82, 83)];
+    assert!(score(&ids,"|INV-B|82|83|\n**INV-A**\nledger 71, bank 72").1);
+    assert_eq!(score(&ids,"INV-A 71 72 INV-A 71 72 INV-B 82 83"), (2,true,1));
+    assert!(score(&ids,"unit3 INV-A 71/72, unit4 INV-B 82/83").1);
+    assert!(score(&ids,"| INV-A | 71 | 72 | +1 |\nINV-B 82 83 Δ +1").1);
+    for invalid in ["INV-A |71|72|+4", "INV-A |71|72|+1|3", "INV-A-OLD 71 72", "INV-A 71 72, исправлено на 73", "INV-A 72 71", "INV-A 71", "INV-AB 71 72", "INV-A 71 72 INV-C 1 2",
+                    "INV-A 71 72 INV-A 71 73", "INV-A -71 72", "INV-A 71 72.5", ""] {
+        assert!(!score(&ids,&format!("{invalid}\nINV-B 82 83")).1);
+    }
 }
 fn batch(
     root: &std::path::Path,
@@ -100,7 +161,7 @@ fn batch(
         std::fs::create_dir_all(&dir)?;
         let mut seed = [0; 8];
         getrandom::fill(&mut seed).unwrap();
-        let mut x = if std::env::var_os("ANNACODE_EVAL_SINGLE").is_some() {
+        let mut x = if std::env::var_os("ANNACODE_EVAL_SINGLE").is_some() || std::env::var_os("ANNACODE_EVAL_BATCHES").is_some() {
             (turn as u64 * 1009 + n as u64).wrapping_mul(11400714819323198485)
         } else {
             u64::from_le_bytes(seed)
@@ -196,11 +257,15 @@ pub(super) async fn audit<P: Provider>(p: &Meter<P>) -> Result<(), String> {
     }
     let mut checkpoint = Extensions::default().context_checkpoint;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
-    let mut total = 0;
+    let mut total = 0usize;
     let mut errors = 0;
     let single = std::env::var_os("ANNACODE_EVAL_SINGLE").is_some();
-    for turn in 1..=if single { 1 } else { 150 } {
-        if tokio::time::Instant::now() >= deadline || total >= 1400 || errors >= 3 {
+    let batches = match std::env::var("ANNACODE_EVAL_BATCHES") {
+        Ok(v) => v.parse::<usize>().ok().filter(|n| (1..=150).contains(n)).ok_or("invalid batch count")?,
+        Err(_) => 150,
+    };
+    'series: for turn in 1..=if single { 1 } else { batches } {
+        if tokio::time::Instant::now() >= deadline || total >= 1400 {
             break;
         }
         let count = if turn == 1 { 12 } else { 4 };
@@ -225,12 +290,16 @@ pub(super) async fn audit<P: Provider>(p: &Meter<P>) -> Result<(), String> {
         let count = ids.len();
         let w = Workspace::open(dir.path())?;
         p.trial.store(turn, SeqCst);
+        let previous = total;
+        p.available.store((1400 - previous).min(if single {1400} else {160}), SeqCst);
         p.calls.store(0, SeqCst);
         println!(
             "{}",
             json!({"turn":turn,"begin":elapsed(),"expected":count,"parallel":turn%2==1})
         );
         let host = Trace(turn, Mutex::default());
+        let mut resume = false;
+        loop {
         let result = tokio::time::timeout_at(
             deadline,
             run_session(
@@ -238,14 +307,15 @@ pub(super) async fn audit<P: Provider>(p: &Meter<P>) -> Result<(), String> {
                 Some(&w),
                 &history,
                 TurnInput {
-                    id: format!("batch-{turn}"),
-                    prompt,
+                    id: format!("batch-{turn}-{resume}"),
+                    prompt: if resume { "/resume".into() } else { prompt.clone() },
                     plan: false,
                 },
                 &host,
                 Default::default(),
                 Extensions {
                     code_journal: Some((state.path().join("journal"), "audit".into())),
+                    resume_code_journal: resume,
                     verify_code_completion: true,
                     defer_builtin_tools: true,
                     web_search_disabled: true,
@@ -257,32 +327,43 @@ pub(super) async fn audit<P: Provider>(p: &Meter<P>) -> Result<(), String> {
             ),
         )
         .await;
-        total += p.calls.load(SeqCst);
+        total = previous + p.calls.load(SeqCst);
         match result {
             Err(_) => {
                 println!("{}", json!({"turn":turn,"deadline":elapsed()}));
-                break;
+                break 'series;
             }
-            Ok(Err(_)) => {
+            Ok(Err(error)) => {
                 errors += 1;
-                println!("{}", json!({"turn":turn,"error_at":elapsed()}));
+                println!("{}", json!({"turn":turn,"error_at":elapsed(),"category":category(&error)}));
+                break 'series;
             }
             Ok(Ok(t)) => {
-                errors = 0;
+                if t.paused && !resume && !single && total < 1400 && tokio::time::Instant::now() < deadline {
+                    println!("{}", json!({"turn":turn,"at":elapsed(),"event":{"resume":true}}));
+                    checkpoint = t.checkpoint;
+                    history = t.messages;
+                    resume = true;
+                    continue;
+                }
                 let answer = match t.messages.last() {
                     Some(Message::Assistant(r)) => r.text.as_str(),
                     _ => "",
                 };
+                let (paired, exact, extra_mentions) = score(&ids, answer);
                 let hits = ids
                     .iter()
                     .filter(|id| answer.contains(id.0.as_str()))
                     .count();
                 println!(
                     "{}",
-                    json!({"turn":turn,"end":elapsed(),"hits":hits,"paired":ids.iter().filter(|d| d.paired(answer)).count(),"paused":t.paused,"current_review":t.current_independent_review,"chars":answer.chars().count()})
+                    json!({"turn":turn,"end":elapsed(),"hits":hits,"paired":paired,"exact":exact,"extra_mentions":extra_mentions,"resumed":resume,"paused":t.paused,"current_review":t.current_independent_review,"chars":answer.chars().count()})
                 );
                 checkpoint = t.checkpoint;
                 history = t.messages;
+                if t.paused { break 'series; }
+                break;
+            }
             }
         }
     }
