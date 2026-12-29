@@ -320,7 +320,12 @@ pub(crate) async fn review(
         .filter(|patch| !patch.is_empty());
     // Only select paths from the original request. Never trust paths suggested by a report.
     let audit = input.workspace.is_some() && crate::code_focus::multi_source_audit(task);
-    let operands = if audit { crate::code_focus::file_operands(task) } else { Vec::new() };
+    let paths = input.workspace.filter(|_| audit)
+        .map(|w| crate::code_focus::audit_operands(w, task)).transpose();
+    let scope_error = paths.as_ref().err().cloned();
+    let paths = paths.unwrap_or_default().unwrap_or_default();
+    let operands: Vec<_> = paths.iter().map(String::as_str).collect();
+    let mut primary_versions = Vec::new();
     let mut required = operands.clone();
     let mut sources = Vec::new();
     let mut omitted = false;
@@ -343,12 +348,8 @@ pub(crate) async fn review(
             // Never guess a directory or fetch paths suggested by child prose.
             for read in input.reads["reads"].as_array().into_iter().flatten() {
                 let Some(path) = read["path"].as_str() else {continue};
-                if !operands.iter().any(|name| source_matches(name, path, &operands))
+                if !operands.contains(&path)
                     || sources.iter().any(|(_,p)| *p == path) {continue;}
-                // Keep each observed path, even if several directories have
-                // identically named inputs. A receipt from one cannot stand
-                // in for a failed or partial read of another.
-                if !required.contains(&path) { required.push(path); }
                 if sources.len() == 24 { omitted = true; continue; }
                 if w.small_child_input(path) { sources.push((w, path)); }
             }
@@ -398,7 +399,9 @@ pub(crate) async fn review(
         evidence,
         history_messages: 0,
     });
-    let report = if let Some(reason) = snapshot_error {
+    let report = if let Some(reason) = scope_error {
+        Err(reason)
+    } else if let Some(reason) = snapshot_error {
         Err(format!("Could not establish a stable snapshot of the workspace inputs. {reason}"))
     } else if input.result.trim().is_empty() && input.visual.is_none() && patch.is_none() {
         Err("No candidate result was available to verify.".into())
@@ -438,6 +441,8 @@ pub(crate) async fn review(
                     input: call.arguments.clone(),
                 },
             });
+            // The git snapshot can omit ignored inputs, including log files.
+            let stamp = workspace.read_version(path);
             let read = if input.workspace.is_some() {
                 workspace::execute(workspace, &call, host, cancel).await
             } else {
@@ -452,6 +457,9 @@ pub(crate) async fn review(
                 receipts.push(json!({"actor":"verifier","call_id":call.id,"path":path,"offset":0}));
             }
             if status == crate::ToolStatus::Succeeded {
+                if input.workspace.is_some() && (audit || input.outcomes["assignments"].is_array()) {
+                    primary_versions.push((path, stamp));
+                }
                 successful_calls.push(call.clone());
             }
             let end = text.floor_char_boundary(text.len().min(per_file));
@@ -465,7 +473,7 @@ pub(crate) async fn review(
             });
             if audit && status == crate::ToolStatus::Succeeded && end == text.len()
                 && !text.contains("[File output truncated.") {
-                required.retain(|name| !source_matches(name, path, &operands));
+                required.retain(|name| *name != path);
             }
             named_files.push(
                 json!({"path":path, "status":status, "content":&text[..end], "truncated":end < text.len() || text.contains("[File output truncated. Next offset:")}),
@@ -509,6 +517,7 @@ pub(crate) async fn review(
         if audit || input.outcomes["assignments"].is_array() {
             // Keep every successful read in one ordered list. Small verifiers can
             // miss the first target if it is separate from the remaining files.
+            if audit && !required.is_empty() { packet["missing_primary_paths"] = json!(required); }
             packet["primary_files_omitted"] = json!(omitted);
             packet["primary_files"] = Value::Array(named_files);
         } else {
@@ -561,12 +570,15 @@ pub(crate) async fn review(
             messages.push(Message::Assistant(crate::Reply { calls, ..Default::default() }));
             messages.extend(results);
         }
-        recover_report(provider, if external {None} else {input.workspace.or(input.artifacts)}, host, cancel, messages, &id, input.outcomes["scenarios"].as_array().map_or(0,Vec::len), &required, &operands).await
+        recover_report(provider, if external {None} else {input.workspace.or(input.artifacts)}, host, cancel, messages, &id, input.outcomes["scenarios"].as_array().map_or(0,Vec::len), &required).await
 
     };
     let mut snapshot_changed = false;
     if let (Some(workspace), Some(original)) = (input.workspace, version.as_deref()) {
-        snapshot_changed = workspace.review_version(cancel).await.as_deref() != Some(original);
+        snapshot_changed = workspace.review_version(cancel).await.as_deref() != Some(original)
+            || primary_versions.iter().any(|(path, stamp)| {
+                (cfg!(unix) && stamp.is_none()) || workspace.read_version(path) != *stamp
+            });
     }
     if cancel.is_cancelled() {
         return Err("Turn canceled.".into());
@@ -762,20 +774,6 @@ fn external_review_retains_files_for_mixed_work() {
     assert!(!packet_only(&packet));
 }
 
-fn source_matches(name: &str, path: &str, operands: &[&str]) -> bool {
-    name == path || (!name.contains('/') && path.rsplit_once('/').is_some_and(|(_,leaf)| leaf == name)
-        && !operands.iter().any(|s| s.rsplit_once('/').is_some_and(|(_,leaf)| leaf == name)))
-}
-
-#[test]
-fn explicit_and_root_inputs_require_distinct_reads() {
-    let names = ["left.txt", "sub/left.txt"];
-    assert!(!source_matches(names[0], names[1], &names));
-    assert!(!source_matches(names[0], "other/left.txt", &names));
-    assert!(source_matches(names[0], names[0], &names));
-    assert!(source_matches(names[0], names[1], &names[..1]));
-}
-
 async fn recover_report(
     provider: &impl Provider,
     workspace: Option<&Workspace>,
@@ -785,7 +783,6 @@ async fn recover_report(
     id: &str,
     scenarios:usize,
     required: &[&str],
-    operands: &[&str],
 ) -> Result<Report, String> {
     for attempt in 0..2 {
         // A report may request additional reads. Only count actual successful,
@@ -805,7 +802,7 @@ async fn recover_report(
         let mut missing = required.to_vec();
         if !missing.is_empty() && let Some(w) = workspace {
             for path in reads.completed_paths(w) {
-                missing.retain(|name| !source_matches(name, path, operands));
+                missing.retain(|name| *name != path);
             }
         }
         let issue = match &parsed {
@@ -984,7 +981,7 @@ mod snapshot_tests {
         let missing = json!({"status":"passed","summary":"ok","scenario_evidence":["CI green","CI green"]}).to_string();
         let provider=Replies(Mutex::new([missing.clone(),missing].into()));
         let result=recover_report(&provider,None,&Trace::default(),&CancellationToken::new(),
-            vec![Message::System(PROMPT.into()),Message::User("Check both outcomes.".into())],"scenarios",2, &[], &[]).await;
+            vec![Message::System(PROMPT.into()),Message::User("Check both outcomes.".into())],"scenarios",2, &[]).await;
         assert!(result.is_err());
     }
 
@@ -1057,7 +1054,7 @@ mod snapshot_tests {
         ] {
             let provider = Replies(Mutex::new([first.to_owned(), second.to_owned()].into()));
             let outcome = recover_report(&provider, None, &Trace::default(), &CancellationToken::new(),
-                vec![Message::System(PROMPT.into()), Message::User("Check every receipt.".into())], "recovery-test",0, &[], &[]).await;
+                vec![Message::System(PROMPT.into()), Message::User("Check every receipt.".into())], "recovery-test",0, &[]).await;
             assert_eq!(outcome.is_ok(), succeeds);
             assert!(provider.0.lock().unwrap().is_empty());
             if second == actionable { assert!(outcome.unwrap().next_step.is_some()); }
@@ -1091,7 +1088,7 @@ mod snapshot_tests {
                     "original_task":"Report CI result and its receipt for B72. Both must be in the answer.",
                     "candidate_result":"CI failed for B72.",
                     "named_source":{"path":"pipeline.txt","status":"succeeded","content":"Revision B72 CI: FAILED. Receipt: pebble-426."}
-                }).to_string())], "luna-recovery",0, &[], &[]).await.unwrap();
+                }).to_string())], "luna-recovery",0, &[]).await.unwrap();
             let corrected = report.revised_answer.as_deref().is_some_and(|text| text.contains("pebble-426"));
             let actionable = report.next_step.as_deref().is_some_and(|text| !text.trim().is_empty());
             assert!(corrected || actionable, "Recovery did not fix or return the omitted receipt: status {:?}, task {:?}, summary {}, revised {:?}, step {:?}", report.status, report.task_status, report.summary, report.revised_answer, report.next_step);

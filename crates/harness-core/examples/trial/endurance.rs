@@ -26,6 +26,9 @@ fn category(message: &str) -> &'static str {
 }
 struct Trace(usize, Mutex<std::collections::HashSet<(String, String)>>);
 impl Host for Trace {
+    fn session_pause(&self, reason: &'static str) {
+        println!("{}", json!({"turn":self.0,"at":elapsed(),"event":{"pause_reason":reason}}));
+    }
     fn parallel_draft_reused(&self) {
         println!("{}", json!({"turn":self.0,"at":elapsed(),"event":{"parallel_draft_reused":true}}));
     }

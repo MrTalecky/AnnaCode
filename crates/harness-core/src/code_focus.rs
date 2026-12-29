@@ -93,6 +93,126 @@ pub(super) fn file_operands(prompt: &str) -> Vec<&str> {
         .collect()
 }
 
+// Bind bare names to explicit workspace directories in the user's scope.
+// These are obligations for the verifier, never an instruction to open a file.
+// Preserve every slot in a numbered range even when a directory is absent.
+pub(super) fn audit_operands(workspace: &Workspace, task: &str) -> Result<Vec<String>, String> {
+    const LIMIT: &str = "Please narrow the audit or give explicit file paths.";
+    static RANGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^([\p{L}_-]+)([0-9]+)[–—-]([\p{L}_-]*)([0-9]+)$").unwrap());
+    static SCOPE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(?:in|under|inside|within|from|в|из|под)$").unwrap());
+    static FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:folders?|director(?:y|ies)|папк\p{L}*|каталог\p{L}*|директори\p{L}*)$")
+            .unwrap()
+    });
+    static AUDIT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(?:audit|reconcile|аудит\p{L}*|сверк\p{L}*)$").unwrap());
+    let files = file_operands(task);
+    let mut dirs = Vec::new();
+    let mut children = Vec::new();
+    static PARTITIVE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:кажд\p{L}*|одн\p{L}*|все\p{L}*|любо\p{L}*|некотор\p{L}*|мног\p{L}*|[0-9]+)$").unwrap()
+    });
+    let mut previous = "";
+    let mut before_previous = "";
+    let mut listed = false;
+    let mut after_dir = false;
+    let mut words = task.split_whitespace().enumerate().peekable();
+    while let Some((index, word)) = words.next() {
+        if index >= 256 {
+            return Err(LIMIT.into());
+        }
+        let path = word
+            .trim_end_matches([',', ':', ')', '?', '!', '.'])
+            .trim_matches(['`', '(', '"', '«', '»'])
+            .trim_end_matches('/');
+        let prev = std::mem::replace(&mut previous, path);
+        let before = std::mem::replace(&mut before_previous, prev);
+        // A partitive ("one of N") is a count, not a path. Explicitly
+        // quoted numeric directory names remain available.
+        if SCOPE.is_match(prev) && word == path {
+            if matches!(path, "the" | "a" | "an")
+                && words.peek().is_some_and(|(_, next)| FOLDER.is_match(next))
+            {
+                previous = prev;
+                continue;
+            }
+            if prev.eq_ignore_ascii_case("из") && PARTITIVE.is_match(before)
+                && path.chars().all(|c| c.is_ascii_digit())
+            {
+                continue;
+            }
+        }
+        if after_dir && matches!(path, "and" | "и") {
+            listed = true;
+            continue;
+        }
+        after_dir = false;
+        let explicit =
+            SCOPE.is_match(prev) || FOLDER.is_match(prev) || listed || word.ends_with('/');
+        listed = false;
+        let folder_label = FOLDER.is_match(path) && word == path
+            && words.peek().is_some_and(|(_, next)| !matches!(*next, "and" | "и"));
+        if path.is_empty() || files.contains(&path) || folder_label {
+            continue;
+        }
+        if path.len() > 256 || path.starts_with('/') || path.contains("..") || path.starts_with('.')
+        {
+            if explicit {
+                return Err(LIMIT.into());
+            }
+            continue;
+        }
+        if let Some(c) = RANGE.captures(path)
+            && (c[3].is_empty() || c[3] == c[1])
+        {
+            let first = c[2].parse::<u32>().map_err(|_| LIMIT)?;
+            let last = c[4].parse::<u32>().map_err(|_| LIMIT)?;
+            if first > last || last - first >= 128 || !children.is_empty() {
+                return Err(LIMIT.into());
+            }
+            let width = if c[2].starts_with('0') { c[2].len() } else { 0 };
+            children.extend((first..=last).map(|i| format!("{}{i:0width$}", &c[1])));
+        } else if explicit || (AUDIT.is_match(prev) && workspace.input_directory(path)) {
+            // A missing explicitly named directory must not fall back to
+            // an unrelated file in the root. Unrelated prose isn't a path.
+            if !dirs.contains(&path) {
+                dirs.push(path);
+            }
+            listed = word.ends_with(',');
+            after_dir = !word.ends_with('.');
+        }
+    }
+    if dirs.is_empty() {
+        dirs.push("");
+    }
+    if children.is_empty() {
+        children.push(String::new());
+    }
+    if files.len() * dirs.len() * children.len() > 256 {
+        return Err(LIMIT.into());
+    }
+    let mut required = Vec::new();
+    for file in files {
+        if file.contains('/') {
+            required.push(file.to_owned());
+            continue;
+        }
+        for dir in &dirs {
+            for child in &children {
+                let path = [*dir, child, file]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                required.push(path);
+            }
+        }
+    }
+    Ok(required)
+}
+
 pub(super) fn narrow(tools: &[ToolSpec], name: &str) -> Option<Vec<ToolSpec>> {
     tools.iter().any(|t| t.name == name).then(|| {
         tools

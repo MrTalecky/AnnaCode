@@ -3993,34 +3993,90 @@ async fn audit_loads_readonly_schema_and_checks_the_current_directory_sources() 
     let workspace = Workspace::open(dir.path()).unwrap();
     let task = "Audit left.txt and right.txt in records for consistency, no edits or commands.";
     for resume in [false, true] {
-    if resume {
-        let mut journal = code_journal::Journal::open(state.path().join("journal.json"),
-            workspace.path(), "fixture".into(), "interrupted", task, false).unwrap();
-        journal.save(None, &workspace::CheckResults::default()).unwrap();
-    }
-    let provider = ScriptedProvider::new([
-        Reply { calls: ["left", "right"].map(|id| ToolCall {
-            name:"read_file".into(), id:id.into(),
-            arguments:json!({"path":format!("records/{id}.txt")}).to_string()
-        }).to_vec(), ..Default::default() },
-        Reply { text: "Both records contain verified.".into(), ..Default::default() },
-        Reply { text: json!({"status":"passed","summary":"Verified both records."}).to_string(), ..Default::default() },
-    ]);
-    let trace = ReviewTrace::default();
-    let turn = run_session(&provider, Some(&workspace), &[],
-        input(if resume {"/resume"} else {task}),
-        &trace, CancellationToken::new(), Extensions { resume_code_journal:resume, ..options(state.path()) }).await.unwrap();
-    let requests = provider.requests.lock().unwrap();
-    assert!(requests[0].1.contains(&"delegate_explore"));
-    assert!(!requests[0].1.contains(&"delegate_code"));
-    assert!(turn.current_independent_review && !turn.paused);
-    assert!(requests.last().unwrap().0.iter().any(|m| matches!(m, Message::User(packet)
+        if resume {
+            let mut journal = code_journal::Journal::open(
+                state.path().join("journal.json"),
+                workspace.path(),
+                "fixture".into(),
+                "interrupted",
+                task,
+                false,
+            )
+            .unwrap();
+            journal
+                .save(None, &workspace::CheckResults::default())
+                .unwrap();
+        }
+        let provider = ScriptedProvider::new([
+            Reply {
+                calls: ["left", "right"]
+                    .map(|id| ToolCall {
+                        name: "read_file".into(),
+                        id: id.into(),
+                        arguments: json!({"path":format!("records/{id}.txt")}).to_string(),
+                    })
+                    .to_vec(),
+                ..Default::default()
+            },
+            Reply {
+                text: "Both records contain verified.".into(),
+                ..Default::default()
+            },
+            Reply {
+                text: json!({"status":"passed","summary":"Verified both records."}).to_string(),
+                ..Default::default()
+            },
+        ]);
+        let trace = ReviewTrace::default();
+        let turn = run_session(
+            &provider,
+            Some(&workspace),
+            &[],
+            input(if resume { "/resume" } else { task }),
+            &trace,
+            CancellationToken::new(),
+            Extensions {
+                resume_code_journal: resume,
+                ..options(state.path())
+            },
+        )
+        .await
+        .unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert!(requests[0].1.contains(&"delegate_explore"));
+        assert!(!requests[0].1.contains(&"delegate_code"));
+        assert!(turn.current_independent_review && !turn.paused);
+        assert!(
+            requests
+                .last()
+                .unwrap()
+                .0
+                .iter()
+                .any(|m| matches!(m, Message::User(packet)
         if packet.contains("records/left.txt") && packet.contains("records/right.txt")
-        && packet.contains("primary_files"))));
-    assert_eq!(requests.last().unwrap().0.iter().filter(|m| matches!(m, Message::Tool { .. })).count(), 2);
-    assert!(!trace.0.lock().unwrap().iter().any(|event| matches!(event,
-        Event::SubagentActivity{event:SubagentEvent::ToolFinished{status:ToolStatus::Failed,..},..})));
-}
+        && packet.contains("primary_files")))
+        );
+        assert_eq!(
+            requests
+                .last()
+                .unwrap()
+                .0
+                .iter()
+                .filter(|m| matches!(m, Message::Tool { .. }))
+                .count(),
+            2
+        );
+        assert!(!trace.0.lock().unwrap().iter().any(|event| matches!(
+            event,
+            Event::SubagentActivity {
+                event: SubagentEvent::ToolFinished {
+                    status: ToolStatus::Failed,
+                    ..
+                },
+                ..
+            }
+        )));
+    }
 }
 
 #[tokio::test]
@@ -4030,30 +4086,60 @@ async fn incomplete_source_audit_cannot_pass_even_after_a_false_positive() {
     std::fs::write(dir.path().join("left.log"), "data").unwrap();
     let workspace = Workspace::open(dir.path()).unwrap();
     for recover in [false, true] {
-    if recover { std::fs::write(dir.path().join("right.xml"), "data").unwrap(); }
-    let mut replies = vec![
-        Reply { calls: vec![ToolCall {name:"read_file".into(), id:"one".into(),
-            arguments:json!({"path":"left.log"}).to_string()}], ..Default::default() },
-        Reply { text: "Both records are the same.".into(), ..Default::default() },
-        Reply { text: json!({"status":"passed","summary":"Verified both records."}).to_string(), ..Default::default() },
-    ];
-    let pass = replies.last().unwrap().clone();
-    if recover {
-        replies.push(Reply { calls: vec![ToolCall {name:"read_file".into(), id:"two".into(),
-            arguments:json!({"path":"right.xml"}).to_string()}], ..Default::default() });
+        if recover {
+            std::fs::write(dir.path().join("right.xml"), "data").unwrap();
+        }
+        let mut replies = vec![
+            Reply {
+                calls: vec![ToolCall {
+                    name: "read_file".into(),
+                    id: "one".into(),
+                    arguments: json!({"path":"left.log"}).to_string(),
+                }],
+                ..Default::default()
+            },
+            Reply {
+                text: "Both records are the same.".into(),
+                ..Default::default()
+            },
+            Reply {
+                text: json!({"status":"passed","summary":"Verified both records."}).to_string(),
+                ..Default::default()
+            },
+        ];
+        let pass = replies.last().unwrap().clone();
+        if recover {
+            replies.push(Reply {
+                calls: vec![ToolCall {
+                    name: "read_file".into(),
+                    id: "two".into(),
+                    arguments: json!({"path":"right.xml"}).to_string(),
+                }],
+                ..Default::default()
+            });
+        }
+        replies.push(pass);
+        let provider = ScriptedProvider::new(replies);
+        let turn = run_session(
+            &provider,
+            Some(&workspace),
+            &[],
+            input("Audit left.log and right.xml for consistency."),
+            &ReviewTrace::default(),
+            CancellationToken::new(),
+            options(state.path()),
+        )
+        .await
+        .unwrap();
+        if recover {
+            assert!(!turn.paused && turn.current_independent_review);
+            continue;
+        }
+        assert!(turn.paused && !turn.current_independent_review);
+        assert!(
+            matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text.contains("right.xml"))
+        );
     }
-    replies.push(pass);
-    let provider = ScriptedProvider::new(replies);
-    let turn = run_session(&provider, Some(&workspace), &[],
-        input("Audit left.log and right.xml for consistency."),
-        &ReviewTrace::default(), CancellationToken::new(), options(state.path())).await.unwrap();
-    if recover {
-        assert!(!turn.paused && turn.current_independent_review);
-        continue;
-    }
-    assert!(turn.paused && !turn.current_independent_review);
-    assert!(matches!(turn.messages.last(), Some(Message::Assistant(r)) if r.text.contains("right.xml")));
-}
 }
 
 #[test]
@@ -4063,16 +4149,24 @@ fn only_complete_child_reads_count_as_primary_evidence() {
     std::fs::write(dir.path().join("long.txt"), "a\n".repeat(9000)).unwrap();
     for (ops, complete) in [
         (vec![json!({"line":2})], false),
-        (vec![json!({"offset":0}),json!({"offset":16001})],false),
-        (vec![json!({"offset":0}),json!({"offset":16000})],true),
+        (vec![json!({"offset":0}), json!({"offset":16001})], false),
+        (vec![json!({"offset":0}), json!({"offset":16000})], true),
     ] {
         let mut reads = workspace::SourceReads::default();
         for mut args in ops {
-            args["path"]=json!("long.txt");
-            reads.child_file(&w,&ToolCall {name:"read_file".into(), id:"page".into(),
-                arguments:args.to_string()}).unwrap();
+            args["path"] = json!("long.txt");
+            reads
+                .child_file(
+                    &w,
+                    &ToolCall {
+                        name: "read_file".into(),
+                        id: "page".into(),
+                        arguments: args.to_string(),
+                    },
+                )
+                .unwrap();
         }
-        assert_eq!(reads.completed_paths(&w).any(|p| p=="long.txt"),complete);
+        assert_eq!(reads.completed_paths(&w).any(|p| p == "long.txt"), complete);
     }
 }
 
@@ -4084,11 +4178,226 @@ fn verifier_receipts_survive_body_eviction_but_not_file_changes() {
     for i in 0..33 {
         let path = format!("{i}.txt");
         std::fs::write(dir.path().join(&path), "data").unwrap();
-        reads.child_file(&w,&ToolCall {name:"read_file".into(), id:i.to_string(),
-            arguments:json!({"path":path}).to_string()}).unwrap();
+        reads
+            .child_file(
+                &w,
+                &ToolCall {
+                    name: "read_file".into(),
+                    id: i.to_string(),
+                    arguments: json!({"path":path}).to_string(),
+                },
+            )
+            .unwrap();
     }
     assert_eq!(reads.completed_paths(&w).count(), 33);
     std::fs::write(dir.path().join("0.txt"), "changed").unwrap();
     assert_eq!(reads.completed_paths(&w).count(), 32);
-    assert!(!reads.completed_paths(&w).any(|p| p=="0.txt"));
+    assert!(!reads.completed_paths(&w).any(|p| p == "0.txt"));
+}
+
+#[tokio::test]
+async fn audit_retry_rechecks_both_large_sources_on_the_new_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    for path in ["a.txt", "b.txt"] {
+        std::fs::write(dir.path().join(path), "sample\n".repeat(800)).unwrap();
+    }
+    let workspace = Workspace::open(dir.path()).unwrap();
+    let read = |paths: &[&str]| Reply {
+        calls: paths
+            .iter()
+            .map(|path| ToolCall {
+                name: "read_file".into(),
+                id: format!("read-{path}"),
+                arguments: json!({"path":path}).to_string(),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let pass = Reply {
+        text: json!({"status":"passed","summary":"Sources agree."}).to_string(),
+        ..Default::default()
+    };
+    for complete in [false, true] {
+        let provider = ScriptedProvider::new([
+            read(&["a.txt", "b.txt"]),
+            Reply {
+                text: "The files agree.".into(),
+                ..Default::default()
+            },
+            read(&["a.txt"]),
+            pass.clone(),
+            if complete {
+                read(&["a.txt", "b.txt"])
+            } else {
+                read(&["b.txt"])
+            },
+            pass.clone(),
+        ]);
+        let turn = run_session(
+            &provider,
+            Some(&workspace),
+            &[],
+            input("Audit a.txt and b.txt for consistency."),
+            &ReviewTrace::default(),
+            CancellationToken::new(),
+            options(state.path()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(turn.current_independent_review, complete);
+        assert_eq!(turn.paused, !complete);
+        assert!(provider.requests.lock().unwrap().iter().any(|(history,_)|
+            history.iter().any(|m| matches!(m,Message::User(text) if text.contains("full set again: a.txt, b.txt")))));
+    }
+}
+
+#[test]
+fn audit_requires_every_scoped_source_and_distinct_root_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("archive")).unwrap();
+    let w = Workspace::open(dir.path()).unwrap();
+    assert_eq!(
+        code_focus::audit_operands(&w, "Audit a.txt and sub/a.txt").unwrap(),
+        ["a.txt", "sub/a.txt"]
+    );
+    let scoped = code_focus::audit_operands(
+        &w,
+        "Audit archive. Compare a.tsv and b.tsv in unit01–unit03.",
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    assert_eq!(
+        code_focus::audit_operands(&w, "Audit a.log and b.log for data consistency.").unwrap(),
+        ["a.log", "b.log"]
+    );
+    assert_eq!(
+        code_focus::audit_operands(&w, "Audit a.log and b.log in current for consistency.")
+            .unwrap(),
+        ["current/a.log", "current/b.log"]
+    );
+    assert_eq!(
+        code_focus::audit_operands(&w, "Audit a.log and b.log under folders data and archive.")
+            .unwrap(),
+        ["data/a.log", "archive/a.log", "data/b.log", "archive/b.log"]
+    );
+    assert_eq!(
+        code_focus::audit_operands(&w, "Audit a.log and b.log in the folder archive.").unwrap(),
+        ["archive/a.log", "archive/b.log"]
+    );
+    let sources = code_focus::audit_operands(
+        &w,
+        "Выполни этап аудита archive. Для каждого из 3 отделов west1–west3 сравни x.tsv и y.tsv по номеру. Только чтение файлов, без команд и изменений.",
+    ).unwrap();
+    assert_eq!(sources.len(), 6);
+    assert!(sources.iter().all(|s| s.starts_with("archive/west")));
+    assert_eq!(
+        code_focus::audit_operands(&w, "Audit a.log and b.log in folder 7.").unwrap(),
+        ["7/a.log", "7/b.log"]
+    );
+    assert_eq!(
+        code_focus::audit_operands(&w, "Audit x.log and y.log in a").unwrap(),
+        ["a/x.log", "a/y.log"]
+    );
+    assert_eq!(
+        code_focus::audit_operands(&w, "Audit x.log and y.log in a and b").unwrap(),
+        ["a/x.log", "b/x.log", "a/y.log", "b/y.log"]
+    );
+    assert_eq!(scoped.len(), 6);
+    assert!(scoped.contains(&"archive/unit02/b.tsv".to_string()));
+    assert!(!scoped.contains(&"archive/b.tsv".to_string()));
+    assert!(code_focus::audit_operands(&w, "Audit a.tsv b.tsv in unit0–unit99999").is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn audit_rejects_wrong_directory_and_changed_ignored_primary() {
+    struct Mutate(Option<std::path::PathBuf>);
+    impl Host for Mutate {
+        fn emit(&self, event: Event) {
+            if let Some(path) = &self.0
+                && matches!(event, Event::SubagentActivity {
+                    event: SubagentEvent::ToolFinished { ref id, .. }, ..
+                } if id == "verifier-source")
+            {
+                std::fs::write(path, "changed after primary read").unwrap();
+            }
+        }
+        async fn approve(&self, _: Permission) -> bool {
+            panic!("unexpected write")
+        }
+    }
+    for (wrong_dir, missing) in [(false, false), (true, false), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::write(dir.path().join(".gitignore"), "*.log\n").unwrap();
+        for folder in ["current", "old"] {
+            if missing && folder == "current" {
+                continue;
+            }
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+            for name in ["a.log", "b.log"] {
+                std::fs::write(dir.path().join(folder).join(name), "same").unwrap();
+            }
+        }
+        let workspace = Workspace::open(dir.path()).unwrap();
+        if missing {
+            for name in ["a.log", "b.log"] {
+                std::fs::write(dir.path().join(name), "same").unwrap();
+            }
+        }
+        let folder = if missing {
+            ""
+        } else if wrong_dir {
+            "old/"
+        } else {
+            "current/"
+        };
+        let pass = Reply {
+            text: json!({"status":"passed","summary":"Verified both records."}).to_string(),
+            ..Default::default()
+        };
+        let provider = ScriptedProvider::new([
+            Reply {
+                calls: ["a", "b"]
+                    .map(|id| ToolCall {
+                        name: "read_file".into(),
+                        id: id.into(),
+                        arguments: json!({"path":format!("{folder}{id}.log")}).to_string(),
+                    })
+                    .to_vec(),
+                ..Default::default()
+            },
+            Reply {
+                text: "Both records are the same.".into(),
+                ..Default::default()
+            },
+            pass.clone(),
+            pass,
+        ]);
+        let path = dir.path().join("current/a.log");
+        let turn = run_session(
+            &provider,
+            Some(&workspace),
+            &[],
+            input("Audit a.log and b.log in current for consistency."),
+            &Mutate((!wrong_dir).then(|| path.clone())),
+            CancellationToken::new(),
+            options(state.path()),
+        )
+        .await
+        .unwrap();
+        if !wrong_dir {
+            assert_ne!(std::fs::read_to_string(path).unwrap(), "same");
+        }
+        assert!(turn.paused && !turn.current_independent_review);
+    }
 }

@@ -560,6 +560,8 @@ pub trait Host: Send + Sync {
     fn child_compaction(&self, _state: ChildCompaction) {}
     /// The current batch supplied the draft directly to the review gate.
     fn parallel_draft_reused(&self) {}
+    /// Bounded reason codes only. No prompts, paths or model replies.
+    fn session_pause(&self, _reason: &'static str) {}
 
     fn recalled_facts(&self, _query: &str) -> impl Future<Output = String> + Send {
         std::future::ready(String::new())
@@ -1110,6 +1112,7 @@ pub async fn run_session(
         // A crash between dispatch and durable observation is not a failed test.
         // Reopening must not turn it into a second write, even in Bypass.
         let ru = journal.request().chars().any(|c| matches!(c, 'А'..='я' | 'ё' | 'Ё'));
+        host.session_pause("uncertain_probe");
         let text = code_journal::probe_uncertain(ru).to_owned();
         host.emit(Event::ResponseStarted);
         host.emit(Event::Text { text: text.clone() });
@@ -1733,6 +1736,13 @@ pub async fn run_session(
                 .map(|(_, outcome)| outcome);
             let review_needs_requests = pending_review.is_some() && provider.remaining() == Some(1)
                 && !provider.exhausted();
+            host.session_pause(if invalid_batch && missing_read_for.as_ref() == Some(&current_input) {
+                "missing_read"
+            } else if invalid_batch { "invalid_batch" }
+            else if user_budget_exhausted { "budget" }
+            else if scanning { "search_stall" }
+            else if stalled || cycle_pause { "repetition" }
+            else { "empty_reply" });
             let notice = if invalid_batch && missing_read_for.as_ref() == Some(&current_input) {
                 if russian {
                     "Не удалось подтвердить ответ по текущему содержимому файла. Чтение приостановлено."
@@ -2207,6 +2217,7 @@ pub async fn run_session(
         let doc_call=doc_step.and_then(|step|step.call(&current_input,mcp_discovery.as_ref()));
         if let Some(step)=doc_step && let Some(w)=workspace
             && let Some(text)=step.blocker(w,doc_task,doc_call.is_none()) {
+            host.session_pause("documentation_blocker");
             host.emit(Event::Text{text:text.clone()});
             messages.push(Message::Assistant(Reply{text,..Reply::default()}));
             return Ok(TurnHistory{current_checks:Vec::new(),current_probe:None,current_python_test:None,current_independent_review:false,
@@ -3624,7 +3635,7 @@ pub async fn run_session(
         if source_audit && request_tools.iter().any(|t| t.name == "read_file") {
             read_projection::project(request);
             if let Some(Message::System(text)) = request.first_mut() {
-                text.push_str("\nUse the latest audit scope. Earlier reports are historical. Unless the user requests delegation, prefer one batch of direct read_file calls for independent small files. Resolve each path under its requested directory. Never guess a root file. Check all requested sources and report each finding once, preserving identifiers, units and source order. For tables use only requested columns. Mark missing evidence explicitly.");
+                text.push_str("\nUse the latest audit scope. Earlier reports are historical. Unless the user requests delegation, prefer one batch of direct read_file calls for independent small files. Resolve each path under its requested directory. Never guess a root file. Check all requested sources and report each finding once, preserving identifiers, units and source order. For tables use one row per finding, only requested columns, and the original values and units verbatim. Keep identifiers and values adjacent. Avoid duplicate listings in prose or appendices. Mark missing evidence explicitly.");
             }
         }
         let request = request.as_slice();
@@ -3928,6 +3939,7 @@ pub async fn run_session(
                         host.emit(Event::ResponseStarted);
                         host.emit(Event::Text {text: text.clone()});
                         messages.push(Message::Assistant(Reply {text,..Default::default()}));
+                        host.session_pause("transport");
                         return Ok(TurnHistory {
                             current_checks: Vec::new(),
                             current_probe: None,
@@ -4014,6 +4026,7 @@ pub async fn run_session(
                     }.to_owned();
                     host.emit(Event::Text {text: text.clone()});
                     messages.push(Message::Assistant(Reply {text,..Default::default()}));
+                    host.session_pause("retry_action");
                     return Ok(TurnHistory {
                         current_checks: Vec::new(),
                         current_probe: None,
@@ -4998,6 +5011,9 @@ pub async fn run_session(
             if let Some(journal)=&mut code_journal {
                 journal.finish(completion_pending || deployment_pending || review_pending)?;
             }
+            if completion_pending { host.session_pause("completion_pending"); }
+            else if deployment_pending { host.session_pause("deployment_pending"); }
+            else if review_pending { host.session_pause("review_pending"); }
             messages.push(Message::Assistant(reply));
             return Ok(TurnHistory {
                 current_checks: if current_independent_review && !completion_pending && !deployment_pending && !review_pending {

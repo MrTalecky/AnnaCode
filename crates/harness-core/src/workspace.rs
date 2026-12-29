@@ -466,6 +466,10 @@ impl Workspace {
         Ok(file)
     }
 
+    pub(super) fn input_directory(&self, path: &str) -> bool {
+        self.resolve_entry(path).is_ok_and(|p| p == self.root.join(path) && p.is_dir())
+    }
+
     pub(super) fn modified(&self,path:&str)->Option<std::time::SystemTime>{
         self.file(path).ok()?.metadata().ok()?.modified().ok()
     }

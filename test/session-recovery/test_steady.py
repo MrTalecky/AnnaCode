@@ -1,6 +1,6 @@
 import unittest
 
-from steady import group, run
+from steady import group, run, long_series
 
 
 class CurrentEvidence(unittest.TestCase):
@@ -40,3 +40,26 @@ class CurrentEvidence(unittest.TestCase):
         self.assertEqual(run(self.rows,[2])['supported_occurrences'],0)
         with self.assertRaises(ValueError):
             run([self.rows[0]]+self.rows,[2])
+
+    def test_pause_categories_survive_resume(self):
+        self.rows[3:3] = [dict(turn=1, event={'pause_reason': 'invalid_batch'}),
+                          dict(turn=1, event={'resume': True})]
+        result = run(self.rows, [2])
+        self.assertEqual(result['pause_categories'], {'invalid_batch': 1})
+        self.assertEqual((result['resumed'],result['paused']), ([1],[]))
+
+    def test_prefix_stops_before_next_turn(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory) / 'base-long-1-standard.log'
+            rows = [dict(turn=1,expected=12,parallel=True), *self.rows[1:4],
+                    dict(self.rows[4],hits=12,paired=12),dict(turn=2,expected=4,parallel=False),
+                    dict(turn=2,kind='code',start_ms=120),dict(done=128,attempts=2)]
+            p.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+            prefix = long_series(p.parent,'base',1)
+            self.assertEqual((prefix['confirmed'],prefix['requests'],prefix['median_ms']),(12,1,11))
+            with self.assertRaises(ValueError):
+                long_series(p.parent,'base',2)
