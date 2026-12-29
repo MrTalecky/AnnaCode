@@ -191,6 +191,14 @@ Use **Usage** to filter recorded requests by model and session type, compare dai
 
 Use **Assistant** to set instructions, a writing profile for drafts in your voice, and workspace memory notes. Import adds Markdown or plain text to the editable notes. Enable **Use workspace memory** to include the notes when sending a regular chat or code request to your chosen model. Send a separate message such as “Remember: keep my work emails brief” to save a preference for work emails, personal emails, or work messages. The preference is used for matching drafts. A request to change one draft applies to that draft. You can edit all three scopes in **Settings → Assistant**. Incognito starts without shared instructions, writing preferences, or memory. Use the chat menu to assign a project directly or to create, move to, or leave a sidebar group.
 
+## Check a multi-file audit
+
+Give Code the exact project-relative paths when files share a name. For example, send `Reconcile east/orders.csv and east/payments.csv and report each differing order once, with the original units.` For a second folder, include both full paths again. Plain requests allow the agent to choose its tools. Use `/parallel` with one assignment per line to request separate workers.
+
+In a recognized multi-source audit, the reviewer checks the current files. A file with the same name elsewhere cannot satisfy an explicit path. On macOS, if a file in the primary evidence changes during review, the result requires another check, including for Git-ignored logs. A review can still miss a numerical error. Inspect the original rows for important decisions.
+
+If review stops at the output limit, check the last completed step and the remaining budget. Allow more output if your provider supports it and send `/resume` in the same session. Avoid starting a second copy of the task. [Read the recovery measurements](../test/session-recovery/steady.md).
+
 ## Recover parallel tasks
 
 In **Code → Recent sessions**, running sessions appear first across projects. Open the original conversation and send `/resume` after restarting AnnaCode. Finished reports are kept. AnnaCode can retry unfinished Explorer tasks from the original `/parallel` list. A stopped task stays stopped.

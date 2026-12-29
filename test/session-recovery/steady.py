@@ -151,7 +151,7 @@ def comparison(root, base, candidate, repeat=None, followup=None, smoke=None, co
     # differ from the main comparison and must not be pooled.
     for version, batches, profiles in [
         (followup, 117, ('corp',)), (smoke, 4, ('qwen',)),
-        (corrected, 4, ()), (reviewed, 117, ('corp',)),
+        (corrected, 4, ()), (reviewed, 117, ('corp','qwen')),
     ]:
         if version is None:
             continue
