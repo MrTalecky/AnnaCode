@@ -416,12 +416,12 @@ Click the microphone beside Send. On first use, AnnaCode downloads the selected 
 
 Choose **Settings → Composer → Dictation engine** for messages and replies to selected text.
 
-- [Whisper Small](https://github.com/ggml-org/whisper.cpp/tree/master/models) (190 MB) remains the default. Keep it for mixed commands with English identifiers.
+- [Whisper Small](https://github.com/ggml-org/whisper.cpp/tree/master/models) (190 MB) remains the default. Check technical terms before sending, especially when switching languages.
 - [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Preview) downloads about 35 MB for a fixed language or 39 MB with automatic detection. Auto chooses a primary language for the recording. When it detects Russian, it also considers English spellings for technical words. Review names and abbreviations before sending. If Latin letters appear in Russian names, try the fixed Russian setting. You can switch back to Whisper at any time.
 
 Recognition runs locally. Audio stays in memory during processing. TinyASR uses the current project label and attached file names as temporary vocabulary hints outside Incognito. An attachment name such as `winter-harvest.md` can suggest both words together or separately. File contents and chat history are excluded. Downloaded models stay on disk. TinyASR keeps model weights in memory for about a minute after use. Each recording gets a new decoder and vocabulary.
 
-Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
+Enter sends messages by default and Shift+Enter adds a line. Open **Settings → Composer** to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
 
 ## Plan and decisions
 
