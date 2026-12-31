@@ -3,6 +3,35 @@ import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 
 const url = process.argv[2] || 'http://127.0.0.1:8218/';
+
+async function checkSceneLayout(page, width) {
+  const tiles = await page.locator('.scene-nav button').evaluateAll(buttons => buttons.map(button => {
+    const label = button.querySelector('span');
+    const range = document.createRange();
+    range.selectNodeContents(label.lastChild);
+    const text = range.getBoundingClientRect();
+    const icon = label.querySelector('svg').getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return {
+      name: label.textContent, lines: range.getClientRects().length,
+      inset: Math.min((icon.width ? icon.left : text.left) - box.left, box.right - text.right),
+      top: button.offsetTop, left: button.offsetLeft, right: button.offsetLeft + button.offsetWidth,
+    };
+  }));
+  assert.ok(tiles.length);
+  for (const [i, tile] of tiles.entries()) {
+    const context = `${width}px / ${tile.name}`;
+    assert.equal(tile.lines, 1, `${context} label wrapped`);
+    assert.ok(tile.inset >= -1, `${context} icon or text escaped its button`);
+    const prev = tiles[i - 1];
+    if (prev && tile.left > prev.left) {
+      assert.equal(tile.top, prev.top, `${context} thumbnails out of alignment`);
+      assert.ok(tile.left - prev.right >= 8, `${context} buttons too close`);
+    }
+  }
+  if (width >= 1280) assert.ok(tiles.every(tile => tile.top === tiles[0].top), `${width}px desktop row`);
+}
+
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
@@ -25,10 +54,19 @@ for (const engine of [chromium, webkit]) {
       await decode(target.locator('.shot'));
     };
 
-    for (const width of [1440, 390, 320, 580, 761, 1024]) {
+    await page.evaluate(() => document.fonts.ready);
+    for (const group of await page.locator('.categories button').all()) {
+      await group.click();
+      for (const width of [1393, 1280, 1024, 761, 760, 581, 580, 390, 360, 320, 1440]) {
+        await page.setViewportSize({ width, height: 890 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        await checkSceneLayout(page, width);
+      }
+    }
+    await page.locator('.categories button').first().click();
+    console.log(engine.name(), 'all gallery labels aligned at 11 widths');
+    for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 890 });
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-      if (width !== 1440 && width !== 390) continue;
       for (const scheme of ['Paper','Slate','Anna']) {
         await page.locator('.gallery-toolbar .scheme-switch').getByRole('button',{name:scheme}).click();
         await decode(shot);
