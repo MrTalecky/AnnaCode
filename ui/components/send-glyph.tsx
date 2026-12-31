@@ -2,7 +2,7 @@ import { animate, motion, useMotionValue, useTransform } from 'motion/react';
 import { useEffect } from 'react';
 import { useWorkspaceReducedMotion } from '../workspace-motion';
 
-const arrow = [12, 4.5, 18.5, 11, 14.25, 11, 14.25, 19.5, 9.75, 19.5, 9.75, 11, 5.5, 11];
+const arrow = [12, 4.5, 19, 11.5, 12, 4.5, 12, 20, 12, 20, 12, 4.5, 5, 11.5];
 const square = [12, 6, 18, 6, 18, 12, 18, 18, 6, 18, 6, 12, 6, 6];
 
 function path(progress: number) {
@@ -27,8 +27,8 @@ export function SendGlyph({ busy }: { busy: boolean }) {
     return () => transition.stop();
   }, [busy, progress, reduced]);
 
-  return <motion.svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"
+  return <motion.svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"
     style={{ scaleX: squash, scaleY: stretch, rotate }}>
-    <motion.path d={shape} />
+    <motion.path d={shape} stroke="currentColor" strokeLinejoin="round" strokeWidth="1.8" />
   </motion.svg>;
 }

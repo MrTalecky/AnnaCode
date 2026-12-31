@@ -259,6 +259,7 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
     onStarter();
   }
   // Bias only with labels already visible in this project. Never send paths, file bodies or chat history.
+  const answerTarget = useRef<{ id: string; insert: (text: string) => void } | null>(null);
   const dictation = {
     scope: JSON.stringify([chat.id, chat.folder, incognito]),
     engine: preferences.engine, language: preferences.language,
@@ -266,13 +267,23 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
       ? [projectName || folderName(chat.folder), ...files.slice(0, 31).map(file => folderName(file.name))] : [],
   };
   const voice = useVoiceDictation(dictation, (text, send) => {
+    if (answerTarget.current) {
+      if (answerTarget.current.id === question?.id) answerTarget.current.insert(text);
+      return;
+    }
     const full = appendDictation(chat.prompt, text);
     if (send && !blocked) sendPrompt(full);
     else onDraft(full);
     editor.current?.focus();
   });
-  const capturing = voice.phase === 'listening' || voice.phase === 'finishing';
-  const display = appendDictation(chat.prompt, voice.preview);
+  const recordingAnswer = voice.phase !== 'idle' && !!answerTarget.current;
+  useLayoutEffect(() => {
+    if (voice.phase === 'idle') answerTarget.current = null;
+    else if (answerTarget.current && answerTarget.current.id !== question?.id) voice.cancel();
+  }, [voice.phase, question?.id]);
+  const capturing = !recordingAnswer && (voice.phase === 'listening' || voice.phase === 'finishing');
+  const promptPreview = recordingAnswer ? '' : voice.preview;
+  const display = appendDictation(chat.prompt, promptPreview);
   const waveform = voice.phase !== 'idle';
   const templateQuery = !question && !blocked && !waveform && !templatesDismissed ? /^\/([a-z]*)$/i.exec(display) : null;
   const templates = templateQuery ? promptTemplates.filter(item => item.name.startsWith(templateQuery[1].toLowerCase())) : [];
@@ -317,14 +328,22 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
   function fitEditor() {
     const textarea = editor.current;
     if (!textarea) return;
+    const line = textarea.closest('.composer-line');
+    const paragraphs = textarea.value.includes('\n');
+    // Measure against the single-row width every time. Moving the buttons below the
+    // field gives it more room and would otherwise undo the wrap on the next resize.
+    line?.toggleAttribute('data-multiline', paragraphs);
     textarea.style.height = 'auto';
+    if (line && !paragraphs && textarea.value && textarea.scrollHeight > textarea.clientHeight + 1) {
+      line.setAttribute('data-multiline', '');
+    }
     textarea.style.height = `${textarea.scrollHeight}px`;
     if (!mirror.current) return;
     textarea.scrollTop = textarea.scrollHeight;
     mirror.current.scrollTop = textarea.scrollTop;
   }
 
-  useLayoutEffect(fitEditor, [display]);
+  useLayoutEffect(fitEditor, [display, home, chat.design, waveform]);
   useLayoutEffect(() => {
     const node = form.current;
     if (!node) return;
@@ -707,41 +726,15 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
             onClick={() => {
               if (voice.phase === 'listening') void voice.finish();
               else if (waveform) voice.cancel();
-              else { void voice.start(); editor.current?.focus(); }
+              else { answerTarget.current = null; void voice.start(); editor.current?.focus(); }
             }}>
             {voice.phase === 'listening' ? <Square size={14} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
           </Button>
   </>;
-  const actions = (
-      <div className="composer-actions">
-        <div className="composer-left">
-          {code && permissionControls}
-          {(!inlineControls || code) && addMenu}
-          {inlineControls && code && voiceControls}
-          {(activeBudget || chat.budget) && <button type="button" className="composer-config-button budget-trigger" disabled={!!activeBudget || blocked || waveform || !!question}
-            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, false)}</button>}
-          {pauseOpen && <PauseSettings russian={false} draft={chat.budget} allowRemove onSave={onBudget}
-            onClose={() => { setPauseOpen(false); actionTrigger.current?.focus(); }}/>}
-
-        </div>
-        <div className="composer-right">
-          {home && !chat.design && !code && modelControls}
-          {!inlineControls && voiceControls}
-          {home && !chat.design && !code && sendButton}
-        </div>
-        {code && outputControl}
-        {code && modelControls}
-        {chat.design && modelControls}
-        {designStart && sendButton}
-      </div>
-  );
-  return <form data-code-input={code || undefined} data-chat-home={home || undefined} ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
-    if (event.key === 'Escape' && waveform) { event.preventDefault(); voice.cancel(); editor.current?.focus(); }
-  }}>
-    {((code && projectButton) || (chat.mode === 'code' && (branch || chat.worktree || onWorktreeChange))) &&
+  const context = ((code && projectButton) || (chat.mode === 'code' && (branch || chat.worktree || onWorktreeChange))) &&
       <div className="code-composer-context" role="group" aria-label="Project context">
-        <span className="code-local"><Monitor size={14} aria-hidden="true" />Local</span>
         {projectButton}
+        <span className="code-local"><Monitor size={14} aria-hidden="true" />Local</span>
         {branch && <button type="button" className="code-worktree-indicator" onClick={onBranch}
           data-state={git?.merged == null ? undefined : git.merged ? 'merged' : 'open'}
           title={branch + (git?.target ? ' → ' + git.target : '') + '\n' + git?.workspace + '\nShow local Git changes'}>
@@ -755,7 +748,34 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
             onChange={event => onWorktreeChange(event.target.checked)} />
           Use Git worktree
         </label>}
-      </div>}
+      </div>;
+  const actions = (
+      <div className="composer-actions">
+        {inlineControls && context}
+        <div className="composer-left">
+          {!inlineControls && addMenu}
+          {(activeBudget || chat.budget) && <button type="button" className="composer-config-button budget-trigger" disabled={!!activeBudget || blocked || waveform || !!question}
+            onClick={() => setPauseOpen(true)}><Clock3 size={15}/>{pauseLabel((activeBudget ?? chat.budget)!, false)}</button>}
+          {pauseOpen && <PauseSettings russian={false} draft={chat.budget} allowRemove onSave={onBudget}
+            onClose={() => { setPauseOpen(false); actionTrigger.current?.focus(); }}/>}
+
+        </div>
+        <div className="composer-right">
+          {home && !chat.design && !code && modelControls}
+          {!inlineControls && voiceControls}
+          {home && !chat.design && !code && sendButton}
+        </div>
+        {code && outputControl}
+        {code && modelControls}
+        {code && permissionControls}
+        {chat.design && modelControls}
+        {designStart && sendButton}
+      </div>
+  );
+  return <form data-code-input={code || undefined} data-chat-home={home || undefined} ref={form} onSubmit={submit} className="composer-lane" aria-label="Send a task" onKeyDown={event => {
+    if (event.key === 'Escape' && waveform) { event.preventDefault(); voice.cancel(); if (!recordingAnswer) editor.current?.focus(); }
+  }}>
+    {!inlineControls && context}
     {!!chat.queued?.length && <section className="composer-queue" aria-label="Queued messages">
       <header className="composer-queue-heading">
         <span><Clock3 size={14} aria-hidden="true" />{russianBudget ? 'В очереди · ' + chat.queued.length : chat.queued.length + ' queued'}</span>
@@ -785,6 +805,17 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
     </section>}
     {storageError && <p className="persistence-error" role="status">Could not save your chats on this device.</p>}
     {question && <DecisionPanel copy={copy} key={question.id} question={question} disabled={blocked || live.running || waveform}
+      dictating={recordingAnswer} preview={recordingAnswer ? voice.preview : ''} voiceLabel={voiceLabel}
+      onDictate={(draft, commit) => {
+        if (recordingAnswer) {
+          if (voice.phase === 'listening') void voice.finish();
+          else voice.cancel();
+        } else if (!waveform) {
+          // Capture the destination once. Never submit an answer from a microphone callback.
+          answerTarget.current = { id: question.id, insert: text => commit(appendDictation(draft, text)) };
+          void voice.start();
+        }
+      }}
       sending={live.running} onChoose={choice => onAnswer(question.id, choice)} />}
     {pause && latestTrace?.kind === 'trace' && !live.running && !question && <BudgetPauseCard key={latestTrace.id} conditions={conditions ?? (latestTrace.budget ? { requests: latestTrace.budget.limit } : { seconds: 600 })} pause={pause} russian={russianBudget}
       disabled={blocked || waveform || !chat.connection.model.trim()}
@@ -865,14 +896,14 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
         <Paperclip size={16} />{remaining > 0 ? 'Drop files to attach' : 'Attachment limit reached'}
       </div>}
       {attachmentError && <p className="attachment-error" role="alert">{attachmentError}</p>}
-      <div className={inlineControls ? 'composer-line' : undefined} data-code-line={inlineControls && code || undefined}>
-        {inlineControls && !code && addMenu}
-      <div className={styles.field} data-design-field={chat.design || undefined}>
-        <Textarea ref={editor} className={`composer-field ${voice.preview ? styles.masked : ''}`} label="Task" value={display}
+      <div className={inlineControls ? 'composer-line' : undefined}>
+        {inlineControls && addMenu}
+      <div className={styles.field} data-editor-field="" data-design-field={chat.design || undefined}>
+        <Textarea ref={editor} className={`composer-field ${promptPreview ? styles.masked : ''}`} label="Task" value={display}
           aria-controls={mention && !choosingFiles ? projectFilesId : templates.length ? templatesId : undefined}
           aria-activedescendant={mention && !choosingFiles && activeFile >= 0 ? `${projectFilesId}-${activeFile}` : templates.length ? `${templatesId}-${activeTemplate}` : undefined} data-suggested={suggestion ? '' : undefined} readOnly={capturing}
           aria-description={busyHint}
-          placeholder={waveform ? 'Your words appear here…' : busyHint ?? suggestion ?? (question ? (russianBudget ? 'Ответьте агенту…' : 'Reply to the agent…') : russianBudget ? (code ? 'Задайте вопрос о коде или опишите изменения…' : 'Введите сообщение…') : chat.mode === 'code' ? 'Ask about your code or describe a change…' : designStart ? 'Describe what you want to create…' : chat.design ? 'Reply' : home ? 'How can I help today?' : 'Ask anything…')}
+          placeholder={waveform && !recordingAnswer ? 'Your words appear here…' : busyHint ?? suggestion ?? (question ? (russianBudget ? 'Ответьте агенту…' : 'Reply to the agent…') : russianBudget ? (code ? 'Задайте вопрос о коде или опишите изменения…' : 'Введите сообщение…') : chat.mode === 'code' ? 'Ask about your code or describe a change…' : designStart ? 'Describe what you want to create…' : chat.design ? 'Reply' : home ? 'How can I help today?' : 'Ask anything…')}
           autoFocus={focusOnMount && chat.entries.length === 0} rows={1}
           onScroll={event => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop; }}
           onFocus={event => setCaret(event.currentTarget.selectionStart)}
@@ -901,15 +932,15 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
             onDraft(event.currentTarget.value);
           }} onKeyDown={onEditorKey} />
         {chat.design && !designStart && sendButton}
-        {voice.preview && <div ref={mirror} className={`${styles.words} chat-font`} aria-hidden="true">
+        {promptPreview && <div ref={mirror} className={`${styles.words} chat-font`} aria-hidden="true">
           {chat.prompt}{chat.prompt && !/\s$/u.test(chat.prompt) ? ' ' : ''}
-          {(voice.preview.match(/\S+|\s+/gu) ?? []).map((part, index) => /^\s/u.test(part) ? part
+          {(promptPreview.match(/\S+|\s+/gu) ?? []).map((part, index) => /^\s/u.test(part) ? part
             : <span key={`${index}:${part}`} className={styles.word} data-dictated-word>{part}</span>)}
         </div>}
       </div>
-        {inlineControls && <div className="code-send">{sendButton}{!code && voiceControls}</div>}
+        {inlineControls && <div className="code-send">{voiceControls}{sendButton}</div>}
       </div>
-      {capturing && <VoiceMound level={voice.level} listening={voice.phase === 'listening'} words={mirror} preview={voice.preview} />}
+      {capturing && <VoiceMound level={voice.level} listening={voice.phase === 'listening'} words={mirror} preview={promptPreview} />}
       {waveform && <div className={styles.voiceLine} aria-label="Voice input">
         <span className={styles.status} role="status">{status}</span>
         {voice.phase === 'listening' && <span className={styles.timer} aria-hidden="true">

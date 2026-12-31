@@ -3,7 +3,7 @@ import type { PreviewRect } from '../desktop';
 import type { PreviewNavigationKind } from '../preview-navigation';
 
 export const previewSizes = { desktop: { width: 1365, height: 900 }, mobile: { width: 390, height: 844 } };
-export type PreviewDevice = keyof typeof previewSizes;
+export type PreviewDevice = 'fit' | keyof typeof previewSizes;
 export type PreviewElement = {
   selector: string; tag: string; label: string; text: string; path: string;
   width: number; height: number; scrollX: number; scrollY: number; rect: PreviewRect;
@@ -23,8 +23,10 @@ export function PreviewViewport({ url, revision, device, selecting, selected, on
   const [availableWidth, setAvailableWidth] = useState(0);
   const [loadCount, setLoadCount] = useState(0);
   const [hover, setHover] = useState<PreviewRect>();
-  const { width, height } = previewSizes[device];
-  const scale = Math.min(1, availableWidth / width);
+  // The fit view follows the dock through CSS. Fixed devices keep their real CSS viewport.
+  const fixed = device === 'fit' ? null : previewSizes[device];
+  const scale = fixed ? Math.min(1, availableWidth / fixed.width) : 1;
+  const frameSize = fixed ? { width: fixed.width * scale, height: fixed.height * scale } : undefined;
   const outline = selecting ? hover : selected;
 
   useEffect(() => {
@@ -113,10 +115,10 @@ export function PreviewViewport({ url, revision, device, selecting, selected, on
   const cancelPick = useEffectEvent(() => onCancel());
   const reportUnavailable = useEffectEvent(() => onError('Selection is unavailable on this page. Reload the local preview and try again.'));
 
-  return <div ref={stage} className="live-preview-stage" data-selecting={selecting || undefined}>
-    {scale > 0 && <div className="live-preview-frame" style={{ width: width * scale, height: height * scale }}>
+  return <div ref={stage} className="live-preview-stage" data-fit={!fixed || undefined} data-selecting={selecting || undefined}>
+    {scale > 0 && <div className="live-preview-frame" style={frameSize}>
       <iframe ref={frame} key={revision} title="Running application" src={url} sandbox="allow-scripts allow-same-origin allow-forms"
-        referrerPolicy="no-referrer" style={{ width, height, transform: `scale(${scale})` }}
+        referrerPolicy="no-referrer" style={fixed ? { ...fixed, transform: `scale(${scale})` } : undefined}
         onLoad={() => { setLoadCount(value => value + 1); setHover(undefined); }} />
       {outline && <div className="preview-element-outline" aria-hidden="true" style={{
         left: outline.x * scale, top: outline.y * scale, width: outline.width * scale, height: outline.height * scale,

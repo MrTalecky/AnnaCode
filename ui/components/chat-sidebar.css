@@ -1,6 +1,6 @@
 /* The Chat rail spans the toolbar and the scrolling conversation list. */
 @media (min-width: 701px) {
-  .workbench:has(> [data-chat-rail]) { --sidebar-width: min(var(--chosen-sidebar, 239px), 34vw); }
+  .workbench:has(> [data-chat-rail]) { --sidebar-width: min(var(--chosen-sidebar, 252px), 34vw); }
 }
 [data-chat-rail] .toolbar-navigation {
   margin-bottom: -1px;
@@ -19,8 +19,8 @@
 .sidebar.chat-rail {
   --sidebar-chat-ink: var(--foreground);
   --sidebar-caption-ink: var(--text-secondary);
-  --rail-row: var(--ui-row);
-  --rail-type: var(--ui-label);
+  --rail-row: max(34px, 2.25rem);
+  --rail-type: var(--ui-navigation);
 }
 .sidebar.chat-rail .sidebar-actions { padding: 9px 9px 17px 4px; }
 .sidebar.chat-rail .sidebar-nav { gap: 2px; }

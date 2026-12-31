@@ -25,16 +25,31 @@ Use [workspace-kit](ui/components/workspace-kit) with the existing UIArc control
 
 | Role | Token | Compact | Use |
 | --- | --- | --- | --- |
-| Label | `--ui-label` | 13 px regular | Sidebar rows, tabs, Settings values and menu actions |
+| Label | `--ui-label` | 13 px regular | Tabs, Settings values and menu actions |
 | Note | `--ui-note` | 12 px regular | Descriptions, keyboard hints and menu details |
 | Caption | `--ui-caption` | 11 px | Sidebar section labels |
 | Heading | `--ui-heading` | 14 px medium | Settings title and section headings |
-| Message | `--ui-prose` | 14 px regular, 1.39 line height | User and assistant messages with the selected chat font |
+| Navigation | `--ui-navigation` | 14 px regular | Sidebar rows, window title, preview tabs and editor |
+| Message | `--ui-prose` | 15 px regular, 22 px line height | User and assistant messages with the selected chat font |
 | Library title | `--ui-title` | 24 px bold serif | Collection heading |
 
 - Use [CollectionHeader and ViewSwitch](ui/components/workspace-kit/collection.tsx) for library pages. Pass the current view, navigation callback, controlled search value and actions supported by that view. The [layout](ui/components/workspace-kit/collection.css) wraps the controls on narrow screens.
 - For Radix dropdowns, submenus and right-click actions, apply `chat-context` to Content, `chat-context-item` to each action and `chat-context-divider` to group separators. [Menu styles](ui/components/workspace-kit/menu.css) cover focus, disabled and destructive actions. Keep keyboard behavior in the underlying components. UIArc UserMenu, Select and composer suggestions share `--ui-menu-font` on their own surfaces. Tokens live on the root so detached portals follow preferences.
 - Check measured sizes and navigation in [the sidebar regression](test/chat-sidebar.mjs). Set `ANNACODE_QA_SCREENSHOTS` to a local directory when running `npm run test:panels` to capture both browser engines.
+
+### Desktop reference measurements
+
+Use [workbench.css](ui/components/workspace-kit/workbench.css) for shared geometry. The two full-window references use approximately two image pixels per CSS pixel. The close-ups inform the hierarchy and colors. They do not establish a font family. Keep the existing system and user-selected fonts.
+
+| Before | After | Why |
+| --- | --- | --- |
+| 239 px rail with 29 px rows | 252 px default with 34 px rows and 2 px gaps | Keep a 36 px navigation rhythm while retaining user widths. |
+| Messages and input share a width | At 1719 × 962 with one preview, about 665 px of text, 725 px of input and 670 px of preview | Leave room for controls without extending the line length. |
+| Dark rail was darker than the page | Anna dark uses canvas `#171717`, rail `#1e1e1e`, bubble `#242424` and raised input `#303030` | Distinguish the three panes and keep the warm send accent separate from links. |
+| Numeric options and a small outline | Lettered rows, checkmark, separate recommendation and amber attention label | Show the selected answer independently from the suggestion and retain a visible keyboard focus ring. |
+| Desktop preview scaled into a fixed rectangle | Fit to panel follows the live pane. Fixed desktop and phone sizes remain available. | Inspect responsive breakpoints by dragging the divider. |
+
+Use [the workbench regression](test/workbench.mjs) in both engines. Run `ANNACODE_WORKBENCH_QA=1 ANNACODE_QA_SCREENSHOTS=/tmp node test/workspace-panels.mjs` after building to save the preview, multiline editor, pending question and compact layout.
 
 ## Components
 
@@ -57,7 +72,7 @@ Use [workspace-kit](ui/components/workspace-kit) with the existing UIArc control
 | Transcript | One borderless disclosure per turn holds the full tool trace, including running and failed steps. Verified web sources expand separately. Errors use the [UIArc Alert](https://uiarc.dev/components/alert). Agent replies support Markdown headings, lists, tables and code. Chat font controls the transcript and composer independently of the interface. Scrolling up reveals a button to jump to the latest message. Switching conversations preserves the reader's scroll position for the current app run. |
 | User menu | The UIArc User Menu sits at the bottom of the sidebar. It opens above the trigger and exposes appearance and model settings. The next theme reveals outward from the selected option and respects reduced motion. [User Menu](https://uiarc.dev/components/user-menu) |
 | Approval | Inline action details with Deny, Allow once and Allow for session. The session grant covers the same action and destination until the app exits. Escape declines a focused request. |
-| Agent question | An inline panel above the composer shows the pending question, numbered options and the recommendation. Click an option or press its number while the panel has focus. Writing a reply moves focus to the composer. Reply later collapses the panel and keeps the question pending. Using a default is available for explicitly skippable reversible choices. |
+| Agent question | An inline panel above the composer shows the pending question, lettered options and the recommendation. Click an option or press its letter or number while the panel has focus. The last letter focuses a custom reply. Its microphone fills that field only. Confirm with Send or Next. Reply later collapses the panel and keeps the question pending. Using a default is available for explicitly skippable reversible choices. |
 | Changes | UIArc Dialog and Tabs for Diff and Files. Patch markers and foreground colors distinguish additions and removals. |
 | Empty workspace | UIArc Empty State and Button with SmoothUI Arcade Pixel for the greeting. Each conversation keeps one of five greetings. The letters appear in sequence once per appearance. The palette follows the theme, and reduced motion displays the full greeting immediately. [Arcade Pixel](https://smoothui.dev/docs/components/arcade-pixel) |
 

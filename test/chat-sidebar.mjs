@@ -38,7 +38,7 @@ export async function checkChatSidebar(page, engine) {
   const snap = async name => {
     if (process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({
       path: process.env.ANNACODE_QA_SCREENSHOTS + '/' + engine + '-' + name + '.png',
-      clip: { x: 0, y: 0, width: name === 'compact' ? 239 : 480, height: 850 },
+      clip: { x: 0, y: 0, width: name === 'compact' ? 252 : 480, height: 850 },
     });
   };
   await button('Show more').waitFor();
@@ -59,12 +59,13 @@ export async function checkChatSidebar(page, engine) {
     return [parseFloat(fontSize), Number(fontWeight), parseFloat(lineHeight)];
   });
   const checkLabel = async locator => assert.deepEqual((await font(locator)).slice(0, 2), [13, 400]);
-  await checkLabel(button('New chat'));
-  await checkLabel(recents.locator('.chat-item-text strong'));
+  for (const item of [button('New chat'), recents.locator('.chat-item-text strong')]) {
+    assert.deepEqual((await font(item)).slice(0, 2), [14, 400]);
+  }
   for (const selector of ['.message.agent .assistant-markdown p', '.user-markdown p']) {
     const [size, weight, leading] = await font(page.locator(selector));
-    assert.deepEqual([size, weight], [14, 400]);
-    assert.ok(leading >= 19 && leading <= 20, String(leading));
+    assert.deepEqual([size, weight], [15, 400]);
+    assert.ok(leading >= 21.9 && leading <= 22.1, String(leading));
   }
   await capture('transcript');
   await snap('compact');
@@ -253,7 +254,7 @@ export async function checkChatSidebar(page, engine) {
   await page.getByRole('button', {name:'Code mode',exact:true}).click();
   await page.getByRole('navigation', {name:'Code navigation'}).waitFor();
   assert.equal(await size(), chatSize);
-  await button('Explore').click();
+  await button('Plugins').click();
   await page.getByRole('heading',{name:'Explore',exact:true}).waitFor();
   await page.locator('.explore-links button').first().click();
   await page.locator('.installed-list .plugin-summary').filter({hasText:'Docs fixture'}).click();

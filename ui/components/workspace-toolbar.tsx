@@ -2,7 +2,7 @@ import { InlineName } from './inline-name';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useState, type ReactNode } from 'react';
 import type { ProjectPane } from './changes-panel';
-import { Laptop, Network, Activity, FileDown, FolderSearch, GitFork, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MessagesSquare, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
+import { Network, Activity, FileDown, FolderSearch, GitFork, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Download, FolderOpen, Ghost, GitCompareArrows, Globe, MoreHorizontal, ListTodo, PanelRight, PanelLeft, PanelsTopLeft, Play, Search, Terminal } from 'lucide-react';
 import { ChatActionsMenu, type ChatAction, type ChatMenuData } from '../components';
 import { folderName, type Chat, type Mode, type ModeAttention, type View } from '../sessions';
 import { AnimatedChoices } from './animated-choices';
@@ -105,7 +105,7 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
   const sidebarLabel = sidebarHidden ? 'Show sidebar' : 'Hide sidebar';
   const chatVisible = view === 'session';
   const modes = ([
-    { value: 'chat', name: 'Chat', Icon: MessagesSquare },
+    { value: 'chat', name: 'Chat', Icon: ConversationIcon },
     { value: 'code', name: 'Code', Icon: Code2 },
   ] as const).map(({ value, name, Icon }) => {
     const indicator = chat.mode === value ? undefined : attention[value];
@@ -136,7 +136,6 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
     <div className="toolbar-page">
       {chatVisible ? <>
         <div className="toolbar-session-label" data-code-title={chat.mode === 'code' && !chat.design || undefined}>
-          {chat.mode === 'code' && !chat.design && <Laptop size={16} aria-hidden="true" />}
           {chat.mode === 'code' && chat.folder && <div className="toolbar-project-crumb">
             <button type="button" className="toolbar-project-button" title={chat.folder} onClick={() => onOpenProject(chat.folder!)}>
               <FolderOpen size={15} aria-hidden="true" /><span>{data.activity?.[chat.folder]?.name || folderName(chat.folder)}</span>
@@ -148,7 +147,7 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
             if (title) data.renameChat(chat.id, title);
             setRenameId(undefined);
           }} /> : <ChatActionsMenu chat={chat} busy={busy} data={data} onAction={action => action === 'rename' ? setRenameId(chat.id) : onChatAction(action)} className="toolbar-title-menu" label={`Conversation menu for ${chat.title}`}>
-            <span>{chat.title}</span><ChevronDown size={14} aria-hidden="true" />
+            <span>{chat.title}</span><MoreHorizontal size={16} aria-hidden="true" />
           </ChatActionsMenu>}
           </h1>
           {chat.mode === 'code' && !chat.design && !chat.folder && <span className="code-local">Local</span>}
@@ -171,4 +170,12 @@ export function WorkspaceToolbar({ chat, data, view, codeActions, onOpenProject,
       </> : sidebarHidden && <span className="toolbar-page-label">{pageTitles[view]}</span>}
     </div>
   </header>;
+}
+
+function ConversationIcon({size}: {size: number}) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M18 8A8 8 0 1 0 4 15l-2 4h6"/>
+    <path d="M20.5 18.5a5 5 0 1 0-4 2h5.7z"/>
+  </svg>;
 }

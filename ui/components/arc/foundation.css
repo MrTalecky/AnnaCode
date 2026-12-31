@@ -249,15 +249,15 @@
   --scheme-selection: #e4ebf5;
 }
 :root[data-theme="dark"][data-scheme="anna"], :root[data-theme="dark"] [data-swatch="anna"] {
-  --scheme-canvas: #1c1c1c;
-  --scheme-rail: #191919;
-  --scheme-bubble: #303030;
-  --scheme-raised: #262626;
-  --scheme-ink: #f1f1f1;
-  --scheme-muted: #b3b3b3;
-  --scheme-line: #3b3b3b;
+  --scheme-canvas: #171717;
+  --scheme-rail: #1e1e1e;
+  --scheme-bubble: #242424;
+  --scheme-raised: #303030;
+  --scheme-ink: #eee;
+  --scheme-muted: #a5a5a5;
+  --scheme-line: #383838;
   --scheme-hover: #292929;
-  --scheme-active: #383838;
+  --scheme-active: #404040;
   --scheme-accent: #a5c4ef;
   --scheme-selection: #2a3647;
 }

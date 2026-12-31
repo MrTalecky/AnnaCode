@@ -621,6 +621,11 @@ try {
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_WORKBENCH_QA) {
+        const {checkWorkbench} = await import('./workbench.mjs');
+        await checkWorkbench(page,engine);
+        continue;
+      }
       if (process.env.ANNACODE_VOICE_QA) {
         const input = page.getByRole('textbox',{name:'Task'});
         const start = async () => {
@@ -720,13 +725,18 @@ try {
         });
         await page.reload();
         const panel=page.locator('.composer-decision');
-        await panel.getByText('1',{exact:true}).waitFor();
+        await panel.getByText('A',{exact:true}).waitFor();
         await page.locator('.composer textarea').first().waitFor();
         for (const theme of ['light','dark']) {
           await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
           await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{}))));
           if(process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-chat-'+theme+'.png'});
         }
+        await panel.press('b');
+        assert.equal(await panel.locator('.decision-row[aria-pressed=true] .decision-number').textContent(),'B');
+        assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
+        await panel.press('1');
+        assert.equal(await panel.locator('.decision-row[aria-pressed=true] .decision-number').textContent(),'A');
         await panel.press('2');
         assert.equal(await panel.getByRole('button',{name:'Second',exact:true}).getAttribute('aria-pressed'),'true');
         await panel.press('Meta+Enter');
@@ -997,6 +1007,9 @@ try {
         await page.evaluate(()=>document.documentElement.dataset.theme='dark');
         if(process.env.AGENT_CAPTURE) await page.screenshot({path:'/tmp/ann16-'+engine+'.png'});
         const progress=alpha.locator('.agent-progress');
+        assert.equal(await alpha.locator('.agent-task[data-state=active]').count(),4);
+        await progress.locator('.agent-totals').filter({hasText:'4 tasks running'}).waitFor();
+        if (process.env.ANNACODE_QA_SCREENSHOTS) await page.screenshot({path:process.env.ANNACODE_QA_SCREENSHOTS+'/'+engine+'-tasks.png'});
         const field=alpha.locator('.composer');
         assert.equal((await progress.boundingBox()).width,(await field.boundingBox()).width);
         assert.ok((await progress.locator('.agent-track').boundingBox()).height<=15);
@@ -3647,7 +3660,7 @@ try {
       await created.waitFor({state:'hidden'});
       await projectWorkspace.waitFor({state:'hidden'});
       assert.ok((await saved()).chats.some(c=>c.id===activeProject.active));
-      await page.locator('#workspace-sidebar').getByRole('button',{name:'Explore',exact:true}).click();
+      await page.locator('#workspace-sidebar').getByRole('button',{name:'Plugins',exact:true}).click();
       await page.getByRole('button',{name:'Connectors',exact:true}).click();
       const directory=page.getByRole('region',{name:'MCP servers'});
       await page.locator('.installed-list .plugin-summary').filter({hasText:'Docs fixture'}).click();
@@ -3670,7 +3683,7 @@ try {
       const firstChoice=decision.getByRole('button',{name:'Separate worktree',exact:true});
       await firstChoice.waitFor();
       if(process.env.AGENT_CAPTURE) await decision.screenshot({path:'/tmp/anna19-decision-'+engine+'.png'});
-      await decision.getByText('(Recommended)',{exact:true}).waitFor();
+      await decision.getByText('Recommended',{exact:true}).waitFor();
       assert.equal(await firstChoice.getAttribute('aria-pressed'),'true');
       assert.equal(await decision.getByRole('button',{name:'Skip'}).count(),0);
       await firstChoice.press('ArrowDown');
@@ -3687,7 +3700,7 @@ try {
       await firstChoice.press('3');
       assert.equal(await page.evaluate(()=>window.sentDecision),undefined);
       await decision.getByRole('button',{name:'Send',exact:true}).waitFor();
-      assert.equal(await decision.locator('footer button').getAttribute('title'),'⌘ Return');
+      assert.equal(await decision.getByRole('button',{name:'Send',exact:true}).getAttribute('title'),'⌘ Return');
       await decision.getByRole('button',{name:'Plan only',exact:true}).click();
       await page.keyboard.press('Meta+Enter');
       await page.getByText('Choice received.').waitFor();

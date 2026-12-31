@@ -70,7 +70,7 @@ New conversations in Chat and Code can talk to the model immediately. To work wi
 
 Use the title menu, three-dot button or right-click menu to rename a conversation, pin or unpin it, attach a project, create a project, or confirm deletion. The sidebar has collapsible pinned and recent groups and a title and project filter. The toolbar can hide the sidebar, navigate back or forward, or export the conversation to a local Markdown file. The transcript renders Markdown and offers a jump to the latest message.
 
-In Code, **Recent sessions** includes conversations from all active projects and sessions without a project. Running sessions appear first, even when you sort by title or group by date. After a response, the session stays in the list according to your sort order. Use **View all** to see older sessions, or filter by title or project.
+In Code, use **New**, **Search**, **Projects**, **Your library**, **Plugins** and **More** above the session list. **Recent sessions** starts collapsed when it repeats the only expanded project. Click its heading to expand it. The list includes conversations from all active projects and sessions without a project. Running sessions appear first, even when you sort by title or group by date. After a response, the session stays in the list according to your sort order. Use **View all** to see older sessions, or filter by title or project.
 
 Deleting a conversation removes its messages and draft. Its project and generated files remain available. The user menu at the bottom of the sidebar controls appearance and opens model settings.
 
@@ -90,7 +90,7 @@ Use the globe in the chat or Code toolbar to open a live browser beside the conv
 
 Attach a project in **Code** and ask the agent to start its development server and check desktop and mobile. The approval inside the chat shows the executable, arguments, working directory, and local address. The command should serve HTTP on the selected `127.0.0.1` port. For Vite, one example is `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`.
 
-**Live preview** opens on the right when the server responds. Switch between Desktop (1365 × 900) and Mobile (390 × 844), reload, open the URL in your browser, or inspect server logs. The server stays up across turns and when the pane is closed. **Stop server**, changing projects, deleting the session, or closing the app ends its process group.
+**Live preview** opens on the right when the server responds. The initial **Fit to panel** view follows the pane as you resize it. Switch between Desktop (1365 × 900) and Mobile (390 × 844), reload, open the URL in your browser, or inspect server logs. The server stays up across turns and when the pane is closed. **Stop server**, changing projects, deleting the session, or closing the app ends its process group.
 
 Enter a route in the address bar to navigate within the local server. Open additional tabs with **+**. Each tab keeps its own address and back and forward history.
 
@@ -235,7 +235,7 @@ If a connector loses the reply to a file write, the destination may already cont
 
 For a connector with conditional writes, a changed revision and matching submitted fields are required for automatic verification. Review the stored content before releasing the hold.
 
-Open **Your library** for recent sessions, projects and artifacts in either mode. Open **Explore** to browse connectors, install a package from GitHub or choose a local package.
+Open **Your library** for recent sessions, projects and artifacts in either mode. Open **Explore** in Chat or **Plugins** in Code to browse connectors, install a package from GitHub or choose a local package.
 
 Switch models on the same server to continue a saved Code task. Before sending the task to a different server, AnnaCode asks for one-time permission even in Bypass mode. Check the first response for the model identifier reported by the server, when available.
 
@@ -431,7 +431,7 @@ A `/background` turn can continue after the app quits. If the worker dies after 
 
 Turn on **Plan** in a Code session to explore a task with read-only tools. With a project attached, the agent can inspect files. Turn Plan off when you want it to implement changes under the normal approval rules.
 
-A tool-capable model can pause a project task or a Plan turn to ask a question. The question and its options survive a restart. When the model can cite a preference from your messages, the composer can show a suggested reply. Press Tab or **Use suggestion** to insert an editable draft. The agent continues with the message you send. Resolve the question at the original model endpoint before switching endpoints in that session.
+A tool-capable model can pause a project task or a Plan turn to ask a question. The question and its options survive a restart. Focus the question and press a letter or number to select an answer. The last letter focuses **Something else**. Its microphone puts text in that field and leaves your main draft alone. Review your answer, then choose **Send** or **Next**. When the model can cite a preference from your messages, the composer can show a suggested reply. Press Tab or **Use suggestion** to insert an editable draft. The agent continues with the message you send. Resolve the question at the original model endpoint before switching endpoints in that session.
 
 ### macOS updates
 

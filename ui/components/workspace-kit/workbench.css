@@ -1,0 +1,165 @@
+/* Workbench geometry. Keep custom transcript widths and user-resized panels. */
+@media (min-width: 1280px) {
+  .workbench[data-dev-preview-open]:not([data-middle]) {
+    --changes-width: min(var(--chosen-panel, clamp(420px, 39vw, 800px)), 52vw);
+  }
+}
+.toolbar-navigation .workspace-modes.animated-choices { background: var(--surface-muted); border-color: transparent; padding: 1px; }
+.toolbar-navigation .workspace-modes .choice-highlight { background: var(--surface-raised); }
+.toolbar-navigation .workspace-modes button[aria-pressed=true] { color: var(--foreground); }
+@container (min-width: 224px) {
+  .toolbar-navigation .workspace-modes button { width: 35px; height: 28px; }
+}
+.workspace-toolbar :is(.toolbar-icon, .workspace-modes, .toolbar-title-menu) svg,
+.sidebar.chat-rail .sidebar-actions .nav-item > svg:first-child,
+.live-preview :is(.live-preview-tabbar, .live-preview-address) svg {
+  stroke-width: 1.65;
+  width: 17px;
+  height: 17px;
+}
+.workspace-toolbar .toolbar-title-menu { font: 400 var(--ui-navigation)/1.4 var(--font-body); }
+.sidebar.chat-rail .sidebar-account { border-block-start: 1px solid var(--border); padding-block: 5px; }
+.sidebar.chat-rail .nav-item { gap: 11px; }
+.sidebar.chat-rail[data-mode=code] .nav-item > .lucide-plug-2 { transform: rotate(45deg); }
+.chat-rail[data-mode=code] .chat-item .chat-pictogram:has(.session-dot) { order: 1; width: 10px; height: 16px; }
+.chat-rail[data-mode=code] .chat-item .chat-pictogram:has(.session-dot) svg { display: none; }
+.chat-rail[data-mode=code] .chat-pictogram .session-dot { inset: auto; }
+.sidebar.chat-rail .code-project-group .conversation-toggle { font: 400 var(--ui-label)/1.4 var(--font-body); justify-content: start; }
+.sidebar.chat-rail .code-project-group .conversation-toggle span { flex: 0 1 auto; }
+
+/* Leave more space around the reading column than around the input. */
+.session:not([data-empty]) .composer-lane {
+  width: min(100% - 32px, var(--transcript-lane) + 60px);
+  padding-block-end: 4px;
+}
+.session-layout:not([data-split]) .session:not([data-empty]) .activity-lane {
+  width: min(100% - clamp(28px, 30% - 110px, 132px), var(--transcript-lane));
+}
+.session-layout:not([data-split]) .session:not([data-empty]) .composer-lane {
+  width: min(100% - clamp(28px, 15% - 48px, 72px), var(--transcript-lane) + 60px);
+}
+.session .assistant-markdown strong { font-weight: 600; }
+.session .assistant-markdown li + li { margin-block-start: .27em; }
+.session .assistant-markdown :not(pre) > code {
+  background: var(--surface-muted);
+  color: inherit;
+  font-size: .94em;
+  border-radius: 5px;
+  padding: .07em .28em;
+}
+.session .assistant-markdown a:not(.message-citation) { text-decoration: underline; text-underline-offset: .16em; }
+.session .composer:has(.composer-line) {
+  background: var(--surface-raised);
+  padding: 5px 7px;
+  border-radius: 15px;
+  border-color: color-mix(in srgb, var(--foreground) 11%, var(--surface-raised));
+  box-shadow: none;
+}
+.session .composer:has(.composer-line):focus-within { border-color: var(--border-strong); }
+.composer-lane .composer .composer-line :is(.composer-field,.chat-font) { font-size: var(--ui-navigation); line-height: 1.5; }
+.composer-line .code-send .send[aria-label=Send] {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+:root[data-theme=dark][data-scheme=anna]:is([data-palette=scheme],:not([data-palette])) .composer-line .send[aria-label=Send]:enabled {
+  background: #c96340;
+  color: white;
+}
+.composer .composer-line .code-send .send[aria-label=Stop] { border: none; border-radius: 7px; }
+.composer-line[data-multiline] > [data-editor-field] { grid-column: 1 / -1; grid-row: 1; padding: 3px 4px; }
+.composer-line[data-multiline] .code-send { grid-column: -2; }
+[data-code-input] .composer-actions .code-composer-context { margin: 0 auto 0 0; min-width: 0; gap: 4px; }
+[data-code-input] .composer-actions :is(.code-local,.composer-project-button,.code-worktree-indicator) {
+  background: transparent;
+  border-color: transparent;
+  font-size: var(--ui-label);
+  padding-inline: 5px;
+}
+[data-code-input] .composer-actions :is(.composer-project-button,.code-worktree-indicator):hover { background: var(--surface-muted); }
+[data-code-input] .composer-actions .composer-config-model { margin-inline-start: auto; }
+[data-code-input] .composer-actions > div:empty { display: none; }
+
+.live-preview .live-preview-tabbar { min-height: 42px; }
+.live-preview .live-preview-tab { max-width: 300px; border-radius: 9px; }
+.live-preview .live-preview-tab[data-active] { box-shadow: inset 0 0 0 1px var(--border); }
+.live-preview .live-preview-tab-trigger, .live-preview .live-preview-url { font: 400 var(--ui-navigation)/1.4 var(--font-body); }
+.live-preview .live-preview-tab-trigger { display: flex; gap: 8px; align-items: center; padding: 6px 10px; }
+.live-preview-tab-trigger svg { flex: none; }
+.live-preview-tab-trigger span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-preview .live-preview-address { min-height: 40px; }
+.live-preview .live-preview-url { text-align: center; min-height: 30px; border-radius: 8px; }
+.live-preview .live-preview-url:focus { text-align: start; }
+
+/* In a single browser tile the tab strip and dock controls share the title row.
+   Multiple panes, detached windows and compact docks retain their own handles. */
+@media (min-width: 1280px) {
+  .workbench[data-dev-preview-open]:not([data-middle]):has(> .workspace-dock:not([hidden]) .dock-grid:not([data-compact]) > [data-dock-pane=browser]:only-child .live-preview:not([hidden])) {
+    > .workspace-toolbar { grid-column-end: -2; }
+    > .workspace-dock { grid-row: 1 / -1; }
+    .dock-tile { border: none; border-radius: 0; }
+    .dock-tile-heading {
+      position: absolute;
+      inset: 0 0 auto auto;
+      height: 40px;
+      z-index: 1;
+      background: transparent;
+      border: none;
+    }
+    .dock-grip { flex: none; width: 28px; padding: 5px; }
+    .dock-grip span { display: none; }
+    .live-preview-tabbar { padding-right: 34px; }
+    .dock-tile:has(.dock-pane-action) .live-preview-tabbar { padding-right: 88px; }
+  }
+}
+.live-preview-stage[data-fit] { padding: 0; overflow: hidden; }
+.live-preview-stage[data-fit] :is(.live-preview-frame,iframe) { width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
+.workspace-dock .live-preview .live-preview-url { font-size: var(--ui-navigation); }
+
+/* Current turn only. The button opens the full list and detailed results. */
+.composer-lane .agent-progress {
+  border-radius: 12px;
+  padding: 5px;
+  background: var(--surface);
+  border-color: var(--border-subtle);
+  font-size: var(--ui-label);
+}
+.agent-progress .agent-progress-open { gap: 6px 10px; }
+.agent-tree { padding: 14px; border: 1px solid var(--border-subtle); border-radius: 12px; }
+.agent-tree strong { font: 400 var(--ui-prose)/var(--ui-leading) var(--font-body); }
+.agent-tasks {
+  display: grid;
+  gap: 10px;
+  margin: 15px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--ui-navigation);
+  line-height: 1.4;
+}
+.agent-task { display: flex; gap: 9px; overflow-wrap: anywhere; }
+.agent-task > span:first-child {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 12px;
+  border-radius: 50%;
+}
+.agent-task:not([data-state=complete]) > span:first-child { border: 1px dashed; }
+.agent-task[data-state=active] { color: var(--foreground); }
+.agent-task[data-state=active] > span:first-child { border-style: solid; }
+.agent-totals { grid-column: 1 / -1; }
+.agent-totals:empty { display: none; }
+
+.composer-lane > :is(.decision-status, .composer-decision:not([data-proposal])) {
+  width: min(100% - clamp(0px, 30% - 130px, 60px), 41rem);
+  margin-inline-start: clamp(0px, 15% - 65px, 30px);
+}
+.composer-decision footer .decision-other { display: flex; align-items: center; }
+.composer-decision .decision-other button { width: 32px; padding: 0; }
+.composer-decision .decision-other input { padding-inline: 0; }
+.composer-decision:not([data-proposal]) { margin-bottom: clamp(6px, 3vh - 13px, 20px); }

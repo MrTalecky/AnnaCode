@@ -25,39 +25,80 @@
   background: var(--surface-raised);
   box-shadow: 0 2px 8px color-mix(in srgb, var(--foreground) 4%, transparent);
 }
-.composer-decision:not([data-proposal]) header { background: transparent; padding: 12px 10px 12px 16px; }
-.composer-decision .decision-row {
-  width: calc(100% - 24px);
-  margin-inline: 12px;
-  padding: 9px 4px;
+.decision-status {
+  display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  margin: 0 0 12px 6px;
+  color: light-dark(#805115, #efb665);
+  font-size: var(--ui-note);
 }
-.composer-decision .decision-row[aria-pressed=true]:not(:hover) { background: transparent; }
-.decision-number, .decision-other svg {
+.decision-status::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  margin: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  outline: 1px solid;
+  outline-offset: 2px;
+}
+.decision-status span, .decision-row em {
+  display: inline-block;
+  padding: 3px 8px;
+  font-size: var(--ui-note);
+  line-height: 1.3;
+  font-weight: var(--ui-medium);
+  border-radius: 20px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.decision-row em { margin-inline-start: 7px; color: var(--link-ink); }
+.composer-decision:not([data-proposal]) header { background: transparent; padding: 14px 10px 12px 16px; align-items: flex-start; }
+.composer-decision:not([data-proposal]) h2 { font-size: var(--ui-prose); font-weight: 400; }
+.composer-decision .decision-row {
+  width: calc(100% - 12px);
+  margin: 2px 6px;
+  padding: 10px;
+  border: none;
+  border-radius: 11px;
+  gap: 10px;
+  font-size: var(--ui-navigation);
+  line-height: 1.4;
+}
+.decision-row > svg { align-self: center; flex: none; margin-inline-start: auto; }
+.composer-decision .decision-row[aria-pressed=true] {
+  background: color-mix(in srgb, var(--foreground) 11%, var(--surface-raised));
+}
+.decision-number {
   display: grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 26px;
-  background: var(--surface-muted);
+  width: 28px;
+  height: 28px;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
   color: var(--text-secondary);
-  font-size: var(--text-sm);
   border-radius: 7px;
 }
-.decision-row[aria-pressed=true] .decision-number {
-  background: color-mix(in srgb, var(--accent) 15%, var(--surface-raised));
-  color: var(--accent-strong);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-.decision-row .decision-detail { line-height: 1.4; margin-top: 3px; }
+.decision-row .decision-detail { font-size: var(--ui-label); line-height: 1.4; margin-top: 3px; }
 .composer-decision footer .decision-other {
-  flex: 1 1 140px;
-  padding: 0;
+  flex: 1 1 100%;
+  gap: 10px;
+  padding: 0 2px 6px;
   border: none;
   min-width: 0;
+  font-size: var(--ui-navigation);
 }
-.decision-other svg { padding: 6px; box-sizing: border-box; }
+.decision-pages { margin-right: auto; font-size: var(--ui-label); }
+.decision-pages button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+}
+.decision-pages button:hover:enabled { background: var(--surface-muted); }
 
 .turn-sources.research-summary { border: 1px solid var(--border); }
 .turn-sources.research-summary > button {

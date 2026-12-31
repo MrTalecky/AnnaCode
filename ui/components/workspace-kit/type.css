@@ -5,8 +5,9 @@
   --ui-note: calc(12rem / 14);
   --ui-caption: calc(11rem / 14);
   --ui-heading: 1rem;
-  --ui-prose: 1rem;
-  --ui-leading: 1.39;
+  --ui-navigation: 1rem;
+  --ui-prose: calc(15rem / 14);
+  --ui-leading: calc(22 / 15);
   --ui-title: calc(24rem / 14);
   --ui-medium: 500;
   --ui-icon: 16px;

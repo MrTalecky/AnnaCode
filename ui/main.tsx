@@ -10,7 +10,7 @@ import { budgetPrompt, readBudget } from './budget';
 import { nextSchedule, parseSchedule, readProjectSchedules, scheduleStorageKey, type ProjectSchedule } from './project-schedule';
 import { applyBackground } from './background';
 import { backgroundUpdates, acknowledgeBackground, setScheduledWakeups, supportsScheduledWakeups } from './desktop';
-import { AgentsPanel, sessionAgents } from './components/agents-panel';
+import { AgentsPanel, AgentTasks, sessionAgents } from './components/agents-panel';
 import { TurnEntries } from './components/turn-entries';
 import type { SourceRange } from './components/highlighted-code';
 import { CodeAuditCard } from './components/code-audit-card';
@@ -73,6 +73,7 @@ import './style.css';
 import './components/chat-surfaces.css';
 import './components/chat-sidebar.css';
 import './components/workspace-kit/collection.css';
+import './components/workspace-kit/workbench.css';
 
 function ProjectDate({ at }: { at?: number }) {
   if (!at) return null;
@@ -2545,10 +2546,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof restoreChats>> })
                       ? { ...item, steps: item.steps.map(step => step.kind === 'browser-scenario' && step.source === source
                         ? { ...step, saved: true } : step) } : item),
                   }))} />} />
-                {team.length > 1 && <div className="agent-tree">
-                  <strong>{copy.lang === 'ru' ? 'Запущено агентов · ' + team.length : team.length + ' agents launched'}</strong>
-                  <ul>{team.map(({key,step}) => <li key={key}>{step.title}</li>)}</ul>
-                </div>}
+                {team.length > 1 && <AgentTasks team={team} russian={copy.lang === 'ru'} />}
                 <ApprovalDialog copy={copy} permission={state.permission} onDecide={(allow, forSession) => void decision(chat.id, allow, forSession)} />
                 {recoveredQuestion && <ActivityEntry entry={recoveredQuestion} pending={!chat.archived} />}
               </div>

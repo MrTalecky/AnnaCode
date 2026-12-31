@@ -13,7 +13,7 @@ import { AttachmentTile } from './components/attachment-tile';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, Key, Keyboard, Library, ListChecks, MessageCircle, Workflow, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, CalendarClock, Check, ChevronDown, ChevronRight, Download, FolderClosed, FolderOpen, FolderPlus, Folders, GitFork, Key, Keyboard, ListChecks, MessageCircle, Workflow, ListFilter, MoreHorizontal, PanelsTopLeft, Palette, Paperclip, Pencil, Pin, PinOff, Plug, Plug2, Plus, Search, Settings, Settings2, Shield, SquareTerminal, Trash2 } from 'lucide-react';
 import { Badge } from './components/arc/badge/badge';
 import { Button } from './components/arc/button/button';
 import { Alert } from './components/arc/alert/alert';
@@ -33,6 +33,14 @@ import { recentOrder, chatActivityAt, folderName, sessionWait, type Chat, type E
 import type { AgentDecision, Permission } from './desktop';
 import { historyAuthor, type HistoryAnchor, type HistorySource } from './chat-history';
 import { localWorkspacePortrait } from './workspace-portrait';
+
+function LibraryIcon() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinejoin="round" aria-hidden="true">
+    <rect x="1.75" y="4" width="6" height="16" rx="1.2"/>
+    <rect x="7.75" y="4" width="6" height="16" rx="1.2"/>
+    <rect x="15" y="4" width="5.5" height="16" rx="1.2" transform="rotate(-11 17.75 12)"/>
+  </svg>;
+}
 
 const codeDestinations = [
   { view: 'customize', label: 'Customize', icon: Settings2 },
@@ -264,7 +272,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   const [pinnedOpen, setPinnedOpen] = useState(true);
   const [avatarSrc] = useState(localWorkspacePortrait);
   const [projectsOpen, setProjectsOpen] = useState(true);
-  const [recentOpen, setRecentOpen] = useState(true);
+  const [recentExpanded, setRecentOpen] = useState<boolean>();
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -332,6 +340,12 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
   // In Chat, reserve a slot for a selected conversation below the fold. Keep every live turn.
   const limit = !code && recent.findIndex(item => item.id === current.id) >= recentLimit ? recentLimit - 1 : recentLimit;
   const visible = showAll || term ? recent : recent.filter((chat, index) => running(chat) || index < limit || chat.id === current.id);
+  // Keep the cross-project list accessible, but avoid echoing the only open project.
+  const onlyFolder = recent[0]?.folder;
+  const repeatedProject = code && !!onlyFolder && byProject.size === 1 && projectsOpen &&
+    !closedProjects.includes(onlyFolder) && byProject.get(onlyFolder)?.length === recent.length &&
+    recent.every(chat => chat.folder === onlyFolder);
+  const recentOpen = recentExpanded ?? (!repeatedProject || !!term || groupedByDate);
   const row = (chat: Chat) => <ConversationRow key={chat.id} chat={chat} selected={view === 'session' && chat.id === current.id}
     status={live[chat.id]} question={questions[chat.id]} data={data} onSelect={() => onSelect(chat.id)}
     onAction={action => onChatAction(chat.id, action)} />;
@@ -370,14 +384,24 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
         <button className="nav-item new-session" type="button" aria-label={code ? 'New' : 'New chat'}
           aria-current={freshChat ? 'page' : undefined}
           aria-keyshortcuts="Meta+N Control+N" onClick={onNew}>
-          {code ? <><SquarePen size={16} aria-hidden="true" /><span>New</span><kbd aria-hidden="true">{shortcut}N</kbd></>
+          {code ? <><Plus size={16} aria-hidden="true" /><span>New</span><kbd aria-hidden="true">{shortcut}N</kbd></>
             : <><SquarePen size={16} aria-hidden="true"/><span>New chat</span></>}
         </button>
         {code ? <>
+          {search}
+          <button type="button" className="nav-item" aria-current={view === 'projects' ? 'page' : undefined} onClick={() => onNavigate('projects')}>
+            <GalleryVerticalEnd size={16} aria-hidden="true"/><span>Projects</span>
+          </button>
+          <button type="button" className="nav-item" aria-current={view === 'recents' || view === 'artifacts' ? 'page' : undefined} onClick={() => onNavigate('recents')}>
+            <LibraryIcon/><span>Your library</span>
+          </button>
+          <button type="button" className="nav-item" aria-current={view === 'plugins' ? 'page' : undefined} onClick={() => onNavigate('plugins')}>
+            <Plug2 size={16} aria-hidden="true"/><span>Plugins</span>
+          </button>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button className="nav-item code-more" type="button" aria-current={codeDestinations.some(item => item.view === view) ? 'page' : undefined}>
-                <MoreHorizontal size={16} aria-hidden="true" /><span>More</span><ChevronDown size={13} aria-hidden="true" />
+                <MoreHorizontal size={16} aria-hidden="true" /><span>More</span>
               </button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal><DropdownMenu.Content className="chat-context" align="start" sideOffset={4}>
@@ -437,8 +461,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
                   setRenameFolder(undefined);
                 }} /> : <button className="conversation-toggle" type="button" aria-expanded={expanded} aria-controls={section}
                   title={folder} onClick={() => toggleProject(folder)}>
-                  <ChevronRight className="project-chevron" size={13} aria-hidden="true"/>
-                  <FolderOpen size={14} aria-hidden="true"/><span>{name}</span>
+                  <span>{name}</span><ChevronRight className="project-chevron" size={13} aria-hidden="true"/>
                 </button>}</h2>
                 <ProjectActions pinned={activity[folder]?.pinned} name={name} select={action => action === 'rename' ? setRenameFolder(folder) : onProjectAction(folder,action)}/>
                 <Button className="code-project-add" variant="ghost" size="sm" aria-label={'New session in ' + name}
@@ -468,7 +491,7 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
       <div className="conversation-group">
         <div className="conversation-heading">
           <h2><button className="conversation-toggle" type="button" aria-expanded={recentOpen} aria-controls={`${groupId}-recent`}
-            onClick={() => setRecentOpen(value => !value)}>
+            onClick={() => setRecentOpen(!recentOpen)}>
             <span title={conversationLabel}>{conversationLabel}</span><ChevronDown className="conversation-chevron" size={13} aria-hidden="true" />
           </button></h2>
           <DropdownMenu.Root>
@@ -529,16 +552,16 @@ export function Sidebar({ chats, current, view, live, questions, hidden, onSelec
       </div>
     </nav>
 
-      <nav className="sidebar-nav chat-shortcuts" aria-label="Chat shortcuts">
+      {!code && <nav className="sidebar-nav chat-shortcuts" aria-label="Chat shortcuts">
         <button className="nav-item" type="button" onClick={() => onNavigate('recents')}
           aria-current={view === 'recents' || view === 'projects' || view === 'artifacts' ? 'page' : undefined}>
-          <Library size={16} aria-hidden="true"/><span>Your library</span>
+          <LibraryIcon/><span>Your library</span>
         </button>
         <button className="nav-item" type="button" aria-current={view === 'plugins' ? 'page' : undefined} onClick={() => onNavigate('plugins')}>
           <Plug2 size={16} aria-hidden="true"/><span>Explore</span>
         </button>
         {search}
-      </nav>
+      </nav>}
     <footer className="sidebar-account">
       <UserMenu className="sidebar-account-trigger" user={{ name: profileName.trim() || 'Local workspace', avatarSrc }} showName align="start"
         theme={theme} onThemeChange={onThemeChange}

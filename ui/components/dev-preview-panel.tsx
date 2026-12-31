@@ -1,6 +1,6 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import * as Tabs from '@radix-ui/react-tabs';
-import { ArrowLeft, ArrowRight, CornerDownLeft, ExternalLink, MoreHorizontal, MousePointer2, Monitor, Plus, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Maximize2, CornerDownLeft, ExternalLink, Globe, MoreHorizontal, MousePointer2, Monitor, Plus, RotateCw, Smartphone, Square, Terminal, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { attachPreviewFeedback, capturePreviewFeedback, checkDevPreview, devPreviewProfile, devPreviewStatus, launchDevPreviewProfile, openMessageLink, stopDevPreview, type Artifact, type ChatAttachment, type PreviewProfile, type PreviewRect, type PreviewStatus, type PreviewViewport as ViewportReport } from '../desktop';
 import { previewRoute, usePreviewNavigation, type PreviewNavigationKind } from '../preview-navigation';
@@ -18,7 +18,7 @@ export function DevPreviewPanel({ parked, sessionId, project, projectName, panel
   const [status, setStatus] = useState<PreviewStatus | null>();
   const [profile, setProfile] = useState<PreviewProfile | null>();
   const [launching, setLaunching] = useState(false);
-  const [device, setDevice] = useState<PreviewDevice>('desktop');
+  const [device, setDevice] = useState<PreviewDevice>('fit');
   const [checking, setChecking] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
@@ -239,7 +239,7 @@ export function DevPreviewPanel({ parked, sessionId, project, projectName, panel
                   event.preventDefault();
                   closeTab(tab.id);
                 }}>
-                {route}
+                <Globe size={16} aria-hidden="true" /><span>{route}</span>
               </Tabs.Trigger>
               {navigation.tabs.length > 1 && <Button variant="ghost" size="sm" className="live-preview-tab-close"
                 aria-label={`Close preview tab ${route}`} title="Close tab" disabled={capturing} onClick={() => closeTab(tab.id)}>
@@ -301,6 +301,7 @@ export function DevPreviewPanel({ parked, sessionId, project, projectName, panel
       </form>
       <AnimatedChoices label="Preview viewport" className="preview-devices" value={device}
         onChange={next => { if (!capturing) { setSelecting(false); setDevice(next); } }} choices={[
+          { value: 'fit', label: 'Fit to panel', hint: 'Use the actual panel size', icon: <Maximize2 size={14} aria-hidden="true" /> },
           { value: 'desktop', label: 'Desktop preview', hint: 'Desktop · ' + previewSizes.desktop.width + ' × ' + previewSizes.desktop.height, icon: <Monitor size={14} aria-hidden="true" /> },
           { value: 'mobile', label: 'Mobile preview', hint: 'Mobile · ' + previewSizes.mobile.width + ' × ' + previewSizes.mobile.height, icon: <Smartphone size={14} aria-hidden="true" /> },
         ]} />

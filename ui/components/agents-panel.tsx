@@ -59,6 +59,20 @@ function AnnaBot({ index }: { index: number }) {
   </svg>;
 }
 
+export function AgentTasks({team, russian}: {team: Row[]; russian: boolean}) {
+  return <section className="agent-tree">
+    <strong>{russian ? 'Запущено агентов · ' + team.length : team.length + ' agents launched'}</strong>
+    <ul className="agent-tasks">
+      {team.map(({key,step,active}) => <li className="agent-task" key={key} data-state={active ? 'active' : step.outcome}>
+        <span role="img" aria-label={step.outcome}>
+          {step.outcome === 'complete' ? <Check size={14} aria-hidden="true"/> : !active && '!'}
+        </span>
+        <span>{step.title}</span>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 export function AgentProgress({ russian, rows, title, onOpen, fallback, extensionStatus }: {
   extensionStatus?: string; russian: boolean; rows: Row[]; title: string; onOpen: () => void; fallback: React.ReactNode;
 }) {
@@ -66,6 +80,9 @@ export function AgentProgress({ russian, rows, title, onOpen, fallback, extensio
   const current = rows.filter(row => row.group === rows[0].group && row.liveTurn);
   if (!current.length || hidden === current[0].group) return fallback;
   const done = current.filter(row => row.step.outcome === 'complete').length;
+  const running = current.filter(row => row.active).length;
+  const measured = current.every(row => row.step.tokens != null);
+  const usage = measured ? tokens(current.reduce((total,row) => total + (row.step.tokens ?? 0), 0)) : '';
   const percent = Math.round(done / current.length * 100);
   const active = current.find(row => row.active);
   const remaining = current.length - done;
@@ -81,6 +98,10 @@ export function AgentProgress({ russian, rows, title, onOpen, fallback, extensio
         <b>{russian ? 'Задачи' : 'Tasks'} {done}/{current.length}</b>
       </span>
       <span>{percent}%</span>
+      <span className="agent-totals">
+        {running > 0 && (russian ? 'В работе · ' + running : running + (running === 1 ? ' task running' : ' tasks running'))}
+        {usage && (running ? ' · ' : '')}{usage && usage + (russian ? ' ток.' : ' tokens')}
+      </span>
       {active ? <AgentLiveLine location="team" label={status}/> : <span className="agent-now" role="status">{status}</span>}
     </button>
     <button type="button" aria-label="Hide agent progress" onClick={() => hide(current[0].group)}><X size={14}/></button>
