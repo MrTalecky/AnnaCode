@@ -15,9 +15,19 @@ fn paired_replay() {
         "tiny" => Engine::Tiny,
         _ => panic!("Unknown engine"),
     };
-    let mut output = std::fs::File::create(dir.join(format!("{name}.jsonl"))).unwrap();
+    let output_name = match std::env::var("VOICE_ARM").as_deref() {
+        Ok(arm @ ("plain" | "project" | "control")) if name == "tiny" => arm.to_owned(),
+        _ => name,
+    };
+    let mut output = std::fs::File::create(dir.join(format!("{output_name}.jsonl"))).unwrap();
     let control = AtomicU8::new(0);
     let cache = Cache::default();
+    let labels = std::env::var_os("VOICE_CONTEXT")
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .unwrap_or_default();
+    let digest_context = format!("{:x}", Sha256::digest(labels.as_bytes()));
+    let names = labels.lines().map(str::to_owned).collect::<Vec<_>>();
+    assert!(names.len() <= 5, "one project and up to four attachments");
     for row in rows {
         let id = row["id"].as_str().unwrap();
         let data = std::fs::read(data.join(format!("{id}.pcm"))).unwrap();
@@ -31,7 +41,7 @@ fn paired_replay() {
         let pack = cache
             .acquire(&dir, Path::new(VAD_RESOURCE), engine, Language::Auto)
             .unwrap();
-        let mut decoder = pack.start(SAMPLE_RATE, Language::Auto, &[]).unwrap();
+        let mut decoder = pack.start(SAMPLE_RATE, Language::Auto, &names).unwrap();
         let init = start.elapsed().as_secs_f64();
         let decode = Instant::now();
         let recording = Mutex::new(Recording::default());
@@ -52,7 +62,13 @@ fn paired_replay() {
         decoder.update(&recording, true, &control).unwrap();
         let final_s = finish.elapsed().as_secs_f64();
         let elapsed = decode.elapsed().as_secs_f64();
-        writeln!(output,"{}",serde_json::json!({"id":id,"sha256":digest,"text":decoder.final_text(),"first":first,"first_compute":first_compute,"init":init,"finish":final_s,"elapsed":elapsed,"updates":updates,"duration":audio.len() as f64/16000.})).unwrap();
+        let result = serde_json::json!({
+            "context_sha256": digest_context, "id": id, "sha256": digest,
+            "text": decoder.final_text(), "first": first, "first_compute": first_compute,
+            "init": init, "finish": final_s, "elapsed": elapsed, "updates": updates,
+            "duration": audio.len() as f64 / SAMPLE_RATE as f64,
+        });
+        writeln!(output, "{result}").unwrap();
         drop(decoder);
         cache.put(pack);
     }

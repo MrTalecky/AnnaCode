@@ -162,6 +162,13 @@ impl<'m> Session<'m> {
         self.ctx_graph = self.m.asr.build_context_phrases(self.lang, phrases, score);
     }
 
+    /// AnnaCode addition. Score each vocabulary piece once, on top of any phrases.
+    /// Calling either context setter again resets these bonuses. Greedy streaming is unaffected.
+    pub fn set_token_bonus(&mut self, f: impl Fn(&str) -> f32) {
+        let bonuses = self.m.asr.pieces.iter().map(|p| f(p)).collect();
+        self.ctx_graph = Some(crate::context::ContextGraph::with_bonuses(self.ctx_graph.take(), bonuses));
+    }
+
     /// The session's language: the model's own code for the one given.
     pub fn lang(&self) -> &str {
         self.m.code(self.lang)

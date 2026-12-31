@@ -1,4 +1,6 @@
+import hashlib
 import unittest
+from comparison import check_context, HERE
 from score import errors, words, score
 
 
@@ -15,6 +17,17 @@ class Metrics(unittest.TestCase):
     def test_digest_mismatch(self):
         with self.assertRaises(ValueError):
             score(dict(id="a", sha256="x"), dict(id="a", sha256="y"))
+
+    def test_context_is_fixed_across_recordings(self):
+        check_context("baseline", {})  # original replay predates vocabulary hashes
+        check_context("plain", {"context_sha256": hashlib.sha256(b"").hexdigest()})
+        project = {"context_sha256": hashlib.sha256((HERE / "project.txt").read_bytes()).hexdigest()}
+        check_context("project", project)
+        for arm in ["control", "plain", "baseline"]:
+            with self.assertRaises(ValueError):
+                check_context(arm, project)
+        with self.assertRaises(ValueError):
+            check_context("plain", {})
 
     def test_multiword_term(self):
         row = dict(id="a", sha256="x", first=None, first_compute=None,

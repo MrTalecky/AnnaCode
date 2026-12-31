@@ -1,3 +1,4 @@
+//! AnnaCode modification: optional per-piece scores on full beam searches.
 //! Shallow-fusion context biasing for RNN-T / TDT beam search.
 //!
 //! Given raw context text (chat title, description/bio, video caption) or explicit phrases:
@@ -33,9 +34,16 @@ pub struct ContextGraph {
     nodes: Vec<Node>,
     /// Fast O(1) root transition table indexed by token id (`0` = no root edge).
     root: Vec<u16>,
+    bonuses: Vec<f32>,
 }
 
 impl ContextGraph {
+    pub(crate) fn with_bonuses(graph: Option<Self>, bonuses: Vec<f32>) -> Self {
+        let mut graph = graph.unwrap_or_else(|| Self::from_token_seqs(&[], bonuses.len(), 0.));
+        graph.bonuses = bonuses;
+        graph
+    }
+
     /// Build a context graph from raw prioritized text sources `(text, weight)` using `pieces` and `allowed_ids`.
     /// Returns `None` if no biasable phrases are extracted.
     pub fn from_sources(pieces: &[String], allowed_ids: &[u32], sources: &[(&str, f32)], score: f32) -> Option<Self> {
@@ -159,12 +167,18 @@ impl ContextGraph {
             }
         }
 
-        ContextGraph { nodes, root }
+        ContextGraph { nodes, root, bonuses: Vec::new() }
     }
 
     /// Advance from `state` on emitted non-blank `token_id`, returning `(next_state, logp_delta)`.
     #[inline]
     pub fn step(&self, state: u16, token_id: u32) -> (u16, f32) {
+        let (next, delta) = self.transition(state, token_id);
+        (next, delta + self.bonuses.get(token_id as usize).copied().unwrap_or_default())
+    }
+
+    #[inline]
+    fn transition(&self, state: u16, token_id: u32) -> (u16, f32) {
         if state == 0 {
             let next = self.root.get(token_id as usize).copied().unwrap_or(0);
             if next == 0 {
@@ -494,6 +508,18 @@ fn title_case(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn piece_scores_compose_with_prefix_refunds() {
+        let base = ContextGraph::from_token_seqs(&[vec![1, 2]], 4, 1.);
+        let biased = ContextGraph::with_bonuses(Some(base.clone()), vec![0., 0.5, 0., 0.]);
+        let (next, value) = biased.step(0, 1);
+        assert_eq!(value, base.delta(0, 1) + 0.5);
+        assert_eq!(biased.delta(next, 2), base.delta(next, 2));
+        assert_eq!(value + biased.delta(next, 3), 0.5);
+        assert_eq!(value + biased.finalize(next), 0.5);
+        assert_eq!(ContextGraph::with_bonuses(None, vec![0., 0.5]).delta(0, 1), 0.5);
+    }
 
     #[test]
     fn aho_corasick_complete_and_partial_refund() {

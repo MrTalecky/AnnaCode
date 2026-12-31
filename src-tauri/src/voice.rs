@@ -30,6 +30,7 @@ const MODEL_SHA256: &str = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591
 const MODEL_SIZE: u64 = 190_085_487;
 pub const VAD_RESOURCE: &str = "resources/voice/ggml-silero-v6.2.0.bin";
 const SAMPLE_RATE: usize = 16_000;
+const SPEECH_RMS: f32 = 0.002;
 const PHRASE_PAUSE_MS: usize = 700;
 const RECORD_LIMIT: usize = 120;
 const FINISH: u8 = 1;
@@ -263,7 +264,7 @@ impl Recording {
         }
         if count > 0 {
             self.energy = (power / count as f32).sqrt();
-            if self.energy >= 0.002 {
+            if self.energy >= SPEECH_RMS {
                 let end = self.samples.len();
                 if let Some(phrase) = self.speech.last_mut()
                     && start - phrase.end < rate * PHRASE_PAUSE_MS / 1000

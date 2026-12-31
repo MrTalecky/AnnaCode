@@ -1,3 +1,5 @@
 Rust library from [dkaraush/tinyasr at c2e03f2](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Apache-2.0. Copy src/, Cargo.toml, LICENSE and README.md at this commit. AnnaCode removed one extra blank line at EOF in src/lid/gemm.rs. No model weights, web demo, or C headers are needed to compile the Rust dependency. The crates.io 0.1.0 package is an earlier revision with different terms and API.
 
 The optional [TelegramMessenger model pack](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models) downloads separately. It includes Silero VAD (see SILERO-LICENSE in voice resources). The pinned files and SHA-256 digests are in src-tauri/src/voice/assets.rs.
+
+AnnaCode also modifies `src/context.rs` and `src/session.rs` to allow a session-local, optional per-piece bonus in full-context beam search. It composes with the upstream phrase matcher and leaves greedy decoding unchanged. Reapply these changes and run the paired replay before updating the dependency.

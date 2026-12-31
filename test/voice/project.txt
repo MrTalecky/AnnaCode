@@ -1,0 +1,5 @@
+AnnaCode
+BACKLOG.md
+merge_preview.rs
+settings-dialog.tsx
+package-lock.json
