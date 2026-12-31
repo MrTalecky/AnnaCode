@@ -14,6 +14,16 @@ Open the file tree to inspect sources and use **Changes** to review the working 
 
 [![A split diff for a working change](https://annacode.dev/images/v0110/anna-code-light-preview.webp)](https://annacode.dev/images/v0110/anna-code-light-retina.png)
 
+## Live preview
+
+Attach a project in **Code** and ask the agent to start its development server and check desktop and mobile. The approval inside the chat shows the executable, arguments, working directory, and local address. The command should serve HTTP on the selected `127.0.0.1` port. For Vite, one example is `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`.
+
+**Live preview** opens on the right when the server responds. The initial **Fit to panel** view follows the pane as you resize it. Switch between Desktop (1365 × 900) and Mobile (390 × 844), reload, open the URL in your browser, or inspect server logs. The server stays up across turns and when the pane is closed. **Stop server**, changing projects, deleting the session, or closing the app ends its process group.
+
+Enter a route in the address bar to navigate within the local server. Open additional tabs with **+**. Each tab keeps its own address and back and forward history.
+
+[![The Ridgeline sample site resizing beside a Code conversation](https://annacode.dev/images/v0149/anna-trail-dark-preview.webp)](https://annacode.dev/images/v0149/anna-trail-dark-retina.png)
+
 ## Follow a Code session
 
 Send a first message to start a session. The sidebar uses the beginning of your request as a temporary title. When the model suggests a shorter title, it appears in the sidebar and toolbar. Choose **Rename** in the conversation menu to set your own title. A late suggestion will keep your edit.
@@ -30,7 +40,7 @@ When several folders contain files with the same name, give Code the full relati
 
 For recognized multi-file audits, the reviewer checks the current sources. If a primary file changes during review on macOS, the result requires another check. This also covers logs ignored by Git. Compare important numbers with the original rows. A review can still miss a discrepancy.
 
-A small output budget can interrupt the reviewer. Check the last step, increase the output allowance if available and use `/resume` in the same session. [Measurements and limitations](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/test/session-recovery/steady.md)
+A small output budget can interrupt the reviewer. Check the last step, increase the output allowance if available and use `/resume` in the same session. [Measurements and limitations](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/test/session-recovery/steady.md)
 
 ## Recover parallel tasks
 
@@ -134,7 +144,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
@@ -148,7 +158,7 @@ On `/resume`, Code checks the working copy, commit, report and binary again befo
 
 ## Recover after a connection loss
 
-In preview 0.1.45, Qwen 4B sometimes stopped before making an edit after a connection loss and a change of task. If the run pauses, check the last completed action before resuming. [Recovery test results](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/test/session-recovery/autonomy.md)
+In preview 0.1.45, Qwen 4B sometimes stopped before making an edit after a connection loss and a change of task. If the run pauses, check the last completed action before resuming. [Recovery test results](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/test/session-recovery/autonomy.md)
 
 When a saved interactive Code task times out before the first model event, AnnaCode can wait and retry within the available request or time budget. Without an explicit budget, retries are limited. After a dropped stream the recovery step can read files and saved results. It cannot run commands. You can stop the wait. If work pauses, reopen the same project and session and send `/resume`.
 
@@ -160,10 +170,10 @@ To review a failure without changing the project, ask for a report only. To chan
 
 If a connector loses the reply to a file write, the destination may already contain the change. Ask Code to check the interrupted save. Review the exact destination and approve the connector read if appropriate. A local file with the same name cannot establish what was saved remotely. If you decline access or the read cannot confirm the result, the write stays on hold.
 
-For a connector with conditional writes, a changed revision and matching submitted fields are required for automatic verification. Review the stored content before releasing the hold. [Connector setup and manual checks](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/docs/desktop-guide.md#conditional-writes)
+For a connector with conditional writes, a changed revision and matching submitted fields are required for automatic verification. Review the stored content before releasing the hold. [Connector setup and manual checks](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/docs/desktop-guide.md#conditional-writes)
 
 ## Find saved work
 
 Open **Your library** and choose **Recents**, **Projects** or **Artifacts**. Running sessions appear first in Recents. Search artifacts by name or source, filter by type and switch between grid and list.
 
-![Artifacts in Your library](https://annacode.dev/images/extensions/anna-library-light-preview.webp)
+![Artifacts in Your library](https://annacode.dev/images/v0149/anna-library-light-preview.webp)

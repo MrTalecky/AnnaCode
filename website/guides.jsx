@@ -4,7 +4,7 @@ function Install() {
   return <>
     <p>Download the AnnaCode macOS preview for Apple Silicon, or build the open-source desktop app from GitHub.</p>
     <a className="download-button" href={dmg}>Download for Mac</a>
-    <p>New in {previewVersion} · <a href="/docs/code/#check-a-multi-file-audit">Check a multi-file audit</a> and <a href="/docs/code/#recover-parallel-tasks">resume a parallel task</a>. A reviewer can still pause at a small output limit. <a href={release}>Read the release notes</a>.</p>
+    <p>New in {previewVersion} · <a href="/docs/chat/#voice-dictation">Try TinyASR for local dictation</a>, <a href="/docs/chat/#answer-a-question">review a suggested answer</a> and <a href="/docs/code/#live-preview">fit a live page to the panel</a>. <a href={release}>Read the release notes</a>.</p>
     <h2>Install the Apple Silicon preview</h2>
     <ol>
       <li>Download the DMG and its SHA-256 checksum from the <a href={release}>preview release</a>. Save both in the same folder and verify the download there.</li>

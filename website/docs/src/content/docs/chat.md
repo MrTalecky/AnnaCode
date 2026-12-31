@@ -45,15 +45,28 @@ Public web search is available on a fresh install with a tool-capable model. Aut
 
 ## Voice dictation
 
-Click the microphone beside Send to dictate directly into the message field. The first click downloads the 190 MB speech model if needed, and macOS requests microphone permission before recording. Words appear as the local Whisper model recognizes them. Click the microphone again to keep the draft, or press Escape to discard the dictation. Sending during dictation waits for the final words. Each recording lasts up to two minutes and stays in memory during processing. [Whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models)
+Click the microphone beside Send. On first use, AnnaCode downloads the selected model and macOS requests microphone permission. Speak for up to two minutes. Words can change while you speak. Click the microphone again to keep a draft or press Escape to discard the recording. Sending during dictation waits for the final words. If only a partial transcript survives, review it in the draft and send it yourself.
 
-Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
+Choose **Settings → Composer → Dictation engine** for messages and replies to selected text.
+
+- [Whisper Small](https://github.com/ggml-org/whisper.cpp/tree/master/models) (190 MB) remains the default. Check technical terms before sending, especially when switching languages.
+- [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Preview) downloads about 35 MB for a fixed language or 39 MB with automatic detection. Auto chooses a primary language for the recording. When it detects Russian, it also considers English spellings for technical words. Review names and abbreviations before sending. If Latin letters appear in Russian names, try the fixed Russian setting. You can switch back to Whisper at any time.
+
+Recognition runs locally. Audio stays in memory during processing. TinyASR uses the current project label and attached file names as temporary vocabulary hints outside Incognito. An attachment name such as `winter-harvest.md` can suggest both words together or separately. File contents and chat history are excluded. Downloaded models stay on disk. TinyASR keeps model weights in memory for about a minute after use. Each recording gets a new decoder and vocabulary.
+
+[Compare the two engines on 100 clips](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/test/voice/README.md). The mixed-language examples used synthetic voices. Results may differ on your microphone.
+
+[![Composer settings with TinyASR Preview and automatic language detection](/images/v0149/anna-dictation-light-preview.webp)](/images/v0149/anna-dictation-light-retina.png)
+
+Enter sends messages by default and Shift+Enter adds a line. Open **Settings → Composer** to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
 
 [![A structured answer with a table](/images/v0110/anna-answers-light-preview.webp)](/images/v0110/anna-answers-light-retina.png)
 
 ## Answer a question
 
-When you see **Needs your input**, select it to return to the pending question. Review the recommendation and alternatives, or type your own answer. Choose **Next** for each remaining question, then **Send**. On a Mac, ⌘ Return confirms the current answer when the card has focus. Closing the card defers the question. **Skip** is available only for optional decisions that allow a reversible default.
+[![Choosing a different answer from the recommendation](/images/v0149/anna-question-dark-preview.webp)](/images/v0149/anna-question-dark-retina.png)
+
+When you see **Needs your input**, select it to return to the pending question. The recommendation and your selection can differ. With the question focused, press a letter or number to select an option. Choose **Something else** to type or dictate a separate answer without changing the main draft. Choose **Next** for each remaining question, then **Send**. On a Mac, ⌘ Return confirms the current answer when the card has focus. Closing the card defers the question. **Skip** is available only for optional decisions that allow a reversible default.
 
 Menus and settings stay in English. The model is asked to use the language of your latest substantive request. Question controls use local language detection independently of dictation. Short or mixed-language requests can be ambiguous. Unsupported labels appear in English.
 

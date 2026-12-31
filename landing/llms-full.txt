@@ -43,7 +43,7 @@ Allowed files: src/search/**, tests/search/**
 Required check: npm test
 ```
 
-[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/docs/desktop-guide.md#task-check)
+[Desktop reference and Blastcheck source details](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/docs/desktop-guide.md#task-check)
 
 ---
 
@@ -94,15 +94,28 @@ Public web search is available on a fresh install with a tool-capable model. Aut
 
 ## Voice dictation
 
-Click the microphone beside Send to dictate directly into the message field. The first click downloads the 190 MB speech model if needed, and macOS requests microphone permission before recording. Words appear as the local Whisper model recognizes them. Click the microphone again to keep the draft, or press Escape to discard the dictation. Sending during dictation waits for the final words. Each recording lasts up to two minutes and stays in memory during processing. [Whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models)
+Click the microphone beside Send. On first use, AnnaCode downloads the selected model and macOS requests microphone permission. Speak for up to two minutes. Words can change while you speak. Click the microphone again to keep a draft or press Escape to discard the recording. Sending during dictation waits for the final words. If only a partial transcript survives, review it in the draft and send it yourself.
 
-Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
+Choose **Settings → Composer → Dictation engine** for messages and replies to selected text.
+
+- [Whisper Small](https://github.com/ggml-org/whisper.cpp/tree/master/models) (190 MB) remains the default. Check technical terms before sending, especially when switching languages.
+- [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Preview) downloads about 35 MB for a fixed language or 39 MB with automatic detection. Auto chooses a primary language for the recording. When it detects Russian, it also considers English spellings for technical words. Review names and abbreviations before sending. If Latin letters appear in Russian names, try the fixed Russian setting. You can switch back to Whisper at any time.
+
+Recognition runs locally. Audio stays in memory during processing. TinyASR uses the current project label and attached file names as temporary vocabulary hints outside Incognito. An attachment name such as `winter-harvest.md` can suggest both words together or separately. File contents and chat history are excluded. Downloaded models stay on disk. TinyASR keeps model weights in memory for about a minute after use. Each recording gets a new decoder and vocabulary.
+
+[Compare the two engines on 100 clips](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/test/voice/README.md). The mixed-language examples used synthetic voices. Results may differ on your microphone.
+
+[![Composer settings with TinyASR Preview and automatic language detection](https://annacode.dev/images/v0149/anna-dictation-light-preview.webp)](https://annacode.dev/images/v0149/anna-dictation-light-retina.png)
+
+Enter sends messages by default and Shift+Enter adds a line. Open **Settings → Composer** to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
 
 [![A structured answer with a table](https://annacode.dev/images/v0110/anna-answers-light-preview.webp)](https://annacode.dev/images/v0110/anna-answers-light-retina.png)
 
 ## Answer a question
 
-When you see **Needs your input**, select it to return to the pending question. Review the recommendation and alternatives, or type your own answer. Choose **Next** for each remaining question, then **Send**. On a Mac, ⌘ Return confirms the current answer when the card has focus. Closing the card defers the question. **Skip** is available only for optional decisions that allow a reversible default.
+[![Choosing a different answer from the recommendation](https://annacode.dev/images/v0149/anna-question-dark-preview.webp)](https://annacode.dev/images/v0149/anna-question-dark-retina.png)
+
+When you see **Needs your input**, select it to return to the pending question. The recommendation and your selection can differ. With the question focused, press a letter or number to select an option. Choose **Something else** to type or dictate a separate answer without changing the main draft. Choose **Next** for each remaining question, then **Send**. On a Mac, ⌘ Return confirms the current answer when the card has focus. Closing the card defers the question. **Skip** is available only for optional decisions that allow a reversible default.
 
 Menus and settings stay in English. The model is asked to use the language of your latest substantive request. Question controls use local language detection independently of dictation. Short or mixed-language requests can be ambiguous. Unsupported labels appear in English.
 
@@ -136,6 +149,16 @@ Open the file tree to inspect sources and use **Changes** to review the working 
 
 [![A split diff for a working change](https://annacode.dev/images/v0110/anna-code-light-preview.webp)](https://annacode.dev/images/v0110/anna-code-light-retina.png)
 
+## Live preview
+
+Attach a project in **Code** and ask the agent to start its development server and check desktop and mobile. The approval inside the chat shows the executable, arguments, working directory, and local address. The command should serve HTTP on the selected `127.0.0.1` port. For Vite, one example is `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`.
+
+**Live preview** opens on the right when the server responds. The initial **Fit to panel** view follows the pane as you resize it. Switch between Desktop (1365 × 900) and Mobile (390 × 844), reload, open the URL in your browser, or inspect server logs. The server stays up across turns and when the pane is closed. **Stop server**, changing projects, deleting the session, or closing the app ends its process group.
+
+Enter a route in the address bar to navigate within the local server. Open additional tabs with **+**. Each tab keeps its own address and back and forward history.
+
+[![The Ridgeline sample site resizing beside a Code conversation](https://annacode.dev/images/v0149/anna-trail-dark-preview.webp)](https://annacode.dev/images/v0149/anna-trail-dark-retina.png)
+
 ## Follow a Code session
 
 Send a first message to start a session. The sidebar uses the beginning of your request as a temporary title. When the model suggests a shorter title, it appears in the sidebar and toolbar. Choose **Rename** in the conversation menu to set your own title. A late suggestion will keep your edit.
@@ -152,7 +175,7 @@ When several folders contain files with the same name, give Code the full relati
 
 For recognized multi-file audits, the reviewer checks the current sources. If a primary file changes during review on macOS, the result requires another check. This also covers logs ignored by Git. Compare important numbers with the original rows. A review can still miss a discrepancy.
 
-A small output budget can interrupt the reviewer. Check the last step, increase the output allowance if available and use `/resume` in the same session. [Measurements and limitations](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/test/session-recovery/steady.md)
+A small output budget can interrupt the reviewer. Check the last step, increase the output allowance if available and use `/resume` in the same session. [Measurements and limitations](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/test/session-recovery/steady.md)
 
 ## Recover parallel tasks
 
@@ -256,7 +279,7 @@ Run `python3 -m pytest tests/test_parser.py`
 
 Use relative file names separated by commas. Direct text edits outside the list are blocked. Code also checks for unexpected changes in the workspace snapshot before delivery. This is a review check, not a sandbox. Other processes can change files and AnnaCode does not revert them.
 
-A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/docs/desktop-guide.md#code-task-contracts)
+A different passing test cannot replace the named check. If the workspace changes, repeat the check. When work stalls, read the blocker and use `/resume` to continue with the saved goal and constraints. For custom scripts, describe the expected observations for review. [Supported forms and limits](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/docs/desktop-guide.md#code-task-contracts)
 
 When you name files to read, AnnaCode tracks the requested scope across follow-ups. A choice between two files can be clarified before the first read. If you ask for several checks, review each result in the task card. After a restart, a previously confirmed check can be reused when the command and relevant project state still match.
 
@@ -270,7 +293,7 @@ On `/resume`, Code checks the working copy, commit, report and binary again befo
 
 ## Recover after a connection loss
 
-In preview 0.1.45, Qwen 4B sometimes stopped before making an edit after a connection loss and a change of task. If the run pauses, check the last completed action before resuming. [Recovery test results](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/test/session-recovery/autonomy.md)
+In preview 0.1.45, Qwen 4B sometimes stopped before making an edit after a connection loss and a change of task. If the run pauses, check the last completed action before resuming. [Recovery test results](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/test/session-recovery/autonomy.md)
 
 When a saved interactive Code task times out before the first model event, AnnaCode can wait and retry within the available request or time budget. Without an explicit budget, retries are limited. After a dropped stream the recovery step can read files and saved results. It cannot run commands. You can stop the wait. If work pauses, reopen the same project and session and send `/resume`.
 
@@ -282,13 +305,13 @@ To review a failure without changing the project, ask for a report only. To chan
 
 If a connector loses the reply to a file write, the destination may already contain the change. Ask Code to check the interrupted save. Review the exact destination and approve the connector read if appropriate. A local file with the same name cannot establish what was saved remotely. If you decline access or the read cannot confirm the result, the write stays on hold.
 
-For a connector with conditional writes, a changed revision and matching submitted fields are required for automatic verification. Review the stored content before releasing the hold. [Connector setup and manual checks](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/docs/desktop-guide.md#conditional-writes)
+For a connector with conditional writes, a changed revision and matching submitted fields are required for automatic verification. Review the stored content before releasing the hold. [Connector setup and manual checks](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/docs/desktop-guide.md#conditional-writes)
 
 ## Find saved work
 
 Open **Your library** and choose **Recents**, **Projects** or **Artifacts**. Running sessions appear first in Recents. Search artifacts by name or source, filter by type and switch between grid and list.
 
-![Artifacts in Your library](https://annacode.dev/images/extensions/anna-library-light-preview.webp)
+![Artifacts in Your library](https://annacode.dev/images/v0149/anna-library-light-preview.webp)
 
 ---
 
@@ -379,7 +402,7 @@ Open **Design systems** from the Design dashboard. Describe the brand and access
 
 Published guide: https://annacode.dev/docs/experiments/
 
-In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
+In **Settings → Experiments**, inspect the demonstration or a previous run. The example uses an intentionally flawed instruction as the baseline. Its score measures nine [synthetic holdouts](https://github.com/MrTalecky/AnnaCode/blob/v0.1.49/evals/goal-retention/cases.jsonl) about revision changes and CI. It does not measure overall coding ability.
 
 1. Save an OpenRouter key in model settings. Choose **Repeat test on Luna**. The Apple Silicon preview bundles Python, [GEPA](https://github.com/gepa-ai/gepa) and [HALO](https://github.com/context-labs/HALO).
 2. Review what will be sent. Synthetic scenarios are the default. In a Code workspace with recorded events, optionally preview up to 40 event categories from this chat. Only those categories in sequence are included from chat. Text, command arguments, output, identifiers and filenames are excluded.
@@ -395,9 +418,9 @@ Reports and logs are stored under the app data directory in `optimization/runs`.
 
 Published guide: https://annacode.dev/docs/
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.48**. Screenshots use sample projects. The recovery, library, plugins, skills, MCP and four visualization views in the gallery show 0.1.45. Other views include earlier previews. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes and interactive artifacts. These guides describe **preview 0.1.49**. The gallery shows sample projects in WebKit. Preview, Questions, Draft, Dictation, Library, Explore, Skills and MCP tools show 0.1.49. Other views show earlier previews.
 
-New in this preview · [Check a multi-file audit](https://annacode.dev/docs/code/#check-a-multi-file-audit) and [review the measurements](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/test/session-recovery/steady.md).
+New in this preview · [Choose a local dictation engine](https://annacode.dev/docs/chat/#voice-dictation), [review an answer before sending](https://annacode.dev/docs/chat/#answer-a-question) and [resize the live preview](https://annacode.dev/docs/code/#live-preview).
 
 Recovery · [Recover after a connection loss](https://annacode.dev/docs/code/#recover-after-a-connection-loss), [check a save before retrying](https://annacode.dev/docs/code/#verify-an-interrupted-save) and [compare the two recovery requests](https://annacode.dev/docs/code/#resume-code-work).
 
@@ -579,7 +602,7 @@ Open **Settings → Plugins** for installed items. Filter by type or status. Use
 
 Open **Explore** from the sidebar for available services and starter skills. Select a template, edit the Markdown and save it as a personal skill. The directory shows installed items first. Select **Show all** for the full list.
 
-[![Installed plugins and available connectors](https://annacode.dev/images/extensions/anna-plugins-dark-preview.webp)](https://annacode.dev/images/extensions/anna-plugins-dark-preview.webp)
+[![Installed plugins and available connectors](https://annacode.dev/images/v0149/anna-plugins-dark-preview.webp)](https://annacode.dev/images/v0149/anna-plugins-dark-preview.webp)
 
 
 

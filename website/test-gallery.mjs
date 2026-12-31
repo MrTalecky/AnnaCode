@@ -18,7 +18,7 @@ for (const engine of [chromium, webkit]) {
     await page.goto(url, { waitUntil: 'networkidle' });
 
     await decode(shot);
-    assert.ok((await shot.getAttribute('src')).includes('/extensions/anna-recovery-light-'));
+    assert.ok((await shot.getAttribute('src')).includes('/v0149/anna-trail-light-'));
     const matchesSlide = async (target, index) => {
       const expected = '-' + scenarios[index].id + '-light-';
       await target.locator('img.shot[src*="' + expected + '"]').waitFor();

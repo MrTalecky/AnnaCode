@@ -1,9 +1,12 @@
 import {
-  Network, Search, ScrollText, SlidersHorizontal, Images, GitCompare, FolderTree, PanelRight, PanelsTopLeft, LayoutGrid, MousePointer2, Pencil, Palette,
+  Mic, ListChecks, Monitor, Network, Search, ScrollText, SlidersHorizontal, Images, GitCompare, FolderTree, PanelRight, PanelsTopLeft, LayoutGrid, MousePointer2, Pencil, Palette,
   AppWindow, FileText, MessageSquare, Blocks, Workflow, ChartColumn, ChartLine, ChartCandlestick,
 } from 'lucide-react';
 
 export const scenarios = [
+  { group: 'Code', id: 'trail', label: 'Preview', icon: Monitor, alt: 'Ridgeline walking guide open beside the Code conversation', caption: 'Fit the live page to the panel, then switch to desktop or mobile to compare layouts.' },
+  { group: 'Code', id: 'question', label: 'Questions', icon: ListChecks, alt: 'A suggested route summary and a different answer selected before sending', caption: 'Choose an alternative or dictate your own answer. Review it before sending.' },
+  { group: 'Code', id: 'draft', label: 'Draft', icon: MessageSquare, alt: 'A draft follow-up below a discussion of the trail guide', caption: 'Keep writing in the composer while the guide and project remain in view.' },
   { group: 'Code', id: 'recovery', label: 'Recovery', icon: ScrollText, alt: 'Code session showing a failed refund check, a revised request and a full local test run', caption: 'Review the first failure and the new result alongside the change.' },
   { group: 'Code', id: 'code', label: 'Git diff', icon: GitCompare, alt: 'Split Git diff for a map tile cache with a table of test results', caption: 'Compare the patch with the test results before you accept a change.' },
   { group: 'Code', id: 'tree', label: 'Files', icon: FolderTree, alt: 'Project tree with cache.ts open in the source viewer', caption: 'Follow a file from the project tree into its source without leaving the conversation.' },
@@ -25,6 +28,7 @@ export const scenarios = [
   { group: 'Visuals', id: 'dashboard', label: 'Dashboard', icon: ChartColumn, alt: 'Bike share dashboard with shared filters, ride totals and district breakdown', caption: 'Filter a dashboard and compare weekly rides with district totals.' },
   { group: 'Visuals', id: 'chart', label: 'Charts', icon: ChartLine, alt: 'Two lines comparing weekend bike trips over twelve weeks', caption: 'Compare weekend trends across two routes.' },
   { group: 'Visuals', id: 'candles', label: 'OHLC', icon: ChartCandlestick, alt: 'Candlestick chart showing daily open, high, low and close values', caption: 'Inspect individual sessions and compare their trading ranges.' },
+  { group: 'Setup', id: 'dictation', label: 'Dictation', icon: Mic, alt: 'Composer settings with TinyASR Preview selected and automatic language detection', caption: 'Choose Whisper Small or TinyASR Preview for on-device dictation.' },
   { group: 'Setup', id: 'appearance', label: 'Themes', icon: Palette, alt: 'Appearance settings with Anna, Paper and Slate color schemes', caption: 'Choose a color scheme for the whole workspace, then set the accent and light or dark mode independently.' },
   { group: 'Setup', id: 'search', label: 'Search', icon: Search, alt: 'Workspace search showing recent sessions, filters and quick actions', caption: 'Find a message, reopen a session or start a chat with the keyboard.' },
   { group: 'Setup', id: 'skill', label: 'Skills', icon: ScrollText, alt: 'Installed skills and four editable skill templates', caption: 'Start with a template and tailor the instructions to your workflow.' },

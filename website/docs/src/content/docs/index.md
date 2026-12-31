@@ -2,9 +2,9 @@
 title: AnnaCode documentation
 ---
 
-AnnaCode is a macOS workspace for conversations, repository changes, design prototypes, and interactive artifacts. These guides describe **preview 0.1.48**. Screenshots use sample projects. The recovery, library, plugins, skills, MCP and four visualization views in the gallery show 0.1.45. Other views include earlier previews. Select any screenshot to open the full-size image.
+AnnaCode is a macOS workspace for conversations, repository changes, design prototypes and interactive artifacts. These guides describe **preview 0.1.49**. The gallery shows sample projects in WebKit. Preview, Questions, Draft, Dictation, Library, Explore, Skills and MCP tools show 0.1.49. Other views show earlier previews.
 
-New in this preview · [Check a multi-file audit](/docs/code/#check-a-multi-file-audit) and [review the measurements](https://github.com/MrTalecky/AnnaCode/blob/v0.1.48/test/session-recovery/steady.md).
+New in this preview · [Choose a local dictation engine](/docs/chat/#voice-dictation), [review an answer before sending](/docs/chat/#answer-a-question) and [resize the live preview](/docs/code/#live-preview).
 
 Recovery · [Recover after a connection loss](/docs/code/#recover-after-a-connection-loss), [check a save before retrying](/docs/code/#verify-an-interrupted-save) and [compare the two recovery requests](/docs/code/#resume-code-work).
 

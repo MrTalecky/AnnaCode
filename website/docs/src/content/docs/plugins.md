@@ -6,7 +6,7 @@ Open **Settings → Plugins** for installed items. Filter by type or status. Use
 
 Open **Explore** from the sidebar for available services and starter skills. Select a template, edit the Markdown and save it as a personal skill. The directory shows installed items first. Select **Show all** for the full list.
 
-[![Installed plugins and available connectors](/images/extensions/anna-plugins-dark-preview.webp)](/images/extensions/anna-plugins-dark-preview.webp)
+[![Installed plugins and available connectors](/images/v0149/anna-plugins-dark-preview.webp)](/images/v0149/anna-plugins-dark-preview.webp)
 
 
 
