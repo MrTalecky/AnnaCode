@@ -32,7 +32,7 @@ const sections = [
   { id: 'models', label: 'Models & API keys', icon: Settings2, search: 'model connection provider harness guided standard slow timeout key endpoint ollama anthropic openai context code brave search web' },
   { id: 'agents', label: 'Agents', icon: Network, search: 'subagent model routing explorer editor local verifier inherit' },
   { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn, search: 'tokens requests sessions models limits telemetry consumption billing cost' },
-  { id: 'composer', label: 'Composer', icon: Code2, search: 'dictation language microphone send enter keyboard' },
+  { id: 'composer', label: 'Composer', icon: Code2, search: 'dictation language engine whisper tinyasr microphone send enter keyboard' },
   { id: 'privacy', label: 'Privacy', icon: Shield, search: 'statistics analytics incognito data history past chats reference local provider' },
   { id: 'plugins', label: 'Plugins', icon: Plug, search: 'extensions skills connectors mcp import' },
   { id: 'experiments', label: 'Experiments', icon: FlaskConical, search: 'agent improvement insights GEPA HALO эксперименты улучшение агента' },
@@ -291,6 +291,11 @@ export function SettingsDialog({ tab, chat, chats, busy, incognito, preferences,
           <Select label="Send with" value={composer.enterSends ? 'enter' : 'shortcut'}
             options={[{ value: 'enter', label: 'Enter (Shift + Enter for a new line)' }, { value: 'shortcut', label: '⌘ / Ctrl + Enter' }]}
             onValueChange={value => onComposer({ ...composer, enterSends: value === 'enter' })} />
+        </SettingRow>
+        <SettingRow title="Dictation engine">
+          <Select label="Dictation engine" value={composer.engine}
+            options={[{ value: 'whisper', label: 'Whisper Small · 190 MB' }, { value: 'tiny', label: 'TinyASR · 35–39 MB (Preview)' }]}
+            onValueChange={value => onComposer({ ...composer, engine: value === 'tiny' ? 'tiny' : 'whisper' })} />
         </SettingRow>
         <SettingRow title="Dictation language">
           <Select label="Dictation language" value={composer.language}

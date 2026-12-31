@@ -412,7 +412,14 @@ For binary copies, add `"base64_arg":"data"` to the binding, using the actual na
 
 ## Voice dictation
 
-Click the microphone beside Send to dictate directly into the message field. The first click downloads the 190 MB speech model if needed, and macOS requests microphone permission before recording. Words appear as the local Whisper model recognizes them. Click the microphone again to keep the draft, or press Escape to discard the dictation. Sending during dictation waits for the final words. Each recording lasts up to two minutes and stays in memory during processing. [Whisper.cpp models](https://github.com/ggml-org/whisper.cpp/tree/master/models)
+Click the microphone beside Send. On first use, AnnaCode downloads the selected model and macOS requests microphone permission. Speak for up to two minutes. Words can change while you speak. Click the microphone again to keep a draft or press Escape to discard the recording. Sending during dictation waits for the final words. If only a partial transcript survives, review it in the draft and send it yourself.
+
+Choose **Settings → Composer → Dictation engine** for messages and replies to selected text.
+
+- [Whisper Small](https://github.com/ggml-org/whisper.cpp/tree/master/models) (190 MB) remains the default. Keep it for mixed commands with English identifiers.
+- [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Preview) downloads about 35 MB for a fixed language or 39 MB with automatic detection. Auto chooses Russian or English for the recording. Check technical names and short phrases, especially when switching languages. You can switch back to Whisper at any time.
+
+Recognition runs locally. Audio stays in memory during processing. TinyASR uses the current project label and attached file names as temporary vocabulary hints outside Incognito. File contents and chat history are excluded. Downloaded models stay on disk. TinyASR keeps model weights in memory for about a minute after use. Each recording gets a new decoder and vocabulary.
 
 Enter sends messages by default and Shift+Enter adds a line. Open **Composer settings** in the user menu to switch to Cmd or Ctrl with Enter for sending, or set the dictation language to automatic, Russian, or English.
 

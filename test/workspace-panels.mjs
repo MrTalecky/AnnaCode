@@ -146,11 +146,17 @@ try {
           if(command==='open_message_link'){window.openedMessageLink=args.url;return;}
           if(command==='voice_model_ready') return !!window.fixtureVoiceDownloaded;
           if(command==='download_voice_model') {
+            if (window.holdVoiceDownload) {
+              window.downloadId = args.captureId;
+              args.progress.onmessage(0);
+              return new Promise(resolve => { window.releaseDownload = resolve; });
+            }
             window.fixtureVoiceDownloaded = true;
             args.progress.onmessage(1);
             return;
           }
           if(command==='record_dictation') {
+            window.voiceOptions = {engine: args.engine, language: args.language, context: args.context};
             window.extendFixtureVoice = text => {
               window.fixtureVoiceText = text;
               args.events.onmessage({type:'transcript',text});
@@ -161,6 +167,16 @@ try {
             return new Promise(resolve => { window.finishFixtureVoice = resolve; });
           }
           if(command==='stop_dictation') {
+            if (args.discard && args.captureId && args.captureId === window.downloadId) {
+              window.holdVoiceDownload = false;
+              window.releaseDownload();
+              return;
+            }
+            if (args.discard && window.delayDiscard) {
+              window.staleVoice = window.finishFixtureVoice;
+              window.delayDiscard = false;
+              return;
+            }
             window.finishFixtureVoice?.(args.discard ? null : window.fixtureVoiceText);
             return;
           }
@@ -185,7 +201,7 @@ try {
             const worktrees = {[chatId]:'/tmp/worktree'};
             const branchCheckout = sessionStorage.getItem('fixture/branch-worktree');
             if (branchCheckout) worktrees[worktreeChatId] = branchCheckout;
-            return {projects:[], deleted:[], questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'), worktrees};
+            return {projects:sessionStorage.getItem('fixture/voice-project') ? ['/tmp/OrchardClient'] : [], deleted:[], questions:JSON.parse(sessionStorage.getItem('fixture/questions') ?? '{}'), worktrees};
           }
           if(command==='list_usage') return {loaded_at:Date.now(),sessions:[{id:chatId,turns:[50,36,47,19,64,43,69].map((attempts,i)=>({
             at:Date.now()-(6-i)*86400000,model:{key:'fixture',name:'Test model',provider:'Local'},attempts,completed:attempts,
@@ -605,6 +621,67 @@ try {
         }};
       },{origin,chatId,worktreeChatId,pdf:previewPdf(),optimizationReport});
       await page.goto(origin);
+      if (process.env.ANNACODE_VOICE_QA) {
+        const input = page.getByRole('textbox',{name:'Task'});
+        const start = async () => {
+          await page.getByRole('button',{name:'Voice dictation'}).click();
+          await page.getByRole('button',{name:'Stop dictation'}).waitFor();
+          return page.evaluate(() => window.voiceOptions);
+        };
+        await input.fill('Existing draft');
+        await page.evaluate(() => { window.holdVoiceDownload = true; });
+        await page.getByRole('button',{name:'Voice dictation'}).click();
+        await page.waitForFunction(() => !!window.downloadId);
+        await page.getByRole('button',{name:'Cancel dictation'}).click();
+        await page.waitForFunction(() => !window.holdVoiceDownload);
+        assert.equal(await page.evaluate(() => window.voiceOptions), undefined);
+        assert.equal((await start()).engine, 'whisper');
+        await page.getByRole('button',{name:'Discard dictation'}).click();
+        assert.equal(await input.inputValue(), 'Existing draft');
+        await page.locator('.sidebar-account-trigger').click();
+        await page.getByRole('menuitem',{name:/Settings/}).click();
+        const dialog = page.getByRole('dialog',{name:'Settings'});
+        await dialog.getByRole('button',{name:'Composer',exact:true}).click();
+        await dialog.getByRole('combobox',{name:'Dictation engine'}).click();
+        await page.getByRole('option',{name:/TinyASR/}).click();
+        await dialog.getByRole('button',{name:'Close dialog'}).click();
+        await page.evaluate(() => sessionStorage.setItem('fixture/voice-project', 'yes'));
+        await page.reload();
+        await input.fill('Draft');
+        const options = await start();
+        assert.equal(options.engine,'tiny');
+        assert.equal(options.language,'auto');
+        assert.ok(options.context.every(name => !name.includes('/')));
+        await page.evaluate(() => window.extendFixtureVoice('Revised text'));
+        await page.getByRole('button',{name:'Stop dictation'}).click();
+        await page.getByRole('button',{name:'Voice dictation'}).waitFor();
+        assert.equal(await input.inputValue(),'Draft Revised text');
+        await start();
+        await page.evaluate(() => { window.fixtureVoiceText = ''; });
+        await page.getByRole('button',{name:'Send',exact:true}).click();
+        await page.getByText(/Only a partial transcript/).waitFor();
+        assert.equal(await input.inputValue(),'Draft Revised text Live dictated words');
+        await page.setViewportSize({width:980,height:700});
+        await page.evaluate(() => document.documentElement.dataset.theme = 'dark');
+        await start();
+        await page.getByRole('button',{name:'Stop dictation'}).focus();
+        await page.keyboard.press('Escape');
+        await page.getByRole('button',{name:'Voice dictation'}).waitFor();
+        assert.equal(await input.inputValue(),'Draft Revised text Live dictated words');
+        await page.evaluate(() => { window.delayDiscard = true; });
+        const beforeMove = await start();
+        assert.ok(beforeMove.context.includes('example'));
+        await page.locator('.composer-project-button').click();
+        await page.getByRole('dialog',{name:'Change project'}).getByText('OrchardClient',{exact:true}).first().click();
+        await page.waitForFunction(() => !!window.staleVoice);
+        await page.evaluate(() => window.staleVoice('Late transcript from former project'));
+        await page.getByRole('button',{name:'Voice dictation'}).waitFor();
+        assert.equal(await input.inputValue(),'Draft Revised text Live dictated words');
+        assert.deepEqual((await start()).context, ['OrchardClient']);
+        await page.getByRole('button',{name:'Discard dictation'}).click();
+        console.log(engine, 'dictation settings, restart, download cancel, replacement, partial and project scope passed');
+        continue;
+      }
       if (process.env.ANNACODE_PERF_QA) {
         const { measureWorkspace } = await import('./workspace-performance.mjs');
         await measureWorkspace(page, engine);

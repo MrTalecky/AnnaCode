@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { downloadVoiceModel, recordDictation, stopDictation, voiceModelReady, type DictationLanguage } from '../desktop';
+import { downloadVoiceModel, recordDictation, stopDictation, voiceModelReady, type DictationOptions } from '../desktop';
 import { id } from '../sessions';
 import styles from './voice-dictation.module.css';
 import { useWorkspaceReducedMotion } from '../workspace-motion';
@@ -228,30 +228,36 @@ export function VoiceMound({ level, listening, words, preview }: {
   return <canvas ref={canvas} className={styles.mound} aria-hidden="true" />;
 }
 
-export function useVoiceDictation(language: DictationLanguage, onComplete: (text: string, send: boolean) => void) {
+export function useVoiceDictation(options: DictationOptions & { scope: string }, onComplete: (text: string, send: boolean) => void) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [preview, setPreview] = useState('');
   const [progress, setProgress] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
   const level = useRef(0);
-  const task = useRef<{ id: string; recording: boolean; send: boolean; stopping: boolean; text: string } | null>(null);
+  const task = useRef<{ id: string; send: boolean; stopping: boolean; text: string } | null>(null);
   const notify = useRef(onComplete);
 
   useLayoutEffect(() => {
     notify.current = onComplete;
   }, [onComplete]);
 
-  useEffect(() => () => {
-    const current = task.current;
-    task.current = null;
-    if (current?.recording) void stopDictation(current.id, true).catch(() => undefined);
-  }, []);
+  // The same chat can move between projects. Invalidate the task before any late IPC result.
+  useLayoutEffect(() => {
+    setPhase('idle');
+    setPreview('');
+    setError('');
+    return () => {
+      const current = task.current;
+      task.current = null;
+      if (current) void stopDictation(current.id, true).catch(() => undefined);
+    };
+  }, [options.scope]);
 
   function cancel() {
     const current = task.current;
     task.current = null;
-    if (current?.recording) void stopDictation(current.id, true).catch(() => undefined);
+    if (current) void stopDictation(current.id, true).catch(() => undefined);
     setPhase('idle');
     setPreview('');
     setError('');
@@ -259,7 +265,7 @@ export function useVoiceDictation(language: DictationLanguage, onComplete: (text
 
   async function start() {
     if (task.current) return;
-    const current = { id: id(), recording: false, send: false, stopping: false, text: '' };
+    const current = { id: id(), send: false, stopping: false, text: '' };
     task.current = current;
     level.current = 0;
     setSeconds(0);
@@ -267,17 +273,20 @@ export function useVoiceDictation(language: DictationLanguage, onComplete: (text
     setError('');
     setPhase('starting');
     try {
-      const installed = await voiceModelReady();
+      const installed = await voiceModelReady(options);
       if (task.current !== current) return;
       if (!installed) {
         setPhase('downloading');
         setProgress(0);
-        await downloadVoiceModel(value => { if (task.current === current) setProgress(value); });
+        await downloadVoiceModel(current.id, options, value => {
+          if (task.current === current) setProgress(value);
+          // Escape can race native registration. The initial progress event acknowledges it.
+          else if (value === 0) void stopDictation(current.id, true).catch(() => undefined);
+        });
         if (task.current !== current) return;
         setPhase('starting');
       }
-      current.recording = true;
-      const result = await recordDictation(current.id, language, event => {
+      const result = await recordDictation(current.id, options, event => {
         if (task.current !== current) {
           if (event.type === 'listening') void stopDictation(current.id, true).catch(() => undefined);
           return;
@@ -291,7 +300,10 @@ export function useVoiceDictation(language: DictationLanguage, onComplete: (text
       });
       if (task.current !== current || result === null) return;
       if (result.trim()) notify.current(result.trim(), current.send);
-      else setError('No speech detected. Try recording again.');
+      else if (current.text.trim()) {
+        notify.current(current.text.trim(), false);
+        setError('Only a partial transcript was available. Review the draft before sending.');
+      } else setError('No speech detected. Try recording again.');
     } catch (error) {
       if (task.current !== current) return;
       if (current.text.trim()) notify.current(current.text.trim(), false);

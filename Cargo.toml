@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["vendor/tinyasr"]
 members = ["crates/harness-core", "src-tauri"]
 default-members = ["crates/harness-core"]
 resolver = "3"
@@ -6,4 +7,15 @@ resolver = "3"
 # The macOS preview uses the dev profile. Keep full-content snapshots fast there
 # without disabling debug assertions or changing how versions are calculated.
 [profile.dev.package."sha2@0.10.9"]
+opt-level = 3
+
+# Desktop previews run in dev. Keep the CPU decoder optimized there too.
+[profile.dev.package.tinyasr]
+opt-level = 3
+
+# Avoid spending the cold start in debug gzip decoding of model packs.
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+[profile.dev.package.flate2]
 opt-level = 3

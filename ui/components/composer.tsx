@@ -12,7 +12,7 @@ import { FileOutput, Monitor, SendHorizontal, CornerDownLeft, ArrowUpRight, Chec
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { AttachmentTile } from './attachment-tile';
 import { ChatContextChip } from './chat-context-chip';
-import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type DecisionAnswer, type ChatAttachment, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
+import { attachDroppedFiles, attachProjectFile, attachmentLimit, listPlugins, listProjectAttachments, pickAttachments, type AgentDecision, type DecisionAnswer, type ChatAttachment, type DictationEngine, type DictationLanguage, type LocalPlugin, type OutputChoice } from '../desktop';
 import { cloudProvider, folderName, outputLabels, type Chat, type LiveChat, type ModelSelection, type QueuedMessage, type SelectedSkill } from '../sessions';
 import { Dialog, DialogContent } from './arc/dialog/dialog';
 import { Button } from './arc/button/button';
@@ -45,25 +45,28 @@ const starters = [
   { title: 'Plan', Icon: Coffee, prompt: 'Help me make a practical plan for ' },
 ];
 
-export type ComposerPreferences = { enterSends: boolean; language: DictationLanguage };
+export type ComposerPreferences = { enterSends: boolean; engine: DictationEngine; language: DictationLanguage };
 const shortcutKey = 'agent-harness/enter-sends';
+const engineKey = 'agent-harness/dictation-engine';
 const languageKey = 'agent-harness/dictation-language';
 
 export function readComposerPreferences(): ComposerPreferences {
   try {
     const language = localStorage.getItem(languageKey);
     return {
+      engine: localStorage.getItem(engineKey) === 'tiny' ? 'tiny' : 'whisper',
       enterSends: localStorage.getItem(shortcutKey) !== 'false',
       language: language === 'ru' || language === 'en' ? language : 'auto',
     };
   } catch {
-    return { enterSends: true, language: 'auto' };
+    return { enterSends: true, language: 'auto', engine: 'whisper' };
   }
 }
 
 export function storeComposerPreferences(value: ComposerPreferences) {
   try {
     localStorage.setItem(shortcutKey, String(value.enterSends));
+    localStorage.setItem(engineKey, value.engine);
     localStorage.setItem(languageKey, value.language);
   } catch { /* Optional preferences. */ }
 }
@@ -255,7 +258,14 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
     onSend(text, immediate);
     onStarter();
   }
-  const voice = useVoiceDictation(preferences.language, (text, send) => {
+  // Bias only with labels already visible in this project. Never send paths, file bodies or chat history.
+  const dictation = {
+    scope: JSON.stringify([chat.id, chat.folder, incognito]),
+    engine: preferences.engine, language: preferences.language,
+    context: preferences.engine === 'tiny' && !incognito && chat.folder
+      ? [projectName || folderName(chat.folder), ...files.slice(0, 31).map(file => folderName(file.name))] : [],
+  };
+  const voice = useVoiceDictation(dictation, (text, send) => {
     const full = appendDictation(chat.prompt, text);
     if (send && !blocked) sendPrompt(full);
     else onDraft(full);
@@ -474,7 +484,7 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
   }
 
   const voiceLabel = voice.phase === 'listening' ? 'Stop dictation' : waveform ? 'Cancel dictation' : 'Voice dictation';
-  const status = voice.phase === 'downloading' ? 'Downloading voice model (190 MB)…'
+  const status = voice.phase === 'downloading' ? 'Downloading voice model…'
     : voice.phase === 'starting' ? 'Opening microphone…'
     : voice.phase === 'listening' ? 'Listening…'
     : 'Finishing dictation…';
@@ -841,7 +851,7 @@ export function Composer({ onReplies, onContext, team, onOpenAgents, transcript,
       </div>}
       {chat.design && <DesignTags />}
       {!chat.design && !question && <SelectionReplies transcript={transcript} editor={editor} ru={copy.lang === 'ru'}
-        language={preferences.language} replies={chat.replies} change={onReplies} disabled={waveform || disabled}/>}
+        dictation={dictation} replies={chat.replies} change={onReplies} disabled={waveform || disabled}/>}
       {!!files.length && <ul className="composer-files" aria-label="Files to send">
         {files.map(file => <li key={file.id}>
           <AttachmentTile file={file} sessionId={chat.id}/>

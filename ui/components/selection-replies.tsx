@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { MessageCirclePlus, Mic, Reply, Square, X } from 'lucide-react';
-import type { DictationLanguage } from '../desktop';
+import type { DictationOptions } from '../desktop';
 import type { MessageReply } from '../message-replies';
 import { useVoiceDictation } from './voice-dictation';
 import './selection-replies.css';
@@ -23,14 +23,14 @@ function selectionIn(root: HTMLElement): Anchor | undefined {
   return { range, reply: { source: message.dataset.messageId, role: message.classList.contains('user') ? 'user' : 'agent', quote, note: '' } };
 }
 
-function ReplyEditor({ draft, ru, language, close }: {
-  draft: Draft; ru: boolean; language: DictationLanguage; close: (reply?: MessageReply, focus?: boolean) => void;
+function ReplyEditor({ draft, ru, dictation, close }: {
+  draft: Draft; ru: boolean; dictation: DictationOptions & { scope: string }; close: (reply?: MessageReply, focus?: boolean) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const [position, setPosition] = useState<Position>();
   const [note, setNote] = useState(draft.reply.note);
-  const voice = useVoiceDictation(language, text => setNote(n => [n, text].filter(Boolean).join(' ')));
+  const voice = useVoiceDictation(dictation, text => setNote(n => [n, text].filter(Boolean).join(' ')));
   const recording = voice.phase !== 'idle';
   const save = () => close({ ...draft.reply, note: note.trim() }, true);
   const exit = useRef(() => {});
@@ -97,9 +97,9 @@ function ReplyEditor({ draft, ru, language, close }: {
   </div>, document.body);
 }
 
-export function SelectionReplies({ transcript, editor, ru, language, replies = [], change, disabled }: {
+export function SelectionReplies({ transcript, editor, ru, dictation, replies = [], change, disabled }: {
   transcript: RefObject<HTMLDivElement | null>; editor: RefObject<HTMLTextAreaElement | null>;
-  language: DictationLanguage; ru: boolean; replies?: MessageReply[]; change: (next: MessageReply[]) => void; disabled: boolean;
+  dictation: DictationOptions & { scope: string }; ru: boolean; replies?: MessageReply[]; change: (next: MessageReply[]) => void; disabled: boolean;
 }) {
   const [draft, setDraft] = useState<Draft>();
   useEffect(() => {
@@ -132,7 +132,7 @@ export function SelectionReplies({ transcript, editor, ru, language, replies = [
         <button type="button" aria-label={ru?'Убрать цитату':'Remove quote'} onClick={() => change(replies.filter((_, i) => index !== i))}><X/></button>
       </div>)}
     </div>}
-    {draft && <ReplyEditor draft={draft} ru={ru} language={language} close={(reply, focus) => {
+    {draft && <ReplyEditor draft={draft} ru={ru} dictation={dictation} close={(reply, focus) => {
       if (reply) {
         const next = replies.slice();
         next[draft.index ?? replies.length] = reply;

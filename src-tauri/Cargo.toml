@@ -7,6 +7,8 @@ edition = "2024"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+flate2 = "1"
+tinyasr = { path = "../vendor/tinyasr" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 base64 = "0.22"
 cpal = "0.15"

@@ -35,27 +35,68 @@ const RECORD_LIMIT: usize = 120;
 const FINISH: u8 = 1;
 const DISCARD: u8 = 2;
 
+// Single-flight captures can share the immutable models, never a decoder, dictionary or PCM.
+#[derive(Clone, Default)]
+struct Cache(Arc<Mutex<Option<(Instant, Box<tiny::Pack>)>>>);
+impl Cache {
+    fn ready(&self, language: Language) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, p)| p.supports(language))
+    }
+    fn acquire(
+        &self,
+        dir: &Path,
+        vad: &Path,
+        engine: Engine,
+        language: Language,
+    ) -> Result<Pack, String> {
+        let entry = self.0.lock().unwrap().take();
+        if let Some((_, pack)) = entry
+            && matches!(engine, Engine::Tiny)
+            && pack.supports(language)
+        {
+            return Ok(Pack::Tiny(pack));
+        }
+        Pack::load(dir, vad, engine, language)
+    }
+    fn put(&self, pack: Pack) {
+        if let Pack::Tiny(pack) = pack {
+            *self.0.lock().unwrap() = Some((Instant::now(), pack));
+        }
+    }
+    fn expire(&self, idle: Duration) {
+        let mut slot = self.0.lock().unwrap();
+        if slot
+            .as_ref()
+            .is_some_and(|(saved, _)| saved.elapsed() >= idle)
+        {
+            let pack = slot.take();
+            drop(slot);
+            drop(pack);
+        }
+    }
+}
+
 pub struct VoiceState {
-    model: PathBuf,
+    cache: Cache,
+    directory: PathBuf,
     vad: PathBuf,
-    download: tokio::sync::Mutex<()>,
+    download: assets::Downloads,
     active: Mutex<Option<(String, Arc<AtomicU8>)>>,
 }
 
 impl VoiceState {
     pub fn new(app_data: &Path, vad: PathBuf) -> Self {
         Self {
-            model: app_data.join("models").join(MODEL_FILE),
+            cache: Cache::default(),
+            directory: app_data.join("models"),
             vad,
-            download: tokio::sync::Mutex::new(()),
+            download: Default::default(),
             active: Mutex::new(None),
         }
-    }
-
-    fn ready(&self) -> bool {
-        self.model
-            .metadata()
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == MODEL_SIZE)
     }
 }
 
@@ -76,82 +117,59 @@ pub enum DictationEvent {
     Transcript { text: String },
 }
 
+mod assets;
+#[cfg(test)]
+mod bench;
+mod tiny;
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    Whisper,
+    Tiny,
+}
+
 #[tauri::command]
-pub fn voice_model_ready(state: State<'_, VoiceState>) -> bool {
-    state.ready()
+pub async fn voice_model_ready(
+    state: State<'_, VoiceState>,
+    engine: Engine,
+    language: Language,
+) -> Result<bool, String> {
+    if matches!(engine, Engine::Tiny) && state.cache.ready(language) {
+        return Ok(true);
+    }
+    Ok(assets::ready(&state.directory, engine, language).await)
 }
 
 #[tauri::command]
 pub async fn download_voice_model(
     state: State<'_, VoiceState>,
+    capture_id: String,
+    engine: Engine,
+    language: Language,
     progress: Channel<f32>,
 ) -> Result<(), String> {
-    let _job = state.download.lock().await;
-    if state.ready() {
-        return Ok(());
-    }
-
-    let directory = state
-        .model
-        .parent()
-        .ok_or("Model directory is unavailable.")?;
-    tokio::fs::create_dir_all(directory)
+    state
+        .download
+        .run(
+            &state.directory,
+            capture_id,
+            engine.assets(language),
+            progress,
+        )
         .await
-        .map_err(|error| error.to_string())?;
-    let temporary =
-        tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
-    let file = temporary.reopen().map_err(|error| error.to_string())?;
-    let mut file = tokio::fs::File::from_std(file);
-    let mut response = reqwest::Client::builder()
-        .timeout(Duration::from_secs(900))
-        .build()
-        .map_err(|error| error.to_string())?
-        .get(MODEL_URL)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| format!("Speech model download failed: {error}"))?;
-    let mut sha = Sha256::new();
-    let mut bytes = 0;
-    let mut percentage = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
-        bytes += chunk.len() as u64;
-        if bytes > MODEL_SIZE {
-            return Err("The downloaded speech model has an unexpected size.".into());
-        }
-        sha.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|error| error.to_string())?;
-        let next = bytes * 100 / MODEL_SIZE;
-        if next > percentage {
-            percentage = next;
-            let _ = progress.send(bytes as f32 / MODEL_SIZE as f32);
-        }
-    }
-    file.flush().await.map_err(|error| error.to_string())?;
-    drop(file);
-    if bytes != MODEL_SIZE || format!("{:x}", sha.finalize()) != MODEL_SHA256 {
-        return Err(
-            "The speech model failed its integrity check. Try downloading it again.".into(),
-        );
-    }
-    temporary
-        .persist(&state.model)
-        .map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 #[tauri::command]
 pub async fn record_dictation(
     state: State<'_, VoiceState>,
     capture_id: String,
+    engine: Engine,
+    context: Vec<String>,
     language: Language,
     events: Channel<DictationEvent>,
 ) -> Result<Option<String>, String> {
-    if !state.ready() {
-        return Err("Download the speech model before recording.".into());
-    }
+    // Register before the first await so an immediate Escape reaches the active capture.
     let control = Arc::new(AtomicU8::new(0));
     {
         let mut active = state.active.lock().expect("dictation state");
@@ -160,19 +178,44 @@ pub async fn record_dictation(
         }
         *active = Some((capture_id, control.clone()));
     }
-    let model = state.model.clone();
+    let dir = state.directory.clone();
     let vad = state.vad.clone();
-    let result = spawn_blocking(move || capture(&model, &vad, language, &control, &events)).await;
+    let cache = state.cache.clone();
+    let result = spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        if !microphone_allowed(&control)? {
+            return Ok(None);
+        }
+        if control.load(Ordering::Relaxed) == DISCARD {
+            return Ok(None);
+        }
+        let pack = cache.acquire(&dir, &vad, engine, language)?;
+        let result = listen(&pack, language, &context, &control, &events);
+        cache.put(pack);
+        result
+    })
+    .await;
+    if matches!(engine, Engine::Tiny) {
+        let cache = state.cache.clone();
+        tauri::async_runtime::spawn(async move {
+            let idle = Duration::from_secs(60);
+            tokio::time::sleep(idle).await;
+            spawn_blocking(move || cache.expire(idle)).await.ok();
+        });
+    }
     *state.active.lock().expect("dictation state") = None;
     result.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub fn stop_dictation(state: State<'_, VoiceState>, capture_id: String, discard: bool) {
+    if discard {
+        state.download.cancel(&capture_id);
+    }
     if let Some((id, signal)) = &*state.active.lock().expect("dictation state")
         && *id == capture_id
     {
-        signal.fetch_max(if discard { DISCARD } else { FINISH }, Ordering::Relaxed);
+        signal.fetch_max(if discard { DISCARD } else { FINISH }, Ordering::Release);
     }
 }
 
@@ -184,10 +227,61 @@ struct Recording {
     error: Option<String>,
 }
 
+impl Recording {
+    // The decoder can still be busy with the previous chunk when the user presses Send.
+    fn capture_frame<T: SizedSample>(
+        &mut self,
+        data: &[T],
+        channels: usize,
+        rate: usize,
+        control: &AtomicU8,
+    ) where
+        f32: FromSample<T>,
+    {
+        if control.load(Ordering::Acquire) == 0 {
+            self.append(data, channels, rate);
+        }
+    }
+
+    fn append<T: SizedSample>(&mut self, data: &[T], channels: usize, rate: usize)
+    where
+        f32: FromSample<T>,
+    {
+        let start = self.samples.len();
+        let available = (rate * RECORD_LIMIT).saturating_sub(start);
+        let mut power = 0.0;
+        let mut count = 0;
+        for frame in data.chunks_exact(channels).take(available) {
+            let mono = frame
+                .iter()
+                .map(|value| value.to_sample::<f32>())
+                .sum::<f32>()
+                / channels as f32;
+            self.samples.push(mono);
+            power += mono * mono;
+            count += 1;
+        }
+        if count > 0 {
+            self.energy = (power / count as f32).sqrt();
+            if self.energy >= 0.002 {
+                let end = self.samples.len();
+                if let Some(phrase) = self.speech.last_mut()
+                    && start - phrase.end < rate * PHRASE_PAUSE_MS / 1000
+                {
+                    phrase.end = end;
+                } else {
+                    self.speech.push(start..end);
+                }
+            }
+        }
+    }
+}
+
 fn input_stream<T>(
     device: &cpal::Device,
     config: &StreamConfig,
     recording: &Arc<Mutex<Recording>>,
+    control: &Arc<AtomicU8>,
 ) -> Result<Stream, cpal::BuildStreamError>
 where
     T: SizedSample,
@@ -195,7 +289,8 @@ where
 {
     let channels = config.channels as usize;
     let rate = config.sample_rate.0 as usize;
-    let limit = rate * RECORD_LIMIT;
+
+    let control = control.clone();
     let samples = recording.clone();
     let errors = recording.clone();
     device.build_input_stream(
@@ -204,33 +299,7 @@ where
             let Ok(mut buffer) = samples.try_lock() else {
                 return;
             };
-            let start = buffer.samples.len();
-            let available = limit.saturating_sub(start);
-            let mut power = 0.0;
-            let mut count = 0;
-            for frame in data.chunks_exact(channels).take(available) {
-                let mono = frame
-                    .iter()
-                    .map(|value| value.to_sample::<f32>())
-                    .sum::<f32>()
-                    / channels as f32;
-                buffer.samples.push(mono);
-                power += mono * mono;
-                count += 1;
-            }
-            if count > 0 {
-                buffer.energy = (power / count as f32).sqrt();
-                if buffer.energy >= 0.002 {
-                    let end = buffer.samples.len();
-                    if let Some(phrase) = buffer.speech.last_mut()
-                        && start - phrase.end < rate * PHRASE_PAUSE_MS / 1000
-                    {
-                        phrase.end = end;
-                    } else {
-                        buffer.speech.push(start..end);
-                    }
-                }
-            }
+            buffer.capture_frame(data, channels, rate, &control);
         },
         move |error| {
             errors.lock().expect("audio buffer").error = Some(error.to_string());
@@ -276,22 +345,13 @@ fn microphone_allowed(control: &AtomicU8) -> Result<bool, String> {
     }
 }
 
-fn capture(
-    model: &Path,
-    vad_model: &Path,
+fn listen(
+    pack: &Pack,
     language: Language,
-    control: &AtomicU8,
+    context: &[String],
+    control: &Arc<AtomicU8>,
     events: &Channel<DictationEvent>,
 ) -> Result<Option<String>, String> {
-    #[cfg(target_os = "macos")]
-    if !microphone_allowed(control)? {
-        return Ok(None);
-    }
-    if control.load(Ordering::Relaxed) == DISCARD {
-        return Ok(None);
-    }
-    let mut decoder = create_decoder(model)?;
-    let mut vad = create_voice_detector(vad_model)?;
     if control.load(Ordering::Relaxed) == DISCARD {
         return Ok(None);
     }
@@ -306,15 +366,19 @@ fn capture(
     if rate == 0 || config.channels == 0 {
         return Err("The microphone returned an invalid format.".into());
     }
+    let mut transcript = pack.start(rate, language, context)?;
+    if control.load(Ordering::Relaxed) != 0 {
+        return Ok(None);
+    }
     let recording = Arc::new(Mutex::new(Recording {
         samples: Vec::with_capacity(rate * RECORD_LIMIT),
         speech: Vec::with_capacity(RECORD_LIMIT * 2),
         ..Recording::default()
     }));
     let stream = match format.sample_format() {
-        SampleFormat::F32 => input_stream::<f32>(&device, &config, &recording),
-        SampleFormat::I16 => input_stream::<i16>(&device, &config, &recording),
-        SampleFormat::U16 => input_stream::<u16>(&device, &config, &recording),
+        SampleFormat::F32 => input_stream::<f32>(&device, &config, &recording, control),
+        SampleFormat::I16 => input_stream::<i16>(&device, &config, &recording, control),
+        SampleFormat::U16 => input_stream::<u16>(&device, &config, &recording, control),
         _ => return Err("This microphone’s sample format is unsupported.".into()),
     }
     .map_err(|error| format!("Could not open the microphone: {error}"))?;
@@ -325,7 +389,7 @@ fn capture(
         return Ok(None);
     }
     let start = Instant::now();
-    let mut transcript = StreamingTranscript::new(rate);
+
     while control.load(Ordering::Relaxed) == 0
         && start.elapsed() < Duration::from_secs(RECORD_LIMIT as u64)
     {
@@ -345,16 +409,7 @@ fn capture(
         {
             return Ok(None);
         }
-        let latest = transcript.update(&recording, false, |samples, committed| {
-            transcribe_voice(
-                &mut vad,
-                &mut decoder,
-                samples,
-                language,
-                control,
-                committed,
-            )
-        });
+        let latest = transcript.update(&recording, false, control);
         if control.load(Ordering::Relaxed) == DISCARD {
             return Ok(None);
         }
@@ -384,21 +439,79 @@ fn capture(
     if events.send(DictationEvent::Transcribing).is_err() {
         return Ok(None);
     }
-    let result = transcript.update(&recording, true, |samples, committed| {
-        transcribe_voice(
-            &mut vad,
-            &mut decoder,
-            samples,
-            language,
-            control,
-            committed,
-        )
-    });
+    transcript.update(&recording, true, control)?;
     if control.load(Ordering::Relaxed) == DISCARD {
         return Ok(None);
     }
-    result?;
-    Ok(Some(transcript.stable))
+    Ok(Some(transcript.final_text()))
+}
+
+trait Decoder {
+    fn update(
+        &mut self,
+        recording: &Mutex<Recording>,
+        finish: bool,
+        control: &AtomicU8,
+    ) -> Result<Option<String>, String>;
+    fn final_text(&self) -> String;
+}
+
+enum Pack {
+    Whisper(PathBuf, PathBuf),
+    Tiny(Box<tiny::Pack>),
+}
+impl Pack {
+    fn load(dir: &Path, vad: &Path, engine: Engine, language: Language) -> Result<Self, String> {
+        match engine {
+            Engine::Whisper => Ok(Self::Whisper(dir.join(MODEL_FILE), vad.into())),
+            Engine::Tiny => Ok(Self::Tiny(Box::new(tiny::Pack::load(dir, language)?))),
+        }
+    }
+    fn start(
+        &self,
+        rate: usize,
+        language: Language,
+        context: &[String],
+    ) -> Result<Box<dyn Decoder + '_>, String> {
+        match self {
+            Self::Whisper(model, vad) => Ok(Box::new(Whisper {
+                transcript: StreamingTranscript::new(rate),
+                decoder: create_decoder(model)?,
+                vad: create_voice_detector(vad)?,
+                language,
+            })),
+            Self::Tiny(pack) => Ok(Box::new(pack.start(rate, language, context))),
+        }
+    }
+}
+struct Whisper {
+    transcript: StreamingTranscript,
+    decoder: WhisperState,
+    vad: WhisperVadContext,
+    language: Language,
+}
+impl Decoder for Whisper {
+    fn update(
+        &mut self,
+        recording: &Mutex<Recording>,
+        finish: bool,
+        control: &AtomicU8,
+    ) -> Result<Option<String>, String> {
+        self.transcript
+            .update(recording, finish, |samples, committed| {
+                transcribe_voice(
+                    &mut self.vad,
+                    &mut self.decoder,
+                    samples,
+                    self.language,
+                    control,
+                    committed,
+                )
+            })
+    }
+    fn final_text(&self) -> String {
+        self.transcript.stable.clone()
+    }
 }
 
 struct StreamingTranscript {
@@ -724,6 +837,17 @@ fn is_non_speech_annotation(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn microphone_cannot_append_late_frames_during_final_decode() {
+        let signal = AtomicU8::new(0);
+        let mut recording = Recording::default();
+        for phase in [0, FINISH, DISCARD] {
+            signal.store(phase, Ordering::Release);
+            recording.capture_frame(&[0.25f32, 0.5], 1, SAMPLE_RATE, &signal);
+        }
+        assert_eq!(recording.samples, [0.25, 0.5]);
+    }
 
     #[test]
     fn ignores_whisper_annotations_without_discarding_spoken_text() {

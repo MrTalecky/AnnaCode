@@ -581,22 +581,24 @@ export function removePlugin(folder: string) {
 }
 
 export type DictationLanguage = 'auto' | 'en' | 'ru';
+export type DictationEngine = 'whisper' | 'tiny';
+export type DictationOptions = { engine: DictationEngine; language: DictationLanguage; context: string[] };
 export type DictationEvent =
   | { type: 'listening' }
   | { type: 'level'; value: number; seconds: number }
   | { type: 'transcribing' }
   | { type: 'transcript'; text: string };
 
-export function voiceModelReady() {
-  return invoke<boolean>('voice_model_ready');
+export function voiceModelReady({ engine, language }: DictationOptions) {
+  return invoke<boolean>('voice_model_ready', { engine, language });
 }
 
-export function downloadVoiceModel(onProgress: (progress: number) => void) {
-  return invoke<void>('download_voice_model', { progress: new Channel<number>(onProgress) });
+export function downloadVoiceModel(captureId: string, { engine, language }: DictationOptions, onProgress: (progress: number) => void) {
+  return invoke<void>('download_voice_model', { captureId, engine, language, progress: new Channel<number>(onProgress) });
 }
 
-export function recordDictation(captureId: string, language: DictationLanguage, onEvent: (event: DictationEvent) => void) {
-  return invoke<string | null>('record_dictation', { captureId, language, events: new Channel<DictationEvent>(onEvent) });
+export function recordDictation(captureId: string, { engine, language, context }: DictationOptions, onEvent: (event: DictationEvent) => void) {
+  return invoke<string | null>('record_dictation', { captureId, engine, language, context, events: new Channel<DictationEvent>(onEvent) });
 }
 
 export function stopDictation(captureId: string, discard: boolean) {
